@@ -8,7 +8,7 @@
 // - 読み取りが終わったとき、どの欄にもフォーカスが無ければ LC へ移す（入力中の欄から奪わない）
 import type { Grade } from '../../../core/judge';
 import type { AnySlot } from './charts';
-import { formatMoney, formatPrice, formatQuantity } from './format';
+import { formatAmount, formatMoney, formatPrice, formatQuantity } from './format';
 import { hasYearInferred } from './legs-form';
 import { directionText, VIEW_TEXT } from './option-view';
 import type { RecordPhase } from './record-controller';
@@ -68,7 +68,15 @@ export const NAMED_EXTRA_FIELDS = [
   'instrumentMultiplier',
 ] as const satisfies readonly DraftField[];
 
-export type NamedFieldId = SummaryField | (typeof NAMED_EXTRA_FIELDS)[number];
+/**
+ * 編集の画面（4 行の形）だけ、誤りなら名指す欄（損益・手数料は取引のシートの決済の時刻の後。「ほかの欄」の段が無い。#282）
+ */
+export const EDIT_NAMED_FIELDS = ['pnlYen', 'feeYen'] as const satisfies readonly DraftField[];
+
+export type NamedFieldId =
+  | SummaryField
+  | (typeof NAMED_EXTRA_FIELDS)[number]
+  | (typeof EDIT_NAMED_FIELDS)[number];
 
 /** 名指しの種類: 誤り / 読み取れなかった / 未入力 */
 export type NamedKind = 'error' | 'unread' | 'missing';
@@ -94,10 +102,16 @@ export interface TradeSummary {
    * 折り返した行の頭に来ないようにする（#164 のレビュー）
    */
   readonly line2Parts: readonly string[];
-  /** 3 行目: 「3/4 10:00 決済」と、明細の損益が読めていれば「· 明細の損益 −800円」（時刻を先に書き、2 行目の価格と分ける） */
+  /**
+   * 3 行目: 「3/4 10:00 決済」と、明細の損益が読めていれば「· 明細の損益 −800円」（時刻を先に書き、2 行目の価格と分ける）。
+   * 編集の形（#282）は時刻の行「3/3 09:00 → 3/4 10:00」（エントリーの時刻が無ければ「3/4 10:00 決済」）
+   */
   readonly line3: string;
   readonly line3Parts: readonly string[];
-  /** 明細の損益（口座の通貨の書き方）。3 行目の最後の塊の数の部分（画面は数だけ 1 段強く） */
+  /** 4 行目（編集の形だけ。#282）: 「損益 −800円 · 手数料 120円」（無い値は「—」） */
+  readonly line4?: string;
+  readonly line4Parts?: readonly string[];
+  /** 明細の損益（口座の通貨の書き方）。損益を書いた行（3 行目か、編集の形は 4 行目）の塊の数の部分（画面は数だけ 1 段強く） */
   readonly pnl?: string;
   /** 読み上げの文（「L、数量 1、イン 100、決済 99.2、3/4 10:00 決済、明細の損益 −800円」。記号「·」「→」を読ませない） */
   readonly spoken: string;
@@ -129,7 +143,7 @@ export function timeText(raw: string): string {
 
 const READ_MARKS: readonly FieldMark[] = ['read', 'edited', 'tz', 'unread'];
 
-/** 取引の欄の 3 行の要約（名前 / 向き・数量・イン → 決済 / 決済の時刻・明細の損益）と、名指す欄 */
+/** 取引の欄の 3 行の要約（名前 / 向き・数量・イン → 決済 / 決済の時刻・明細の損益。編集の画面は 4 行の形。#282）と、名指す欄 */
 export function tradeSummary(
   draft: Draft,
   errors: DraftReading['errors'],
@@ -140,6 +154,11 @@ export function tradeSummary(
   option?: DraftReading['option'],
   /** 口座の通貨（明細の損益の書き方。省いたら JPY） */
   currency = 'JPY',
+  /**
+   * 編集の画面の 4 行の形（#282・設計書 C83）: 3 行目を時刻の行（エントリー → 決済）、4 行目を損益と手数料の行にし、損益・
+   * 手数料の誤りも名指す。省けば記録する画面の 3 行（#164）
+   */
+  shape: 'record' | 'edit' = 'record',
 ): TradeSummary {
   const name =
     draft.instrumentName.trim() === '' || errors.instrumentName !== undefined
@@ -170,15 +189,30 @@ export function tradeSummary(
       : pnlText(draft.pnlYen, errors.pnlYen !== undefined || option?.legsEdited === true, currency);
   const pnlLabel = summed !== undefined ? '明細の損益（合計）' : '明細の損益';
   const at = `${time} 決済`;
-  const line3Parts = pnl === null ? [at] : [`${at} ·`, `${pnlLabel} ${pnl}`];
   const say = (t: string) => (t === DASH ? '未入力' : t);
-  const spoken = [
+  const head = [
     say(side),
     option ? size : `数量 ${say(qty)}`,
     `${inLabel} ${say(entry)}`,
     `決済 ${say(exit)}`,
-    time === DASH ? '決済の時刻 未入力' : at,
-    ...(pnl === null ? [] : [`${pnlLabel} ${pnl}`]),
+  ];
+  const edit =
+    shape === 'edit'
+      ? editLines(draft, errors, time, pnl, summed !== undefined, currency, option)
+      : null;
+  const line3Parts = edit
+    ? edit.line3Parts
+    : pnl === null
+      ? [at]
+      : [`${at} ·`, `${pnlLabel} ${pnl}`];
+  const spoken = [
+    ...head,
+    ...(edit
+      ? edit.spoken
+      : [
+          time === DASH ? '決済の時刻 未入力' : at,
+          ...(pnl === null ? [] : [`${pnlLabel} ${pnl}`]),
+        ]),
   ].join('、');
   const named: NamedField[] = [];
   for (const f of SUMMARY_FIELDS) {
@@ -192,6 +226,11 @@ export function tradeSummary(
   }
   for (const f of NAMED_EXTRA_FIELDS) {
     if (errors[f] !== undefined) named.push({ field: f, label: FIELD_LABEL[f], kind: 'error' });
+  }
+  if (edit) {
+    for (const f of EDIT_NAMED_FIELDS) {
+      if (errors[f] !== undefined) named.push({ field: f, label: FIELD_LABEL[f], kind: 'error' });
+    }
   }
   // その場で足すオプションの銘柄の乗数（推さない = 空なら未入力として名指す。#118）
   if (
@@ -212,11 +251,64 @@ export function tradeSummary(
     line2Parts,
     line3: line3Parts.join(' '),
     line3Parts,
+    ...(edit ? { line4: edit.line4Parts.join(' '), line4Parts: edit.line4Parts } : {}),
     ...(pnl === null ? {} : { pnl }),
     spoken,
     read,
     named,
     ...(option && hasYearInferred(draft.legs) ? { yearInferred: true } : {}),
+  };
+}
+
+/** 足を編集して明細の損益を本文から外したときの 4 行目の損益の読み上げ（見える文字は「—」。#282 のレビュー F2） */
+export const PNL_LEGS_EDITED_SPOKEN = '明細の値を使わず、足の合計で計算';
+
+/**
+ * 編集の形の 3・4 行目（#282）: 時刻の行（エントリーの時刻があれば「3/3 09:00 → 3/4 10:00」、無ければ「3/4 10:00 決済」）と、
+ * 損益・手数料の行（「損益 −800円 · 手数料 120円」。無い・読めない・誤りの値は「—」。足を追加して足したときは「損益（合計）」）
+ */
+function editLines(
+  draft: Draft,
+  errors: DraftReading['errors'],
+  exitTime: string,
+  pnl: string | null,
+  summed: boolean,
+  currency: string,
+  option?: DraftReading['option'],
+): { line3Parts: string[]; line4Parts: string[]; spoken: string[] } {
+  const entryTime =
+    errors.entryTime !== undefined || draft.entryTime.trim() === ''
+      ? DASH
+      : timeText(draft.entryTime);
+  const line3Parts = entryTime === DASH ? [`${exitTime} 決済`] : [`${entryTime} →`, exitTime];
+  const pnlLabel = summed ? '損益（合計）' : '損益';
+  // 明細から追加した足の手数料（#263・C82）は保存の本文と同じく手数料に加えた合計で出す（レビュー F1）
+  const added = option?.addedFees;
+  const feeNum = errors.feeYen !== undefined ? null : parseNum(draft.feeYen.trim() || '0');
+  const fee =
+    errors.feeYen !== undefined
+      ? DASH
+      : added !== undefined && added > 0 && feeNum?.ok
+        ? formatAmount(Number.parseFloat((feeNum.value + added).toPrecision(15)), currency)
+        : numText(draft.feeYen, (n) => formatAmount(n, currency));
+  const feeLabel = added !== undefined && added > 0 && feeNum?.ok ? '手数料（合計）' : '手数料';
+  const pnlShown = pnl ?? DASH;
+  const say = (t: string) => (t === DASH ? '未入力' : t);
+  // 足を編集して明細の損益を本文から外した（欄には値が残る）: 「未入力」と読まず、外した理由を読む（レビュー F2）
+  const pnlSpoken =
+    pnl === null && option?.legsEdited === true && draft.pnlYen.trim() !== ''
+      ? PNL_LEGS_EDITED_SPOKEN
+      : say(pnlShown);
+  return {
+    line3Parts,
+    line4Parts: [`${pnlLabel} ${pnlShown} ·`, `${feeLabel} ${fee}`],
+    // 時刻は「エントリーの時刻」「決済の時刻」と読む（2 行目の価格の「決済」と聞き分ける。レビュー F3）
+    spoken: [
+      ...(entryTime === DASH ? [] : [`エントリーの時刻 ${entryTime}`]),
+      `決済の時刻 ${say(exitTime)}`,
+      `${pnlLabel} ${pnlSpoken}`,
+      `${feeLabel} ${say(fee)}`,
+    ],
   };
 }
 

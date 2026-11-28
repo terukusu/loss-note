@@ -47,7 +47,7 @@ export async function summaryCuts(page, sel = '#record-summary') {
 
 /**
  * 実際の桁の要約（#164 のレビュー）: 2・3 行目の文、切れた文字 0、行の頭に「·」「→」が来ない、文字が等倍で幅 390 以上なら
- * 2・3 行目は 1 行ずつ
+ * 2・3 行目は 1 行ずつ。編集の画面（#edit-summary）は 4 行の形（3 行目 = 時刻の行・4 行目 = 損益と手数料の行。#282）
  */
 export async function expectRealSummary(page, sel) {
   const got = await page.evaluate((s) => {
@@ -73,21 +73,27 @@ export async function expectRealSummary(page, sel) {
     return {
       l2: line('.rsum__l2'),
       l3: line('.rsum__l3'),
+      l4: line('.rsum__l4'),
       w: window.innerWidth,
       zoom: !!document.querySelector('style[data-ui-check-zoom]'),
     };
   }, sel);
   if (got.l2.text !== 'L · 数量 1 · イン 61,234.5 → 決済 61,139.5')
     throw new Error(`要約の 2 行目「${got.l2.text}」`);
-  if (!/^11\/10 \d\d:\d\d 決済 · 明細の損益 −95,000円$/.test(got.l3.text))
+  const edit = sel.startsWith('#edit');
+  if (edit) {
+    if (!/^(\d+\/\d+ \d\d:\d\d → )?11\/10 \d\d:\d\d( 決済)?$/.test(got.l3.text))
+      throw new Error(`要約の 3 行目「${got.l3.text}」`);
+    if (!/^損益 −95,000円 · 手数料 .+$/.test(got.l4.text))
+      throw new Error(`要約の 4 行目「${got.l4.text}」`);
+  } else if (!/^11\/10 \d\d:\d\d 決済 · 明細の損益 −95,000円$/.test(got.l3.text))
     throw new Error(`要約の 3 行目「${got.l3.text}」`);
-  for (const l of [got.l2, got.l3])
+  const lines = edit ? [got.l2, got.l3, got.l4] : [got.l2, got.l3];
+  for (const l of lines)
     for (const h of l.heads)
       if (h === '·' || h === '→') throw new Error(`折り返した行の頭に「${h}」（${l.text}）`);
-  if (got.w >= 390 && !got.zoom && (got.l2.lines !== 1 || got.l3.lines !== 1))
-    throw new Error(
-      `幅 ${got.w}: 2 行目 ${got.l2.lines} 行・3 行目 ${got.l3.lines} 行（1 行ずつ）`,
-    );
+  if (got.w >= 390 && !got.zoom && lines.some((l) => l.lines !== 1))
+    throw new Error(`幅 ${got.w}: ${lines.map((l) => `${l.lines} 行`).join('・')}（1 行ずつ）`);
   const cuts = await summaryCuts(page, sel);
   if (cuts.length > 0) throw new Error(`要約の文字が切れる: ${cuts.join('、')}`);
 }
@@ -179,15 +185,11 @@ export async function openEditChartSheet(page) {
   await settleSheet(page);
 }
 
-/** 編集の取引の欄のシートを開く（#131。要約の ［編集］）。step = 'more' ならほかの欄まで */
-export async function openEditFields(page, step = 'main') {
+/** 編集の取引のシートを開く（#131。要約の ［編集］。段なし = 損益・手数料もこのシートの中。#282） */
+export async function openEditFields(page) {
   if ((await page.locator('#edit-fields-sheet[open]').count()) === 0) {
     await page.locator('#edit-edit-fields').click();
     await page.locator('#edit-fields-sheet[open]').waitFor({ state: 'visible', timeout: 5000 });
-  }
-  if (step === 'more') {
-    await page.locator('#edit-more').click();
-    await page.locator('#edit-fields-sheet[open] #record-pnl').waitFor({ timeout: 5000 });
   }
   await settleSheet(page);
 }

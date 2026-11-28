@@ -285,3 +285,46 @@ describe('下の帯の文（R5・AC-7）', () => {
     expect(bandName('時間足を変えたか')).toBe('時間足を変えたか');
   });
 });
+
+describe('#282 編集の画面の置き場（splitMore。「ほかの欄」の段が無い。AC-6）', () => {
+  const EDIT = { legsOnPage: true, splitMore: true } as const;
+  it('損益・手数料は取引のシート、LC の根拠・決済の理由・損失の見込みは画面', () => {
+    expect(placeOf('pnlYen', EDIT)).toBe('main');
+    expect(placeOf('feeYen', EDIT)).toBe('main');
+    expect(placeOf('lcBasis', EDIT)).toBe('page');
+    expect(placeOf('exitReason', EDIT)).toBe('page');
+    expect(placeOf('lcLossPlan', EDIT)).toBe('page');
+    expect(placeOf('lcLossPlan', { ...EDIT, lossPlanUp: true })).toBe('page');
+    // 記録する画面は今のまま
+    expect(placeOf('feeYen')).toBe('more');
+    expect(placeOf('lcLossPlan')).toBe('more');
+  });
+  it('例 5: 手数料の誤り → 取引のシートの手数料', () => {
+    const d = applyDraft(E1, { type: 'set', field: 'feeYen', value: 'abc' });
+    expect(firstFix(readDraft(d, NO_CAPITAL), EDIT)).toEqual({
+      field: 'feeYen',
+      place: 'main',
+      elementId: 'record-fee',
+    });
+  });
+  it('例 6: LC が空で手数料に誤り → 手数料が先（取引のシート）', () => {
+    const d = applyDraft(applyDraft(E1, { type: 'set', field: 'lc', value: '' }), {
+      type: 'set',
+      field: 'feeYen',
+      value: 'abc',
+    });
+    const r = readDraft(d, NO_CAPITAL);
+    expect(problemsOf(r, EDIT).map((p) => p.field)).toEqual(['feeYen', 'lc']);
+  });
+  it('取引のシートの中では決済の時刻の後に損益・手数料（決済の時刻の誤りが先）', () => {
+    const d = applyDraft(applyDraft(E1, { type: 'set', field: 'exitTime', value: '' }), {
+      type: 'set',
+      field: 'pnlYen',
+      value: 'x',
+    });
+    expect(problemsOf(readDraft(d, NO_CAPITAL), EDIT).map((p) => p.field)).toEqual([
+      'exitTime',
+      'pnlYen',
+    ]);
+  });
+});

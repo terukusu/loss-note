@@ -3,6 +3,7 @@ import { accountsGroup, chartsGroup, fxGroup, pagesGroup, zoomPagesGroup } from 
 import {
   closeSheets,
   expectSheetInWindow,
+  openEditFields,
   openVerdict,
   seg,
   settleSheet,
@@ -10,7 +11,7 @@ import {
 } from '../helpers.mjs';
 
 /**
- * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E6
+ * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E7
  */
 export const id = 'edit';
 export const title = '取引の編集';
@@ -28,7 +29,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6） */
+/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7） */
 export async function flows(kit) {
   const {
     base,
@@ -370,5 +371,86 @@ export async function flows(kit) {
       await c.close();
     }
     return '幅 360: LC を空にしても ［保存］ は押せる・帯「未入力: LC」、押すと PUT 0 で LC へフォーカス・赤の 1 行・aria-invalid、戻すと赤が消えて PUT 1';
+  });
+
+  // T-E7（#282・C83）: 「ほかの欄」の段が無い。要約は 4 行、損益・手数料は取引のシートの決済の時刻の後、LC の根拠は計画・
+  // 決済の理由は実行のカード。取引のシートは段なし（Esc・戻るの 1 回で閉じて ［編集］ へ）。手数料の誤りは要約のチップと、
+  // ［保存］ を押した後にシートの手数料へ。決済の理由を替えると PUT の本文に入る
+  await check('T-E7', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/trades/x-e1/edit`);
+      await p.locator('#edit-submit').waitFor({ timeout: 15000 });
+      expectEq(await p.getByText('ほかの欄').count(), 0, '「ほかの欄」の文字');
+      expectEq(await p.locator('#edit-more').count(), 0, '「ほかの欄」の行');
+      const l3 = ((await p.locator('#edit-summary .rsum__l3').textContent()) ?? '').trim();
+      const l4 = ((await p.locator('#edit-summary .rsum__l4').textContent()) ?? '').trim();
+      if (!/決済$|^\d+\/\d+ \d\d:\d\d → /.test(l3)) throw new Error(`要約の 3 行目「${l3}」`);
+      if (!/^損益 .+ · 手数料 /.test(l4)) throw new Error(`要約の 4 行目「${l4}」`);
+      expectEq(
+        await p.locator('.record__lc').getByText('LC の根拠').count(),
+        1,
+        '計画の LC の根拠',
+      );
+      expectEq(await p.locator('.record__taps #record-exit-reason').count(), 1, '実行の決済の理由');
+      expectEq(await overflowX(p), 0, '360px の横スクロール');
+      // 取引のシート: 損益・手数料は決済の時刻の後。前の段へ戻るボタンは無い
+      await openEditFields(p);
+      const sheet = p.locator('#edit-fields-sheet[open]');
+      const order = await sheet.evaluate((d) =>
+        [...d.querySelectorAll('input:not([type="radio"]), select')].map((e) => e.id),
+      );
+      expectEq(
+        order.slice(-3).join(','),
+        'record-exit-time,record-pnl,record-fee',
+        'シートの末尾の欄',
+      );
+      expectEq(await sheet.locator('.info__up').count(), 0, '前の段へ戻るボタン');
+      expectEq(await overflowX(p), 0, '360px の横スクロール（シート）');
+      await p.keyboard.press('Escape');
+      await p.locator('#edit-fields-sheet[open]').waitFor({ state: 'detached', timeout: 5000 });
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'edit-edit-fields',
+        'Esc の後のフォーカス',
+      );
+      await openEditFields(p);
+      await p.goBack();
+      await p.locator('#edit-fields-sheet[open]').waitFor({ state: 'detached', timeout: 5000 });
+      expectEq(path(p), '/trades/x-e1/edit', '戻る 1 回の後の URL（シートだけ閉じる）');
+      // 手数料の誤り → 要約のチップ → 押すとシートの手数料
+      await openEditFields(p);
+      await p.locator('#record-fee').fill('abc');
+      await closeSheets(p);
+      const chip = p.locator('.rsum__chip', { hasText: '手数料' });
+      expectEq(await chip.count(), 1, '誤りのチップ');
+      await chip.click();
+      await p.locator('#edit-fields-sheet[open]').waitFor({ state: 'visible', timeout: 5000 });
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-fee',
+        'チップの後のフォーカス',
+      );
+      await closeSheets(p);
+      // ［保存］ を押すと送らずに、シートを開いて手数料へ（C85）
+      await p.locator('#edit-submit').click();
+      await p.locator('#edit-fields-sheet[open]').waitFor({ state: 'visible', timeout: 5000 });
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-fee',
+        '押した後のフォーカス（手数料）',
+      );
+      expectEq(fake.puts.length, 0, '押した後の PUT');
+      await p.locator('#record-fee').fill('');
+      await closeSheets(p);
+      // 決済の理由は実行のカードで替える
+      await p.locator('.record__taps #record-exit-reason').selectOption('tp');
+      await p.locator('#edit-submit').click();
+      await waitReady(p, 'US30 · L');
+      expectEq(fake.puts.length, 1, 'PUT の数');
+      expectEq(fake.puts[0].body?.exit?.reason, 'tp', 'PUT の決済の理由');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '幅 360: 「ほかの欄」0・要約 4 行・計画に LC の根拠・実行に決済の理由・横スクロール 0。取引のシートの末尾は 決済の時刻 → 損益 → 手数料・戻るボタン 0、Esc で閉じて ［編集］ へ・戻る 1 回でシートだけ閉じる。手数料の誤りはチップ → シートの手数料、［保存］ で PUT 0・手数料へ。決済の理由 TP は PUT に入る';
   });
 }

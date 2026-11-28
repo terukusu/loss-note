@@ -1,12 +1,13 @@
 // 取引の欄（記録する画面 #13 と直す画面 #9 が共有する。Issue #9 で Record.tsx から出した。id・クラス・文言・順は同じ）。
 // TradeCoreFields = 「取引」の欄（取引の欄のシートの中）、LcFields = LC と一言、TapFields = 決済までの行動のタップ、TradeMoreBody = ほかの欄（任意。
-// 取引の欄のシートの次の段）。記録する・編集の画面は 1 画面の形に並べる（#130・#131）。
+// 取引の欄のシートの次の段。記録する画面だけ。編集の画面は割った部品 MoneyFields・LcBasisField・ExitReasonField を部分ごとに置く。#282）。
+// 記録する・編集の画面は 1 画面の形に並べる（#130・#131）。
 // 「取引」の並び（#58）: 銘柄 | 数量（通貨が違うときは銘柄だけ・数量は為替と並ぶ）/ L / S / イン | 決済 / エントリーの時刻（任意）| 決済の時刻
 // hook を持たない（テストは関数を呼んで木にする）。値はテキストのノードだけ（HTML の文字列を DOM に入れない）
 // 口座（#47）: 「取引」の先頭（銘柄の上）に口座の欄（口座が 2 つ以上のとき）。記録する画面は見出しの行の右端に
 // [＋ 口座を足す]（accountAction）と、開いたときの 2 欄（accountAdd。開いている間は口座の欄を隠す）を渡す
 // 通貨と為替（#47 PR-2・U22〜U28・U33）: 銘柄の下の 1 行（建ての通貨）、通貨が違うときだけ「数量 | 為替」の 2 列と、
-// その下に通しの 1 行（1 USD = ? 円）。「ほかの欄」の損益・手数料の単位は口座の通貨、その下に注記（外貨の口座・付け替え）
+// その下に通しの 1 行（1 USD = ? 円）。損益・手数料（記録する画面は「ほかの欄」、編集の画面は取引のシート。#282）の単位は口座の通貨、その下に注記（外貨の口座・付け替え）
 import type { ComponentChildren } from 'preact';
 import type { AccountRecord, InstrumentRecord } from '../../../core/record';
 import type { ExitReason, TimeframeChange } from '../../../core/trade';
@@ -75,6 +76,11 @@ export interface TradeFieldsProps {
    * 省けば記録する画面の今の形（取引の欄のシートの中）
    */
   readonly legsOnPage?: boolean;
+  /**
+   * LC での損失の見込みを、売りの裸で LC の枠に上げたときに限らず LC の後に置く（編集の画面の計画のカード。「ほかの欄」の段が
+   * 無い。#282・設計書 C83）。「i」は上げたときだけ。省けば記録する画面の今の形（上げないときはほかの欄）
+   */
+  readonly lossPlanInPlan?: boolean;
 }
 
 export interface OptionFields {
@@ -418,7 +424,9 @@ export function LcFields(p: TradeFieldsProps) {
   const maxLossOn = o !== undefined && d.lcMaxLoss;
   // 「なし」「最大損失まで」で止まった価格の欄は薄いまま押せ、押すとその選択を外して価格を入れられる（#171）
   const lock = lcLockOf(d, o !== undefined);
-  const lossPlanAfterLc = o?.reading.lossPlanUp === true && !maxLossOn;
+  const lossPlanUp = o?.reading.lossPlanUp === true;
+  const lossPlanAfterLc =
+    o !== undefined && !maxLossOn && (lossPlanUp || p.lossPlanInPlan === true);
   // 決定キーの並び（#172。#174 で並びの宣言にそろえた）: LC →（オプションの損失の見込み）→ 根拠が崩れる条件（完了）
   const chain = enterChain(['record-lc', lossPlanAfterLc && 'record-loss-plan', 'record-broken']);
   // 逆指値の未設定の切り替え（と、その意味の「i」）は LC の価格を置く計画のときだけ（C56・#165・#201）
@@ -535,7 +543,11 @@ export function LcFields(p: TradeFieldsProps) {
         </div>
       ) : null}
       {lossPlanAfterLc ? (
-        <LossPlanField {...p} info enter={enterPropsOf(chain, 'record-loss-plan')} />
+        <LossPlanField
+          {...p}
+          {...(lossPlanUp ? { info: true } : {})}
+          enter={enterPropsOf(chain, 'record-loss-plan')}
+        />
       ) : null}
       <TextField
         id="record-broken"
@@ -660,16 +672,42 @@ export function TapFields(p: TradeFieldsProps) {
   );
 }
 
-/** ほかの欄（任意）の中身（損益・手数料・LC の根拠・決済の理由）。記録する画面は取引の欄のシートの次の段に置く（#130） */
+/**
+ * ほかの欄（任意）の中身（損益・手数料・LC の根拠・決済の理由）。記録する画面は取引の欄のシートの次の段に置く（#130）。
+ * 編集の画面は段を持たず、割った部品を部分ごとに置く（損益・手数料 = 取引のシート MoneyFields、LC の根拠 = 計画 LcBasisField、
+ * 決済の理由 = 実行 ExitReasonField、損失の見込み = 計画の LC の後 = LcFields の lossPlanInPlan。#282・設計書 C83）
+ */
 export function TradeMoreBody(p: TradeFieldsProps) {
-  const { d, e, set, mark, onUpdate, marks } = fieldHelpers(p);
-  const unit = p.currency?.moneyUnit ?? '円';
-  const note = p.currency?.moneyNote;
+  const { d } = fieldHelpers(p);
   const lossPlanHere = p.option !== undefined && !p.option.reading.lossPlanUp && !d.lcMaxLoss;
   // 決定キーの並び（#174。表の例 #4）: 損益 → 手数料 →（損失の見込み）。LC の根拠・決済の理由（選ぶ欄）は飛ばす
   const chain = enterChain(['record-pnl', 'record-fee', lossPlanHere && 'record-loss-plan']);
   return (
     <div class="more__body">
+      <MoneyFields {...p} chain={chain} />
+      {/* LC での損失の見込み（K15。売りの裸で 1R が出ないときは LC の枠に出す。「最大損失まで」とは同時に持たない） */}
+      {lossPlanHere ? (
+        <LossPlanField {...p} enter={enterPropsOf(chain, 'record-loss-plan')} />
+      ) : null}
+      <LcBasisField {...p} />
+      <ExitReasonField {...p} />
+    </div>
+  );
+}
+
+/**
+ * 損益（明細の値）と手数料（口座の通貨）と、外貨の口座の注記。決定キーの並びは置き場が渡す（省けば 損益 → 手数料 = 完了。
+ * 編集の画面の取引のシートの決済の時刻の後。#282）
+ */
+export function MoneyFields(
+  p: TradeFieldsProps & { readonly chain?: ReturnType<typeof enterChain> },
+) {
+  const { d, e, set, mark } = fieldHelpers(p);
+  const unit = p.currency?.moneyUnit ?? '円';
+  const note = p.currency?.moneyNote;
+  const chain = p.chain ?? enterChain(['record-pnl', 'record-fee']);
+  return (
+    <>
       <div class="record__pair">
         <NumberField
           id="record-pnl"
@@ -700,51 +738,61 @@ export function TradeMoreBody(p: TradeFieldsProps) {
           {note}
         </p>
       ) : null}
-      {/* LC での損失の見込み（K15。売りの裸で 1R が出ないときは LC の枠に出す。「最大損失まで」とは同時に持たない） */}
-      {lossPlanHere ? (
-        <LossPlanField {...p} enter={enterPropsOf(chain, 'record-loss-plan')} />
-      ) : null}
-      <Segment
-        label="LC の根拠"
-        value={d.lcBasis}
-        onChange={set('lcBasis')}
-        options={[
-          { value: 'chart', label: 'チャート' },
-          { value: 'amount', label: '金額' },
-        ]}
-      />
-      <div class="field">
-        {/* 名前の段は印の有無にかかわらず同じ形（#210） */}
-        <div class="field__head">
-          <label class="field__label" for="record-exit-reason">
-            決済の理由
-          </label>
-          {marks.exitReason ? (
-            <span id="record-exit-reason-mark" class="field__mark">
-              {MARK_LABEL[marks.exitReason]}
-            </span>
-          ) : null}
-        </div>
-        <select
-          id="record-exit-reason"
-          class="select"
-          aria-describedby={marks.exitReason ? 'record-exit-reason-mark' : undefined}
-          value={d.exitReason}
-          onChange={(ev) =>
-            onUpdate({
-              type: 'set',
-              field: 'exitReason',
-              value: ev.currentTarget.value as ExitReason,
-            })
-          }
-        >
-          {EXIT_REASONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+    </>
+  );
+}
+
+/** LC の根拠（チャート / 金額。編集の画面は計画のカードの根拠が崩れる条件の後。#282） */
+export function LcBasisField(p: TradeFieldsProps) {
+  const { d, set } = fieldHelpers(p);
+  return (
+    <Segment
+      label="LC の根拠"
+      value={d.lcBasis}
+      onChange={set('lcBasis')}
+      options={[
+        { value: 'chart', label: 'チャート' },
+        { value: 'amount', label: '金額' },
+      ]}
+    />
+  );
+}
+
+/** 決済の理由（編集の画面は実行のカードのタップの後。#282） */
+export function ExitReasonField(p: TradeFieldsProps) {
+  const { d, onUpdate, marks } = fieldHelpers(p);
+  return (
+    <div class="field">
+      {/* 名前の段は印の有無にかかわらず同じ形（#210） */}
+      <div class="field__head">
+        <label class="field__label" for="record-exit-reason">
+          決済の理由
+        </label>
+        {marks.exitReason ? (
+          <span id="record-exit-reason-mark" class="field__mark">
+            {MARK_LABEL[marks.exitReason]}
+          </span>
+        ) : null}
       </div>
+      <select
+        id="record-exit-reason"
+        class="select"
+        aria-describedby={marks.exitReason ? 'record-exit-reason-mark' : undefined}
+        value={d.exitReason}
+        onChange={(ev) =>
+          onUpdate({
+            type: 'set',
+            field: 'exitReason',
+            value: ev.currentTarget.value as ExitReason,
+          })
+        }
+      >
+        {EXIT_REASONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

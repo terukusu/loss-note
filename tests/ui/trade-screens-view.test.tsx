@@ -4,10 +4,12 @@ import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import type { AccountRecord, StoredTrade } from '../../core/record';
 import { Toast } from '../../ui/src/components/Toast';
+import { toLocalInput } from '../../ui/src/lib/datetime';
 import { createDeletions, type ToastState } from '../../ui/src/lib/deletions';
 import { createEditController } from '../../ui/src/lib/edit-controller';
 import { EDIT_BLOCKED } from '../../ui/src/lib/edit-form';
 import { summarize } from '../../ui/src/lib/record-form';
+import { timeText } from '../../ui/src/lib/record-screen';
 import { Link } from '../../ui/src/lib/router';
 import type { PreviewHandle } from '../../ui/src/lib/statement-image';
 import type { ChartView, DetailState } from '../../ui/src/lib/trade-detail-controller';
@@ -803,19 +805,119 @@ describe('AC-4: 直す（例 E1・E2）', () => {
   const sheetOf = (tree: Node[], id: string) =>
     all(tree, (e) => e.props['data-sheet'] === id)[0] as El;
 
-  it('#58 AC-2・KEEP-4: 直す画面でも取引の欄のシートにエントリーの時刻（任意）が決済の時刻の前にあり、「ほかの欄」に無い。時刻の無い取引は空の欄', async () => {
+  describe('#282: 「ほかの欄」をやめて部分ごとに置く（例の番号は Issue の表）', () => {
+    const ids = (n: Node[]) =>
+      all(n, (e) => (e.type === 'input' && e.props.type !== 'radio') || e.type === 'select').map(
+        (e) => String(e.props.id),
+      );
+    const sectionOf = (tree: Node[], c: string) => all(tree, hasClass(c))[0] as El;
+    it('AC-1・AC-2 例 3: 画面にも取引のシートにも「ほかの欄」は無く、シートは段なし（前の段へ戻るボタンが無い）。損益 → 手数料は決済の時刻の後', async () => {
+      const main = await editTree(E1);
+      const opened = await editTree(E1, undefined, { kind: 'fields' });
+      for (const t of [main, opened]) {
+        expect(text(t)).not.toContain('ほかの欄');
+        expect(all(t, (e) => e.props.id === 'edit-more')).toEqual([]);
+        expect(all(t, hasClass('info__up'))).toEqual([]);
+      }
+      const sheet = sheetOf(opened, 'edit-fields-sheet');
+      expect(String(sheet.props['data-open'])).toBe('true');
+      const order = ids([sheet]);
+      expect(order.slice(-3)).toEqual(['record-exit-time', 'record-pnl', 'record-fee']);
+      expect(order).not.toContain('record-exit-reason');
+    });
+    it('AC-3 例 1: 計画のカードに LC → 崩れの条件 → LC の根拠、実行のカードにタップの後の決済の理由（シートを開かずに）', async () => {
+      const tree = await editTree(E1);
+      const plan = sectionOf(tree, 'record__lc');
+      expect(ids([plan])).toEqual(['record-lc', 'record-broken']);
+      const planText = text(plan);
+      expect(planText.indexOf('LC の根拠')).toBeGreaterThan(planText.indexOf('根拠が崩れる条件'));
+      const action = sectionOf(tree, 'record__taps');
+      expect(ids([action]).at(-1)).toBe('record-exit-reason');
+      expect(
+        all([action], (e) => e.type === 'label' && e.props.for === 'record-exit-reason'),
+      ).toHaveLength(1);
+    });
+    it('AC-4: 要約は 4 行（時刻の行・損益と手数料の行）', async () => {
+      const tree = await editTree(E1, (c) => {
+        c.update({ type: 'set', field: 'feeYen', value: '120' });
+      });
+      const summary = all(tree, (e) => e.props.id === 'edit-summary')[0] as El;
+      expect(text(all([summary], hasClass('rsum__l3')))).toBe(
+        `${timeText(toLocalInput(E1.record.exit.time))} 決済`,
+      );
+      expect(text(all([summary], hasClass('rsum__l4')))).toBe('損益 −5,000円 · 手数料 120円');
+      expect(text(all([summary], hasClass('rsum__pnl')))).toBe('−5,000円');
+    });
+    it('AC-5 例 4: 手数料の誤りは要約のチップ「誤り: 手数料」。押すと取引のシートが手数料で開く', async () => {
+      const fake = createFakeApi({ trades: [E1], instruments: [US30], capitalYen: CAPITAL_NOW });
+      const c = createEditController({ api: fake.api, id: E1.id });
+      await c.load();
+      c.update({ type: 'set', field: 'feeYen', value: 'abc' });
+      const opened: unknown[] = [];
+      const tree = expand(
+        <TradeEditView
+          id={E1.id}
+          state={c.getState()}
+          hidden={EMPTY}
+          notFound={notFoundState()}
+          onUpdate={c.update}
+          onSave={noop}
+          onReload={noop}
+          onRelogin={noop}
+          onSheet={(x) => opened.push(x)}
+        />,
+      );
+      const chips = all(tree, hasClass('rsum__chip'));
+      expect(chips.map(text)).toEqual(['誤り手数料']);
+      ((chips[0] as El).props.onClick as () => void)();
+      expect(opened).toEqual([{ kind: 'fields', focus: 'feeYen' }]);
+    });
+    it('AC-7 例 9: 実行のカードの決済の理由・計画のカードの LC の根拠を替えると、保存の本文の値が替わる', async () => {
+      const fake = createFakeApi({ trades: [E1], instruments: [US30], capitalYen: CAPITAL_NOW });
+      const c = createEditController({ api: fake.api, id: E1.id });
+      await c.load();
+      const view = () =>
+        expand(
+          <TradeEditView
+            id={E1.id}
+            state={c.getState()}
+            hidden={EMPTY}
+            notFound={notFoundState()}
+            onUpdate={c.update}
+            onSave={noop}
+            onReload={noop}
+            onRelogin={noop}
+          />,
+        );
+      const select = all(view(), (e) => e.props.id === 'record-exit-reason')[0] as El;
+      (select.props.onChange as (ev: unknown) => void)({ currentTarget: { value: 'tp' } });
+      expect(c.getState().draft.exitReason).toBe('tp');
+      const basis = all(
+        [sectionOf(view(), 'record__lc')],
+        (e) => e.type === 'input' && e.props.value === 'amount',
+      )[0] as El;
+      expect(basis).toBeDefined();
+      (basis.props.onChange as () => void)();
+      expect(c.getState().draft.lcBasis).toBe('amount');
+      await c.save();
+      const body = fake.calls.find((x) => x.method === 'PUT')?.body as {
+        exit: { reason: string };
+        lcBasis: string;
+      };
+      expect(body.exit.reason).toBe('tp');
+      expect(body.lcBasis).toBe('amount');
+    });
+  });
+
+  it('#58 AC-2・KEEP-4: 直す画面でも取引の欄のシートにエントリーの時刻（任意）が決済の時刻の前にあり、損益・手数料はその後（#282 で「ほかの欄」の段が無くなった）。時刻の無い取引は空の欄', async () => {
     const tree = await editTree(E1);
     const inputs = (n: El) => all([n], (e) => e.type === 'input').map((e) => String(e.props.id));
     const section = sheetOf(tree, 'edit-fields-sheet');
     const ids = inputs(section);
     expect(ids.indexOf('record-entry-time')).toBeGreaterThanOrEqual(0);
     expect(ids.indexOf('record-entry-time')).toBeLessThan(ids.indexOf('record-exit-time'));
-    const more = sheetOf(
-      await editTree(E1, undefined, { kind: 'fields', step: 'more' }),
-      'edit-fields-sheet',
-    );
-    expect(inputs(more)).toContain('record-pnl');
-    expect(inputs(more)).not.toContain('record-entry-time');
+    expect(ids.indexOf('record-exit-time')).toBeLessThan(ids.indexOf('record-pnl'));
+    expect(ids.indexOf('record-pnl')).toBeLessThan(ids.indexOf('record-fee'));
     expect(text(all(tree, (e) => e.type === 'label' && e.props.for === 'record-entry-time'))).toBe(
       'エントリーの時刻（任意）',
     );
@@ -847,11 +949,14 @@ describe('AC-4: 直す（例 E1・E2）', () => {
       />,
     );
     expect(all(tree, (e) => e.type === 'details')).toEqual([]);
-    // 要約は 3 行（名前 / 向き・数量・イン → 決済 / 決済の時刻・明細の損益。#164）
+    // 要約は 4 行（名前 / 向き・数量・イン → 決済 / 時刻 / 損益・手数料。#164・#282）
     const summary = all(tree, (e) => e.props.id === 'edit-summary')[0] as El;
     expect(text(all([summary], hasClass('rsum__l1')))).toBe('US30');
     expect(text(all([summary], hasClass('rsum__l2')))).toContain('L · 数量 10,000 · イン 100');
-    expect(text(all([summary], hasClass('rsum__l3')))).toContain('明細の損益 −5,000円');
+    expect(text(all([summary], hasClass('rsum__l3')))).toBe(
+      `${timeText(toLocalInput(E1.record.exit.time))} 決済`,
+    );
+    expect(text(all([summary], hasClass('rsum__l4')))).toBe('損益 −5,000円 · 手数料 —');
     const edit = all(tree, (e) => e.props.id === 'edit-edit-fields')[0] as El;
     (edit.props.onClick as () => void)();
     expect(all(tree, (e) => e.props.id === 'edit-mini-entry')).toHaveLength(1);
@@ -861,7 +966,7 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     const buttons = all([bar], (e) => e.type === 'button');
     expect(buttons.map((b) => b.props.id)).toEqual(['edit-verdict-line', 'edit-submit']);
     ((buttons[0] as El).props.onClick as () => void)();
-    expect(opened).toEqual([{ kind: 'fields', step: 'main' }, { kind: 'verdict' }]);
+    expect(opened).toEqual([{ kind: 'fields' }, { kind: 'verdict' }]);
     // 判定の枠は判定のシートの中（閉じていても木にある）
     const verdict = sheetOf(tree, 'edit-verdict-sheet');
     expect(verdict.props['data-open']).toBe('false');
@@ -1057,7 +1162,7 @@ describe('AC-4: 直す（例 E1・E2）', () => {
           onSave={noop}
           onReload={noop}
           onRelogin={noop}
-          sheet={{ kind: 'fields', step: 'main' }}
+          sheet={{ kind: 'fields' }}
           attempted={attempted}
         />,
       );
@@ -1479,7 +1584,7 @@ describe('詳細の数量の比と提案の数量（#67）', () => {
 });
 
 describe('通貨と為替の画面（#47 PR-2・U32・U33・D2）', () => {
-  it('U33: 直す画面で通貨の違う口座へ替えると、1 行に「通貨が違うので…」と出て「ほかの欄 ›」の添えが「空に戻しました」、損益・手数料の欄が空（#131: その場で開かない）', async () => {
+  it('U33: 直す画面で通貨の違う口座へ替えると、1 行に「通貨が違うので…」と出て、同じ取引のシートの損益・手数料の欄が空・要約の 4 行目も「—」（#131: その場で開かない。#282: 「ほかの欄」の段は無い）', async () => {
     const t = {
       ...L1,
       snapshot: { ...L1.snapshot, accountCurrency: 'JPY' },
@@ -1506,37 +1611,28 @@ describe('通貨と為替の画面（#47 PR-2・U32・U33・D2）', () => {
           onSave={noop}
           onReload={noop}
           onRelogin={noop}
-          sheet={{ kind: 'fields', step: more ? 'more' : 'main' }}
+          sheet={{ kind: 'fields' }}
         />,
       );
-    const meta = (t: Node[]) =>
-      text(
-        all(t, (e) => e.props.id === 'edit-more').flatMap((e) =>
-          all([e], hasClass('rowlink__meta')),
-        ),
-      );
-    let more = false;
-    expect(meta(tree())).toBe('2 欄');
+    const value = (n: Node[], id: string) =>
+      all(n, (e) => e.type === 'input' && e.props.id === id)[0]?.props.value;
+    const line4 = (n: Node[]) => text(all(n, hasClass('rsum__l4')));
+    const t0 = tree();
+    expect(all(t0, (e) => e.props.id === 'edit-more')).toEqual([]);
+    expect(line4(t0)).toBe('損益 −5,000円 · 手数料 100円');
     c.update({ type: 'set', field: 'accountId', value: 'accD' });
     const t1 = tree();
     expect(text(all(t1, (e) => e.props.id === 'record-account-hint'))).toBe(
       '口座 D の今の資金 10,000.00 USD で再計算します。通貨が違うので、損益と手数料を空に戻しました',
     );
-    expect(meta(t1)).toBe('空に戻しました');
-    more = true;
-    const t1m = tree();
-    const value = (id: string) =>
-      all(t1m, (e) => e.type === 'input' && e.props.id === id)[0]?.props.value;
-    expect(value('record-pnl')).toBe('');
-    expect(value('record-fee')).toBe('');
+    expect(value(t1, 'record-pnl')).toBe('');
+    expect(value(t1, 'record-fee')).toBe('');
+    expect(line4(t1)).toBe('損益 — · 手数料 —');
     // 元の口座へ戻すと値が戻り、1 行も消える
     c.update({ type: 'set', field: 'accountId', value: 'default' });
     const t2 = tree();
     expect(all(t2, (e) => e.props.id === 'record-account-hint')).toEqual([]);
-    expect(meta(t2)).not.toBe('空に戻しました');
-    expect(all(t2, (e) => e.type === 'input' && e.props.id === 'record-pnl')[0]?.props.value).toBe(
-      '-5000',
-    );
+    expect(value(t2, 'record-pnl')).toBe('-5000');
   });
 
   it('D2: F1 の取引の詳細の「すべての欄」に「価格の通貨 USD 建て」「為替 150（1 USD = 150円）」「1R 7,500円」', () => {

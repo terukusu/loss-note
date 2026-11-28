@@ -68,7 +68,7 @@ describe('足のシート（#281・C83）: 並列のシート「足 N」', () =>
     expect(openLegIndex({ kind: 'leg', index: 2 }, 2)).toBeNull();
     expect(openLegIndex({ kind: 'leg', index: -1 }, 2)).toBeNull();
     expect(openLegIndex({ kind: 'leg', index: 0.5 }, 2)).toBeNull();
-    expect(openLegIndex({ kind: 'fields', step: 'main' }, 2)).toBeNull();
+    expect(openLegIndex({ kind: 'fields' }, 2)).toBeNull();
     expect(openLegIndex(null, 2)).toBeNull();
   });
 

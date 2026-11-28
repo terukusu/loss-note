@@ -27,9 +27,9 @@ export interface Problem {
 }
 
 /**
- * 欄の置き場: main = 取引の欄のシート、more = 同じシートの次の段（ほかの欄）、tz = タイムゾーンのシート、
+ * 欄の置き場: main = 取引の欄のシート、more = 同じシートの次の段（ほかの欄。記録する画面だけ）、tz = タイムゾーンのシート、
  * legs = 画面の足のカード（編集の画面。#281・C83。記録する画面の足は main = 取引の欄のシートの中）、
- * page = 画面の上（LC・一言・タップ）
+ * page = 画面の上（LC・一言・タップ。編集の画面は計画・実行のカードの LC の根拠・決済の理由・損失の見込みも。#282）
  */
 export type FixPlace = 'main' | 'legs' | 'more' | 'tz' | 'page';
 
@@ -51,7 +51,8 @@ export const REQUIRED_MSG = {
 } as const;
 
 /**
- * 画面の並び（取引の欄 → 足のカード（編集の画面だけ）→ タイムゾーン → ほかの欄 → LC・一言・タップ）。置き場の順の中でこの順
+ * 画面の並び（取引の欄 → 足のカード（編集の画面だけ）→ タイムゾーン → ほかの欄 → LC・一言・タップ）。置き場の順の中でこの順。
+ * 編集の画面（splitMore）は SPLIT_ORDER
  */
 const ORDER: readonly CheckField[] = [
   'accountId',
@@ -80,6 +81,39 @@ const ORDER: readonly CheckField[] = [
   'lcAfter',
   'timeframeChange',
   'gapSlip',
+];
+
+/**
+ * 編集の画面の並び（#282・C83）: 取引のシート（… 決済の時刻 → 損益 → 手数料）→ 足のカード → 計画（LC → 損失の見込み →
+ * 崩れの条件 → LC の根拠）→ 実行（タップ → 窓・滑り → 決済の理由）
+ */
+const SPLIT_ORDER: readonly CheckField[] = [
+  'accountId',
+  'instrumentName',
+  'quantity',
+  'instrumentMultiplier',
+  'side',
+  'entryPrice',
+  'exitPrice',
+  'fxRate',
+  'legs',
+  'entryTime',
+  'exitTime',
+  'pnlYen',
+  'feeYen',
+  'tz',
+  'lc',
+  'lcNone',
+  'lcMaxLoss',
+  'lcLossPlan',
+  'brokenCondition',
+  'lcDecided',
+  'lcBasis',
+  'lcMove',
+  'lcAfter',
+  'timeframeChange',
+  'gapSlip',
+  'exitReason',
 ];
 
 const PLACE_RANK: Readonly<Record<FixPlace, number>> = {
@@ -131,13 +165,14 @@ export const FIELD_INPUT_ID: Readonly<Record<NamedFieldId | 'accountId', string>
   entryTime: 'record-entry-time',
   instrumentMultiplier: 'record-new-multiplier',
   accountId: 'record-account',
+  // 編集の画面の取引のシートの損益・手数料（要約のチップ。#282）
+  pnlYen: 'record-pnl',
+  feeYen: 'record-fee',
 };
 
 /** 欄の要素の id（TradeFields の欄の id。記録する画面と編集の画面で同じ）。取引の欄は FIELD_INPUT_ID のまま */
 const ELEMENT_ID: Readonly<Partial<Record<CheckField, string>>> = {
   ...FIELD_INPUT_ID,
-  pnlYen: 'record-pnl',
-  feeYen: 'record-fee',
   exitReason: 'record-exit-reason',
   lc: 'record-lc',
   lcNone: 'record-lc',
@@ -186,18 +221,33 @@ function missingProblem(label: string): Problem | null {
 }
 
 export interface CheckOptions {
-  /** LC での損失の見込みの欄が LC の枠にある（売りの裸。readDraft の option.lossPlanUp）。無ければほかの欄 */
+  /** LC での損失の見込みの欄が LC の枠にある（売りの裸。readDraft の option.lossPlanUp）。無ければほかの欄（splitMore なら計画） */
   readonly lossPlanUp?: boolean;
   /**
    * 足の一覧が画面の足のカードにある（編集の画面。#281）。足の問題の置き場は legs（シートを開かずに足の行・［＋ 足］ へ）。
    * 省けば取引の欄のシートの中（記録する画面）
    */
   readonly legsOnPage?: boolean;
+  /**
+   * 「ほかの欄」の段が無い（編集の画面。#282・C83）: 損益・手数料は取引のシート（main）、LC の根拠・決済の理由・LC での損失の
+   * 見込みは画面の計画・実行のカード（page）。省けば記録する画面の今の形（ほかの欄 = more）
+   */
+  readonly splitMore?: boolean;
 }
+
+const SPLIT_PLACE: Readonly<Partial<Record<CheckField, FixPlace>>> = {
+  pnlYen: 'main',
+  feeYen: 'main',
+  lcBasis: 'page',
+  exitReason: 'page',
+  lcLossPlan: 'page',
+};
 
 /** 欄の置き場 */
 export function placeOf(field: CheckField, opts: CheckOptions = {}): FixPlace | null {
   if (field === 'tz') return 'tz';
+  const split = opts.splitMore ? SPLIT_PLACE[field] : undefined;
+  if (split !== undefined) return split;
   if (field === 'lcLossPlan') return opts.lossPlanUp ? 'page' : 'more';
   if (field === 'legs' && opts.legsOnPage) return 'legs';
   if (MAIN.includes(field)) return 'main';
@@ -224,8 +274,9 @@ export function problemsOf(read: DraftReading, opts: CheckOptions = {}): readonl
     seen.add(p.field);
     out.push(p);
   }
+  const order = opts.splitMore ? SPLIT_ORDER : ORDER;
   const key = (p: Problem) =>
-    PLACE_RANK[placeOf(p.field, opts) ?? 'page'] * 100 + ORDER.indexOf(p.field);
+    PLACE_RANK[placeOf(p.field, opts) ?? 'page'] * 100 + order.indexOf(p.field);
   return out.sort((a, b) => key(a) - key(b));
 }
 

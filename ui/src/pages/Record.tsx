@@ -2104,7 +2104,11 @@ function StageInputFoot(p: RecordViewProps) {
   const { state } = p;
   const st = state.statement;
   const filled = stage1Statement(st).kind === 'filled';
-  const proceed = showProceed({ statement: st, manual: state.manual, draft: state.draft });
+  const proceed = showProceed({
+    statement: st,
+    manual: state.manual,
+    draft: state.draft,
+  });
   return (
     <div class="rin__foot">
       <SaveError {...p} />

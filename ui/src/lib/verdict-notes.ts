@@ -1,6 +1,6 @@
 // 判定の枠と貼り付きの帯の文（Issue #33。DOM なし）。
-// 帯には数と一言だけ（「あと 6 欄」「誤り 1 欄」「明細を読み取っています」、そろえば判定の要約）、
-// 欄の名前は判定の枠の案内に 1 文で出す（[記録する] の読み上げの説明に結ぶ）。
+// 帯には欄の名前（「未入力: LC・時間足を変えたか」「誤り: イン」。入らなければ +「ほか N」。#290・C85）か一言
+// （「明細を読み取っています」）、そろえば判定の要約。判定の枠の案内は全部の名前を 1 文で出す（[記録する] の読み上げの説明に結ぶ）。
 // 判定の枠は同じ説明を 2 回出さない: R・リスクの場所は「—」にして、出ない理由は注記に 1 回だけ（一覧 #9 と同じ形）。
 // 「過剰リスクは見ていない」（riskNotChecked）は理由の一覧から分けて脇の 1 行に出す（文言・判定は変えない）
 import type { Reason } from '../../../core/judge';
@@ -16,20 +16,19 @@ import {
   type Summary,
 } from './record-form';
 import { breachReason, breachView, cautionText } from './risky-win';
+import { bandText } from './submit-check';
 import { MISSING, riskNoteOf, rNoteOf, SIZING_OVER_STEP, timesText } from './trade-view';
 
 /** チャートの準備中に記録を止めるときの知らせ（controller が使う。純関数の側に置き、層の向きを controller → 純関数に揃える） */
 export const CHART_PREPARING = 'チャートを準備しています。終わってから記録できます。';
 
-/** 帯の 1 行の状態の文。押せないときは理由の数か一言、そろったら判定の要約（文字だけ。色を付けない） */
+/** 帯の 1 行の状態の文。足りないときは欄の名前（bandText）か一言、そろったら判定の要約（文字だけ。色を付けない） */
 export function submitStatus(read: DraftReading, errorLabels: readonly string[]): string {
   // 帯は幅 360px で 1 行に入る短い文だけ（長い知らせは判定の枠の案内に全文で出す）
   if (read.notice === CHART_PREPARING) return 'チャートの準備中';
   if (read.notice) return read.notice;
-  const parts: string[] = [];
-  if (errorLabels.length > 0) parts.push(`誤り ${errorLabels.length} 欄`);
-  if (read.missing.length > 0) parts.push(`あと ${read.missing.length} 欄`);
-  if (parts.length > 0) return parts.join('・');
+  const names = bandText(errorLabels, read.missing);
+  if (names !== '') return names;
   const j = read.preview.judgment;
   if (!j) return '';
   const label = badgeModel(j.grade).label;

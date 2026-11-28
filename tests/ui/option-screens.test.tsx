@@ -492,7 +492,7 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
     expect(f.draft.pnlYen).toBe('100000');
   });
 
-  describe('編集の画面（取引の欄のシートの段 leg。保存の本文に足を載せる = #116 の 409 legsMissing を避ける）', () => {
+  describe('編集の画面（足のカード + 並列のシート「足 N」。#281・C83。保存の本文に足を載せる = #116 の 409 legsMissing を避ける）', () => {
     async function open() {
       const t = stored(spread);
       const fake = createFakeApi({ trades: [t], instruments: [XYZ], capitalYen: 20_000_000 });
@@ -501,11 +501,16 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
       const opened: unknown[] = [];
       const removed: LegUndo[] = [];
       let undone = 0;
-      const tree = (sheet: EditSheet | null, legUndo: LegUndo | null = null) =>
+      const tree = (
+        sheet: EditSheet | null,
+        legUndo: LegUndo | null = null,
+        over: Partial<ReturnType<typeof c.getState>> = {},
+        extra: Partial<Parameters<typeof TradeEditView>[0]> = {},
+      ) =>
         expand(
           <TradeEditView
             id={t.id}
-            state={c.getState()}
+            state={{ ...c.getState(), ...over }}
             hidden={new Set()}
             notFound={notFoundState()}
             onUpdate={c.update}
@@ -517,83 +522,130 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
             legUndo={legUndo}
             onLegRemoved={(u) => removed.push(u)}
             onLegUndo={() => undone++}
+            {...extra}
           />,
         );
       return { t, fake, c, tree, opened, removed, undone: () => undone };
     }
-    const fieldsSheet = (tree: Node[]) =>
-      all(tree, (e) => e.props['data-sheet'] === EDIT_SHEET_ID.fields)[0] as El;
+    const sheetOf = (tree: Node[], id: string) =>
+      all(tree, (e) => e.props['data-sheet'] === id)[0] as El;
+    const fieldsSheet = (tree: Node[]) => sheetOf(tree, EDIT_SHEET_ID.fields);
+    const legSheet = (tree: Node[]) => sheetOf(tree, EDIT_SHEET_ID.leg);
+    /** シートの外（画面の上）だけ */
+    const page = (nodes: Node[]): Node[] =>
+      nodes.flatMap((n): Node[] =>
+        typeof n === 'string'
+          ? [n]
+          : n.props['data-sheet'] !== undefined
+            ? []
+            : [{ ...n, children: page(n.children) }],
+      );
+    const partTitles = (tree: Node[]): string[] =>
+      all(page(tree), (e) => e.type === 'h2' && e.props.class === 'part__title').map((e) =>
+        text(e),
+      );
 
-    it('要約は「足 2」、取引の欄は足の一覧。行を押すとその足の段、[＋ 足] は写した行を追加して開く', async () => {
-      const { c, tree, opened } = await open();
-      const main = tree({ kind: 'fields', step: 'main' });
+    it('AC-1 例 1: 見出しは ポジション → 足 → 計画 → 実行 → チャート。足のカード（シートの外）にすべての足の行・［＋ 足］', async () => {
+      const { tree } = await open();
+      const main = tree(null);
+      expect(partTitles(main)).toEqual([
+        'ポジション',
+        '足',
+        '計画（入る前に決めたこと）',
+        '実行（決済までの行動）',
+        'チャート',
+      ]);
+      const onPage = page(main);
+      expect(all(onPage, (e) => e.props.class === 'legs__item')).toHaveLength(2);
+      expect(byId(onPage, `${LEG_LIST_ID}-0`)).toBeDefined();
+      expect(byId(onPage, `${LEG_LIST_ID}-1`)).toBeDefined();
+      expect(byId(onPage, `${LEG_LIST_ID}-add`)).toBeDefined();
+      // 足のカードの読み上げの名前は見出し「足」
+      const card = all(onPage, (e) => e.props.class === 'edit__legs')[0] as El;
+      expect(card.type).toBe('section');
+      expect(card.props['aria-labelledby']).toBe('record-legs-title');
       expect(text(byId(main, 'edit-summary') as El)).toContain('足 2');
-      const sheet = fieldsSheet(main);
-      expect(labels([sheet])).not.toContain('数量');
-      const row = byId([sheet], `${LEG_LIST_ID}-1`) as El;
-      (row.props.onClick as () => void)();
-      expect(opened.at(-1)).toEqual({ kind: 'fields', step: 'leg', leg: 1 });
-      const add = byId([sheet], `${LEG_LIST_ID}-add`) as El;
-      (add.props.onClick as () => void)();
-      expect(c.getState().draft.legs).toHaveLength(3);
-      expect(opened.at(-1)).toEqual({ kind: 'fields', step: 'leg', leg: 2 });
     });
 
-    it('デザインレビュー B1: ［この足を削除］ は消した足を覚えさせ、一覧に「足 2 を削除しました ［元に戻す］」', async () => {
+    it('AC-5: 「取引」のシートに足の一覧は無い（数量も無い）', async () => {
+      const { tree } = await open();
+      const sheet = fieldsSheet(tree({ kind: 'fields', step: 'main' }));
+      expect(labels([sheet])).not.toContain('数量');
+      expect(all([sheet], (e) => e.props.class === 'legs')).toHaveLength(0);
+      expect(byId([sheet], `${LEG_LIST_ID}-add`)).toBeUndefined();
+      expect(all([sheet], (e) => e.props.id === 'record-entry')).toHaveLength(1);
+    });
+
+    it('AC-2・AC-3 例 2・4: 行を押すと並列のシート「足 N」、［＋ 足］ は写した行を足してそのシートを開く', async () => {
+      const { c, tree, opened } = await open();
+      const main = page(tree(null));
+      ((byId(main, `${LEG_LIST_ID}-1`) as El).props.onClick as () => void)();
+      expect(opened.at(-1)).toEqual({ kind: 'leg', index: 1 });
+      ((byId(main, `${LEG_LIST_ID}-add`) as El).props.onClick as () => void)();
+      expect(c.getState().draft.legs).toHaveLength(3);
+      expect(opened.at(-1)).toEqual({ kind: 'leg', index: 2 });
+    });
+
+    it('AC-2 例 2・3: シート「足 2」は前の段へ戻るボタンが無く、閉じる（✕・Esc・戻る）とどのシートも開いていない', async () => {
+      const { c, tree, opened } = await open();
+      const t = tree({ kind: 'leg', index: 1 });
+      const sheet = legSheet(t);
+      expect(sheet.props['data-open']).toBe('true');
+      expect(fieldsSheet(t).props['data-open']).toBe('false');
+      expect(all([sheet], (e) => e.props.class === 'sheet__title').map(text)).toEqual(['足 2']);
+      expect(all([sheet], (e) => e.props.class === 'info__up')).toHaveLength(0);
+      expect(labels([sheet])).toEqual(expect.arrayContaining(['行使価格', '枚数']));
+      // ✕（テストの包みでは onDismiss('button')）
+      const close = all([sheet], (e) =>
+        String(e.props.class ?? '').includes('sheet__close'),
+      )[0] as El;
+      (close.props.onClick as () => void)();
+      expect(opened.at(-1)).toBeNull();
+      expect(c.getState().draft.legs).toHaveLength(2);
+      // 無い番号（足を消した後など）はシートを開かない
+      expect(legSheet(tree({ kind: 'leg', index: 9 })).props['data-open']).toBe('false');
+    });
+
+    it('AC-4 例 5: ［この足を削除］ はシートを閉じ、足のカードに「足 2 を削除しました ［元に戻す］」', async () => {
       const { c, tree, opened, removed, undone } = await open();
-      const leg2 = fieldsSheet(tree({ kind: 'fields', step: 'leg', leg: 1 }));
+      const leg2 = legSheet(tree({ kind: 'leg', index: 1 }));
       const before = c.getState().draft.legs[1];
       ((byId([leg2], 'leg-1-remove') as El).props.onClick as () => void)();
       expect(removed).toEqual([{ leg: before, index: 1 }]);
       expect(c.getState().draft.legs).toHaveLength(1);
-      expect(opened.at(-1)).toEqual({ kind: 'fields', step: 'main' });
-      const main = fieldsSheet(tree({ kind: 'fields', step: 'main' }, removed[0] ?? null));
-      const status = all([main], (e) => e.props.class === 'legs__removed')[0] as El;
+      expect(opened.at(-1)).toBeNull();
+      const main = page(tree(null, removed[0] ?? null));
+      const status = all(main, (e) => e.props.class === 'legs__removed')[0] as El;
       expect(status.props.role).toBe('status');
       expect(text(status)).toContain('足 2 を削除しました');
-      ((byId([main], LEG_UNDO_ID) as El).props.onClick as () => void)();
+      ((byId(main, LEG_UNDO_ID) as El).props.onClick as () => void)();
       expect(undone()).toBe(1);
       // 再レビュー B2: 10 本のときの ［元に戻す］ は押せず、理由を出す
       const tenLegs = Array.from({ length: 10 }, () => c.getState().draft.legs[0] as LegDraft);
       c.update({ type: 'set', field: 'legs', value: tenLegs });
-      const full = fieldsSheet(tree({ kind: 'fields', step: 'main' }, removed[0] ?? null));
-      expect((byId([full], LEG_UNDO_ID) as El).props.disabled).toBe(true);
-      expect(text(all([full], (e) => e.props.class === 'legs__removed')[0] as El)).toContain(
+      const full = page(tree(null, removed[0] ?? null));
+      expect((byId(full, LEG_UNDO_ID) as El).props.disabled).toBe(true);
+      expect(text(all(full, (e) => e.props.class === 'legs__removed')[0] as El)).toContain(
         '足が 10 本あるため戻せません',
       );
       c.update({ type: 'set', field: 'legs', value: [...tenLegs, tenLegs[0] as LegDraft] });
       expect(c.getState().read.errors.legs).toBe('足は 10 本までです。1 本を削除してください');
       expect(c.getState().read.canSave).toBe(false);
       // ［＋ 足］ の読み上げの名前（レビュー 3）
-      expect((byId([main], `${LEG_LIST_ID}-add`) as El).props['aria-label']).toBe('足を追加');
+      expect((byId(main, `${LEG_LIST_ID}-add`) as El).props['aria-label']).toBe('足を追加');
       // 画面の hook の層が onAddLegsFromStatement を渡さなければ ［明細から追加］ は出ない（#263 で渡すようにした）
-      expect(byId([main], LEG_ADD_FROM_ID)).toBeUndefined();
+      expect(byId(main, LEG_ADD_FROM_ID)).toBeUndefined();
     });
 
-    it('#263 AC-1: 編集の画面の足の一覧に ［明細から追加］。選ぶと渡した関数へ、読み取り中・10 本は押せない', async () => {
-      const { t, fake, c } = await open();
+    it('#263 AC-1: 足のカードに ［明細から追加］。選ぶと渡した関数へ、10 本は押せない', async () => {
+      const { fake, c, tree } = await open();
       const picked: File[] = [];
       const view = () =>
-        fieldsSheet(
-          expand(
-            <TradeEditView
-              id={t.id}
-              state={c.getState()}
-              hidden={new Set()}
-              notFound={notFoundState()}
-              onUpdate={c.update}
-              onSave={noop}
-              onReload={noop}
-              onRelogin={noop}
-              sheet={{ kind: 'fields', step: 'main' }}
-              onAddLegsFromStatement={(f) => picked.push(f)}
-            />,
-          ),
-        );
-      const btn = byId([view()], LEG_ADD_FROM_ID) as El;
+        page(tree(null, null, {}, { onAddLegsFromStatement: (f) => picked.push(f) }));
+      const btn = byId(view(), LEG_ADD_FROM_ID) as El;
       expect(btn.props.disabled).toBe(false);
       expect(text(btn)).toContain('明細から追加');
-      const input = byId([view()], `${LEG_ADD_FROM_ID}-file`) as El;
+      const input = byId(view(), `${LEG_ADD_FROM_ID}-file`) as El;
       const f = new File([new Uint8Array([1])], 'statement.png', { type: 'image/png' });
       (input.props.onChange as (ev: unknown) => void)({
         currentTarget: { files: [f], value: 'x' },
@@ -601,21 +653,44 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
       expect(picked).toEqual([f]);
       const tenLegs = Array.from({ length: 10 }, () => c.getState().draft.legs[0] as LegDraft);
       c.update({ type: 'set', field: 'legs', value: tenLegs });
-      expect((byId([view()], LEG_ADD_FROM_ID) as El).props.disabled).toBe(true);
-      expect(text(byId([view()], `${LEG_ADD_FROM_ID}-why`) as El)).toBe('足は 10 本までです');
+      expect((byId(view(), LEG_ADD_FROM_ID) as El).props.disabled).toBe(true);
+      expect(text(byId(view(), `${LEG_ADD_FROM_ID}-why`) as El)).toBe('足は 10 本までです');
       expect(fake.calls.some((x) => x.path === '/api/statement-reads')).toBe(false);
     });
 
-    it('段 leg: 題「足 N」・戻るの印・1 本の欄。直した値は下書きの足へ', async () => {
+    it('AC-6 例 6: ［明細から追加］ の読み取り中・知らせと ［元に戻す］ は画面の足のカードにあり、どのシートの開け閉めでも出たまま', async () => {
+      const { tree } = await open();
+      const extra = { onAddLegsFromStatement: noop };
+      const done = {
+        legAdd: { phase: 'done', notice: '明細から足を 1 本追加しました', undo: true },
+      } as const;
+      for (const sheet of [
+        null,
+        { kind: 'chart' } as const,
+        { kind: 'fields', step: 'main' } as const,
+      ]) {
+        const onPage = page(tree(sheet, null, done, extra));
+        const status = all(
+          onPage,
+          (e) => e.props.class === 'legs__removed legs__fromstatus',
+        )[0] as El;
+        expect(text(status)).toContain('明細から足を 1 本追加しました');
+        expect(byId(onPage, LEG_ADD_UNDO_ID)).toBeDefined();
+      }
+      const reading = page(
+        tree(null, null, { legAdd: { phase: 'reading', notice: null, undo: false } }, extra),
+      );
+      expect(text(reading)).toContain('明細の足を読み取っています…');
+      expect(byId(reading, LEG_ADD_CANCEL_ID)).toBeDefined();
+    });
+
+    it('#290: 押した後の足の誤りの 1 行は画面の足の行を指す（シートの外）', async () => {
       const { c, tree } = await open();
-      const leg2 = fieldsSheet(tree({ kind: 'fields', step: 'leg', leg: 1 }));
-      expect(text(leg2)).toContain('足 2');
-      expect(text(leg2)).toMatch(/^取引足 2/);
-      expect(labels([leg2])).toEqual(expect.arrayContaining(['行使価格', '枚数']));
-      // 無い番号の段は取引の欄（足を消した後など）
-      const gone = fieldsSheet(tree({ kind: 'fields', step: 'leg', leg: 9 }));
-      expect(all([gone], (e) => e.props.id === 'record-entry')).toHaveLength(1);
-      expect(c.getState().draft.legs).toHaveLength(2);
+      const legs = c.getState().draft.legs.map((l, i) => (i === 1 ? { ...l, strike: '' } : l));
+      c.update({ type: 'set', field: 'legs', value: legs });
+      const onPage = page(tree(null, null, {}, { attempted: true }));
+      const row = byId(onPage, `${LEG_LIST_ID}-1`) as El;
+      expect(row.props.invalid ?? row.props['aria-invalid']).toBeTruthy();
     });
 
     it('何も変えずに保存した PUT の本文に足がそのまま載り、明細の損益も残る', async () => {

@@ -393,6 +393,11 @@
   color: var(--ink-3);
 }
 
+/* 編集の画面の足のカード（#281・C83）: 見出し「足」は部分の見出し。本数と同じ行に並べる（見出しの下の余白は一覧の gap） */
+.record--edit .edit__legs .legs__head > .part__title {
+  margin: 0;
+}
+
 /* 編集の画面の末尾の 1 行（心理・Good / More を直せる場所。静かな文） */
 .record--edit .edit__elsewhere {
   margin: 0;

@@ -70,6 +70,11 @@ export interface TradeFieldsProps {
    * 出ないときだけ、イン / 決済 / LC は原資産の言葉、イン | 決済の下に足の一覧、LC に「最大損失まで」を出す
    */
   readonly option?: OptionFields;
+  /**
+   * 足の一覧を TradeCoreFields の中（取引の欄のシート）に出さない。編集の画面は画面の足のカード（LegFields）に置く（#281・C83）。
+   * 省けば記録する画面の今の形（取引の欄のシートの中）
+   */
+  readonly legsOnPage?: boolean;
 }
 
 export interface OptionFields {
@@ -86,7 +91,7 @@ export interface OptionFields {
   readonly onMergeNext?: () => void;
   /** 一覧の直前の操作の知らせ（［別のポジションにする］ の後。#118） */
   readonly legNotice?: string | null;
-  /** ［明細から追加］（記録する画面だけ。#260） */
+  /** ［明細から追加］（記録する画面と編集の画面） */
   readonly fromStatement?: LegAddView;
   /** 足の一覧の誤りの 1 行が指す先（submit-check の legFixOf。足の行の番号・［＋ 足］ = 'add'。#290） */
   readonly legErrorAt?: number | 'add' | null;
@@ -372,24 +377,35 @@ export function TradeCoreFields(p: TradeFieldsProps) {
           </p>
         </div>
       ) : null}
-      {p.option ? (
-        <LegList
-          legs={d.legs}
-          errors={p.option.reading.legErrors}
-          onOpen={p.option.onOpenLeg}
-          onAdd={p.option.onAddLeg}
-          removed={p.option.removed ?? null}
-          {...(p.option.onUndoRemove ? { onUndo: p.option.onUndoRemove } : {})}
-          {...(p.option.nextPosition ? { nextPosition: p.option.nextPosition } : {})}
-          {...(p.option.onMergeNext ? { onMergeNext: p.option.onMergeNext } : {})}
-          {...(p.option.legNotice ? { notice: p.option.legNotice } : {})}
-          {...(p.option.fromStatement ? { fromStatement: p.option.fromStatement } : {})}
-          {...(e.legs ? { error: e.legs } : {})}
-          errorAt={p.option.legErrorAt ?? null}
-        />
-      ) : null}
+      {p.option && !p.legsOnPage ? <LegFields {...p} /> : null}
       {times}
     </>
+  );
+}
+
+/**
+ * オプションのポジションの足の一覧（option があるときだけ）。記録する画面は TradeCoreFields の中（取引の欄のシート）、
+ * 編集の画面は画面の足のカード（legsOnPage。見出しは部分の見出し。#281・C83）
+ */
+export function LegFields(p: TradeFieldsProps & { readonly partTitle?: boolean }) {
+  if (!p.option) return null;
+  const e = p.errors;
+  return (
+    <LegList
+      legs={p.draft.legs}
+      errors={p.option.reading.legErrors}
+      onOpen={p.option.onOpenLeg}
+      onAdd={p.option.onAddLeg}
+      removed={p.option.removed ?? null}
+      {...(p.option.onUndoRemove ? { onUndo: p.option.onUndoRemove } : {})}
+      {...(p.option.nextPosition ? { nextPosition: p.option.nextPosition } : {})}
+      {...(p.option.onMergeNext ? { onMergeNext: p.option.onMergeNext } : {})}
+      {...(p.option.legNotice ? { notice: p.option.legNotice } : {})}
+      {...(p.option.fromStatement ? { fromStatement: p.option.fromStatement } : {})}
+      {...(e.legs ? { error: e.legs } : {})}
+      errorAt={p.option.legErrorAt ?? null}
+      {...(p.partTitle ? { partTitle: true } : {})}
+    />
   );
 }
 

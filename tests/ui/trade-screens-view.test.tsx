@@ -903,12 +903,12 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     expect(text(h1)).toBe('US30 · L ロング');
     expect(h1.props['aria-label']).toBe('US30 L の取引を編集');
     expect(text(all([bar], hasClass('appbar__sub'))[0] as El)).toMatch(/^決済 .+ · 編集中$/);
-    // 部分の見える小さな見出し（取引・チャート・計画・実行）と、末尾の 1 行（#280・C83）
+    // 部分の見える小さな見出しと、末尾の 1 行（#280・C83）。並びは 取引 → 計画 → 実行 → チャート（#281）
     expect(all(tree, hasClass('part__title')).map((e) => text(e as El))).toEqual([
       '取引',
-      'チャート',
       '計画（入る前に決めたこと）',
       '実行（決済までの行動）',
+      'チャート',
     ]);
     expect(text(all(tree, hasClass('edit__elsewhere'))[0] as El)).toBe(
       '心理・Good / More は詳細の画面で直せます',

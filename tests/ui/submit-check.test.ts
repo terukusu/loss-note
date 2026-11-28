@@ -124,6 +124,42 @@ describe('最初に直す欄（R3・AC-4）', () => {
     expect(firstFix(second)?.elementId).toBe('record-legs-1');
   });
 
+  it('#281 例 8・9・10: 編集の画面（足は画面の足のカード）では足の問題の置き場は legs。取引の欄の後・ほかの欄と LC の前', () => {
+    const opts = { legsOnPage: true } as const;
+    const base = readDraft(EX1, NO_CAPITAL);
+    // 例 8: 足 2 が未入力 → 画面の足の 2 行目（シートを開かない）
+    expect(firstFix({ ...base, missing: ['足 2'] }, opts)).toEqual({
+      field: 'legs',
+      place: 'legs',
+      elementId: 'record-legs-1',
+    });
+    // 例 9: 足が無い → 画面の ［＋ 足］
+    expect(firstFix({ ...base, missing: ['足'] }, opts)?.elementId).toBe('record-legs-add');
+    expect(legFixOf({ ...base, missing: ['足'] }, opts)).toBe('add');
+    // 足は LC より先（画面の並び: ポジション → 足 → 計画）
+    expect(firstFix({ ...base, missing: [MISSING_LABEL.lc, '足 2'] }, opts)?.field).toBe('legs');
+    // 足はほかの欄（取引の欄のシートの次の段）より先
+    const more = { ...base, errors: { pnlYen: '数で入力してください' }, missing: ['足 2'] };
+    expect(firstFix(more, opts)?.place).toBe('legs');
+    // 例 10: 取引の欄のシートの欄が足りなければ、そちらが先（シートの銘柄）
+    const both = { ...base, missing: [MISSING_LABEL.instrumentName, '足 2'] };
+    expect(firstFix(both, opts)).toEqual({
+      field: 'instrumentName',
+      place: 'main',
+      elementId: 'record-instrument',
+    });
+    expect(placeOf('legs', opts)).toBe('legs');
+    // 押したときの分かれ目も同じ移り先
+    expect(
+      pressOf({ ...base, missing: ['足 2'] }, { ...opts, editing: true, reading: false }),
+    ).toEqual({
+      kind: 'fix',
+      target: { field: 'legs', place: 'legs', elementId: 'record-legs-1' },
+    });
+    // 記録する画面（省く）は今どおり取引の欄のシートの中
+    expect(placeOf('legs')).toBe('main');
+  });
+
   it('LC での損失の見込みは、LC の枠に上げたとき（売りの裸）だけ画面の上、ほかはほかの欄', () => {
     expect(placeOf('lcLossPlan', { lossPlanUp: true })).toBe('page');
     expect(placeOf('lcLossPlan')).toBe('more');

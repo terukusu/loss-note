@@ -7,18 +7,23 @@
 // - Δ = Σ 足の Δ × 枚数 × 売買の符号（原資産の枚数換算。原資産 1 枚 = 銘柄の乗数ぶん。オプションと原資産の乗数が同じ前提）
 // - ベガ = Σ 足のベガ × 0.01 × 枚数 × 売買の符号 × 乗数（IV 1pt あたりの価格の通貨）。口座の通貨は × 為替（C43 のまま。
 //   価格の通貨 = 口座の通貨なら 1、違えば決済の為替。無ければ出さない）
-// - 向き: |合計| ≤ 0.1 × Σ|足ごとの値| なら中立、そうでなければ合計の符号（Δ とベガでそれぞれ）
+// - 向き: |合計| < 0.1 × Σ|足ごとの値| なら中立、そうでなければ合計の符号（Δ とベガでそれぞれ）。Δ はさらに、限月がそろい満期の
+//   損益が ±10% で釣り合わない（非対称 > 20%）形は中立にしない（縦のスプレッドは足の Δ が打ち消し合って割合が小さくなるが、
+//   向きに賭けた形。ストラングル・コンドル・ストラドルは釣り合うので中立のまま。C86・ADR-0028）
 // - 解けない（建てた時刻が無い・限月が読めない・建てた時刻が満期の後・建値が本源的価値以下か上限以上・原資産が正でない）足が
 //   1 本でもあれば、その取引の Δ・ベガは出さない
 // I/O・時刻・乱数なし
 import { black76Greeks, type OptionKind } from './black76';
 import { jstDayIndex, sqOpenOf } from './contract-month';
+import { expiryPnlPrice, SIDE_PROBE, sameContractMonth } from './expiry';
 import { type IvFailure, impliedVol, YEAR_MS } from './iv';
 import { TOL } from './numeric';
 import type { Leg, TradeInput } from './trade';
 
-/** 中立とみなす割合（合計の絶対値 ÷ 足ごとの絶対値の和。C86） */
+/** 中立とみなす割合（合計の絶対値 ÷ 足ごとの絶対値の和がこれ未満。C86） */
 export const NEUTRAL_SHARE = 0.1;
+/** 満期の損益が釣り合うとみなす非対称の上限（|上 − 下| ÷ (|上| + |下|)。±10% の原資産で比べる。C86） */
+export const EXPIRY_SYMMETRY = 0.2;
 
 export type GreekDirection = 'long' | 'short' | 'neutral';
 
@@ -57,7 +62,32 @@ export type EntryGreeksResult =
 
 /** 合計と足ごとの絶対値の和から向き（C86）。和が 0 なら中立 */
 export function directionOf(net: number, gross: number): GreekDirection {
-  if (!(gross > TOL) || Math.abs(net) <= NEUTRAL_SHARE * gross + TOL) return 'neutral';
+  if (!(gross > TOL) || Math.abs(net) < NEUTRAL_SHARE * gross - TOL) return 'neutral';
+  if (Math.abs(net) <= TOL) return 'neutral';
+  return net > 0 ? 'long' : 'short';
+}
+
+/**
+ * 満期の損益の非対称（C86）: 限月がそろうとき、原資産 = F × (1 ∓ 10%) の満期の損益 down・up で |up − down| ÷ (|up| + |down|)。
+ * 限月が違う・両方 0 なら無し
+ */
+export function expiryAsymmetry(
+  legs: readonly Leg[],
+  multiplier: number,
+  F: number,
+): number | undefined {
+  if (!sameContractMonth(legs) || !(F > 0)) return undefined;
+  const down = expiryPnlPrice(legs, multiplier, F * (1 - SIDE_PROBE));
+  const up = expiryPnlPrice(legs, multiplier, F * (1 + SIDE_PROBE));
+  const scale = Math.abs(up) + Math.abs(down);
+  return scale > TOL ? Math.abs(up - down) / scale : undefined;
+}
+
+/** Δ の向き: 割合が小さくても、満期の損益が釣り合わない形（縦のスプレッドなど）は合計の符号で向きを出す */
+function deltaDirectionOf(net: number, gross: number, asym: number | undefined): GreekDirection {
+  const d = directionOf(net, gross);
+  if (d !== 'neutral' || asym === undefined || asym <= EXPIRY_SYMMETRY) return d;
+  if (Math.abs(net) <= TOL) return 'neutral';
   return net > 0 ? 'long' : 'short';
 }
 
@@ -92,7 +122,8 @@ export function entryGreeks(t: TradeInput): EntryGreeksResult | undefined {
   const F = t.entries[0].price;
   const mult = t.instrument.multiplier;
   const out: LegGreeks[] = [];
-  for (const l of openingLegs(o.legs, at)) {
+  const counted = openingLegs(o.legs, at);
+  for (const l of counted) {
     const expiry = sqOpenOf(l.contractMonth);
     if (expiry === undefined) return { ok: false, reason: 'contractMonth', legId: l.id };
     const T = (expiry - (l.entry.time ?? at)) / YEAR_MS;
@@ -116,13 +147,16 @@ export function entryGreeks(t: TradeInput): EntryGreeksResult | undefined {
       delta,
       vegaPrice,
       ...(fx === undefined ? {} : { vegaYen: vegaPrice * fx }),
-      deltaDirection: directionOf(
+      deltaDirection: deltaDirectionOf(
         delta,
         out.reduce((s, l) => s + Math.abs(l.delta), 0),
+        expiryAsymmetry(counted, mult, F),
       ),
+      // ベガは足ごとの絶対値の最大と比べる（和と比べると、内側を売って外側を買うコンドルのように同じ向きの売りと買いが
+      // 打ち消し合う形まで中立になる。C86）
       vegaDirection: directionOf(
         vegaPrice,
-        out.reduce((s, l) => s + Math.abs(l.vegaPrice), 0),
+        out.reduce((m, l) => Math.max(m, Math.abs(l.vegaPrice)), 0),
       ),
     },
   };

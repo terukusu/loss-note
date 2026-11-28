@@ -5,7 +5,12 @@
 // 金額は口座の通貨。丸めずに返す。I/O・時刻・乱数なし
 import { expiryPnlPrice, maxLossPrice, sameContractMonth, sideFromExpiry } from './expiry';
 import { signOf } from './numeric';
-import { type EntryGreeks, type EntryGreeksFailure, entryGreeks } from './option-greeks';
+import {
+  type EntryGreeks,
+  type EntryGreeksFailure,
+  type EntryGreeksResult,
+  entryGreeks,
+} from './option-greeks';
 import type { ExitOrderType, Leg, Side, TradeInput } from './trade';
 
 /** 足の本数の上限（4.7） */
@@ -193,17 +198,18 @@ export function optionSide(t: TradeInput): Side | undefined {
 
 /**
  * LC から決めた向きと足の形の向きが食い違うか（C47・C86。建てたときの原資産の打ち間違いなど。判定の枠に警告を 1 行出す）。
- * 足の形の向きは、建てたときの Δ が出るときは Δ の向き（中立なら食い違いにしない）、出ないときは満期の損益の比べ方。
- * どちらかが出なければ食い違いにしない。判定・R には入らない（警告だけ）
+ * 足の形の向きは、エントリー時の Δ がロング / ショートで出るときは Δ の向き、出ない・中立のときは満期の損益の比べ方。
+ * どちらかが出なければ食い違いにしない。判定・R には入らない（警告だけ）。g は計算済みの entryGreeks（省いたらここで出す）
  */
-export function optionSideMismatch(t: TradeInput): boolean {
+export function optionSideMismatch(
+  t: TradeInput,
+  g: EntryGreeksResult | undefined = entryGreeks(t),
+): boolean {
   if (t.option === undefined) return false;
   const fromLc = optionSideFromLc(t.entries[0].price, plannedLc(t));
   if (fromLc === undefined) return false;
-  const g = entryGreeks(t);
-  if (g?.ok === true) {
-    const d = g.greeks.deltaDirection;
-    return d !== 'neutral' && (d === 'long' ? 'L' : 'S') !== fromLc;
+  if (g?.ok === true && g.greeks.deltaDirection !== 'neutral') {
+    return (g.greeks.deltaDirection === 'long' ? 'L' : 'S') !== fromLc;
   }
   const fromExpiry = optionSideFromExpiry(t);
   return fromExpiry !== undefined && fromLc !== fromExpiry;
@@ -223,8 +229,10 @@ export type PositionDirection =
     };
 
 /** 足を持つ取引の向きの見せ方（足を持たない取引は無し。見せるだけで判定・R・保存に使わない） */
-export function positionDirection(t: TradeInput): PositionDirection | undefined {
-  const g = entryGreeks(t);
+export function positionDirection(
+  t: TradeInput,
+  g: EntryGreeksResult | undefined = entryGreeks(t),
+): PositionDirection | undefined {
   if (g === undefined || t.option === undefined) return undefined;
   if (g.ok) return { kind: 'greeks', greeks: g.greeks };
   const lc = plannedLc(t);

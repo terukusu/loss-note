@@ -8,7 +8,7 @@ import { evaluateTrade } from '../../core/evaluate';
 import { impliedVol, YEAR_MS } from '../../core/iv';
 import { normCdf, normPdf } from '../../core/normal';
 import { optionSideMismatch, positionDirection } from '../../core/option';
-import { directionOf, entryGreeks, NEUTRAL_SHARE } from '../../core/option-greeks';
+import { directionOf, EXPIRY_SYMMETRY, entryGreeks, NEUTRAL_SHARE } from '../../core/option-greeks';
 import type { Leg, TradeInput } from '../../core/trade';
 import { leg, position } from './helpers/option-builder';
 import { forAll, type Rng } from './helpers/prng';
@@ -215,12 +215,128 @@ describe('例の表 E1〜E8（AC-3・AC-4）', () => {
 });
 
 describe('中立の境（R5）', () => {
-  it('|合計| ≤ 0.1 × 和 は中立。和が 0 も中立', () => {
-    expect(directionOf(0.1, 1)).toBe('neutral');
-    expect(directionOf(0.1001, 1)).toBe('long');
+  it('|合計| < 0.1 × 和 は中立（ちょうど 10% は向きあり）。和が 0 も中立', () => {
+    expect(directionOf(0.099, 1)).toBe('neutral');
+    expect(directionOf(0.1, 1)).toBe('long');
     expect(directionOf(-0.2, 1)).toBe('short');
     expect(directionOf(0, 0)).toBe('neutral');
     expect(NEUTRAL_SHARE).toBe(0.1);
+    expect(EXPIRY_SYMMETRY).toBe(0.2);
+  });
+});
+
+/** IV 20%（限月 2027-01・エントリー時の原資産 38,500）のブラック 76 の価格で足を作る */
+function iv20(optionType: 'P' | 'C', strike: number, side: 'buy' | 'sell', quantity = 1): Leg {
+  const T = (SQ_2701 - AT) / YEAR_MS;
+  const price = black76Price(optionType === 'P' ? 'put' : 'call', 38_500, strike, T, 0.2, 0);
+  return leg(optionType, strike, side, quantity, price, 0);
+}
+
+/** よくある形（IV 20%・行使価格は 125 刻み）→ 期待の Δ・ベガの向き（B1）。ATM の縦のスプレッドは売りと買いのベガがほぼ打ち消し合うのでベガ 中立 */
+const SHAPES: readonly (readonly [string, readonly Leg[], string, string])[] = [
+  [
+    'ブル・プット ATM 幅 500',
+    [iv20('P', 38_500, 'sell'), iv20('P', 38_000, 'buy')],
+    'long',
+    'neutral',
+  ],
+  [
+    'ブル・プット ATM 幅 250',
+    [iv20('P', 38_500, 'sell'), iv20('P', 38_250, 'buy')],
+    'long',
+    'neutral',
+  ],
+  [
+    'ブル・プット ATM 幅 125',
+    [iv20('P', 38_500, 'sell'), iv20('P', 38_375, 'buy')],
+    'long',
+    'neutral',
+  ],
+  [
+    'ブル・プット OTM 幅 500',
+    [iv20('P', 37_500, 'sell'), iv20('P', 37_000, 'buy')],
+    'long',
+    'short',
+  ],
+  [
+    'ベア・コール ATM 幅 500',
+    [iv20('C', 38_500, 'sell'), iv20('C', 39_000, 'buy')],
+    'short',
+    'neutral',
+  ],
+  [
+    'ベア・コール ATM 幅 125',
+    [iv20('C', 38_500, 'sell'), iv20('C', 38_625, 'buy')],
+    'short',
+    'neutral',
+  ],
+  [
+    'ブル・コール（買い）幅 500',
+    [iv20('C', 38_500, 'buy'), iv20('C', 39_000, 'sell')],
+    'long',
+    'neutral',
+  ],
+  [
+    'ベア・プット（買い）幅 500',
+    [iv20('P', 38_500, 'buy'), iv20('P', 38_000, 'sell')],
+    'short',
+    'neutral',
+  ],
+  ['コールの買い', [iv20('C', 39_000, 'buy')], 'long', 'long'],
+  ['プットの買い', [iv20('P', 38_000, 'buy')], 'short', 'long'],
+  ['プットの売り', [iv20('P', 38_000, 'sell')], 'long', 'short'],
+  ['コールの売り', [iv20('C', 39_000, 'sell')], 'short', 'short'],
+  [
+    '売りのストラングル',
+    [iv20('P', 36_500, 'sell'), iv20('C', 40_500, 'sell')],
+    'neutral',
+    'short',
+  ],
+  ['買いのストラングル', [iv20('P', 36_500, 'buy'), iv20('C', 40_500, 'buy')], 'neutral', 'long'],
+  ['売りのストラドル', [iv20('P', 38_500, 'sell'), iv20('C', 38_500, 'sell')], 'neutral', 'short'],
+  [
+    '売りのアイアンコンドル',
+    [
+      iv20('P', 36_000, 'buy'),
+      iv20('P', 36_500, 'sell'),
+      iv20('C', 40_500, 'sell'),
+      iv20('C', 41_000, 'buy'),
+    ],
+    'neutral',
+    'short',
+  ],
+];
+
+describe('よくある形の向き（B1。縦のスプレッドは幅が狭くても向きあり、釣り合った形は中立）', () => {
+  it.each(SHAPES.map(([name, legs, delta, vega]) => ({ name, legs, delta, vega })))(
+    '$name → Δ $delta · ベガ $vega',
+    ({ legs, delta, vega }) => {
+      const g = greeksOf(timed(legs));
+      expect([g.deltaDirection, g.vegaDirection]).toEqual([delta, vega]);
+    },
+  );
+});
+
+describe('食い違いの警告は Δ 中立なら満期の損益の比べ方（B2）', () => {
+  it('縦のスプレッド + 逆の側の LC は、エントリーの時刻の有無によらず警告', () => {
+    // ブル・プット（Δ ロング・満期の比べ方 L）なのに LC を上に置いた（LC の側 = S）
+    const legs = [iv20('P', 38_500, 'sell'), iv20('P', 38_000, 'buy')];
+    expect(optionSideMismatch(timed(legs, { lc: 39_500 }))).toBe(true);
+    expect(optionSideMismatch(position(legs, 38_500, { lc: 39_500 }))).toBe(true);
+  });
+  it('Δ 中立（カレンダー）は満期の比べ方へ落とす: 限月が違うので比べられず警告なし', () => {
+    const legs = [
+      leg('C', 38_500, 'sell', 1, 600, 0, {}, '2027-01'),
+      leg('C', 38_500, 'buy', 1, 900, 0, {}, '2027-02'),
+    ];
+    expect(optionSideMismatch(timed(legs, { lc: 39_500 }))).toBe(false);
+  });
+  it('Δ 中立（少し偏ったストラングル）でも、満期の比べ方の向きが LC の側と逆なら前と同じく警告', () => {
+    // P 36,500 売り（150）・C 40,625 売り（110）: ±10% の満期は −1,590 / −1,465 で上がる側が得（L・非対称 4%）。LC を上に置く（S）
+    const legs = [leg('P', 36_500, 'sell', 1, 150, 0), leg('C', 40_625, 'sell', 1, 110, 0)];
+    expect(greeksOf(timed(legs)).deltaDirection).toBe('neutral');
+    expect(optionSideMismatch(position(legs, 38_500, { lc: 39_500 }))).toBe(true);
+    expect(optionSideMismatch(timed(legs, { lc: 39_500 }))).toBe(true);
   });
 });
 
@@ -295,8 +411,8 @@ describe('性質（AC-2。種つき乱数 300 件）', () => {
       (l) => {
         const kind = l.optionType === 'P' ? 'put' : 'call';
         const iv = impliedVol(kind, l.entry.price, 38_500, l.strike, T, 0);
-        // 時間価値が数値の下限より小さい深い ITM / OTM は解なしでよい（往復を見る対象から外す）
-        if (!iv.ok) return;
+        // 生成の範囲（±15%・IV 8〜58%）はすべて解ける。解けない件を黙って飛ばさない（N2）
+        if (!iv.ok) throw new Error(`解けなかった: ${iv.reason}`);
         const back = black76Price(kind, 38_500, l.strike, T, iv.sigma, 0);
         expect(Math.abs(back - l.entry.price) / l.entry.price).toBeLessThan(1e-8);
       },

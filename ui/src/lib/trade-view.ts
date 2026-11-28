@@ -7,7 +7,7 @@
 // 通貨（#47 PR-2）: 金額は取引の口座の通貨（snapshot の accountCurrency。無い = JPY）。「すべての欄」に 1R・建ての通貨・為替
 // （通貨が違う取引だけ）を出す（U32・D2・D3）
 import type { Grade, Judgment } from '../../../core/judge';
-import { positionDirection } from '../../../core/option';
+import { type PositionDirection, positionDirection } from '../../../core/option';
 import {
   type AccountRecord,
   accountCurrencyOf,
@@ -67,9 +67,11 @@ export const SIDE_SHORT = { L: 'L', S: 'S' } as const;
 export function sideTextOf(
   t: Pick<StoredTrade, 'record' | 'snapshot'>,
   form: 'short' | 'full',
+  /** 計算済みの向き（summarize の option.direction。渡せば Δ・ベガを出し直さない） */
+  known?: PositionDirection,
 ): string {
   if (t.record.legs !== undefined) {
-    const d = positionDirection(toTradeInput(t));
+    const d = known ?? positionDirection(toTradeInput(t));
     if (d !== undefined) return form === 'short' ? directionShort(d) : directionText(d);
   }
   return (form === 'short' ? SIDE_SHORT : SIDE_TEXT)[t.record.side];
@@ -167,6 +169,8 @@ export function tradeRow(
   const instrumentName = instrumentNameOf(t, instruments);
   const accountName = hasManyAccounts(accounts) ? tradeAccountName(t, accounts) : undefined;
   const legsText = legCountText(t);
+  // まとまりの最初の本玉の行は s がまとまりの値なので、向きは取引から（足を持つ取引はまとまりに入らない）
+  const dir = group === undefined ? s.option?.direction : undefined;
   const d = new Date(t.record.exit.time);
   const dateText = formatDate(t.record.exit.time);
   return {
@@ -181,12 +185,12 @@ export function tradeRow(
     riskNote,
     instrumentName,
     ...(accountName === undefined ? {} : { accountName }),
-    sideText: sideTextOf(t, 'short'),
+    sideText: sideTextOf(t, 'short', dir),
     ...(legsText === null ? {} : { legsText }),
     dateText,
     dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
     exitTime: t.record.exit.time,
-    label: `${dateText} ${instrumentName} ${sideTextOf(t, 'full')}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
+    label: `${dateText} ${instrumentName} ${sideTextOf(t, 'full', dir)}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
     ...(group ? { groupMark: GROUP_MARK } : {}),
   };
 }
@@ -470,7 +474,7 @@ export function recordFields(
   rows.push(
     // 足を持つ取引は「向き」= 建てたときの Δ・ベガの向き（出なければ目線。C86）
     legs
-      ? { label: '向き', value: sideTextOf(t, 'full') }
+      ? { label: '向き', value: sideTextOf(t, 'full', sum.option?.direction) }
       : { label: 'L / S', value: SIDE_TEXT[r.side] },
     { label: legs ? OPTION_LABEL.entryPrice : 'イン', value: formatPrice(e.price) },
     { label: legs ? OPTION_LABEL.exitPrice : '決済', value: formatPrice(x.price) },

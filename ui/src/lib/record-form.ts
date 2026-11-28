@@ -25,6 +25,7 @@ import {
   positionDirection,
   positionExitOrderType,
 } from '../../../core/option';
+import { entryGreeks } from '../../../core/option-greeks';
 import { statementFxRate } from '../../../core/pnl';
 import type {
   AccountRecord,
@@ -545,12 +546,16 @@ export function summarize(stored: Pick<StoredTrade, 'record' | 'snapshot'>): Sum
             const m = optionMaxLoss(input);
             return m === undefined ? {} : { maxLoss: m };
           })(),
-          sideMismatch: optionSideMismatch(input),
-          maxLossPlan: isMaxLossPlan(input),
+          // エントリー時の Δ・ベガは 1 回だけ出して、食い違いの警告と向きの見せ方に渡す（C86）
           ...(() => {
-            const d = positionDirection(input);
-            return d === undefined ? {} : { direction: d };
+            const g = entryGreeks(input);
+            const d = positionDirection(input, g);
+            return {
+              sideMismatch: optionSideMismatch(input, g),
+              ...(d === undefined ? {} : { direction: d }),
+            };
           })(),
+          maxLossPlan: isMaxLossPlan(input),
         };
   const fxApplies = fxFieldVisible(stored.snapshot.instrument.priceCurrency, currency);
   const riskNote =

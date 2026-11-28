@@ -421,6 +421,7 @@
   scroll-margin-top: calc(var(--above) + var(--sp-3));
 }
 
+/* tabindex は TradeEdit.tsx の revealPart が付けて残す（同じ画面の中で見出しへフォーカスを移す仕組みを足すときは輪の扱いを見直す） */
 .record--edit .part__title[tabindex="-1"]:focus {
   outline: none;
 }

@@ -1,6 +1,6 @@
 // 詳細の部分から編集のその部分へ入る（#283・設計書 C83 の段階 E・9.2）の純関数。値はすべて架空
 import { describe, expect, it } from 'vitest';
-import { EDIT_PART_LABEL, editPartHref, TAPS_EDIT } from '../../ui/src/lib/detail-view';
+import { DETAIL_PART_EDIT, editPartHref, partEditLabel } from '../../ui/src/lib/detail-view';
 import { EDIT_PARTS, editPartOf } from '../../ui/src/lib/edit-screen';
 import { editCurrentHref, wantsCurrentValues } from '../../ui/src/lib/resnapshot';
 
@@ -35,16 +35,16 @@ describe('#283: 部分の ［編集］ の行き先と ?part= の読み取り', 
     expect(editCurrentHref('x1')).toBe('/trades/x1/edit?values=current');
   });
 
-  it('読み上げの名前は部分の名前つき', () => {
-    expect(EDIT_PART_LABEL).toEqual({
-      legs: '足を編集',
-      plan: '計画を編集',
-      action: '実行を編集',
-      charts: 'チャートを編集',
+  it('詳細の部分の ［編集］ は 3 つ: 足 → 足のカード、答えの札 → 計画のカード（読み上げは計画と実行）、チャート → チャートのカード', () => {
+    expect(DETAIL_PART_EDIT).toEqual({
+      legs: { part: 'legs', label: '足を編集' },
+      taps: { part: 'plan', label: '計画と実行を編集' },
+      charts: { part: 'charts', label: 'チャートを編集' },
     });
   });
 
-  it('答えの札の後ろの ［編集］ は 1 つで、計画のカードへ（読み上げは計画と実行）', () => {
-    expect(TAPS_EDIT).toEqual({ part: 'plan', label: '計画と実行を編集' });
+  it('書きかけがあれば読み上げの名前に上の帯の点と同じ文を足す', () => {
+    expect(partEditLabel('足を編集', false)).toBe('足を編集');
+    expect(partEditLabel('足を編集', true)).toBe('足を編集（入力の途中あり）');
   });
 });

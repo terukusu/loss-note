@@ -47,15 +47,15 @@ import {
   commentHref,
   DELETE_LABEL,
   DELETE_NOTE,
+  DETAIL_PART_EDIT,
   DETAIL_SHEET_ID,
   type DetailSheet,
   detailActions,
-  EDIT_PART_LABEL,
   editPartHref,
   fieldsHref,
   groupActionOf,
+  partEditLabel,
   shownJudgment,
-  TAPS_EDIT,
   WHY_INFO_ID,
   WHY_TITLE_ID,
   whyCardModel,
@@ -509,14 +509,7 @@ function DetailBody(p: TradeDetailViewProps) {
         ...(block === null
           ? {
               edit: (
-                <Button
-                  href={editPartHref(t.id, TAPS_EDIT.part)}
-                  variant="secondary"
-                  size="sm"
-                  label={TAPS_EDIT.label}
-                >
-                  編集
-                </Button>
+                <PartEdit id={t.id} edit={DETAIL_PART_EDIT.taps} draft={p.editDraft === true} />
               ),
             }
           : {}),
@@ -565,7 +558,11 @@ function DetailBody(p: TradeDetailViewProps) {
         <LegTable
           rows={legRows(t)}
           {...(block === null
-            ? { edit: { href: editPartHref(t.id, 'legs'), label: EDIT_PART_LABEL.legs } }
+            ? {
+                edit: (
+                  <PartEdit id={t.id} edit={DETAIL_PART_EDIT.legs} draft={p.editDraft === true} />
+                ),
+              }
             : {})}
         />
       ) : null}
@@ -635,6 +632,28 @@ function DetailWhy(p: TradeDetailViewProps) {
 }
 
 /**
+ * 詳細の部分の ［編集］（#283・C83 の段階 E）: 見える文字「編集」の 2 番目の重さの小さなボタン。編集の画面をその部分で開く。
+ * 書きかけがあれば上の帯の ［編集］ と同じ点を付け、読み上げにも同じ文を足す（部分から入っても書きかけの続きと分かる。#75）
+ */
+function PartEdit(p: {
+  readonly id: string;
+  readonly edit: (typeof DETAIL_PART_EDIT)[keyof typeof DETAIL_PART_EDIT];
+  readonly draft: boolean;
+}) {
+  return (
+    <Button
+      href={editPartHref(p.id, p.edit.part)}
+      variant="secondary"
+      size="sm"
+      label={partEditLabel(p.edit.label, p.draft)}
+      {...(p.draft ? { dot: DRAFT_DOT_TEXT } : {})}
+    >
+      編集
+    </Button>
+  );
+}
+
+/**
  * エントリー時・決済時のチャートを横に並べる（ある枠は押すと全画面で見る層。無い枠は「チャートなし」）。その下に小見出し
  * 「追加のチャート（判定には使いません）」で分けて、追加のチャート（#89。追加した順・一言と時間足つき）
  */
@@ -670,14 +689,11 @@ function ChartsView(p: TradeDetailViewProps) {
       ) : null}
       {editable ? (
         <div class="dcharts__edit">
-          <Button
-            href={editPartHref(state.trade.id, 'charts')}
-            variant="secondary"
-            size="sm"
-            label={EDIT_PART_LABEL.charts}
-          >
-            編集
-          </Button>
+          <PartEdit
+            id={state.trade.id}
+            edit={DETAIL_PART_EDIT.charts}
+            draft={p.editDraft === true}
+          />
         </div>
       ) : null}
     </section>

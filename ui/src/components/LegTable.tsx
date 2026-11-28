@@ -1,9 +1,9 @@
 // 取引の詳細の足の表（#117。設計書 7.6「列の幅が 720px 未満は 2 行のカードの並び。720px 以上は 1 行の表:
 // 限月 / P・C / 行使価格 / 売買 / 枚数 / イン / 決済 / 損益。窓ではなく列の幅のコンテナクエリ」）。hook を持たない。
 // 同じ行を 2 つの見せ方で持ち、CSS のコンテナクエリ（styles/legs.css）がどちらかを見せる。損益の数字に色は付けない（C34）
+import type { ComponentChildren } from 'preact';
 import type { LegRowView } from '../lib/option-view';
 import '../styles/legs.css';
-import { Button } from './Button';
 
 export const LEG_TABLE_TITLE_ID = 'detail-legs-title';
 
@@ -12,8 +12,8 @@ export function LegTable({
   edit,
 }: {
   readonly rows: readonly LegRowView[];
-  /** 見出しの行の右の ［編集］（編集の画面の足のカードへ。#283。省けば出さない = 直せない取引） */
-  readonly edit?: { readonly href: string; readonly label: string };
+  /** 見出しの行の右の ［編集］（編集の画面の足のカードへ。#283。詳細が作って渡す。省けば出さない = 直せない取引） */
+  readonly edit?: ComponentChildren;
 }) {
   const title = (
     <h2 class="section__title" id={LEG_TABLE_TITLE_ID}>
@@ -25,9 +25,7 @@ export function LegTable({
       {edit ? (
         <div class="section__head">
           {title}
-          <Button href={edit.href} variant="secondary" size="sm" label={edit.label}>
-            編集
-          </Button>
+          {edit}
         </div>
       ) : (
         title

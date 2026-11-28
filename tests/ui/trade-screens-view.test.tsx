@@ -766,6 +766,24 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       expect(cls(a)).toContain('btn--secondary');
   });
 
+  it('#283 レビュー 3: 書きかけがあれば部分の ［編集］ にも上の帯と同じ点と読み上げの文。無ければ点は無い', () => {
+    const parts = (tree: Node[]) =>
+      all(tree, (e) => e.type === 'a' && String(e.props.href).includes('?part='));
+    const kept = parts(detailTree(D1, { editDraft: true }));
+    expect(kept.map((a) => a.props['aria-label'])).toEqual([
+      '計画と実行を編集（入力の途中あり）',
+      'チャートを編集（入力の途中あり）',
+    ]);
+    for (const a of kept) expect(all([a], hasClass('draftdot'))).toHaveLength(1);
+    // 上の帯の ［編集］ と同じ点
+    const top = all(
+      detailTree(D1, { editDraft: true }),
+      (e) => e.type === 'a' && e.props.href === '/trades/d1/edit',
+    )[0] as El;
+    expect(all([top], hasClass('draftdot'))).toHaveLength(1);
+    for (const a of parts(detailTree(D1))) expect(all([a], hasClass('draftdot'))).toHaveLength(0);
+  });
+
   it('KEEP-3: 無い ID・消した印の取引は「この取引は見つかりません」と一覧へのリンク', () => {
     for (const tree of [
       detailTree(D1, { state: { phase: 'notFound' } }),

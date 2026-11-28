@@ -58,7 +58,7 @@ export interface VerdictProps {
   readonly taps?: {
     readonly items: readonly TapAnswer[];
     readonly note: string | null;
-    /** 札の後ろの操作（取引の詳細の ［計画を編集］ ［実行を編集］。札と同じ流れで折り返す。#283。省けば出さない） */
+    /** 札の後ろの操作（取引の詳細の ［編集］ 1 つ。読み上げ「計画と実行を編集」。札と同じ流れで折り返す。#283。省けば出さない） */
     readonly edit?: ComponentChildren;
   };
   /**

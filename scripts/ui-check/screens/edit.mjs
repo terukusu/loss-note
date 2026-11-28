@@ -455,7 +455,7 @@ export async function flows(kit) {
   });
 
   // T-E8（#283・C83 の段階 E）: 詳細の部分の ［編集］（答えの札の後ろ = 計画と実行・チャート）→ 編集の画面がその部分のカードへスクロールし、
-  // 見出しへフォーカス（見出しは上の帯の下に見える）→ 戻るで詳細。?part=action を直接開くと実行のカード。知らない ?part= は先頭のまま。幅 360 で横 0・当たり 44px
+  // 見出しへフォーカス（見出しは上の帯の下に見える）→ 戻るで詳細。?part=action を直接開くと実行のカード。知らない ?part=・足を持たない取引の ?part=legs は先頭のまま。幅 360 で横 0・当たり 44px
   await check('T-E8', async () => {
     const { c, p, errors } = await recordContext();
     try {
@@ -535,14 +535,34 @@ export async function flows(kit) {
           expectEq(path(p), '/trades/x-e1', `${part} の戻るの後の URL`);
         }
       }
-      // 知らない値は先頭のまま（題へフォーカス）
-      await p.goto(`${base}/trades/x-e1/edit?part=foo`);
-      await waitReady(p, '取引を編集');
-      await p.locator('#edit-submit').waitFor();
-      await p.waitForTimeout(300);
-      expectEq(Math.round(await p.evaluate(() => window.scrollY)), 0, '?part=foo の位置');
+      // 例 8: 知らない値・足を持たない取引の legs は、?part= の無い開き方と同じ（先頭のまま・同じ所へフォーカス。部分の見出しへは
+      // 移らない）。殻の最初の表示はフォーカスを動かさないので、?part= の無い開き方を基準にして比べる
+      const opened = async (search) => {
+        await p.goto(`${base}/trades/x-e1/edit${search}`);
+        await waitReady(p, '取引を編集');
+        await p.locator('#edit-submit').waitFor();
+        await p.waitForTimeout(400);
+        return p.evaluate(() => {
+          const a = document.activeElement;
+          return {
+            y: Math.round(window.scrollY),
+            focus: a
+              ? `${a.tagName.toLowerCase()}#${a.id}${a.matches('main h1') ? ' (題)' : ''}`
+              : '',
+            part: a?.classList.contains('part__title') ?? false,
+          };
+        });
+      };
+      const plain = await opened('');
+      for (const search of ['?part=foo', '?part=legs']) {
+        const got = await opened(search);
+        expectEq(got.y, 0, `${search} の位置`);
+        expectEq(got.part, false, `${search} で部分の見出しへ移らない`);
+        expectEq(got.focus, plain.focus, `${search} のフォーカス（?part= の無い開き方と同じ）`);
+      }
+      expectEq(await p.locator('#record-legs-title').count(), 0, '足を持たない取引の足の見出し');
       expectEq(errors.length, 0, 'ページのエラー');
-      return `幅 360: 詳細の部分の ［編集］ 2 つ（当たり ${hits.join('/')}px・横 0）→ ${seen.join(' / ')} → 戻るで詳細。?part=foo は先頭のまま`;
+      return `幅 360: 詳細の部分の ［編集］ 2 つ（当たり ${hits.join('/')}px・横 0）→ ${seen.join(' / ')} → 戻るで詳細。?part=foo・足を持たない取引の ?part=legs は先頭のまま・フォーカスは ?part= の無い開き方と同じ（${plain.focus || 'body'}）`;
     } finally {
       await c.close();
     }

@@ -221,7 +221,7 @@ function missingProblem(label: string): Problem | null {
 }
 
 export interface CheckOptions {
-  /** LC での損失の見込みの欄が LC の枠にある（売りの裸。readDraft の option.lossPlanUp）。無ければほかの欄 */
+  /** LC での損失の見込みの欄が LC の枠にある（売りの裸。readDraft の option.lossPlanUp）。無ければほかの欄（splitMore なら計画） */
   readonly lossPlanUp?: boolean;
   /**
    * 足の一覧が画面の足のカードにある（編集の画面。#281）。足の問題の置き場は legs（シートを開かずに足の行・［＋ 足］ へ）。

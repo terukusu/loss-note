@@ -324,8 +324,8 @@ function TradeEditScreen({
         setAttempted(true);
         const t = press.target;
         if (!t) return;
-        // 取引のシート（損益・手数料を含む）か、画面（足のカード・計画・実行。シートを閉じる）。編集に「ほかの欄」の段は無い（#282）
-        if (t.place === 'main' || t.place === 'more') {
+        // 取引のシート（損益・手数料を含む）か、画面（足のカード・計画・実行。シートを閉じる）。splitMore では more に落ちる欄は無い（#282）
+        if (t.place === 'main') {
           if (sheet?.kind !== 'fields') setSheet({ kind: 'fields' });
         } else if (sheet !== null) setSheet(null);
         if (t.elementId) focusFixField(t.elementId);

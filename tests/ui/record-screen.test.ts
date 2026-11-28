@@ -16,6 +16,7 @@ import {
   NAMED_LEAD,
   namedLabel,
   optionStatement,
+  PNL_LEGS_EDITED_SPOKEN,
   READ_CANCELLED,
   REVERTED_TAIL,
   readFinished,
@@ -588,7 +589,9 @@ describe('#282 編集の画面の要約の 4 行（AC-4・AC-5。例の番号は
     expect(s.line4).toBe('損益 −8,000円 · 手数料 120円');
     expect(s.line4Parts).toEqual(['損益 −8,000円 ·', '手数料 120円']);
     expect(s.pnl).toBe('−8,000円');
-    expect(s.spoken).toContain('エントリー 3/3 09:00、決済 3/4 10:00、損益 −8,000円、手数料 120円');
+    expect(s.spoken).toContain(
+      'エントリーの時刻 3/3 09:00、決済の時刻 3/4 10:00、損益 −8,000円、手数料 120円',
+    );
     expect(s.named).toEqual([]);
   });
   it('例 2: エントリーの時刻・手数料が空 → 「3/4 10:00 決済」「損益 −8,000円 · 手数料 —」', () => {
@@ -597,6 +600,7 @@ describe('#282 編集の画面の要約の 4 行（AC-4・AC-5。例の番号は
     expect(s.line3).toBe('3/4 10:00 決済');
     expect(s.line4).toBe('損益 −8,000円 · 手数料 —');
     expect(s.spoken).toContain('手数料 未入力');
+    expect(s.spoken).not.toContain('エントリーの時刻');
   });
   it('損益も無い取引は「損益 — · 手数料 —」（行は常に出す）', () => {
     const d = { ...ex1, pnlYen: '', feeYen: '' } as Draft;
@@ -623,5 +627,32 @@ describe('#282 編集の画面の要約の 4 行（AC-4・AC-5。例の番号は
     expect(s.line3).toBe('3/4 10:00 決済 · 明細の損益 −8,000円');
     expect(s.line4).toBeUndefined();
     expect(s.line4Parts).toBeUndefined();
+  });
+});
+
+describe('#282 のレビュー F1・F2: 足を持つ取引の 4 行目', () => {
+  const base = { ...E2, pnlYen: '-8000', feeYen: '120' } as Draft;
+  const opt = (o: Record<string, unknown>) =>
+    ({ legsEdited: false, ...o }) as unknown as NonNullable<Parameters<typeof tradeSummary>[3]>;
+  it('F1: 明細から追加した足の手数料は手数料に加えた合計「手数料（合計）」で出す（保存の本文と同じ値）', () => {
+    const s = tradeSummary(base, {}, {}, opt({ addedFees: 30, summedPnl: -7000 }), 'JPY', 'edit');
+    expect(s.line4).toBe('損益（合計） −7,000円 · 手数料（合計） 150円');
+    expect(s.spoken).toContain('手数料（合計） 150円');
+    // 手数料の欄が空でも加えた分だけ
+    const empty = tradeSummary(
+      { ...base, feeYen: '' } as Draft,
+      {},
+      {},
+      opt({ addedFees: 30 }),
+      'JPY',
+      'edit',
+    );
+    expect(empty.line4).toBe('損益 −8,000円 · 手数料（合計） 30円');
+  });
+  it('F2: 足を編集して明細の損益を外したときは「—」で、読み上げは「未入力」ではなく外した理由', () => {
+    const s = tradeSummary(base, {}, {}, opt({ legsEdited: true }), 'JPY', 'edit');
+    expect(s.line4).toBe('損益 — · 手数料 120円');
+    expect(s.spoken).toContain(`損益 ${PNL_LEGS_EDITED_SPOKEN}`);
+    expect(s.spoken).not.toContain('損益 未入力');
   });
 });

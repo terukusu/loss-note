@@ -1,7 +1,8 @@
 // 取引を編集（Issue #9 契約 U-3。設計書 C36・4 章の冒頭・7.5・9.2。#131 で記録する画面と同じ全画面のシートの形にした）:
 // 上の帯は左上の ✕（キャンセル）と題「どの取引か」（#280）。中身は記録する画面（#130）と同じ部品（components/RecordParts.tsx）で、
-// 要約 + ［編集］（取引の欄のシート。段 2 = ほかの欄）・足を持つ取引は足のカード（行を押すと並列のシート「足 N」。#281・C83）・
-// LC・一言・決済までの行動のタップ・チャートの小さな 2 枠（チャートのシート）、
+// 要約（4 行。#282）+ ［編集］（取引のシート。段なし = 「ほかの欄」は無く、損益・手数料はこのシートの決済の時刻の後。#282・C83）・
+// 足を持つ取引は足のカード（行を押すと並列のシート「足 N」。#281・C83）・計画（LC・一言・LC の根拠）・実行（決済までの行動の
+// タップ・決済の理由）・チャートの小さな 2 枠（チャートのシート）、
 // 下の帯に判定の 1 行（押すと判定のシート）と ［保存］。記録したときの値と今の値（#31）は 1 行「今の値と比べる」→ 比較のシート
 // （2 択「計算に使う値」）。詳細の比較のシートの ［編集で今の値にする］ から来たとき（?values=current）は、読み込んだ後に
 // 「今の値」を選ぶ（保存までは写し直さない）。
@@ -15,7 +16,7 @@ import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import '../styles/record.css';
 import '../styles/detail.css';
 import type { JSX } from 'preact';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { accountIdOf, DEFAULT_ACCOUNT_ID } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
@@ -23,7 +24,6 @@ import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
 import { Button, RowLink } from '../components/Button';
 import { addExtraId, ChartPanel, chartBoxId, restoreId } from '../components/ChartPanel';
-import { Icon } from '../components/Icon';
 import { LegEditor } from '../components/LegEditor';
 import {
   LEG_ADD_CANCEL_ID,
@@ -45,16 +45,17 @@ import { ResnapshotBody } from '../components/Resnapshot';
 import { Segment } from '../components/Segment';
 import { Sheet } from '../components/Sheet';
 import {
+  ExitReasonField,
+  LcBasisField,
   LcFields,
   LegFields,
+  MoneyFields,
   TapFields,
   TradeCoreFields,
   type TradeFieldsProps,
-  TradeMoreBody,
 } from '../components/TradeFields';
 import { Verdict } from '../components/Verdict';
 import { accountChoiceKind, findAccount, selectedAccountId, switchHint } from '../lib/accounts';
-import { backLayers } from '../lib/back-layers';
 import { chartChangeCount, keptReadingSlots, keptReadingText } from '../lib/chart-slots';
 import {
   type AnySlot,
@@ -90,7 +91,7 @@ import {
   undoLegRemove,
 } from '../lib/legs-form';
 import { TIMEFRAME_NAME } from '../lib/reasons';
-import { type DraftAction, FIELD_LABEL, OPTIONAL_FIELDS } from '../lib/record-form';
+import { type DraftAction, FIELD_LABEL } from '../lib/record-form';
 import { FIELD_INPUT_ID, FIELDS_SHEET_TITLE, tradeSummary } from '../lib/record-screen';
 import {
   CHOICE_NAME,
@@ -101,7 +102,6 @@ import {
   wantsCurrentValues,
 } from '../lib/resnapshot';
 import { NavigatorContext } from '../lib/router';
-import { stepDismiss } from '../lib/sheet';
 import { addLegsBlock, legNoticeWithPnl } from '../lib/statement-add-legs';
 import { imageFileFromClipboard, type PasteTarget } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
@@ -119,9 +119,6 @@ const SUBMIT_ID = 'edit-submit';
 const IDS = partIds('edit');
 /** 「今の値と比べる」の行（比較のシートを閉じたらここへフォーカスが戻る） */
 export const COMPARE_ROW_ID = 'edit-compare';
-const MORE_ROW_ID = 'edit-more';
-/** 取引の欄のシートの段 2（ほかの欄）の戻るの層（足 1 本の欄は並列のシートで、シート自身の 1 段。#281） */
-const MORE_LAYER = `${EDIT_SHEET_ID.fields}~more`;
 
 function TradeEditScreen({
   id,
@@ -220,32 +217,6 @@ function TradeEditScreen({
     }
   }, [state.phase, state.error, id, nav]);
 
-  // 取引の欄のシートの段 2（ほかの欄）は戻るの層を 1 段積む（戻る・Esc で段 1 へ。記録する画面と同じ。ui-guidelines 9.3・9.7）
-  const moreLayered = useRef(false);
-  useEffect(
-    () => () => {
-      if (!moreLayered.current) return;
-      moreLayered.current = false;
-      backLayers()?.close(MORE_LAYER);
-    },
-    [],
-  );
-  useLayoutEffect(() => {
-    const layers = backLayers();
-    if (!layers) return;
-    const want = sheet?.kind === 'fields' && sheet.step === 'more';
-    if (want && !moreLayered.current) {
-      layers.open(MORE_LAYER, () => {
-        moreLayered.current = false;
-        setSheet((cur) => (cur?.kind === 'fields' ? { kind: 'fields', step: 'main' } : cur));
-      });
-      moreLayered.current = true;
-    } else if (!want && moreLayered.current) {
-      layers.close(MORE_LAYER);
-      moreLayered.current = false;
-    }
-  });
-
   /**
    * シートを開く・替える・閉じる。名指した欄から開いたら、開いた後にその欄へフォーカスを移す。足のシートを閉じたら、その足の行
    * （［＋ 足］ で足した足も、足した行）へ。消して閉じたら ［元に戻す］ へ（#281。シートの部品が開いたボタンへ戻した後に移す）。
@@ -342,6 +313,8 @@ function TradeEditScreen({
           lossPlanUp: s.read.option?.lossPlanUp === true,
           // 足は画面の足のカード（シートを開かずに足の行・［＋ 足］ へ。#281）
           legsOnPage: true,
+          // 「ほかの欄」の段が無い: 損益・手数料は取引のシート、LC の根拠・決済の理由・見込みは画面（#282）
+          splitMore: true,
         });
         if (press.kind === 'save') {
           void controller.save();
@@ -351,10 +324,9 @@ function TradeEditScreen({
         setAttempted(true);
         const t = press.target;
         if (!t) return;
+        // 取引のシート（損益・手数料を含む）か、画面（足のカード・計画・実行。シートを閉じる）。編集に「ほかの欄」の段は無い（#282）
         if (t.place === 'main' || t.place === 'more') {
-          const want = t.place;
-          if (!(sheet?.kind === 'fields' && sheet.step === want))
-            setSheet({ kind: 'fields', step: want });
+          if (sheet?.kind !== 'fields') setSheet({ kind: 'fields' });
         } else if (sheet !== null) setSheet(null);
         if (t.elementId) focusFixField(t.elementId);
       }}
@@ -485,24 +457,6 @@ export function TradeEditView(p: TradeEditViewProps) {
   );
 }
 
-/**
- * 「ほかの欄（任意）›」の行の右の添え（誤り → 通貨の違う口座へ替えて損益・手数料を空に戻した → 入れた欄の数。無ければ出さない）。
- * 空に戻したことは口座の欄の下の 1 行でも言う（#47 PR-2・U33。#131 でその場で開かず、添えで示す）
- */
-function moreMeta(
-  d: EditState['draft'],
-  errors: EditState['read']['errors'],
-  cleared: boolean,
-  /** LC での損失の見込みが「ほかの欄」にある（オプションの形で、LC の枠に上げていない。#117） */
-  lossPlanInMore = false,
-): string | null {
-  if (OPTIONAL_FIELDS.some((f) => errors[f] !== undefined)) return '誤りあり';
-  if (lossPlanInMore && errors.lcLossPlan !== undefined) return '誤りあり';
-  if (cleared) return '空に戻しました';
-  const filled = [d.pnlYen, d.feeYen].filter((v) => v.trim() !== '').length;
-  return filled > 0 ? `${filled} 欄` : null;
-}
-
 /** 編集の 1 画面の形（記録する画面と同じ部品。hook を持たない） */
 function TradeEditBody(p: TradeEditViewProps) {
   const { state } = p;
@@ -568,6 +522,8 @@ function TradeEditBody(p: TradeEditViewProps) {
     onUpdate: p.onUpdate,
     // 足の一覧は取引の欄のシートではなく画面の足のカード（#281）
     legsOnPage: true,
+    // LC での損失の見込みは計画のカードの LC の後（「ほかの欄」の段が無い。#282）
+    lossPlanInPlan: true,
     // 前からの「価格あり・決めていなかった」の取引だけ、LC を入る前に決めていたかを聞く（C57・#202）
     ...(state.trade && asksLcDecided(state.trade.record) ? { askLcDecided: true } : {}),
     ...(currency ? { currency } : {}),
@@ -578,6 +534,7 @@ function TradeEditBody(p: TradeEditViewProps) {
             legErrorAt: legFixOf(read, {
               lossPlanUp: read.option.lossPlanUp === true,
               legsOnPage: true,
+              splitMore: true,
             }),
             onOpenLeg: openLeg,
             onAddLeg: () => {
@@ -614,7 +571,6 @@ function TradeEditBody(p: TradeEditViewProps) {
         }
       : {}),
   };
-  const step2 = sheet?.kind === 'fields' && sheet.step === 'more';
   const choice = accountChoiceKind(state.accounts.length);
   const account = findAccount(accountId, state.accounts);
   const line = editVerdictLine(read, state.preview, errorLabels);
@@ -647,12 +603,10 @@ function TradeEditBody(p: TradeEditViewProps) {
           </PartTitle>
           <SummaryCard
             prefix="edit"
-            summary={tradeSummary(d, e, {}, read.option, read.currency?.account)}
+            summary={tradeSummary(d, e, {}, read.option, read.currency?.account, 'edit')}
             accountChip={choice === 'select' && account ? account.name : null}
             attempted={p.attempted === true}
-            onFields={(focus) =>
-              openSheet({ kind: 'fields', step: 'main', ...(focus ? { focus } : {}) })
-            }
+            onFields={(focus) => openSheet({ kind: 'fields', ...(focus ? { focus } : {}) })}
           >
             {choice === 'segment' ? (
               <div class="rsum__accounts">
@@ -681,6 +635,8 @@ function TradeEditBody(p: TradeEditViewProps) {
             {EDIT_PART_TITLE.plan}
           </PartTitle>
           <LcFields {...fields} />
+          {/* LC の根拠（「ほかの欄」から移した。#282・C83） */}
+          <LcBasisField {...fields} />
         </section>
 
         <section class="record__taps" aria-labelledby="edit-action-title">
@@ -699,6 +655,8 @@ function TradeEditBody(p: TradeEditViewProps) {
               ]}
             />
           ) : null}
+          {/* 決済の理由（「ほかの欄」から移した。#282・C83） */}
+          <ExitReasonField {...fields} />
         </section>
 
         <MiniCharts
@@ -730,56 +688,23 @@ function TradeEditBody(p: TradeEditViewProps) {
 
         <p class="edit__elsewhere">{EDIT_ELSEWHERE_NOTE}</p>
 
-        {/* シート「取引」（要約の ［編集］・名指しの欄。足の一覧は画面の足のカード・#281）。段 2 = ほかの欄（任意） */}
+        {/* シート「取引」（要約の ［編集］・名指しの欄。段なし。足の一覧は画面の足のカード・#281。損益・手数料は決済の時刻の後・#282） */}
         <Sheet
           id={EDIT_SHEET_ID.fields}
           open={sheet?.kind === 'fields'}
           kind="form"
-          title={
-            sheet?.kind === 'fields' && sheet.step === 'more'
-              ? 'ほかの欄（任意）'
-              : FIELDS_SHEET_TITLE
-          }
-          lead={
-            step2 ? (
-              <button
-                type="button"
-                class="info__up"
-                aria-label={`${FIELDS_SHEET_TITLE}へ戻る`}
-                onClick={() => openSheet({ kind: 'fields', step: 'main' })}
-              >
-                <Icon name="back" />
-                <span>{FIELDS_SHEET_TITLE}</span>
-              </button>
-            ) : null
-          }
-          focusKey={sheet?.kind === 'fields' ? sheet.step : 'none'}
-          onDismiss={(reason) => {
-            const up = step2 ? stepDismiss(reason, 1) === 'up' : false;
-            openSheet(up ? { kind: 'fields', step: 'main' } : null);
-          }}
+          title={FIELDS_SHEET_TITLE}
+          onDismiss={() => openSheet(null)}
         >
-          {sheet?.kind === 'fields' && sheet.step === 'more' ? (
-            <div class="record__sheetbody">
-              <TradeMoreBody {...fields} />
-            </div>
-          ) : (
-            <div class="record__sheetbody">
-              <TradeCoreFields
-                {...fields}
-                accounts={choice === 'select' ? state.accounts : []}
-                accountId={accountId}
-                {...(choice === 'select' ? { accountHint } : {})}
-              />
-              <RowLink
-                id={MORE_ROW_ID}
-                onClick={() => openSheet({ kind: 'fields', step: 'more' })}
-                meta={moreMeta(d, e, state.currencyCleared, read.option?.lossPlanUp === false)}
-              >
-                ほかの欄（任意）
-              </RowLink>
-            </div>
-          )}
+          <div class="record__sheetbody">
+            <TradeCoreFields
+              {...fields}
+              accounts={choice === 'select' ? state.accounts : []}
+              accountId={accountId}
+              {...(choice === 'select' ? { accountHint } : {})}
+            />
+            <MoneyFields {...fields} />
+          </div>
         </Sheet>
 
         {/* シート「足 N」（足のカードの行・［＋ 足］。段なし = 戻るの層はシートの 1 段だけ。#281・C83・7.6） */}

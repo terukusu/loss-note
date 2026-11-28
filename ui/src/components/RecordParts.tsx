@@ -1,6 +1,6 @@
 // 記録する（#130）と編集（#131）の全画面のシートが共有する部品（設計書 9.2「形は記録すると同じ」・docs/ui-guidelines.md 9.4）。
 // hook を持たない。id は接頭辞（record / edit）で作り、同じ画面に 2 つ置かない。
-// - SummaryCard: 取引の欄の 3 行の要約・［編集］（取引の欄のシート）・名指しのチップ・口座の札 / Segment・状態の文
+// - SummaryCard: 取引の欄の 3 行の要約（編集の画面は 4 行 = 時刻の行と損益・手数料の行。#282）・［編集］（取引の欄のシート）・名指しのチップ・口座の札 / Segment・状態の文
 // - MiniCharts: チャートの小さな 2 枠（横に並べる）と、その下のチャートの注意（常に出す。C38）。記録する画面は 2 段目のチャートの
 //   入れ口もこれ（明細のカードの外。#261・設計書 C74）
 // - VerdictLineButton: 下の帯の判定の 1 行（押すと判定のシート）。危ない勝ちは R の代わりに帯の文（#227）
@@ -131,8 +131,14 @@ export function SummaryCard(p: SummaryCardProps) {
           <Parts parts={sum.line2Parts} />
         </p>
         <p class="rsum__l3" aria-hidden="true">
-          <Parts parts={sum.line3Parts} pnl={sum.pnl} />
+          <Parts parts={sum.line3Parts} pnl={sum.line4Parts ? undefined : sum.pnl} />
         </p>
+        {/* 編集の形の 4 行目（損益・手数料。#282） */}
+        {sum.line4Parts ? (
+          <p class="rsum__l4" aria-hidden="true">
+            <Parts parts={sum.line4Parts} pnl={sum.pnl} />
+          </p>
+        ) : null}
         <p class="sr-only">{sum.spoken}</p>
       </div>
       {sum.named.length > 0 ? (
@@ -168,16 +174,18 @@ function Parts({
   readonly parts: readonly string[];
   readonly pnl?: string | undefined;
 }) {
-  const last = parts.length - 1;
+  // 損益の数を持つ塊（記録する画面の 3 行目は最後の塊の末尾、編集の 4 行目は先頭の塊の「 ·」の前。#282）
+  const at = pnl === undefined ? -1 : parts.findIndex((t) => t.includes(pnl));
   return (
     <>
       {parts.map((t, i) => (
         <Fragment key={i}>
           {i > 0 ? ' ' : null}
-          {pnl !== undefined && i === last && t.endsWith(pnl) ? (
+          {pnl !== undefined && i === at ? (
             <span class="rsum__part">
-              {t.slice(0, t.length - pnl.length)}
+              {t.slice(0, t.lastIndexOf(pnl))}
               <span class="rsum__pnl">{pnl}</span>
+              {t.slice(t.lastIndexOf(pnl) + pnl.length)}
             </span>
           ) : (
             <span class="rsum__part">{t}</span>

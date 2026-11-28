@@ -569,11 +569,29 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
 
     it('AC-5: 「取引」のシートに足の一覧は無い（数量も無い）', async () => {
       const { tree } = await open();
-      const sheet = fieldsSheet(tree({ kind: 'fields', step: 'main' }));
+      const sheet = fieldsSheet(tree({ kind: 'fields' }));
       expect(labels([sheet])).not.toContain('数量');
       expect(all([sheet], (e) => e.props.class === 'legs')).toHaveLength(0);
       expect(byId([sheet], `${LEG_LIST_ID}-add`)).toBeUndefined();
       expect(all([sheet], (e) => e.props.id === 'record-entry')).toHaveLength(1);
+    });
+
+    it('#282 AC-3 例 7: 「最大損失まで」を選んでいないと、LC での損失の見込みは計画のカードの LC の後（「i」は無い）。「取引」のシートには無い', async () => {
+      const { c, tree } = await open();
+      c.update({ type: 'set', field: 'lcMaxLoss', value: false });
+      c.update({ type: 'set', field: 'lc', value: '37500' });
+      expect(c.getState().read.option?.lossPlanUp).toBe(false);
+      const main = tree(null);
+      const plan = all(page(main), (e) => e.props.class === 'record__lc')[0] as El;
+      const ids = all([plan], (e) => e.type === 'input' && e.props.type !== 'radio').map((e) =>
+        String(e.props.id),
+      );
+      expect(ids).toEqual(['record-lc', 'record-loss-plan', 'record-broken']);
+      expect(byId([plan], LOSS_PLAN_INFO.id)).toBeUndefined();
+      expect(byId([fieldsSheet(tree({ kind: 'fields' }))], 'record-loss-plan')).toBeUndefined();
+      // 「最大損失まで」を選ぶと見込みの欄は出さない（今の規則のまま）
+      c.update({ type: 'set', field: 'lcMaxLoss', value: true });
+      expect(byId(page(tree(null)), 'record-loss-plan')).toBeUndefined();
     });
 
     it('AC-2・AC-3 例 2・4: 行を押すと並列のシート「足 N」、［＋ 足］ は写した行を足してそのシートを開く', async () => {

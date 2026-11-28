@@ -34,7 +34,7 @@ import {
   verdictLine,
 } from '../../ui/src/lib/record-screen';
 import { gateReading } from '../../ui/src/lib/statement-fill';
-import { CAPITAL_1M, draft, E1, E3, E10 } from './helpers/record-drafts';
+import { CAPITAL_1M, draft, E1, E2, E3, E10 } from './helpers/record-drafts';
 
 describe('明細の場所の 3 つの状態（AC-2・AC-3）', () => {
   it('明細が無い → 選ぶ前、読み取り中（preparing / reading）→ 読み取り中、読めた → 読み取りの後', () => {
@@ -570,5 +570,58 @@ describe('今の件がオプションのポジションの明細か（#288）', 
     expect(optionStatement({ phase: 'ready', index: 1, rows: [opt, {}] })).toBe(false);
     expect(optionStatement({ phase: 'reading', index: 0, rows: [opt] })).toBe(false);
     expect(optionStatement(undefined)).toBe(false);
+  });
+});
+
+describe('#282 編集の画面の要約の 4 行（AC-4・AC-5。例の番号は Issue の表）', () => {
+  const ex1 = {
+    ...E2,
+    entryTime: '2026-03-03T09:00',
+    pnlYen: '-8000',
+    feeYen: '120',
+  } as Draft;
+  it('例 1: 3 行目が時刻の行「エントリー → 決済」、4 行目が「損益 −8,000円 · 手数料 120円」', () => {
+    const s = tradeSummary(ex1, readDraft(ex1, CAPITAL_1M).errors, {}, undefined, 'JPY', 'edit');
+    expect(s.line2).toBe('L · 数量 10,000 · イン 100 → 決済 99.5');
+    expect(s.line3).toBe('3/3 09:00 → 3/4 10:00');
+    expect(s.line3Parts).toEqual(['3/3 09:00 →', '3/4 10:00']);
+    expect(s.line4).toBe('損益 −8,000円 · 手数料 120円');
+    expect(s.line4Parts).toEqual(['損益 −8,000円 ·', '手数料 120円']);
+    expect(s.pnl).toBe('−8,000円');
+    expect(s.spoken).toContain('エントリー 3/3 09:00、決済 3/4 10:00、損益 −8,000円、手数料 120円');
+    expect(s.named).toEqual([]);
+  });
+  it('例 2: エントリーの時刻・手数料が空 → 「3/4 10:00 決済」「損益 −8,000円 · 手数料 —」', () => {
+    const d = { ...ex1, entryTime: '', feeYen: '' } as Draft;
+    const s = tradeSummary(d, readDraft(d, CAPITAL_1M).errors, {}, undefined, 'JPY', 'edit');
+    expect(s.line3).toBe('3/4 10:00 決済');
+    expect(s.line4).toBe('損益 −8,000円 · 手数料 —');
+    expect(s.spoken).toContain('手数料 未入力');
+  });
+  it('損益も無い取引は「損益 — · 手数料 —」（行は常に出す）', () => {
+    const d = { ...ex1, pnlYen: '', feeYen: '' } as Draft;
+    const s = tradeSummary(d, readDraft(d, CAPITAL_1M).errors, {}, undefined, 'JPY', 'edit');
+    expect(s.line4).toBe('損益 — · 手数料 —');
+    expect(s.pnl).toBeUndefined();
+  });
+  it('例 4: 手数料・損益の誤りは「—」にして名指す（記録する画面の 3 行の形は名指さない = 今のまま）', () => {
+    const d = { ...ex1, feeYen: 'abc', pnlYen: 'x' } as Draft;
+    const errors = readDraft(d, CAPITAL_1M).errors;
+    expect(errors.feeYen).toBeDefined();
+    const s = tradeSummary(d, errors, {}, undefined, 'JPY', 'edit');
+    expect(s.line4).toBe('損益 — · 手数料 —');
+    expect(s.named.map((n) => [n.field, n.kind])).toEqual([
+      ['pnlYen', 'error'],
+      ['feeYen', 'error'],
+    ]);
+    const rec = tradeSummary(d, errors, {});
+    expect(rec.named).toEqual([]);
+    expect(rec.line4).toBeUndefined();
+  });
+  it('例 10・KEEP-3: 記録する画面の形（省いた）は 3 行のまま（3 行目 = 決済の時刻・明細の損益）', () => {
+    const s = tradeSummary(ex1, readDraft(ex1, CAPITAL_1M).errors, {});
+    expect(s.line3).toBe('3/4 10:00 決済 · 明細の損益 −8,000円');
+    expect(s.line4).toBeUndefined();
+    expect(s.line4Parts).toBeUndefined();
   });
 });

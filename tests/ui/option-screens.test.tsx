@@ -435,6 +435,13 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
     expect(all(tree, (e) => e.props.class === 'legtable__card')).toHaveLength(2);
     const { legs: _legs, ...plain } = t.record;
     expect(byId(detail({ ...t, record: plain }), LEG_TABLE_TITLE_ID)).toBeUndefined();
+    // #283 AC-1 例 2: 足の表の見出しの行に ［編集］（読み上げ「足を編集」）→ 編集の足のカード。足を持たなければ無い（例 1）
+    const legEdit = (tr: Node[]) =>
+      all(tr, (e) => e.type === 'a' && e.props['aria-label'] === '足を編集').map(
+        (a) => a.props.href,
+      );
+    expect(legEdit(tree)).toEqual([`/trades/${t.id}/edit?part=legs`]);
+    expect(legEdit(detail({ ...t, record: plain }))).toEqual([]);
   });
 
   it('レビュー B1: 「最大損失まで」の取引も「LC を入る前に決めていたか」を札と「すべての欄」に出し（C の原因が見える）、LC を動かしたかは出さない', () => {

@@ -55,7 +55,12 @@ export interface VerdictProps {
    */
   readonly chartConflict?: string | null;
   /** 3 つのタップの答え（取引の詳細だけ。理由の下に札で並べる。#34） */
-  readonly taps?: { readonly items: readonly TapAnswer[]; readonly note: string | null };
+  readonly taps?: {
+    readonly items: readonly TapAnswer[];
+    readonly note: string | null;
+    /** 札の後ろの操作（取引の詳細の ［計画を編集］ ［実行を編集］。札と同じ流れで折り返す。#283。省けば出さない） */
+    readonly edit?: ComponentChildren;
+  };
   /**
    * どの口座の資金で割ったかの 1 行（#47 U10・U17。口座が 2 つ以上のときだけ画面が渡す）。数の段のすぐ下に無色で出す
    */
@@ -81,7 +86,7 @@ export interface VerdictProps {
  * 問いの全文（「LC を入る前に決めていたか: 決めていた」）。札は折り返す流し込みで並べ、札ごとの「i」は置かない（問いの説明は
  * 入力の場所（記録する・編集）の「i」と用語集。#131 のデザインレビュー a1 で #57 のデザインレビュー 8 を取り下げた）
  */
-function Taps({ items, note }: NonNullable<VerdictProps['taps']>) {
+function Taps({ items, note, edit }: NonNullable<VerdictProps['taps']>) {
   return (
     <>
       <ul class="taps" aria-label={TAPS_LABEL}>
@@ -101,6 +106,8 @@ function Taps({ items, note }: NonNullable<VerdictProps['taps']>) {
             </span>
           </li>
         ))}
+        {/* 札の後ろに同じ流れで並べる（行を足さずに、空いていれば最後の札の行に入る。#283） */}
+        {edit ? <li class="taps__edit">{edit}</li> : null}
       </ul>
       {note ? <p class="verdict__aside">{note}</p> : null}
     </>

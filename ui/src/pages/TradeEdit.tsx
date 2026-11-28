@@ -5,7 +5,8 @@
 // タップ・決済の理由）・チャートの小さな 2 枠（チャートのシート）、
 // 下の帯に判定の 1 行（押すと判定のシート）と ［保存］。記録したときの値と今の値（#31）は 1 行「今の値と比べる」→ 比較のシート
 // （2 択「計算に使う値」）。詳細の比較のシートの ［編集で今の値にする］ から来たとき（?values=current）は、読み込んだ後に
-// 「今の値」を選ぶ（保存までは写し直さない）。
+// 「今の値」を選ぶ（保存までは写し直さない）。詳細の部分の ［編集］ から来たとき（?part=legs|plan|action|charts。#283）は、読み込んだ
+// 後にその部分のカードへスクロールして見出しへフォーカスする（開いた後の位置だけ。URL・戻るの規則は同じ）。
 // 直している間も判定・理由・R・リスク（%）はその場で出直し、資金・許容リスクは取引に写した値で計算する（今の設定を使わない）。
 // 明細の場所は出さない。チャート（#89）は記録する画面と同じ枠（ChartPanel）で追加・差し替え・削除・付属の枠ができ、[保存] で
 // 取引と一緒に 1 要求で保存する（✕ で捨てる。変更があればトーストの [元に戻す] で戻せる。画面を移っても変更は書きかけの置き場に
@@ -76,8 +77,10 @@ import {
   EDIT_ELSEWHERE_NOTE,
   EDIT_PART_TITLE,
   EDIT_SHEET_ID,
+  type EditPart,
   type EditSheet,
   editHeading,
+  editPartOf,
   editValuesNote,
   editVerdictLine,
   legSheetTitle,
@@ -119,6 +122,33 @@ const SUBMIT_ID = 'edit-submit';
 const IDS = partIds('edit');
 /** 「今の値と比べる」の行（比較のシートを閉じたらここへフォーカスが戻る） */
 export const COMPARE_ROW_ID = 'edit-compare';
+
+/** 部分のカードの見出しの id（計画・実行のカードの見出し。?part= で開いたときのフォーカスの先。#283） */
+export const EDIT_PLAN_TITLE_ID = 'edit-plan-title';
+export const EDIT_ACTION_TITLE_ID = 'edit-action-title';
+/** 詳細の部分の ［編集］ から入る部分（?part=）→ その部分のカードの見出しの id（#283・C83 の段階 E） */
+export const EDIT_PART_HEADING_ID: Readonly<Record<EditPart, string>> = {
+  legs: LEG_LIST_TITLE_ID,
+  plan: EDIT_PLAN_TITLE_ID,
+  action: EDIT_ACTION_TITLE_ID,
+  charts: IDS.chartsTitle,
+};
+
+/**
+ * 部分のカードを上の帯の下へスクロールし、見出しへフォーカスを移す（#283）。殻が画面の移りで題へフォーカスして先頭へ
+ * 戻した後に動かす。見出しが無い（足を持たない取引の足など）なら何もしない = 今の開き方
+ */
+function revealPart(headingId: string) {
+  setTimeout(() => {
+    requestAnimationFrame(() => {
+      const h = document.getElementById(headingId);
+      if (!h) return;
+      h.setAttribute('tabindex', '-1');
+      (h.closest('section') ?? h).scrollIntoView?.({ block: 'start' });
+      h.focus({ preventScroll: true });
+    });
+  }, 0);
+}
 
 function TradeEditScreen({
   id,
@@ -190,6 +220,15 @@ function TradeEditScreen({
     appliedCurrent.current = true;
     if (state.offer !== null && !state.refresh) controller.setRefresh(true);
   }, [wantCurrent, state.phase, state.offer, state.refresh, controller]);
+  // 詳細の部分の ［編集］ から来た（?part=。#283）: 読み込めたら 1 回だけ、その部分のカードへスクロールして見出しへフォーカス
+  // （借り直した書きかけは、もう読めているのですぐ。知らない値・無い部分は今の開き方のまま）
+  const wantPart = editPartOf(nav?.current.search ?? '');
+  const appliedPart = useRef(false);
+  useEffect(() => {
+    if (wantPart === null || appliedPart.current || state.phase !== 'editing') return;
+    appliedPart.current = true;
+    revealPart(EDIT_PART_HEADING_ID[wantPart]);
+  }, [wantPart, state.phase]);
   // 枠そのもの（輪と「ここに貼れます」が出ている状態）にフォーカスがあるときだけ、貼った画像をその枠へ（記録する画面と
   // 同じ行き先。#89）。ほかの貼り付けは横取りしない（編集には明細の枠が無い）
   useEffect(() => {
@@ -630,8 +669,8 @@ function TradeEditBody(p: TradeEditViewProps) {
           </section>
         ) : null}
 
-        <section class="record__lc" aria-labelledby="edit-plan-title">
-          <PartTitle id="edit-plan-title" visible>
+        <section class="record__lc" aria-labelledby={EDIT_PLAN_TITLE_ID}>
+          <PartTitle id={EDIT_PLAN_TITLE_ID} visible>
             {EDIT_PART_TITLE.plan}
           </PartTitle>
           <LcFields {...fields} />
@@ -639,8 +678,8 @@ function TradeEditBody(p: TradeEditViewProps) {
           <LcBasisField {...fields} />
         </section>
 
-        <section class="record__taps" aria-labelledby="edit-action-title">
-          <PartTitle id="edit-action-title" visible>
+        <section class="record__taps" aria-labelledby={EDIT_ACTION_TITLE_ID}>
+          <PartTitle id={EDIT_ACTION_TITLE_ID} visible>
             {EDIT_PART_TITLE.action}
           </PartTitle>
           <TapFields {...fields} moveHintInInfo />

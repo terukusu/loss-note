@@ -101,3 +101,23 @@ export function editHeading(
     label: `${name} ${sideTextOf(trade, 'short')} の取引を編集`,
   };
 }
+
+/**
+ * 詳細の部分から入る編集の部分（#283・設計書 C83 の段階 E・9.2）: 足・計画・実行・チャート。編集の URL の検索部分 `?part=` で
+ * 渡し、編集の画面は読み込んだ後にその部分のカードへスクロールして見出しへフォーカスする（`?values=current` と同じく、開いた
+ * 後の位置だけ。URL・戻るの規則は変えない）
+ */
+export const EDIT_PARTS = ['legs', 'plan', 'action', 'charts'] as const;
+export type EditPart = (typeof EDIT_PARTS)[number];
+export const EDIT_PART_PARAM = 'part';
+
+/** 編集の URL の検索部分から入る部分（無い・知らない値・空は null = 今の開き方） */
+export function editPartOf(search: string): EditPart | null {
+  let v: string | null;
+  try {
+    v = new URLSearchParams(search).get(EDIT_PART_PARAM);
+  } catch {
+    return null;
+  }
+  return (EDIT_PARTS as readonly string[]).includes(v ?? '') ? (v as EditPart) : null;
+}

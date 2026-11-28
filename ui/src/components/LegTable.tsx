@@ -3,15 +3,35 @@
 // 同じ行を 2 つの見せ方で持ち、CSS のコンテナクエリ（styles/legs.css）がどちらかを見せる。損益の数字に色は付けない（C34）
 import type { LegRowView } from '../lib/option-view';
 import '../styles/legs.css';
+import { Button } from './Button';
 
 export const LEG_TABLE_TITLE_ID = 'detail-legs-title';
 
-export function LegTable({ rows }: { readonly rows: readonly LegRowView[] }) {
+export function LegTable({
+  rows,
+  edit,
+}: {
+  readonly rows: readonly LegRowView[];
+  /** 見出しの行の右の ［編集］（編集の画面の足のカードへ。#283。省けば出さない = 直せない取引） */
+  readonly edit?: { readonly href: string; readonly label: string };
+}) {
+  const title = (
+    <h2 class="section__title" id={LEG_TABLE_TITLE_ID}>
+      足
+    </h2>
+  );
   return (
     <section class="card section legtable" aria-labelledby={LEG_TABLE_TITLE_ID}>
-      <h2 class="section__title" id={LEG_TABLE_TITLE_ID}>
-        足
-      </h2>
+      {edit ? (
+        <div class="section__head">
+          {title}
+          <Button href={edit.href} variant="secondary" size="sm" label={edit.label}>
+            編集
+          </Button>
+        </div>
+      ) : (
+        title
+      )}
       <div class="legtable__box">
         {/* 狭い列: 2 行のカード */}
         <ul class="legtable__cards">

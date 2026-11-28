@@ -50,9 +50,12 @@ import {
   DETAIL_SHEET_ID,
   type DetailSheet,
   detailActions,
+  EDIT_PART_LABEL,
+  editPartHref,
   fieldsHref,
   groupActionOf,
   shownJudgment,
+  TAPS_EDIT,
   WHY_INFO_ID,
   WHY_TITLE_ID,
   whyCardModel,
@@ -499,7 +502,25 @@ function DetailBody(p: TradeDetailViewProps) {
       titleId="detail-verdict-title"
       rulerFirst
       {...(accountLine === undefined ? {} : { account: accountLine })}
-      taps={{ items: tapAnswers(t, state.summary.judgment), note: timeframeNote(t) }}
+      taps={{
+        items: tapAnswers(t, state.summary.judgment),
+        note: timeframeNote(t),
+        // 計画・実行の答えから編集のその部分へ（直せる取引だけ。#283・C83 の段階 E）
+        ...(block === null
+          ? {
+              edit: (
+                <Button
+                  href={editPartHref(t.id, TAPS_EDIT.part)}
+                  variant="secondary"
+                  size="sm"
+                  label={TAPS_EDIT.label}
+                >
+                  編集
+                </Button>
+              ),
+            }
+          : {}),
+      }}
     />
   );
   return (
@@ -540,7 +561,14 @@ function DetailBody(p: TradeDetailViewProps) {
       )}
       {block !== null ? <p class="detail__note">{block}</p> : null}
       {/* オプションのポジションの足（#117。設計書 7.6。1R の出どころ・最大損失は判定のカードの行） */}
-      {t.record.legs !== undefined ? <LegTable rows={legRows(t)} /> : null}
+      {t.record.legs !== undefined ? (
+        <LegTable
+          rows={legRows(t)}
+          {...(block === null
+            ? { edit: { href: editPartHref(t.id, 'legs'), label: EDIT_PART_LABEL.legs } }
+            : {})}
+        />
+      ) : null}
       <ChartsView {...p} />
       {/* なぜの段（#248・C69）: 心理 → Good / More → 総評を 1 枚のカードに。判定のカードとチャート 2 枚を最初の画面に収める
           （#131 の D131）ため、チャートの下に置く */}
@@ -625,6 +653,9 @@ function ChartsView(p: TradeDetailViewProps) {
       onReload={() => p.onReloadChart(c.slot)}
     />
   );
+  // 直せる取引は、チャートの並びの最後の行の右に ［編集］（編集の画面のチャートのカードへ。#283）。1 画面目に判定とチャートを
+  // 収める（#131 の D131）ため、チャートの上には行を足さない
+  const editable = editBlock(state.trade) === null;
   return (
     <section class="dcharts" aria-labelledby="detail-charts-title">
       <h2 class="sr-only" id="detail-charts-title">
@@ -636,6 +667,18 @@ function ChartsView(p: TradeDetailViewProps) {
           <h3 class="charts__subtitle dcharts__subtitle">{EXTRA_TITLE}</h3>
           <div class="dcharts__grid">{extras.map(tile)}</div>
         </>
+      ) : null}
+      {editable ? (
+        <div class="dcharts__edit">
+          <Button
+            href={editPartHref(state.trade.id, 'charts')}
+            variant="secondary"
+            size="sm"
+            label={EDIT_PART_LABEL.charts}
+          >
+            編集
+          </Button>
+        </div>
       ) : null}
     </section>
   );

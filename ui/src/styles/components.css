@@ -1787,6 +1787,13 @@ a.chip.chip--selected:active,
   }
 }
 
+/* 答えの札の後ろの ［編集］（取引の詳細だけ。#283）。札と同じ流れに置き、当たりは 44px のまま上下を札の行へ食い込ませて、行の高さを
+   札と同じに近づける（1 画面目に判定とチャートを収める。#131） */
+.taps__edit {
+  display: inline-flex;
+  margin-block: calc(var(--sp-2) * -1);
+}
+
 .taps__item--off .taps__chip {
   border: 1.5px solid var(--ink);
   font-weight: var(--fw-bold);

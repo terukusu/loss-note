@@ -7,6 +7,7 @@ import type { Grade, Judgment } from '../../../core/judge';
 import type { StoredTrade } from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
 import type { AnySlot } from './charts';
+import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
 import type { GroupDetail } from './trade-detail-controller';
 import type { ChartSlotView } from './trade-view';
 
@@ -175,3 +176,26 @@ export function whyCardModel(
     comment: preview === null ? null : { preview },
   };
 }
+
+/** 詳細の部分の ［編集］ の行き先（#283・C83 の段階 E）: 編集の画面をその部分で開く */
+export function editPartHref(id: string, part: EditPart): string {
+  return `/trades/${id}/edit?${EDIT_PART_PARAM}=${part}`;
+}
+
+/** 部分の ［編集］ の読み上げの名前（見える文字はどれも「編集」） */
+export const EDIT_PART_LABEL: Readonly<Record<EditPart, string>> = {
+  legs: '足を編集',
+  plan: '計画を編集',
+  action: '実行を編集',
+  charts: 'チャートを編集',
+};
+
+/**
+ * 判定のカードの答えの札（計画の LC を入る前に決めていたか・実行の LC を動かしたか・時間足）の後ろの ［編集］ 1 つ（#283）。
+ * 札と同じ流れに置き、1 画面目に判定とチャートを収める（#131 の D131）ため 1 つにまとめる。行き先は計画のカード（実行の
+ * カードはそのすぐ下）
+ */
+export const TAPS_EDIT = { part: 'plan', label: '計画と実行を編集' } as const satisfies {
+  readonly part: EditPart;
+  readonly label: string;
+};

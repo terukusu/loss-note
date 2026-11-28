@@ -26,7 +26,7 @@ export const title = 'オプションのポジション';
 export async function flows(kit) {
   const { base, check, expectEq, recordContext } = kit;
   // OPT117（#117）: オプションのポジションの足。架空の銘柄（商品の形 = オプション）と、合成の fixture（option-legs.json の P1）の
-  // 取引で、記録する画面の 2 段目の取引の欄のシートの段 leg（［＋ 足］）・詳細の足の表・編集の段 leg を開き、シートが窓の中・
+  // 取引で、記録する画面の 2 段目の取引の欄のシートの段 leg（［＋ 足］）・詳細の足の表・編集の足のカードと足のシート（#281）を開き、シートが窓の中・
   // 横のスクロール 0 を見る。編集は何も変えずに保存し、PUT の本文に足が載る（#116 の 409 legsMissing を避ける）。
   // --shots なら 3 つ（記録の段 leg・詳細・編集の段 leg）だけ撮る（ダーク）
   await check('OPT117', async () => {
@@ -183,21 +183,105 @@ export async function flows(kit) {
       expectEq(await hscroll(), 0, '詳細の横のスクロール');
       await p.locator('.legtable').scrollIntoViewIfNeeded();
       await shot('opt-detail');
-      // 編集: 取引の欄のシートの足の行 → 段 leg。閉じて何も変えずに保存 → PUT に足
+      // 編集（#281・C83）: 足は画面の足のカード（シートの外）。見出しは ポジション → 足 → 計画 → 実行 → チャート。足の行 → 並列の
+      // シート「足 N」（前の段へ戻るボタンなし）→ ✕・Esc・戻るのどれでも 1 回で閉じ、フォーカスは足の行へ。［＋ 足］ → 足した足の
+      // シート → 閉じたら足した行へ。消すとシートが閉じて ［元に戻す］ へ。何も変えない形に戻して保存 → PUT に足
       await p.goto(`${base}/trades/x-opt1/edit`);
       await waitReady(p, '取引を編集');
       await p.locator('#edit-submit').waitFor();
-      await openEditFields(p);
-      await p.locator('#record-legs-1').click();
-      await expectPollAsync(
-        async () => (await titleOf('edit-fields-sheet')) === '足 2',
-        '編集の段 leg の題',
+      const nLegs = fx.record.legs.length;
+      await p.locator('#record-legs .legs__item').first().waitFor({ timeout: 10000 });
+      expectEq(await p.locator('dialog.sheet[open]').count(), 0, '開いたときのシート');
+      expectEq(await p.locator('#record-legs .legs__item').count(), nLegs, '画面の足の行');
+      expectEq(await p.locator('dialog #record-legs').count(), 0, '足の一覧はシートの外');
+      const parts = (await p.locator('.record--edit .part__title').allTextContents()).map((x) =>
+        x.trim(),
       );
-      await settleSheet(p);
-      expectSheetInWindow(await sheetBox(p, '#edit-fields-sheet[open]'), '編集の段 leg');
+      expectEq(
+        parts.join(' → '),
+        'ポジション → 足 → 計画（入る前に決めたこと） → 実行（決済までの行動） → チャート',
+        '部分の見出しの並び',
+      );
+      expectEq(await hscroll(), 0, '編集の足のカードの横のスクロール');
+      await p.locator('#record-legs').scrollIntoViewIfNeeded();
+      await shot('opt-edit-legs');
+      const activeId = () => p.evaluate(() => document.activeElement?.id ?? '');
+      const legSheetOpen = () => p.locator('#edit-leg-sheet[open]').count();
+      const openLegRow = async (i) => {
+        await p.locator(`#record-legs-${i}`).click();
+        await expectPollAsync(
+          async () => (await titleOf('edit-leg-sheet')) === `足 ${i + 1}`,
+          `足 ${i + 1} のシートの題`,
+        );
+        await settleSheet(p);
+      };
+      const closedTo = async (want, what) => {
+        await expectPollAsync(async () => (await legSheetOpen()) === 0, `${what}で閉じる`);
+        await settleSheet(p);
+        expectEq(await p.locator('dialog.sheet[open]').count(), 0, `${what}の後のシート`);
+        await expectPollAsync(async () => (await activeId()) === want, `${what}の後のフォーカス`);
+      };
+      await openLegRow(1);
+      expectEq(
+        await p.locator('#edit-leg-sheet[open] .info__up').count(),
+        0,
+        '足のシートに前の段へ戻るボタンなし',
+      );
+      expectSheetInWindow(await sheetBox(p, '#edit-leg-sheet[open]'), '編集の足のシート');
       expectEq(await hscroll(), 0, '編集の横のスクロール');
       await shot('opt-edit-leg');
-      await closeSheets(p);
+      await p.locator('#edit-leg-sheet[open] .sheet__close').click();
+      await closedTo('record-legs-1', '✕');
+      await openLegRow(1);
+      await p.keyboard.press('Escape');
+      await closedTo('record-legs-1', 'Esc');
+      await openLegRow(1);
+      await p.goBack();
+      await closedTo('record-legs-1', '戻る');
+      expectEq(new URL(p.url()).pathname, '/trades/x-opt1/edit', '戻るの後も編集の画面');
+      // ［＋ 足］ → 足 N+1 のシート → ✕ で足した行へ
+      await p.locator('#record-legs-add').click();
+      await expectPollAsync(
+        async () => (await titleOf('edit-leg-sheet')) === `足 ${nLegs + 1}`,
+        '［＋ 足］ で開いたシートの題',
+      );
+      await settleSheet(p);
+      await p.locator('#edit-leg-sheet[open] .sheet__close').click();
+      await closedTo(`record-legs-${nLegs}`, '［＋ 足］ の後の ✕');
+      expectEq(await p.locator('#record-legs .legs__item').count(), nLegs + 1, '足した後の行');
+      // 足した足を消す → シートが閉じて ［元に戻す］ へ（足は元の本数）
+      await openLegRow(nLegs);
+      await p.locator(`#leg-${nLegs}-remove`).click();
+      await closedTo('record-legs-undo', '削除');
+      expectEq(await p.locator('#record-legs .legs__item').count(), nLegs, '消した後の行');
+      expectEq(
+        ((await p.locator('#record-legs .legs__removed').first().textContent()) ?? '').includes(
+          `足 ${nLegs + 1} を削除しました`,
+        ),
+        true,
+        '消した知らせは足のカードの中',
+      );
+      // 押した後（#290・C85）: 足 2 の行使価格を空にして ［保存］ → 送らず、シートを開かずに画面の足 2 の行へ（赤の 1 行が指す先）
+      await openLegRow(1);
+      const strike = p.locator('#leg-1-strike');
+      const strikeWas = await strike.inputValue();
+      await strike.fill('');
+      await p.locator('#edit-leg-sheet[open] .sheet__close').click();
+      await closedTo('record-legs-1', '行使価格を空にした後の ✕');
+      await p.locator('#edit-submit').click();
+      await p.waitForTimeout(300);
+      expectEq(fake.puts.length, 0, '足りない足で押した後の PUT');
+      expectEq(await p.locator('dialog.sheet[open]').count(), 0, '足りない足で押した後のシート');
+      expectEq(await activeId(), 'record-legs-1', '足りない足で押した後のフォーカス');
+      expectEq(
+        await p.locator('#record-legs-1').getAttribute('aria-invalid'),
+        'true',
+        '足 2 の行の aria-invalid',
+      );
+      await openLegRow(1);
+      await strike.fill(strikeWas);
+      await p.locator('#edit-leg-sheet[open] .sheet__close').click();
+      await closedTo('record-legs-1', '行使価格を戻した後の ✕');
       await p.locator('#edit-submit').click();
       await expectPollAsync(async () => fake.puts.length === 1, 'PUT が届く');
       const legs = fake.puts[0].body?.legs;
@@ -206,7 +290,7 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '記録の段 leg（2 列で決済・満期で消滅まで窓の中）・10 本で横 0 と 11 本目は押せない・消して ［元に戻す］、詳細の足の表（390 カード / 1440 表・10 本で横 0）・編集の段 leg が窓の中で横 0、編集の保存の PUT に足 3 本';
+    return '記録の段 leg（2 列で決済・満期で消滅まで窓の中）・10 本で横 0 と 11 本目は押せない・消して ［元に戻す］、詳細の足の表（390 カード / 1440 表・10 本で横 0）・編集は足のカード（見出しの並び・シートの外に足の行）→ 足のシート（窓の中・横 0）を ✕ / Esc / 戻るで閉じて足の行へ、［＋ 足］ → 足した行へ、消して ［元に戻す］ へ、保存の PUT に足 3 本';
   });
 
   // OPT118（#118）: 明細のオプションの行 → ポジションの下書き。偽の読み取りが架空のオプションの行 3 本（同じ日の 2 本 = 1 件、
@@ -823,9 +907,9 @@ export async function flows(kit) {
     return '幅 360: まとめて選んだ 2 枚目の明細は足に追加（足 3 本・チャートの枠は空・2 段目に知らせと ［元に戻す］・送信は明細 2 回とチャート 1 回）、1 段目の ［明細を追加］ で追加（枠の中の知らせと ［元に戻す］ が窓の中）。どれも横 0';
   });
 
-  // OPT263（#263・C82）: 編集の画面で明細から足を追加する。幅 360 で、保存済みの足 2 本（架空）の取引を編集で開き、取引の欄の
-  // シートの足の一覧 → ［明細から追加］ → 明細（1 本）を見る。状態: 押せる・読み取り中（押せない・［キャンセル］・［保存する］ は押しても
-  // 送らない。#290）・追加した後の知らせと ［元に戻す］。どれも横 0・シートが窓の中。保存の PUT の明細の損益 = 89,000 − 60,500 =
+  // OPT263（#263・C82）: 編集の画面で明細から足を追加する。幅 360 で、保存済みの足 2 本（架空）の取引を編集で開き、画面の足の
+  // カード（#281）→ ［明細から追加］ → 明細（1 本）を見る。状態: 押せる・読み取り中（押せない・［キャンセル］・［保存する］ は押しても
+  // 送らない。#290）・追加した後の知らせと ［元に戻す］（シートの開け閉めで消えず、画面を離れたら消える。#281）。どれも横 0。保存の PUT の明細の損益 = 89,000 − 60,500 =
   // 28,500・手数料 1,000 + 500。--shots なら 2 枚（読み取り中・追加した後。ダーク）
   await check('OPT263', async () => {
     const { c, p, fake, errors } = await recordContext();
@@ -955,9 +1039,10 @@ export async function flows(kit) {
       await p.goto(`${base}/trades/x-opt263/edit`);
       await waitReady(p, '取引を編集');
       await p.locator('#edit-submit').waitFor();
-      await openEditFields(p);
+      // 足のカードは画面の上（シートを開かない。#281）
       await from.scrollIntoViewIfNeeded();
       expectEq(await items(), 2, '開いたときの足');
+      expectEq(await p.locator('dialog.sheet[open]').count(), 0, '開いたときのシート');
       expectEq(await from.isDisabled(), false, '［明細から追加］ が押せる');
       expectEq(await hscroll(), 0, '押せる状態の横のスクロール');
       const sent = fake.reads.length;
@@ -967,11 +1052,8 @@ export async function flows(kit) {
       await status.getByText('明細の足を読み取っています…').waitFor({ timeout: 5000 });
       expectEq(await from.isDisabled(), true, '読み取り中は押せない');
       await p.locator('#record-legs-from-cancel').waitFor({ state: 'visible', timeout: 5000 });
-      await settleSheet(p);
-      expectSheetInWindow(await sheetBox(p, '#edit-fields-sheet[open]'), '読み取り中のシート');
       expectEq(await hscroll(), 0, '読み取り中の横のスクロール');
       await shot('opt263-reading');
-      await closeSheets(p);
       // 読み取り中も ［保存］ は押せる形のまま。押しても送らず、欄へも移さない（#290・C85 の R6）
       expectEq(await p.locator('#edit-submit').isDisabled(), false, '読み取り中の ［保存する］');
       {
@@ -981,16 +1063,34 @@ export async function flows(kit) {
         expectEq(fake.puts.length, before, '読み取り中に押した後の PUT');
         expectEq(await p.locator('dialog.sheet[open]').count(), 0, '読み取り中に押した後のシート');
       }
-      await openEditFields(p);
       await expectPollAsync(async () => (await items()) === 3, '追加した後の足');
       expectEq(fake.reads.length, sent + 1, 'AI への送信 1 回');
       await status.getByText('明細から足を 1 本追加しました').waitFor({ timeout: 5000 });
       await p.locator('#record-legs-from-undo').scrollIntoViewIfNeeded();
-      await settleSheet(p);
-      expectSheetInWindow(await sheetBox(p, '#edit-fields-sheet[open]'), '追加した後のシート');
       expectEq(await hscroll(), 0, '追加した後の横のスクロール');
       await shot('opt263-added');
+      // 知らせと ［元に戻す］ はシートの開け閉めでは消えない（#281）: 取引のシートを開いて閉じても残る
+      await openEditFields(p);
       await closeSheets(p);
+      await status.getByText('明細から足を 1 本追加しました').waitFor({ timeout: 5000 });
+      expectEq(
+        await p.locator('#record-legs-from-undo').count(),
+        1,
+        'シートを閉じた後の ［元に戻す］',
+      );
+      // 画面を離れたら忘れる: 詳細へ戻って編集を開き直すと知らせは無く、足 3 本は書きかけのまま
+      await p.goBack();
+      await waitDetail(p);
+      await p.locator('a[href="/trades/x-opt263/edit"]').click();
+      await waitReady(p, '取引を編集');
+      await p.locator('#edit-submit').waitFor();
+      await expectPollAsync(async () => (await items()) === 3, '開き直した後の足');
+      expectEq(await p.locator('#record-legs-from-undo').count(), 0, '開き直した後の ［元に戻す］');
+      expectEq(
+        ((await status.textContent()) ?? '').includes('明細から足を'),
+        false,
+        '開き直した後の知らせ',
+      );
       await p.locator('#edit-submit').click();
       await expectPollAsync(async () => fake.puts.length === 1, 'PUT が届く');
       const body = fake.puts[0].body ?? {};
@@ -1005,6 +1105,6 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '編集の画面・幅 360: ［明細から追加］ が押せる・読み取り中は押せず ［キャンセル］、［保存する］ は押せる形で押しても PUT しない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］、保存の PUT は明細の損益 28,500・手数料 1,500。どれも横 0・シートが窓の中';
+    return '編集の画面・幅 360: 足のカード（シートの外）の ［明細から追加］ が押せる・読み取り中は押せず ［キャンセル］、［保存する］ は押せる形で押しても PUT しない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］（シートを開け閉めしても残り、画面を離れて開き直すと消える）、保存の PUT は明細の損益 28,500・手数料 1,500。どれも横 0';
   });
 }

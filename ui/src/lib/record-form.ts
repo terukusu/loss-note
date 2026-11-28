@@ -21,8 +21,11 @@ import {
   optionMaxLoss,
   optionSideFromLc,
   optionSideMismatch,
+  type PositionDirection,
+  positionDirection,
   positionExitOrderType,
 } from '../../../core/option';
+import { entryGreeks } from '../../../core/option-greeks';
 import { statementFxRate } from '../../../core/pnl';
 import type {
   AccountRecord,
@@ -301,6 +304,8 @@ export interface OptionSummary {
   readonly sideMismatch: boolean;
   /** 「最大損失まで」が効いている（A の注記の文言を替える。#114 の 3） */
   readonly maxLossPlan: boolean;
+  /** 向きの見せ方（建てたときの Δ・ベガ、出なければ目線。C86。見せるだけで判定・保存に使わない） */
+  readonly direction?: PositionDirection;
 }
 
 export interface Preview extends Summary {
@@ -341,6 +346,8 @@ export interface ReadingOption {
   readonly askSide: boolean;
   /** 「最大損失まで」を選べるか（足がそろい、最大損失が定まる。C50） */
   readonly maxLossSelectable: boolean;
+  /** 向きの見せ方（判定の枠のプレビューが出たときだけ。C86。取引の欄の要約に出す） */
+  readonly direction?: PositionDirection;
   /**
    * 「LC での損失の見込み」の欄を LC の枠に出すか（売りの裸を含み、見込み以外で 1R が出ない。オーナーの決定 2026-11-21・
    * K15 の例外）。出さないときは「ほかの欄」
@@ -539,7 +546,15 @@ export function summarize(stored: Pick<StoredTrade, 'record' | 'snapshot'>): Sum
             const m = optionMaxLoss(input);
             return m === undefined ? {} : { maxLoss: m };
           })(),
-          sideMismatch: optionSideMismatch(input),
+          // エントリー時の Δ・ベガは 1 回だけ出して、食い違いの警告と向きの見せ方に渡す（C86）
+          ...(() => {
+            const g = entryGreeks(input);
+            const d = positionDirection(input, g);
+            return {
+              sideMismatch: optionSideMismatch(input, g),
+              ...(d === undefined ? {} : { direction: d }),
+            };
+          })(),
           maxLossPlan: isMaxLossPlan(input),
         };
   const fxApplies = fxFieldVisible(stored.snapshot.instrument.priceCurrency, currency);
@@ -1093,6 +1108,9 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       : {
           option: {
             ...option,
+            ...(preview.option?.direction === undefined
+              ? {}
+              : { direction: preview.option.direction }),
             // 見込み以外（実際の動きから・満期の損益から）で 1R が出たら「ほかの欄」のまま
             lossPlanUp:
               option.lossPlanUp &&

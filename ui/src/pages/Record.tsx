@@ -176,6 +176,7 @@ import {
   writtenLine,
 } from '../lib/statement-tz';
 import { type FixTarget, legFixOf, pressOf, shownErrors } from '../lib/submit-check';
+import { sideTextOf } from '../lib/trade-view';
 import { blockReason, submitStatus } from '../lib/verdict-notes';
 import { deviceZoneMemory } from '../lib/zone-memory';
 
@@ -1101,7 +1102,7 @@ function SavedPanel(p: RecordViewProps) {
         summary={saved.summary}
         side={r.side}
         status={savedText(saved.accountCount, saved.accountName)}
-        caption={`${saved.instrumentName} · ${r.side === 'L' ? 'L ロング' : 'S ショート'} · イン ${formatPrice(entry.price)} → 決済 ${formatPrice(r.exit.price)} · 数量 ${formatQuantity(entry.quantity)}`}
+        caption={`${saved.instrumentName} · ${sideTextOf(saved.trade, 'full')} · イン ${formatPrice(entry.price)} → 決済 ${formatPrice(r.exit.price)} · 数量 ${formatQuantity(entry.quantity)}`}
         {...(() => {
           // 保存の後の 1 行: チャートの枚数と、明細の口座を覚えたこと（#66 デザイン 5）
           const notes = [

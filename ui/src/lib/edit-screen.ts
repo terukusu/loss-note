@@ -6,7 +6,7 @@
 import type { InstrumentRecord, StoredTrade } from '../../../core/record';
 import type { DraftField, DraftReading, Preview } from './record-form';
 import { type VerdictLine, verdictLine } from './record-screen';
-import { detailHeading, instrumentNameOf, SIDE_SHORT } from './trade-view';
+import { detailHeading, instrumentNameOf, sideTextOf } from './trade-view';
 
 /** 開いているシート（TradeEditScreen が持つ。View は受けて描くだけ） */
 export type EditSheet =
@@ -99,6 +99,6 @@ export function editHeading(
   return {
     title: detailHeading(trade, name).title,
     sub: `決済 ${when} · 編集中`,
-    label: `${name} ${SIDE_SHORT[trade.record.side]} の取引を編集`,
+    label: `${name} ${sideTextOf(trade, 'short')} の取引を編集`,
   };
 }

@@ -5,6 +5,7 @@
 //   SQ の日は限月 YYYY-MM なら第 2 金曜（祝日の繰り上げは見ない。後ろにずれても救わない側に倒れる）、週次 YYYY-MM-DD はその日
 // - 手で入れる足は時刻を持たない（7.6 の手で入れる欄に時刻は無い）。直す画面は保存済みの時刻を保つ
 // - ID はポジションの中の並び順で l1〜l10 に振る（API の LEG_ID と同じ形）
+import { sqEndOf as coreSqEndOf } from '../../../core/contract-month';
 import { MAX_LEGS } from '../../../core/option';
 import type { ExitOrderType, Leg, LegSide } from '../../../core/trade';
 import { formatPlain, formatPrice } from './format';
@@ -251,25 +252,13 @@ export function normalizeContractMonth(raw: string): string | undefined {
   return d === undefined ? `${m[1]}-${mm}` : `${m[1]}-${mm}-${String(d).padStart(2, '0')}`;
 }
 
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
-
 /**
  * 限月の SQ の日の日本時間の終わり（翌日 0 時の 1 ms 前。C54・#116）。YYYY-MM は第 2 金曜、YYYY-MM-DD はその日。
- * 形が読めなければ undefined
+ * 形が読めなければ undefined（打ち方を直してから core の sqEndOf。SQ の日の決め方は core/contract-month.ts の 1 か所）
  */
 export function sqEndOf(contractMonth: string): number | undefined {
   const cm = normalizeContractMonth(contractMonth);
-  if (cm === undefined) return undefined;
-  const [ys, ms, ds] = cm.split('-');
-  const y = Number(ys);
-  const mo = Number(ms) - 1;
-  let day: number;
-  if (ds !== undefined) day = Number(ds);
-  else {
-    const dow = new Date(Date.UTC(y, mo, 1)).getUTCDay();
-    day = 1 + ((5 - dow + 7) % 7) + 7;
-  }
-  return Date.UTC(y, mo, day + 1) - JST_OFFSET_MS - 1;
+  return cm === undefined ? undefined : coreSqEndOf(cm);
 }
 
 type Num = { readonly ok: true; readonly value: number } | { readonly ok: false };

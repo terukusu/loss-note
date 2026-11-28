@@ -577,8 +577,9 @@ describe('次のポジションの見出し・2 段目の要約（デザイン�
     const r = readDraft(d, ctx);
     const sum = tradeSummary(d, r.errors, {}, r.option);
     expect(sum.name).toBe('架空指数XYZOP');
-    expect(sum.line2Parts.slice(0, 2)).toEqual(['L ·', '足 2 ·']);
-    expect(sum.line2.startsWith('L · 足 2 · 原資産 イン ')).toBe(true);
+    // 明細の足は時刻を持つので、向きはエントリー時の Δ・ベガ（C86）
+    expect(sum.line2Parts.slice(0, 2)).toEqual(['Δ ロング · ベガ ショート ·', '足 2 ·']);
+    expect(sum.line2.startsWith('Δ ロング · ベガ ショート · 足 2 · 原資産 イン ')).toBe(true);
     expect(sum.yearInferred).toBe(true);
   });
   it('1 段目の数え方は「件」（明細の行の数を添える）', () => {

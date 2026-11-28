@@ -272,6 +272,13 @@ export function Verdict(v: VerdictProps) {
               {option.maxLossTip ? <InfoTip term="maxLoss" size="sm" /> : null}
             </p>
           ))}
+      {/* 建てたときの Δ・ベガ（C86。#293）: 足の形が何に賭けていたかの数。判定には入らない */}
+      {pending || option.greeks === null ? null : (
+        <p class="verdict__aside verdict__option verdict__greeks">
+          {option.greeks}
+          <InfoTip term="delta" size="sm" />
+        </p>
+      )}
       {option.warnings.map((t) => (
         <p key={t} class="verdict__aside verdict__why">
           {t}

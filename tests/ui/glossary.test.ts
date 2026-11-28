@@ -31,6 +31,8 @@ const IDS: readonly GlossaryId[] = [
   'leg',
   'underlyingLc',
   'maxLoss',
+  'delta',
+  'vega',
   'timeframe',
   'gapSlip',
   'lcDecided',
@@ -58,8 +60,8 @@ const DESIGN_SECTIONS = new Set(
 );
 
 describe('用語のデータの形', () => {
-  it('24 項目・ID は重複なし・すべての ID がある（#88 で計画どおり率・規律コスト、#117 で「足」・原資産の LC・最大損失、#201 で逆指値 未設定、#267 で両建て・決済の代わり・固定の時点を足した）', () => {
-    expect(GLOSSARY).toHaveLength(24);
+  it('26 項目・ID は重複なし・すべての ID がある（#88 で計画どおり率・規律コスト、#117 で「足」・原資産の LC・最大損失、#201 で逆指値 未設定、#267 で両建て・決済の代わり・固定の時点、#293 で Δ・ベガを足した）', () => {
+    expect(GLOSSARY).toHaveLength(26);
     expect(GLOSSARY.map((g) => g.id).sort()).toEqual([...IDS].sort());
     expect(isGlossaryId('lc')).toBe(true);
     expect(isGlossaryId('nope')).toBe(false);

@@ -2,12 +2,15 @@
 // - 判定の枠と詳細の 1R の出どころの 1 語・最大損失の 1 行・向きの食い違いの 1 行・足を直した 1 行
 // - 詳細の足の行（損益つき。数字は無色 = 色の情報を持たない。C34）
 // - 一覧の行の「足 3」
+// - 向き（C86。#293）: 建てたときの Δ・ベガの向き「Δ ロング · ベガ ショート」・短い形「ΔL ベガS」・数の 1 行
+//   「エントリー時 Δ +0.19 · ベガ −13,239円 / IV 1pt」。出ないときは目線「目線 上（LC から）」
 
-import type { OneRSource, OptionMaxLoss } from '../../../core/option';
+import type { OneRSource, OptionMaxLoss, PositionDirection } from '../../../core/option';
 import { legPnlPrice } from '../../../core/option';
+import type { EntryGreeksFailure, GreekDirection } from '../../../core/option-greeks';
 import type { StoredTrade } from '../../../core/record';
 import { toTradeInput } from '../../../core/record';
-import type { Leg } from '../../../core/trade';
+import type { Leg, Side } from '../../../core/trade';
 import { formatAmount, formatMoney, formatPlain, formatPrice } from './format';
 import { LEG_SIDE_LABEL } from './legs-form';
 import type { OptionSummary } from './record-form';
@@ -62,6 +65,8 @@ export function optionVerdictLines(
 ): {
   readonly facts: readonly string[];
   readonly maxLossTip: boolean;
+  /** 建てたときの Δ・ベガの 1 行（C86。出ないときは null。「i」は Δ の用語） */
+  readonly greeks: string | null;
   readonly warnings: readonly string[];
 } {
   const parts: string[] = [];
@@ -76,6 +81,7 @@ export function optionVerdictLines(
   return {
     facts: parts.length === 0 ? [] : [parts.join(' · ')],
     maxLossTip: o?.maxLoss !== undefined,
+    greeks: greeksLine(o?.direction, currency),
     warnings,
   };
 }
@@ -137,4 +143,65 @@ export function legRows(t: Pick<StoredTrade, 'record' | 'snapshot'>): readonly L
 export function legCountText(t: Pick<StoredTrade, 'record'>): string | null {
   const n = t.record.legs?.length;
   return n === undefined ? null : `足 ${n}`;
+}
+
+/** 向きの言葉（C86。相場の言葉のまま） */
+export const GREEK_DIRECTION_TEXT: Readonly<Record<GreekDirection, string>> = {
+  long: 'ロング',
+  short: 'ショート',
+  neutral: '中立',
+};
+/** 短い形（一覧・ホームの行。360px で銘柄の名前を残す） */
+const GREEK_DIRECTION_SHORT: Readonly<Record<GreekDirection, string>> = {
+  long: 'L',
+  short: 'S',
+  neutral: '中立',
+};
+/** 目線（Δ・ベガが出ないとき。L = 上・S = 下） */
+export const VIEW_TEXT: Readonly<Record<Side, string>> = { L: '目線 上', S: '目線 下' };
+const VIEW_SOURCE_TEXT = { lc: '（LC から）', expiry: '（満期の損益から）', chosen: '' } as const;
+
+/** Δ・ベガが出ない理由（詳細の「すべての欄」の値） */
+export const GREEKS_FAILURE_TEXT: Readonly<Record<EntryGreeksFailure, string>> = {
+  noTime: 'エントリーの時刻が無いので出せません',
+  contractMonth: '限月が読めないので出せません',
+  expired: 'エントリーの時刻が満期の後なので出せません',
+  belowIntrinsic: 'イン（プレミアム）が本源的価値以下の足があるので出せません',
+  aboveUpper: 'イン（プレミアム）が上限を超える足があるので出せません',
+  invalid: '原資産・行使価格・イン（プレミアム）が読めないので出せません',
+};
+
+/** 向きの文（「Δ ロング · ベガ ショート」/「目線 上（LC から）」）。詳細の題・要約のカード・「すべての欄」・CSV */
+export function directionText(d: PositionDirection): string {
+  if (d.kind === 'view') return `${VIEW_TEXT[d.side]}${VIEW_SOURCE_TEXT[d.source]}`;
+  const g = d.greeks;
+  return `Δ ${GREEK_DIRECTION_TEXT[g.deltaDirection]} · ベガ ${GREEK_DIRECTION_TEXT[g.vegaDirection]}`;
+}
+
+/** 短い向き（「ΔL ベガS」/「Δ中立 ベガS」/「目線 上」）。一覧・ホームの行 */
+export function directionShort(d: PositionDirection): string {
+  if (d.kind === 'view') return VIEW_TEXT[d.side];
+  const g = d.greeks;
+  return `Δ${GREEK_DIRECTION_SHORT[g.deltaDirection]} ベガ${GREEK_DIRECTION_SHORT[g.vegaDirection]}`;
+}
+
+/** Δ の数（小数 2 桁・符号つき。0 は符号なし。原資産の枚数換算） */
+export function formatDelta(delta: number): string {
+  const rounded = Math.round(delta * 100) / 100;
+  if (rounded === 0) return '0.00';
+  return `${rounded > 0 ? '+' : '−'}${Math.abs(rounded).toFixed(2)}`;
+}
+
+/**
+ * 判定の枠の数の 1 行（「エントリー時 Δ +0.19 · ベガ −13,239円 / IV 1pt」）。Δ・ベガが出ないときは null。
+ * ベガの金額は口座の通貨（為替が出ないときはベガを向きの言葉だけにする）
+ */
+export function greeksLine(d: PositionDirection | undefined, currency: string): string | null {
+  if (d === undefined || d.kind !== 'greeks') return null;
+  const g = d.greeks;
+  const vega =
+    g.vegaYen === undefined
+      ? `ベガ ${GREEK_DIRECTION_TEXT[g.vegaDirection]}`
+      : `ベガ ${formatMoney(g.vegaYen, currency)} / IV 1pt`;
+  return `エントリー時 Δ ${formatDelta(g.delta)} · ${vega}`;
 }

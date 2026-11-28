@@ -7,7 +7,8 @@
 //   動かさない）。カンマ・引用符・改行を含む欄は
 //   引用符で囲み、引用符は 2 つにする（RFC 4180）
 // - 改行は CRLF。先頭に BOM（表計算ソフトが UTF-8 として開く）
-// - 列の名前は取引の詳細の「すべての欄」と同じ言葉（決済の時刻・L / S・根拠が崩れる条件 など）
+// - 列の名前は取引の詳細の「すべての欄」と同じ言葉（決済の時刻・L / S・根拠が崩れる条件 など）。L / S の列は、足を持つ取引だけ
+//   建てたときの Δ・ベガの向き（「Δ ロング · ベガ ショート」/「目線 上（LC から）」。C86・#293）
 // - 日時は端末の時間帯の「YYYY-MM-DD HH:mm」（画面の日時の表示と同じ時間帯）
 import { EMOTION_TAG_IDS } from '../../../core/emotion-tags';
 import { accountCurrencyOf, type GroupRole, type StoredTrade } from '../../../core/record';
@@ -25,7 +26,7 @@ import { type GroupIndex, groupIndexOf, groupRowInfo } from './position-group';
 import { TIMEFRAME_NAME } from './reasons';
 import { summarize } from './record-form';
 import { reflectionCardSides } from './reflection';
-import { instrumentNameOf, sortTrades } from './trade-view';
+import { instrumentNameOf, sideTextOf, sortTrades } from './trade-view';
 
 /** 見出しの行（列の並び） */
 export const CSV_COLUMNS = [
@@ -113,7 +114,8 @@ function tradeLine(t: StoredTrade, data: ExportData, index: GroupIndex): string 
     textCell(csvDateTime(r.entries[0]?.time)),
     textCell(instrumentNameOf(t, data.instruments)),
     textCell(tradeAccountName(t, data.accounts)),
-    textCell(r.side),
+    // 足を持つ取引は建てたときの Δ・ベガの向き（出なければ目線。C86）。ほかは L / S
+    textCell(r.legs === undefined ? r.side : sideTextOf(t, 'full')),
     blank ? '' : textCell(badgeModel(s.judgment?.grade ?? null).label),
     blank ? '' : numCell(s.r, 2),
     blank ? '' : numCell(s.riskPct, 2),

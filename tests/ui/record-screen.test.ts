@@ -146,10 +146,11 @@ describe('要約の 3 行と名指し（AC-4・#164）', () => {
       legsEdited: false,
     };
     const s = tradeSummary(d, {}, {}, option);
-    expect(s.line2).toBe('S · 足 2 · 原資産 イン 30,000 → 決済 29,500.5');
+    // 向きは Δ・ベガ（判定の枠のプレビューが出る前は目線。L / S の 1 文字を出さない。C86）
+    expect(s.line2).toBe('目線 下 · 足 2 · 原資産 イン 30,000 → 決済 29,500.5');
     expect(s.line3).toBe('3/4 10:00 決済 · 明細の損益 +98,000円');
     expect(s.spoken).toBe(
-      'S、足 2、原資産 イン 30,000、決済 29,500.5、3/4 10:00 決済、明細の損益 +98,000円',
+      '目線 下、足 2、原資産 イン 30,000、決済 29,500.5、3/4 10:00 決済、明細の損益 +98,000円',
     );
     const edited = tradeSummary(d, {}, {}, { ...option, legsEdited: true });
     expect(edited.line3).toBe('3/4 10:00 決済');

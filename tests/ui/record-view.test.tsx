@@ -2634,6 +2634,85 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     expect(input.props.multiple).toBe(false);
   });
 
+  it('#288 例 #7・#8・AC-5: 1 段目の ［明細を追加］ はオプションのポジションの明細のときだけ。結果の 1 行と ［元に戻す］ は枠の中', () => {
+    const f = filledE1();
+    const picked: File[] = [];
+    let undone = 0;
+    const opt = {
+      ...withStatement(f.draft, {
+        marks: f.marks,
+        rows: [{ ...ROW_E1, legs: [ROW_E1] }],
+      }),
+      stage: 'input' as const,
+    };
+    const props = {
+      onAddStatementLegs: (x: File) => picked.push(x),
+      onUndoAddLegs: () => undone++,
+    };
+    const tree = view(opt, props);
+    const btn = all(tree, (e) => e.props.id === 'record-statement-legs')[0] as El;
+    expect(text(btn)).toBe('明細を追加');
+    expect(btn.props.disabled).toBe(false);
+    const input = all(tree, (e) => e.props.id === 'record-statement-legs-file')[0] as El;
+    const file = new File(['x'], 'b.png', { type: 'image/png' });
+    (input.props.onChange as (ev: unknown) => void)({
+      currentTarget: { files: [file], value: 'b.png' },
+    });
+    expect(picked).toEqual([file]);
+    // 先物の明細（例 #8）・ハンドラが無い画面では出さない
+    const fut = view({ ...withStatement(f.draft, { marks: f.marks }), stage: 'input' }, props);
+    expect(all(fut, (e) => e.props.id === 'record-statement-legs')).toEqual([]);
+    expect(all(view(opt), (e) => e.props.id === 'record-statement-legs')).toEqual([]);
+    // 追加した後: 枠の中の読み上げの領域に結果の文と ［元に戻す］
+    const done = view(
+      {
+        ...opt,
+        legAdd: {
+          phase: 'done',
+          notice: '明細から足を 1 本追加しました',
+          undo: true,
+          place: 'statement',
+        },
+      },
+      props,
+    );
+    const card = all(done, hasClass('rin__card'))[0] as El;
+    const line = all([card], hasClass('rin__legadd'))[0] as El;
+    expect(text(line)).toBe('明細から足を 1 本追加しました元に戻す');
+    const undo = all([line], (e) => e.props.id === 'record-statement-legs-undo')[0] as El;
+    (undo.props.onClick as () => void)();
+    expect(undone).toBe(1);
+    // 読み取り中は押せず、1 行は「明細の足を読み取っています」と ［キャンセル］
+    const reading = view(
+      { ...opt, legAdd: { phase: 'reading', notice: null, undo: false, place: 'statement' } },
+      props,
+    );
+    const rbtn = all(reading, (e) => e.props.id === 'record-statement-legs')[0] as El;
+    expect(rbtn.props.disabled).toBe(true);
+    expect(text(all(reading, hasClass('rin__legadd')))).toBe(
+      '明細の足を読み取っていますキャンセル',
+    );
+  });
+
+  it('#288 AC-6: まとめて選んだ 2 枚目から足に追加した知らせは 2 段目の入れたもののカード（足の一覧には出さない）', () => {
+    const f = filledE1();
+    const state: RecordState = {
+      ...withStatement(f.draft, { marks: f.marks, rows: [{ ...ROW_E1, legs: [ROW_E1] }] }),
+      stage: 'review',
+      legAdd: {
+        phase: 'done',
+        notice: '明細から足を 1 本追加しました',
+        undo: true,
+        place: 'statement',
+      },
+    };
+    const tree = view(state, { onUndoAddLegs: noop });
+    const box = all(tree, hasClass('rbulk'))[0] as El;
+    expect(box.props.role).toBe('status');
+    expect(text(all([box], hasClass('rbulk__text')))).toBe('明細から足を 1 本追加しました');
+    expect(all([box], (e) => e.props.id === 'record-statement-legs-undo')).toHaveLength(1);
+  });
+
   it('入れ替えの案内（#232 例 #6）: 明細が読めない・相手の枠がチャートでない → 明細の行の下に 1 行と ［入れ替える］', () => {
     let swapped = 0;
     const base = stateFor(draft({}), NO_CAPITAL, { stage: 'review' });

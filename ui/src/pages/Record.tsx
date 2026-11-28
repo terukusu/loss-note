@@ -125,6 +125,7 @@ import {
   focusLcAfterRead,
   miniChartId,
   opensEmotionSheet,
+  optionStatement,
   REREAD_CANCEL_LABEL,
   REREADING,
   type RecordSheet,
@@ -148,7 +149,7 @@ import {
 import { createRequest } from '../lib/request';
 import { stepDismiss } from '../lib/sheet';
 import { accountHintOf, learnedText, pnlFillOf } from '../lib/statement-account';
-import { addLegsBlock } from '../lib/statement-add-legs';
+import { ADD_LEGS_MSG, addLegsBlock, STAGE1_ADD_LEGS_LABEL } from '../lib/statement-add-legs';
 import {
   imageFileFromClipboard,
   MARK_LABEL,
@@ -666,14 +667,27 @@ export function RecordScreen() {
           focusSoon(controller.getState().legAdd?.undo ? LEG_ADD_UNDO_ID : LEG_ADD_FROM_ID);
         });
       }}
+      onAddStatementLegs={(f) => {
+        // 1 段目の ［明細を追加］（#288）: 読み取り中は ［キャンセル］ へ、終わったら ［元に戻す］ か ［明細を追加］ へ
+        focusSoon(STATEMENT_LEGS_CANCEL_ID);
+        void controller.addStatementLegs(f).then(() => {
+          const a = document.activeElement;
+          if (a !== null && a !== document.body && a.id !== STATEMENT_LEGS_CANCEL_ID) return;
+          focusSoon(
+            controller.getState().legAdd?.undo ? STATEMENT_LEGS_UNDO_ID : STATEMENT_LEGS_ID,
+          );
+        });
+      }}
       onCancelLegRead={() => {
+        const placed = controller.getState().legAdd?.place === 'statement';
         controller.cancelLegRead();
-        // ボタンは消えるので ［明細から追加］ へ
-        focusSoon(LEG_ADD_FROM_ID);
+        // ボタンは消えるので ［明細から追加］（明細の場所からなら ［明細を追加］ か明細の見出し）へ
+        focusSoon(placed ? statementLegsFocus() : LEG_ADD_FROM_ID);
       }}
       onUndoAddLegs={() => {
+        const placed = controller.getState().legAdd?.place === 'statement';
         controller.undoAddLegs();
-        focusSoon(LEG_ADD_FROM_ID);
+        focusSoon(placed ? statementLegsFocus() : LEG_ADD_FROM_ID);
       }}
       onManual={() => {
         onSheet({ kind: 'fields', step: 'main', focus: 'instrumentName' });
@@ -820,6 +834,11 @@ export interface RecordViewProps {
   readonly onCancelLegRead?: () => void;
   /** 追加した直後の ［元に戻す］ */
   readonly onUndoAddLegs?: () => void;
+  /**
+   * 1 段目の明細の枠の ［明細を追加］ で画像を選んだ（#288・C84。今の件がオプションのポジションの明細のときだけ出す。省けば
+   * ボタンを出さない）
+   */
+  readonly onAddStatementLegs?: (file: File) => void;
   /** ［明細なしで手入力］・［手入力で続ける］ */
   readonly onManual?: () => void;
   /** 段を替える（［振り返りへ進む］・［スクショを選ぶ］。2026-11-21） */
@@ -1132,6 +1151,7 @@ function RecordForm(p: RecordViewProps) {
   // 通貨と為替（#47 PR-2）: 明細の損益の通貨が口座と合わない・読めないときは、損益・手数料の下に理由（#66・R6・C3・C5・C6）
   const accountCurrency = read.currency?.account ?? 'JPY';
   const st = state.statement;
+  const statementPlaced = state.legAdd?.place === 'statement';
   const row = st?.phase === 'ready' ? st.rows[st.index] : undefined;
   const moneyNote = row
     ? pnlFillOf(row.pnlCurrency, accountCurrency, account?.name ?? '口座', read.currency?.price)
@@ -1194,9 +1214,10 @@ function RecordForm(p: RecordViewProps) {
                       legReading: state.legAdd?.phase === 'reading',
                       legs: d.legs.length,
                     }),
-                    reading: state.legAdd?.phase === 'reading',
-                    notice: state.legAdd?.notice ?? null,
-                    undo: state.legAdd?.undo === true,
+                    // 明細の場所から追加した知らせ（#288）は明細の場所に出す（足の一覧は押せない理由だけ）
+                    reading: state.legAdd?.phase === 'reading' && !statementPlaced,
+                    notice: statementPlaced ? null : (state.legAdd?.notice ?? null),
+                    undo: state.legAdd?.undo === true && !statementPlaced,
                     onPick: p.onAddLegsFromStatement,
                     onCancel: () => p.onCancelLegRead?.(),
                     onUndo: () => p.onUndoAddLegs?.(),
@@ -1867,8 +1888,125 @@ function BulkNotes(p: RecordViewProps) {
         </div>
       ) : null}
       {dropped > 0 ? <p class="rbulk__text rbulk__dropped">{bulkDroppedText(dropped)}</p> : null}
+      <StatementLegAddLine {...p} class="rbulk__swap" textClass="rbulk__text" />
     </div>
   );
+}
+
+/** 明細の場所の 1 行のボタンが消えた後のフォーカス先: 1 段目は ［明細を追加］、2 段目は明細の行の見出し */
+function statementLegsFocus(): string {
+  return document.getElementById(STATEMENT_LEGS_ID) ? STATEMENT_LEGS_ID : STATEMENT_TITLE_ID;
+}
+
+/** 明細の場所の ［明細を追加］ の ID（#288。足の一覧の ［明細から追加］ と別。1 段目と 2 段目は同時に描かない） */
+export const STATEMENT_LEGS_ID = 'record-statement-legs';
+export const STATEMENT_LEGS_FILE_ID = `${STATEMENT_LEGS_ID}-file`;
+export const STATEMENT_LEGS_CANCEL_ID = `${STATEMENT_LEGS_ID}-cancel`;
+export const STATEMENT_LEGS_UNDO_ID = `${STATEMENT_LEGS_ID}-undo`;
+
+/**
+ * 明細の場所から足に追加したときの 1 行（#288・C84。1 段目の明細の枠の ［明細を追加］ と、まとめて選んだ 2 枚目からの明細）:
+ * 読み取り中は「明細の足を読み取っています」と ［キャンセル］、終われば結果の文と（追加した直後だけ）［元に戻す］。
+ * 足の一覧の ［明細から追加］ の知らせ（place なし）は出さない。読み上げの領域は呼ぶ側が持つ
+ */
+function StatementLegAddLine(
+  p: RecordViewProps & { readonly class: string; readonly textClass: string },
+) {
+  const a = p.state.legAdd;
+  if (a?.place !== 'statement') return null;
+  if (a.phase === 'reading') {
+    return (
+      <div class={p.class}>
+        <span class={p.textClass}>{ADD_LEGS_MSG.reading}</span>
+        <Button
+          variant="secondary"
+          size="sm"
+          id={STATEMENT_LEGS_CANCEL_ID}
+          label="明細の足の読み取りをキャンセル"
+          onClick={() => p.onCancelLegRead?.()}
+        >
+          キャンセル
+        </Button>
+      </div>
+    );
+  }
+  if (a.notice === null) return null;
+  return (
+    <div class={p.class}>
+      <span class={p.textClass}>{a.notice}</span>
+      {a.undo ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          id={STATEMENT_LEGS_UNDO_ID}
+          label="明細から追加した足を元に戻す"
+          onClick={() => p.onUndoAddLegs?.()}
+        >
+          元に戻す
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 1 段目の明細の枠の ［明細を追加］（#288。画像を 1 枚選ぶ。押せない間は理由の 1 行） */
+function StatementLegsPick(p: RecordViewProps) {
+  const { state } = p;
+  const st = state.statement;
+  if (!p.onAddStatementLegs || !optionStatement(st)) return null;
+  const reading = state.legAdd?.phase === 'reading';
+  const blocked = addLegsBlock({
+    statementReading: false,
+    legReading: reading,
+    legs: state.draft.legs.length,
+  });
+  const pick = p.onAddStatementLegs;
+  return (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        icon="image"
+        id={STATEMENT_LEGS_ID}
+        label="明細を追加して足に入れる"
+        disabled={blocked !== null}
+        {...(blocked !== null && !reading ? { describedBy: `${STATEMENT_LEGS_ID}-why` } : {})}
+        onClick={() => document.getElementById(STATEMENT_LEGS_FILE_ID)?.click()}
+      >
+        {STAGE1_ADD_LEGS_LABEL}
+      </Button>
+      <input
+        id={STATEMENT_LEGS_FILE_ID}
+        type="file"
+        hidden
+        tabIndex={-1}
+        accept="image/png,image/jpeg,image/*"
+        onChange={(ev) => {
+          const input = ev.currentTarget;
+          const file = input.files?.[0];
+          input.value = '';
+          if (file) pick(file);
+        }}
+      />
+    </>
+  );
+}
+
+/** ［明細を追加］ を押せない理由（読み取り中は下の 1 行が状態を出すので出さない） */
+function StatementLegsWhy(p: RecordViewProps) {
+  const { state } = p;
+  if (!p.onAddStatementLegs || !optionStatement(state.statement)) return null;
+  if (state.legAdd?.phase === 'reading') return null;
+  const blocked = addLegsBlock({
+    statementReading: false,
+    legReading: false,
+    legs: state.draft.legs.length,
+  });
+  return blocked ? (
+    <p class="rin__why" id={`${STATEMENT_LEGS_ID}-why`}>
+      {blocked}
+    </p>
+  ) : null;
 }
 
 /** チャートを差し替えた知らせの文 */
@@ -1959,7 +2097,10 @@ function StageInput(p: RecordViewProps) {
                   削除
                 </Button>
               ) : null}
+              {/* オプションのポジションの明細なら 2 枚目からの明細を足に追加できる（#288・C84） */}
+              <StatementLegsPick {...p} />
             </div>
+            <StatementLegsWhy {...p} />
             {/* 読み取り中に 1 段目へ戻っても、ここでやめられる（2 段化のレビュー指摘 2） */}
             {stage1Reading(st) ? (
               <Button
@@ -1991,6 +2132,10 @@ function StageInput(p: RecordViewProps) {
               </Button>
             </>
           ) : null}
+        </div>
+        {/* 明細を追加した結果の 1 行（#288。削除の後の 1 行と同じ形。読み上げの領域は常に描き、中身だけを替える） */}
+        <div class="rin__removed rin__legline" role="status">
+          <StatementLegAddLine {...p} class="rin__legadd" textClass="rin__removedtext" />
         </div>
         {/* 送る前の注意（畳まない・3 行以下。7.5・C38）。補足は末尾の「i」 */}
         <p class="statement__notice rin__notice">

@@ -468,6 +468,22 @@ export function stage1Statement(
   };
 }
 
+/**
+ * 今の件がオプションのポジションの明細か（#288・C84）: 明細が読めていて、今の件が明細から足を読んだまとまり（unitRow の合成の
+ * 行 = legs を持つ）。1 段目の ［明細を追加］ と、まとめて選んだ 2 枚目からを足に追加するかを決める
+ */
+export function optionStatement(
+  st:
+    | {
+        readonly phase: StatementPhaseLike;
+        readonly index: number;
+        readonly rows: readonly { readonly legs?: readonly unknown[] | undefined }[];
+      }
+    | undefined,
+): boolean {
+  return st?.phase === 'ready' && st.rows[st.index]?.legs !== undefined;
+}
+
 /** 1 段目で読み取りの途中か（［読み取りをキャンセル］ を出す。読み取り中に 1 段目へ戻ってもやめられる。2 段化のレビュー指摘 2） */
 export function stage1Reading(st: { readonly phase: StatementPhaseLike } | undefined): boolean {
   return st?.phase === 'preparing' || st?.phase === 'reading';

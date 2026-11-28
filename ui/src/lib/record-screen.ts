@@ -473,9 +473,23 @@ export function stage1Reading(st: { readonly phase: StatementPhaseLike } | undef
   return st?.phase === 'preparing' || st?.phase === 'reading';
 }
 
-/** 1 段目の下に ［振り返りへ進む］ を出すか（2 段目に見せる要約があるとき。無ければ ［明細なしで手入力］） */
-export function showProceed(s: Parameters<typeof statementArea>[0]): boolean {
-  return statementArea(s) !== 'pick';
+/**
+ * 1 段目の下に ［振り返りへ進む］ を出すか（2 段目に見せる要約があるとき・2 段目で手で入れたものがあるとき。無ければ
+ * ［明細なしで手入力］）。2 段目で LC・崩れの一言・足を入れてから ［スクショ］ で 1 段目へ来たら、読み取りが失敗・キャンセル
+ * でも、オプションのポジションで L / S・イン・決済が空でも、続きへ戻れる（2026-11-29 のオーナーの指摘）
+ */
+export function showProceed(
+  s: Parameters<typeof statementArea>[0] & {
+    readonly draft?:
+      | Pick<Draft, 'side' | 'entryPrice' | 'exitPrice' | 'lc' | 'brokenCondition' | 'legs'>
+      | undefined;
+  },
+): boolean {
+  if (statementArea(s) !== 'pick') return true;
+  const d = s.draft;
+  return (
+    d !== undefined && (d.lc.trim() !== '' || d.brokenCondition.trim() !== '' || d.legs.length > 0)
+  );
 }
 
 /**

@@ -7,7 +7,7 @@ import {
   rowSaved,
   rowSkipped,
 } from '../../ui/src/lib/record-controller';
-import { EMPTY_DRAFT, readDraft } from '../../ui/src/lib/record-form';
+import { type Draft, EMPTY_DRAFT, readDraft } from '../../ui/src/lib/record-form';
 import {
   chartSlotLine,
   chartSlotParts,
@@ -296,6 +296,19 @@ describe('2 段（入れる → 振り返る。設計書 K17・2026-11-21）', (
     expect(showProceed({ statement: { phase: 'failed' } })).toBe(false);
     expect(showProceed({ statement: { phase: 'reading' } })).toBe(true);
     expect(showProceed({ manual: true })).toBe(true);
+  });
+
+  it('2 段目で入れたものがあれば、読み取りの失敗の後・L / S とインと決済が空でも ［振り返りへ進む］', () => {
+    const base = EMPTY_DRAFT;
+    const lc = { ...EMPTY_DRAFT, lc: '37500' };
+    const legs = { ...EMPTY_DRAFT, legs: [{ ...EMPTY_LEG, strike: '36000' }] };
+    expect(showProceed({ statement: { phase: 'failed' }, draft: lc })).toBe(true);
+    expect(showProceed({ draft: legs })).toBe(true);
+    // 何も入れていなければ今のまま ［明細なしで手入力］
+    expect(showProceed({ statement: { phase: 'failed' }, draft: base })).toBe(false);
+    // 銘柄の名前だけ（削除の後に残る既定など）は入れたものに数えない
+    const named: Draft = { ...base, instrumentName: '架空指数' };
+    expect(showProceed({ draft: named })).toBe(false);
   });
 });
 

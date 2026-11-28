@@ -88,6 +88,8 @@ export interface OptionFields {
   readonly legNotice?: string | null;
   /** ［明細から追加］（記録する画面だけ。#260） */
   readonly fromStatement?: LegAddView;
+  /** 足の一覧の誤りの 1 行が指す先（submit-check の legFixOf。足の行の番号・［＋ 足］ = 'add'。#290） */
+  readonly legErrorAt?: number | 'add' | null;
 }
 
 /** 明細のポジションで足すオプションの銘柄の乗数の欄（#118） */
@@ -383,6 +385,7 @@ export function TradeCoreFields(p: TradeFieldsProps) {
           {...(p.option.legNotice ? { notice: p.option.legNotice } : {})}
           {...(p.option.fromStatement ? { fromStatement: p.option.fromStatement } : {})}
           {...(e.legs ? { error: e.legs } : {})}
+          errorAt={p.option.legErrorAt ?? null}
         />
       ) : null}
       {times}

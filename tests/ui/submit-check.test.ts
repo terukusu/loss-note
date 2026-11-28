@@ -14,7 +14,9 @@ import {
   bandName,
   bandText,
   firstFix,
+  legFixOf,
   placeOf,
+  pressOf,
   problemsOf,
   REQUIRED_MSG,
   shownErrors,
@@ -29,7 +31,7 @@ const EX2: Draft = applyDraft(E1, { type: 'set', field: 'exitPrice', value: 'abc
 /** 例 3: 例 1 の後に LC に 99 を入れた */
 const EX3: Draft = applyDraft(EX1, { type: 'set', field: 'lc', value: '99' });
 
-const fix = (d: Draft, reading = false) => firstFix(readDraft(d, NO_CAPITAL), { reading });
+const fix = (d: Draft) => firstFix(readDraft(d, NO_CAPITAL));
 
 describe('最初に直す欄（R3・AC-4）', () => {
   it('例 1: 取引の欄がそろっていれば画面の上の LC（シートを開かない）', () => {
@@ -69,14 +71,37 @@ describe('最初に直す欄（R3・AC-4）', () => {
     expect(fix(d)).toEqual({ field: 'feeYen', place: 'more', elementId: 'record-fee' });
   });
 
-  it('例 5（R6）: 明細の読み取り中は移さない', () => {
-    expect(fix(EX1, true)).toBeNull();
+  it('押したときの分かれ目（pressOf）: そろえば save、例 5（R6）の読み取り中は ignore、足りなければ fix と最初の欄', () => {
+    const r = readDraft(EX1, NO_CAPITAL);
+    expect(pressOf(readDraft(E1, NO_CAPITAL), { editing: true, reading: false })).toEqual({
+      kind: 'save',
+    });
+    expect(pressOf(r, { editing: true, reading: true })).toEqual({ kind: 'ignore' });
+    expect(pressOf(r, { editing: true, reading: false })).toEqual({
+      kind: 'fix',
+      target: { field: 'lc', place: 'page', elementId: 'record-lc' },
+    });
+    // 入力中でない（保存中・保存の後）は controller に任せる（controller が送らない）
+    expect(pressOf(r, { editing: false, reading: false })).toEqual({ kind: 'save' });
+    // 知らせだけで止まっている（直す欄が無い）: 印は立てるが移す先は無い
+    const notice = { ...readDraft(E1, NO_CAPITAL), canSave: false, notice: 'チャートの準備中' };
+    expect(pressOf(notice, { editing: true, reading: false })).toEqual({
+      kind: 'fix',
+      target: null,
+    });
+  });
+
+  it('足の一覧の 1 行が指す先（legFixOf）: 足 2 の未入力 → 1、足が無い → add、足の問題が無い → null', () => {
+    const base = readDraft(EX1, NO_CAPITAL);
+    expect(legFixOf({ ...base, missing: ['足 2'] })).toBe(1);
+    expect(legFixOf({ ...base, missing: ['足'] })).toBe('add');
+    expect(legFixOf(base)).toBeNull();
   });
 
   it('そろっていれば null（知らせだけで止まっているときも直す欄は無い）', () => {
     expect(fix(E1)).toBeNull();
     const r = { ...readDraft(E1, NO_CAPITAL), canSave: false, notice: 'チャートを準備しています' };
-    expect(firstFix(r, { reading: false })).toBeNull();
+    expect(firstFix(r)).toBeNull();
   });
 
   it('タイムゾーンが未確認 → タイムゾーンのシート（取引の欄の後、LC の前）', () => {
@@ -84,19 +109,19 @@ describe('最初に直す欄（R3・AC-4）', () => {
       reading: false,
       marks: { exitTime: 'tz' },
     });
-    expect(firstFix(r, { reading: false })).toEqual({ field: 'tz', place: 'tz', elementId: '' });
+    expect(firstFix(r)).toEqual({ field: 'tz', place: 'tz', elementId: '' });
   });
 
   it('足: 足が無い → ［＋ 足］、足 2 が未入力 → 足の一覧の 2 行目（シートの段 1）', () => {
     const base = readDraft(EX1, NO_CAPITAL);
     const none = { ...base, missing: ['足'] };
-    expect(firstFix(none, { reading: false })).toEqual({
+    expect(firstFix(none)).toEqual({
       field: 'legs',
       place: 'main',
       elementId: 'record-legs-add',
     });
     const second = { ...base, missing: ['足 2'] };
-    expect(firstFix(second, { reading: false })?.elementId).toBe('record-legs-1');
+    expect(firstFix(second)?.elementId).toBe('record-legs-1');
   });
 
   it('LC での損失の見込みは、LC の枠に上げたとき（売りの裸）だけ画面の上、ほかはほかの欄', () => {

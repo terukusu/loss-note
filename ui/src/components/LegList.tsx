@@ -28,6 +28,11 @@ export interface LegListProps {
   readonly onAdd: () => void;
   /** 一覧の上の 1 行の誤り（足が無いまま保存しようとした など） */
   readonly error?: string;
+  /**
+   * error の 1 行が指す先（#290・C85）: 足の並びの番号 = その足の行、'add' = ［＋ 足］。指す先に aria-invalid と
+   * aria-describedby（error の 1 行）を付ける。押した後に最初に直す欄としてフォーカスが移る先と同じ（submit-check の legFixOf）
+   */
+  readonly errorAt?: number | 'add' | null;
   /** 直前に消した足（「足 2 を削除しました ［元に戻す］」。P4）。省けば出さない */
   readonly removed?: string | null;
   readonly onUndo?: () => void;
@@ -58,6 +63,8 @@ export interface LegAddView {
 }
 
 export const LEG_ADD_FROM_ID = `${LEG_LIST_ID}-from`;
+/** 足の一覧の誤りの 1 行（#290。指す先の行・［＋ 足］ の説明に結ぶ） */
+export const LEG_ERROR_ID = `${LEG_LIST_ID}-error`;
 export const LEG_ADD_FILE_ID = `${LEG_ADD_FROM_ID}-file`;
 export const LEG_ADD_UNDO_ID = `${LEG_ADD_FROM_ID}-undo`;
 export const LEG_ADD_CANCEL_ID = `${LEG_ADD_FROM_ID}-cancel`;
@@ -104,6 +111,7 @@ export function LegList(p: LegListProps) {
       id={`${LEG_LIST_ID}-add`}
       label="足を追加"
       disabled={full}
+      {...(p.error && p.errorAt === 'add' ? { describedBy: LEG_ERROR_ID, invalid: true } : {})}
       onClick={p.onAdd}
     >
       足
@@ -128,6 +136,9 @@ export function LegList(p: LegListProps) {
                   id={`${LEG_LIST_ID}-${i}`}
                   onClick={() => p.onOpen(i)}
                   {...(meta ? { meta } : {})}
+                  {...(p.error && p.errorAt === i
+                    ? { describedBy: LEG_ERROR_ID, invalid: true }
+                    : {})}
                 >
                   <span class="legs__line legs__line--head">{head}</span>
                   <span class="legs__line legs__line--prices">
@@ -144,7 +155,11 @@ export function LegList(p: LegListProps) {
           })}
         </ul>
       ) : null}
-      {p.error ? <p class="field__error">{p.error}</p> : null}
+      {p.error ? (
+        <p class="field__error" id={LEG_ERROR_ID}>
+          {p.error}
+        </p>
+      ) : null}
       {/* 消した後の戻す行（チャートを外したときと同じ形。シートの中なのでトーストではなく一覧の中。P4） */}
       <div class="legs__removed" role="status">
         {p.removed ? (

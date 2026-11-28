@@ -175,7 +175,7 @@ import {
   wallToEpoch,
   writtenLine,
 } from '../lib/statement-tz';
-import { type FixTarget, firstFix, shownErrors } from '../lib/submit-check';
+import { type FixTarget, legFixOf, pressOf, shownErrors } from '../lib/submit-check';
 import { blockReason, submitStatus } from '../lib/verdict-notes';
 import { deviceZoneMemory } from '../lib/zone-memory';
 
@@ -718,21 +718,19 @@ export function RecordScreen() {
       attempted={attempt !== null && attempt === attemptKey}
       onSave={() => {
         const s = controller.getState();
-        if (s.phase !== 'editing' || s.read.canSave) {
-          void controller.save();
-          return;
-        }
-        // 足りない・誤りがある: 保存せずに、最初に直す欄へ移して赤を出す（#290・C85）。読み取り中は帯の知らせのまま（R6）
         const st = s.statement;
-        const reading =
-          st?.phase === 'preparing' || st?.phase === 'reading' || s.legAdd?.phase === 'reading';
-        if (reading) return;
-        setAttempt(attemptKeyOf(s));
-        const target = firstFix(s.read, {
-          reading,
+        // 足りない・誤りがある: 保存せずに、最初に直す欄へ移して赤を出す（#290・C85）。読み取り中は帯の知らせのまま（R6）
+        const press = pressOf(s.read, {
+          editing: s.phase === 'editing',
+          reading:
+            st?.phase === 'preparing' || st?.phase === 'reading' || s.legAdd?.phase === 'reading',
           lossPlanUp: s.read.option?.lossPlanUp === true,
         });
-        if (target) goToFix(target);
+        if (press.kind === 'save') void controller.save();
+        else if (press.kind === 'fix') {
+          setAttempt(attemptKeyOf(s));
+          if (press.target) goToFix(press.target);
+        }
       }}
       onNext={controller.next}
       {...(ctx ? { onCancel: () => ctx.cancel(recordKey(), '/') } : {})}
@@ -1250,6 +1248,7 @@ function RecordForm(p: RecordViewProps) {
       ? {
           option: {
             reading: read.option,
+            legErrorAt: legFixOf(read, { lossPlanUp: read.option.lossPlanUp === true }),
             onOpenLeg: openLeg,
             onAddLeg: () => {
               setLegs([...d.legs, nextLeg(d.legs)]);

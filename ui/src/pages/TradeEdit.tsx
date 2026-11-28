@@ -99,7 +99,7 @@ import { stepDismiss } from '../lib/sheet';
 import { addLegsBlock, legNoticeWithPnl } from '../lib/statement-add-legs';
 import { imageFileFromClipboard, type PasteTarget } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
-import { firstFix, shownErrors } from '../lib/submit-check';
+import { legFixOf, pressOf, shownErrors } from '../lib/submit-check';
 import { submitStatus } from '../lib/verdict-notes';
 import { deviceZoneMemory } from '../lib/zone-memory';
 import { notFoundState } from './TradeDetail';
@@ -310,15 +310,19 @@ function TradeEditScreen({
       attempted={attempted}
       onSave={() => {
         const s = controller.getState();
-        if (s.phase !== 'editing' || s.read.canSave) {
+        // 足りない・誤りがある: 保存せずに、最初に直す欄へ移して赤を出す（#290・C85）。足の読み取り中は帯の知らせのまま
+        const press = pressOf(s.read, {
+          editing: s.phase === 'editing',
+          reading: s.legAdd?.phase === 'reading',
+          lossPlanUp: s.read.option?.lossPlanUp === true,
+        });
+        if (press.kind === 'save') {
           void controller.save();
           return;
         }
-        // 足りない・誤りがある: 保存せずに、最初に直す欄へ移して赤を出す（#290・C85）。足の読み取り中は帯の知らせのまま
-        const reading = s.legAdd?.phase === 'reading';
-        if (reading) return;
+        if (press.kind === 'ignore') return;
         setAttempted(true);
-        const t = firstFix(s.read, { reading, lossPlanUp: s.read.option?.lossPlanUp === true });
+        const t = press.target;
         if (!t) return;
         if (t.place === 'main' || t.place === 'more') {
           const want = t.place;
@@ -542,6 +546,7 @@ function TradeEditBody(p: TradeEditViewProps) {
       ? {
           option: {
             reading: read.option,
+            legErrorAt: legFixOf(read, { lossPlanUp: read.option.lossPlanUp === true }),
             onOpenLeg: openLeg,
             onAddLeg: () => {
               setLegs([...d.legs, nextLeg(d.legs)]);

@@ -275,3 +275,8 @@
     display: table;
   }
 }
+
+/* 押した後に直す足の行（#290・C85）: 危険の色の枠（一覧の下の赤の 1 行と一緒。色だけに頼らない） */
+.legs .rowlink--invalid {
+  box-shadow: inset 0 0 0 1px var(--danger);
+}

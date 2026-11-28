@@ -3,10 +3,13 @@
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
+import { LEG_ERROR_ID, LegList } from '../../ui/src/components/LegList';
 import { numberFieldKeyOf, unlockKeyOf } from '../../ui/src/components/NumberField';
 import { SummaryCard } from '../../ui/src/components/RecordParts';
+import { LossPlanField } from '../../ui/src/components/TradeFields';
 import { CHART_READ_MARK, CHART_READ_MSG, CHART_READ_NOTICE } from '../../ui/src/lib/chart-read';
 import { GLOSSARY } from '../../ui/src/lib/glossary';
+import { nextLeg } from '../../ui/src/lib/legs-form';
 import {
   type AddAccountState,
   AUTH_EXPIRED,
@@ -527,6 +530,48 @@ describe('押した後の欄の赤（#290・設計書 C85）', () => {
       expect(t, name).toContain(name);
     expect(t).not.toContain('必須');
     expect(t).not.toMatch(/[*＊]/);
+    // LC での損失の見込み（オプションのポジションの欄。LC の枠かほかの欄に出る）
+    const plan = expand(
+      LossPlanField({ draft: d, errors: {}, instruments: [], marks: {}, onUpdate: noop }),
+    );
+    expect(text(plan)).toContain('LC での損失の見込み（任意）');
+  });
+
+  it('指摘 1: 足の一覧の赤の 1 行に id があり、指す先（足の行・［＋ 足］）の説明と aria-invalid に結ぶ', () => {
+    const leg = { ...nextLeg([]) };
+    const rows = expand(
+      LegList({
+        legs: [leg, leg],
+        onOpen: noop,
+        onAdd: noop,
+        error: '足 2 に入力していない欄があります',
+        errorAt: 1,
+      }),
+    );
+    const err = all(rows, (e) => e.props.id === LEG_ERROR_ID)[0] as El;
+    expect(text(err)).toBe('足 2 に入力していない欄があります');
+    const row = (i: number) => all(rows, (e) => e.props.id === `record-legs-${i}`)[0] as El;
+    expect(row(1).props['aria-describedby']).toBe(LEG_ERROR_ID);
+    expect(row(1).props['aria-invalid']).toBe('true');
+    expect(row(0).props['aria-invalid']).toBeUndefined();
+    const none = expand(
+      LegList({
+        legs: [],
+        onOpen: noop,
+        onAdd: noop,
+        error: '足を追加してください',
+        errorAt: 'add',
+      }),
+    );
+    const add = all(none, (e) => e.type === 'button' && e.props.id === 'record-legs-add')[0] as El;
+    expect(add.props['aria-describedby']).toBe(LEG_ERROR_ID);
+    expect(add.props['aria-invalid']).toBe('true');
+    // 誤りが無ければ結ばない
+    const ok = expand(LegList({ legs: [leg], onOpen: noop, onAdd: noop, errorAt: 0 }));
+    expect(row0(ok).props['aria-invalid']).toBeUndefined();
+    function row0(t: Node[]) {
+      return all(t, (e) => e.props.id === 'record-legs-0')[0] as El;
+    }
   });
 });
 

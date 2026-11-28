@@ -10,6 +10,7 @@ import {
   MISSING_LABEL,
   OPTION_LABEL,
 } from './record-form';
+import type { NamedFieldId } from './record-screen';
 import { TZ_MISSING } from './statement-fill';
 
 /** 直す欄（取引の欄の DraftField と、タイムゾーンの確かめ） */
@@ -106,18 +107,26 @@ const PAGE: readonly CheckField[] = [
   'gapSlip',
 ];
 
-/** 欄の要素の id（TradeFields の欄の id。記録する画面と編集の画面で同じ） */
-const ELEMENT_ID: Readonly<Partial<Record<CheckField, string>>> = {
-  accountId: 'record-account',
+/**
+ * 取引の欄のシートで名指した欄へフォーカスする要素の id（要約のチップで開いたとき。record-screen.ts が写して使う）。
+ * 押した後に直す欄の id（ELEMENT_ID）もこの表から組む = 表は 1 つ（チップと押した後でフォーカスの先をずらさない。#290）
+ */
+export const FIELD_INPUT_ID: Readonly<Record<NamedFieldId | 'accountId', string>> = {
   instrumentName: 'record-instrument',
-  quantity: 'record-quantity',
-  instrumentMultiplier: 'record-new-multiplier',
   side: 'record-side',
+  quantity: 'record-quantity',
   entryPrice: 'record-entry',
   exitPrice: 'record-exit',
+  exitTime: 'record-exit-time',
   fxRate: 'record-fx',
   entryTime: 'record-entry-time',
-  exitTime: 'record-exit-time',
+  instrumentMultiplier: 'record-new-multiplier',
+  accountId: 'record-account',
+};
+
+/** 欄の要素の id（TradeFields の欄の id。記録する画面と編集の画面で同じ）。取引の欄は FIELD_INPUT_ID のまま */
+const ELEMENT_ID: Readonly<Partial<Record<CheckField, string>>> = {
+  ...FIELD_INPUT_ID,
   pnlYen: 'record-pnl',
   feeYen: 'record-fee',
   exitReason: 'record-exit-reason',
@@ -205,6 +214,16 @@ export function problemsOf(read: DraftReading, opts: CheckOptions = {}): readonl
   return out.sort((a, b) => key(a) - key(b));
 }
 
+/**
+ * 足の一覧の誤りの 1 行が指す先（LegList の errorAt）: 最初に直す足の行の番号、足が無ければ 'add'（［＋ 足］）、足の問題が
+ * 無ければ null。押した後のフォーカスの先（targetOf）と同じ
+ */
+export function legFixOf(read: DraftReading, opts: CheckOptions = {}): number | 'add' | null {
+  const p = problemsOf(read, opts).find((x) => x.field === 'legs');
+  if (!p) return null;
+  return p.leg ?? 'add';
+}
+
 /** 直す欄の移り先 */
 export function targetOf(p: Problem, opts: CheckOptions = {}): FixTarget {
   const place = placeOf(p.field, opts) ?? 'page';
@@ -218,16 +237,31 @@ export function targetOf(p: Problem, opts: CheckOptions = {}): FixTarget {
 }
 
 /**
- * 押したときに最初に直す欄（R3）。明細・足の読み取り中は移さない（R6。帯の知らせのまま）。直す欄が無ければ null
- * （チャートの準備中などの知らせだけで止まっているとき）
+ * 最初に直す欄（R3）。直す欄が無ければ null（チャートの準備中などの知らせだけで止まっているとき）。読み取り中かは見ない
+ * （押したときの分かれ目は pressOf が 1 か所で決める）
  */
-export function firstFix(
-  read: DraftReading,
-  opts: CheckOptions & { readonly reading: boolean },
-): FixTarget | null {
-  if (opts.reading) return null;
+export function firstFix(read: DraftReading, opts: CheckOptions = {}): FixTarget | null {
   const first = problemsOf(read, opts)[0];
   return first ? targetOf(first, opts) : null;
+}
+
+/**
+ * ［記録する］・［保存］ を押したときにすること（記録する画面と編集の画面の hook の層が共有する）:
+ * save = 保存を送る（そろっている・入力中でない。controller が最後の守り）、ignore = 何もしない（明細・足の読み取り中。R6。
+ * 帯の知らせのまま・押した後の印も立てない）、fix = 押した後の印を立てて最初に直す欄へ（直す欄が無ければ target は null）
+ */
+export type PressOutcome =
+  | { readonly kind: 'save' }
+  | { readonly kind: 'ignore' }
+  | { readonly kind: 'fix'; readonly target: FixTarget | null };
+
+export function pressOf(
+  read: DraftReading,
+  opts: CheckOptions & { readonly editing: boolean; readonly reading: boolean },
+): PressOutcome {
+  if (!opts.editing || read.canSave) return { kind: 'save' };
+  if (opts.reading) return { kind: 'ignore' };
+  return { kind: 'fix', target: firstFix(read, opts) };
 }
 
 /** 押した後に欄へ渡す誤りの文（押す前は readDraft の誤りのまま。押した後は足りない欄にも 1 行。誤りの文を優先） */

@@ -356,19 +356,11 @@ export function opensEmotionSheet(before: RecordPhase, after: RecordPhase): bool
   return before !== 'saved' && after === 'saved';
 }
 
-/** 取引の欄のシートで、名指した欄へフォーカスする要素の id（L / S は Segment の先頭の radio を画面が探す） */
-export const FIELD_INPUT_ID: Readonly<Record<NamedFieldId | 'accountId', string>> = {
-  instrumentName: 'record-instrument',
-  side: 'record-side',
-  quantity: 'record-quantity',
-  entryPrice: 'record-entry',
-  exitPrice: 'record-exit',
-  exitTime: 'record-exit-time',
-  fxRate: 'record-fx',
-  entryTime: 'record-entry-time',
-  instrumentMultiplier: 'record-new-multiplier',
-  accountId: 'record-account',
-};
+/**
+ * 取引の欄のシートで、名指した欄へフォーカスする要素の id（L / S は Segment の先頭の radio を画面が探す）。表は押した後に直す欄の
+ * id（submit-check.ts）と 1 つ（#290）。submit-check.ts が持ち、ここは写すだけ（verdict-notes → submit-check の向きで循環させない）
+ */
+export { FIELD_INPUT_ID } from './submit-check';
 
 /**
  * 折り返してよい所で分けた 1 行の塊（#212。ui-guidelines 10.3）。画面は塊の間（空白 1 つ）で折り、atom の塊（時間足・

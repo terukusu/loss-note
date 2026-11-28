@@ -221,6 +221,24 @@ describe('取引の表示（AC-5）', () => {
   });
 });
 
+describe('外貨建てで為替が無い（AC-6・N1）', () => {
+  // 価格の通貨 USD・円の口座・決済の為替なし → ベガの金額を出さず向きの言葉だけ
+  const usd: StoredTrade = {
+    ...E1,
+    snapshot: { ...E1.snapshot, instrument: { ...E1.snapshot.instrument, priceCurrency: 'USD' } },
+  };
+  it('数の 1 行は「エントリー時 Δ +0.19 · ベガ ショート」', () => {
+    expect(optionVerdictLines(summarize(usd).option, 'JPY').greeks).toBe(
+      'エントリー時 Δ +0.19 · ベガ ショート',
+    );
+  });
+  it('「すべての欄」のベガの行は向きの言葉だけ', () => {
+    const rows = recordFields(usd, XYZ.name);
+    expect(rows.find((r) => r.label === 'ベガ（エントリー時）')?.value).toBe('ショート');
+    expect(rows.find((r) => r.label === 'Δ（エントリー時）')?.value).toBe('+0.19');
+  });
+});
+
 describe('判定の枠（AC-6・AC-7）', () => {
   it('エントリー時の Δ・ベガの 1 行と Δ の「i」', () => {
     const tree = expand(<Verdict summary={summarize(E1)} side="L" />);

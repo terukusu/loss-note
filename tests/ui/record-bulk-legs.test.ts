@@ -213,6 +213,55 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
   });
 });
 
+describe('まとめて選んだ 2 枚目からの止め方（#288 のレビュー 2・3）', () => {
+  it('読み取り中の ［キャンセル］ で残りの足への追加も止める（残りの「チャートでない」画像は枠から外す）', async () => {
+    const { fake, c } = await opened(
+      [opt([ADD_A, ADD_B]), opt([ADD_C]), opt([ADD_C])],
+      [notChart, notChart],
+    );
+    // 1 枚目の明細が読めるまでチャートの読み取りを止め、読めたら明細の読み取りを止めてからチャートを放す
+    fake.holdChartReads();
+    void c.pickMany([img(A), img(B), img(B2)]);
+    for (let i = 0; i < 300 && c.getState().statement?.phase !== 'ready'; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    fake.holdReads();
+    fake.releaseChartReads();
+    for (let i = 0; i < 300 && c.getState().legAdd?.phase !== 'reading'; i++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(c.getState().legAdd?.phase).toBe('reading');
+    c.cancelLegRead();
+    fake.releaseReads();
+    await settle();
+    const s = c.getState();
+    expect(strikes(c)).toEqual(['36000', '35000']);
+    expect(s.legAdd).toEqual({
+      phase: 'failed',
+      notice: ADD_LEGS_MSG.cancelled,
+      undo: false,
+      place: 'statement',
+    });
+    // B' はチャートの読み取りまで（チャートでない）で、明細としては送らない。枠からは外す
+    expect(aiCalls(fake)).toEqual([`S${A}`, `C${B}`, `S${B}`, `C${B2}`]);
+    expect(s.charts?.entry).toBeUndefined();
+    expect(s.charts?.exit).toBeUndefined();
+  });
+
+  it('ログインが切れたら次の画像を明細として送らない', async () => {
+    const { fake, c } = await opened(
+      [opt([ADD_A, ADD_B]), { status: 401, body: {} }, opt([ADD_C])],
+      [notChart, notChart],
+    );
+    await c.pickMany([img(A), img(B), img(B2)]);
+    await settle();
+    const s = c.getState();
+    expect(s.errorKind).toBe('auth');
+    expect(strikes(c)).toEqual(['36000', '35000']);
+    expect(aiCalls(fake).filter((x) => x.startsWith('S'))).toEqual([`S${A}`, `S${B}`]);
+  });
+});
+
 describe('1 段目の明細の枠の ［明細を追加］（#288）', () => {
   it('例 #7・AC-5: A を読んだ後に B → 足 3 本・知らせは明細の場所。シートを閉じても消さない', async () => {
     const { c } = await opened([opt([ADD_A, ADD_B]), opt([ADD_C])], []);

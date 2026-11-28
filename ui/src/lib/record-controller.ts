@@ -55,7 +55,7 @@ import {
   readNewAccountDraft,
   sortAccounts,
 } from './accounts';
-import { legSheetSlot, planPicks, swapTargetOf } from './bulk-pick';
+import { chartCheckOf, legSheetSlot, planPicks, swapTargetOf } from './bulk-pick';
 import { CHART_READ_MSG } from './chart-read';
 import {
   CHART_MSG,
@@ -672,6 +672,8 @@ export function createRecordController(deps: {
   let legSheets = 0;
   /** 今の ［明細から足す］ の知らせの場所（#288。null = 足の一覧） */
   let legPlace: LegAddPlace | null = null;
+  /** まとめて選んだ 2 枚目からの足の読み取りを ［キャンセル］ で止めた（#288 のレビュー 2。次にまとめて選ぶ・組を解くまで） */
+  let bulkLegsStopped = false;
   /** 足した直後の ［元に戻す］ の戻り先（足す前と足した直後の足・時刻・注文の種類・決済の理由と印） */
   let legUndo: {
     readonly before: Partial<Draft>;
@@ -782,7 +784,9 @@ export function createRecordController(deps: {
     timeframeOf: (slot) => state.draft[CHART_TIMEFRAME_FIELD[slot]],
     // まとめて選んだチャートの描き直しが残っている間も待つ（全部そろってから枠の順に送る。#232）
     // 明細の足の読み取り（#260）の間も待つ（AI の読み取りは 1 つずつ）
-    othersBusy: () => statementBusy() || bulkPreparing() || state.legAdd?.phase === 'reading',
+    // まとめて選んだ「チャートでない」枠を足に追加する前もチャートを送らない（明細の読み取りが先。#288 のレビュー 1）
+    othersBusy: () =>
+      statementBusy() || bulkPreparing() || state.legAdd?.phase === 'reading' || bulkLegPending(),
     commit: (c: ChartSlotsChange) => {
       let draft = state.draft;
       for (const [slot, tf] of Object.entries(c.timeframes ?? {})) {
@@ -814,6 +818,7 @@ export function createRecordController(deps: {
   /** まとめて選んだ組を解く（入れ替えを出さない。入らなかった枚数の 1 行も消す。知らせは次の set で出す） */
   const dropBulk = () => {
     bulk = null;
+    bulkLegsStopped = false;
     if ((state.bulkSlots?.length ?? 0) > 0 || (state.bulkDropped ?? 0) > 0) {
       state = { ...state, bulkSlots: [], bulkDropped: 0 };
     }
@@ -1573,21 +1578,33 @@ export function createRecordController(deps: {
    * 足に追加する（#260・#288）。place = statement は明細の場所から（1 段目の ［明細を追加］・まとめて選んだ 2 枚目から）で、
    * 今の件がオプションのポジションの明細のときだけ（銘柄の欄がまだ一覧に無いオプションでも、明細の足には追加する）
    */
-  const addLegs = async (file: Blob, place: LegAddPlace | null) => {
-    if (!deps.prepare || state.phase !== 'editing') return;
-    if (place === null ? !state.read.option : !optionStatement(state.statement)) return;
-    if (statementBusy() || state.legAdd?.phase === 'reading') return;
-    if (state.draft.legs.length >= MAX_LEGS) return;
+  /** 読み取りに入ったら true（早い return で何もしなかったら false。レビュー 4） */
+  const addLegs = async (file: Blob, place: LegAddPlace | null): Promise<boolean> => {
+    if (!deps.prepare || state.phase !== 'editing') return false;
+    if (place === null ? !state.read.option : !optionStatement(state.statement)) return false;
+    if (statementBusy() || state.legAdd?.phase === 'reading') return false;
+    if (state.draft.legs.length >= MAX_LEGS) return false;
     endLegAdd(true);
     legPlace = place;
     const gen = legGen;
     const ctl = new AbortController();
     legAbort = ctl;
     set({ legAdd: { phase: 'reading', notice: null, undo: false, ...legPlaceOf() }, error: null });
+    await readAddedLegs(file, gen, ctl, deps.prepare);
+    return true;
+  };
+
+  /** addLegs の読み取りと追加（読み取りに入った後。結果は legAdd に出す） */
+  const readAddedLegs = async (
+    file: Blob,
+    gen: number,
+    ctl: AbortController,
+    prepare: (file: Blob) => Promise<PrepareResult>,
+  ) => {
     try {
       let prepared: PrepareResult;
       try {
-        prepared = await deps.prepare(file);
+        prepared = await prepare(file);
       } catch {
         prepared = { ok: false, error: 'not_image' };
       }
@@ -1690,42 +1707,75 @@ export function createRecordController(deps: {
       routeBulkLegs();
     }
   };
-  const addLegsFromStatement = (file: Blob) => addLegs(file, null);
-  const addStatementLegs = (file: Blob) => addLegs(file, 'statement');
+  const addLegsFromStatement = async (file: Blob) => {
+    await addLegs(file, null);
+  };
+  const addStatementLegs = async (file: Blob) => {
+    await addLegs(file, 'statement');
+  };
+
+  /** 足に追加する枠が待っている（チャートを送らずに、足への追加を送り出す = 待ちが解けたときも止まらない） */
+  const bulkLegPending = () => {
+    if (bulkLegSlot() === null) return false;
+    routeBulkLegs();
+    return true;
+  };
+
+  /** まとめて選んだ 2 枚目からを明細として読む枠（#288。止めた・ログインが切れた・前の保存が届いたか分からない間は null） */
+  const bulkLegSlot = (): AnySlot | null => {
+    if (!bulk || bulkLegsStopped || disposed || state.phase !== 'editing') return null;
+    if (uncertain !== null || state.errorKind === 'auth') return null;
+    return legSheetSlot({
+      option: optionStatement(state.statement),
+      charts: state.charts,
+      slots: state.bulkSlots ?? [],
+    });
+  };
 
   /**
    * まとめて選んだ 2 枚目から（#288・C84）: 今の件がオプションのポジションの明細なら、まとめて選んだ枠のうち「チャートでない」と
    * 読めた枠の画像をチャートの枠から外し、明細として読んで足に追加する（1 枚ずつ。足に追加できなくてもチャートの枠へ戻さない）。
-   * 明細・足の読み取り中・前の保存が届いたか分からない間は待つ（読み取りの終わり・チャートの読み取りの結果のたびに呼ぶ）
+   * 明細・足の読み取り中は待つ（読み取りの終わり・チャートの読み取りの結果のたびに呼ぶ）。明細の読み取りをチャートより先に
+   * 送る順は、chart-slots の othersBusy が bulkLegSlot を見て守る（microtask の並びに寄りかからない。レビュー 1）。
+   * ［キャンセル］ の後（bulkLegsStopped）は読まずに枠から外すだけ（明細をチャートとして保存させない。レビュー 2）
    */
   const routeBulkLegs = () => {
     queueMicrotask(() => {
-      const b = bulk;
-      if (!b || disposed || state.phase !== 'editing' || uncertain !== null) return;
       if (statementBusy() || state.legAdd?.phase === 'reading') return;
-      const slot = legSheetSlot({
-        option: optionStatement(state.statement),
-        charts: state.charts,
-        slots: state.bulkSlots ?? [],
-      });
-      const img = slot ? b.slots.get(slot) : undefined;
+      const b = bulk;
+      if (b && bulkLegsStopped && state.phase === 'editing' && uncertain === null) {
+        const rest = (state.bulkSlots ?? []).filter(
+          (x) => chartCheckOf(state.charts?.[x]) === 'notChart',
+        );
+        if (optionStatement(state.statement) && rest.length > 0) {
+          for (const x of rest) {
+            unbulkSlot(x);
+            slots.remove(x);
+          }
+          pump();
+        }
+        return;
+      }
+      const slot = bulkLegSlot();
+      const img = slot && b ? b.slots.get(slot) : undefined;
       if (!slot || !img) return;
       // 根拠の足のチャートとして保存させない（足に追加できなくても枠へ戻さない = 例 #3・#4）
       unbulkSlot(slot);
       slots.remove(slot);
+      const notice = (n: string) =>
+        set({ legAdd: { phase: 'failed', notice: n, undo: false, place: 'statement' } });
       if (state.draft.legs.length >= MAX_LEGS) {
-        set({
-          legAdd: {
-            phase: 'failed',
-            notice: ADD_LEGS_MSG.full,
-            undo: false,
-            place: 'statement',
-          },
-        });
+        notice(ADD_LEGS_MSG.full);
+        pump();
         routeBulkLegs();
         return;
       }
-      void addLegs(img, 'statement');
+      void addLegs(img, 'statement').then((started) => {
+        // 読み取りに入らなかった（早い return）: 外した画像を黙って捨てない（レビュー 4）
+        if (started) return;
+        notice(failedText(READ_MSG.failed));
+        pump();
+      });
     });
   };
 
@@ -2339,6 +2389,8 @@ export function createRecordController(deps: {
       set({
         legAdd: { phase: 'failed', notice: ADD_LEGS_MSG.cancelled, undo: false, ...legPlaceOf() },
       });
+      // まとめて選んだ残りの足への追加も止める（残りの「チャートでない」画像は枠から外す。#288 のレビュー 2）
+      if (legPlace === 'statement') bulkLegsStopped = true;
       pump();
       routeBulkLegs();
     },

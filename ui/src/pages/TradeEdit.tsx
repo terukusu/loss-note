@@ -94,7 +94,7 @@ import {
   wantsCurrentValues,
 } from '../lib/resnapshot';
 import { NavigatorContext } from '../lib/router';
-import { sheetDismiss } from '../lib/sheet';
+import { stepDismiss } from '../lib/sheet';
 import { addLegsBlock, legNoticeWithPnl } from '../lib/statement-add-legs';
 import { imageFileFromClipboard, type PasteTarget } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
@@ -691,7 +691,7 @@ function TradeEditBody(p: TradeEditViewProps) {
               : 'none'
           }
           onDismiss={(reason) => {
-            const up = step2 ? sheetDismiss(reason, 1) === 'up' : false;
+            const up = step2 ? stepDismiss(reason, 1) === 'up' : false;
             openSheet(up ? { kind: 'fields', step: 'main' } : null);
           }}
         >

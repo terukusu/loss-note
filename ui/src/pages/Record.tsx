@@ -146,7 +146,7 @@ import {
   verdictLine,
 } from '../lib/record-screen';
 import { createRequest } from '../lib/request';
-import { sheetDismiss } from '../lib/sheet';
+import { stepDismiss } from '../lib/sheet';
 import { accountHintOf, learnedText, pnlFillOf } from '../lib/statement-account';
 import { addLegsBlock } from '../lib/statement-add-legs';
 import {
@@ -1330,7 +1330,7 @@ function RecordForm(p: RecordViewProps) {
               : 'none'
           }
           onDismiss={(reason) => {
-            const up = step2 ? sheetDismiss(reason, 1) === 'up' : false;
+            const up = step2 ? stepDismiss(reason, 1) === 'up' : false;
             openSheet(up ? { kind: 'fields', step: 'main' } : null);
           }}
         >

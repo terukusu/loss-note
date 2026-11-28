@@ -745,8 +745,9 @@ export async function waitReady(page, h1) {
   }
   // 「取引」（取引のタブの根の題）は「取引の詳細」「取引を編集」に部分一致しないよう、題の全体で比べる（#127）
   const text = h1 === '取引' ? /^\s*取引\s*$/ : h1;
+  // 詳細の題（US30 · L）は、同じ題を持つ編集の画面の題（読み上げの名前が「… の取引を編集」）には当てない（保存の後に詳細へ戻るのを待つ。#280）
   await page
-    .locator('main h1', { hasText: text })
+    .locator('main h1:not([aria-label$="の取引を編集"])', { hasText: text })
     .first()
     .waitFor({ state: 'visible', timeout: 15000 });
 }

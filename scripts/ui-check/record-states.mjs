@@ -687,11 +687,22 @@ export const RECORD_STATES = [
     slug: 'record-13-error',
     name: '誤り 1 欄',
     fn: async (p) => {
-      // 帯の長い文の例 3（「誤り 1 欄・あと N 欄」）。決済の欄は取引の欄のシートの中（#130）
+      // 帯の長い文の例 3（「誤り: 決済 · 未入力: …」。#290 で数から名前に）。決済の欄は取引の欄のシートの中（#130）
       await openFields(p);
       await p.locator('#record-exit').fill('x');
       await closeSheets(p);
-      await p.locator('.record__status', { hasText: '誤り 1 欄' }).waitFor();
+      await p.locator('.record__status', { hasText: '誤り: 決済' }).waitFor();
+    },
+  },
+  {
+    slug: 'record-13-attempted',
+    name: '押した後の赤',
+    fn: async (p) => {
+      // #290・C85 の例 1: 取引の欄はそろい LC・2 つのタップが空で ［記録する］ を押した後（LC へフォーカス・赤の 1 行 3 つ）
+      await fillRecord(p, { ...EX_E1, lc: '' }, false);
+      await p.locator('#record-submit').click();
+      await p.locator('#record-lc-error').waitFor();
+      await p.locator('.field--error .field__error').nth(2).waitFor();
     },
   },
   {
@@ -858,7 +869,7 @@ export const RECORD_STATES = [
     fn: async (p) => {
       await fillFx(p);
       await p.locator('#record-fx').fill('0');
-      await p.locator('.record__status', { hasText: '誤り 1 欄' }).waitFor();
+      await p.locator('.record__status', { hasText: '誤り: 為替' }).waitFor();
     },
   },
   {

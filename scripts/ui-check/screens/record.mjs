@@ -280,14 +280,15 @@ export async function flows(kit) {
         const want = getComputedStyle(probe).color;
         probe.remove();
         const err = document.querySelector('#record-lc-error');
-        const box = document.querySelector('#record-lc')?.closest('.numfield');
+        // フォーカス中の LC の枠はフォーカスの色が先なので、フォーカスの無い 2〜3 択の項目の枠で見る
+        const box = document.querySelector('#record-timeframe-change .seg__item');
         return {
           text: err ? getComputedStyle(err).color === want : false,
           border: box ? getComputedStyle(box).borderTopColor === want : false,
         };
       });
       expectEq(red.text, true, '赤の 1 行の色');
-      expectEq(red.border, true, 'LC の枠の色');
+      expectEq(red.border, true, '時間足を変えたかの項目の枠の色');
       expectEq(fake.posts.length, posts, '押した後の保存の要求');
       // 例 3: LC を入れたら LC の赤だけ消える
       await p.locator('#record-lc').fill('99.50');

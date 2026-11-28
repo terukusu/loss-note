@@ -10,7 +10,7 @@ import {
 } from '../helpers.mjs';
 
 /**
- * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E5
+ * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E6
  */
 export const id = 'edit';
 export const title = '取引の編集';
@@ -28,7 +28,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5） */
+/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6） */
 export async function flows(kit) {
   const {
     base,
@@ -323,5 +323,52 @@ export async function flows(kit) {
       await c.close();
     }
     return `詳細の比較は見るだけ（2 択なし・PUT 0）、［編集で今の値にする］ で「今の値」を選んだ編集・保存で ?snapshot=current（${out.join(' / ')}）`;
+  });
+
+  // T-E6（#290・C85・例 7 の LC の形）: LC を空にしても ［保存］ は押せる形。押すと送らずに LC へフォーカスし、赤の 1 行と
+  // aria-invalid。帯は「未入力: LC」。LC を戻すと赤が消えて保存できる
+  await check('T-E6', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/trades/x-e1/edit`);
+      await p.locator('#edit-submit').waitFor({ timeout: 15000 });
+      await p.locator('#record-lc').fill('');
+      expectEq(await p.locator('#edit-submit').isDisabled(), false, '［保存］ は押せる形');
+      expectEq(await p.locator('.field__error').count(), 0, '押す前の赤の 1 行');
+      expectEq(
+        (await p.locator('#edit-verdict-line .record__status').textContent())?.trim(),
+        '未入力: LC',
+        '帯の文',
+      );
+      await p.locator('#edit-submit').click();
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-lc',
+        '押した後のフォーカス（LC）',
+      );
+      expectEq(
+        (await p.locator('#record-lc-error').textContent())?.trim(),
+        '価格を入れるか「LC なし」を選んでください',
+        'LC の下の 1 行',
+      );
+      expectEq(
+        await p.locator('#record-lc').getAttribute('aria-invalid'),
+        'true',
+        'LC の aria-invalid',
+      );
+      expectEq(fake.puts.length, 0, '押した後の PUT');
+      await p.locator('#record-lc').fill('99.5');
+      await expectPollAsync(
+        async () => (await p.locator('#record-lc-error').count()) === 0,
+        'LC の赤が消える',
+      );
+      await p.locator('#edit-submit').click();
+      await waitReady(p, 'US30 · L');
+      expectEq(fake.puts.length, 1, '戻した後の PUT');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '幅 360: LC を空にしても ［保存］ は押せる・帯「未入力: LC」、押すと PUT 0 で LC へフォーカス・赤の 1 行・aria-invalid、戻すと赤が消えて PUT 1';
   });
 }

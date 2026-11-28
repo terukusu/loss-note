@@ -68,7 +68,7 @@ const EX_LONG_REASON = {
 };
 
 /**
- * 画面の検査の単位「記録する（入力と判定）」: 記録する画面の開いた直後・入力・判定・保存の後と、FOC1・R1〜R5・W1・
+ * 画面の検査の単位「記録する（入力と判定）」: 記録する画面の開いた直後・入力・判定・保存の後と、FOC1・R1・R1b（押した後の赤。#290）・R2〜R5・W1・
  * LN1・LN2・R11〜R14・LM1・LD1・KB1・RS1・SV1・LV2
  */
 export const id = 'record';
@@ -86,7 +86,7 @@ export async function zoom(vp) {
   await zoomRecordGroup(vp, id);
 }
 
-/** 手順（FOC1・R1・R2・R3・R4・R5・W1・LN1・LN2・R11・R12・LM1・LD1・KB1・R14・RS1・SV1・R13・LV2） */
+/** 手順（FOC1・R1・R1b・R2・R3・R4・R5・W1・LN1・LN2・R11・R12・LM1・LD1・KB1・R14・RS1・SV1・R13・LV2） */
 export async function flows(kit) {
   const {
     browser,
@@ -167,7 +167,7 @@ export async function flows(kit) {
   });
 
   await check('R1', async () => {
-    const { c, p, errors } = await recordContext();
+    const { c, p, fake, errors } = await recordContext();
     try {
       await openRecord(p, base);
       expectEq(await p.locator('#record-instrument').inputValue(), 'US30', '銘柄');
@@ -187,16 +187,120 @@ export async function flows(kit) {
         0,
         '決めていたかの問い',
       );
+      // 足りなくても [記録する] は押せる形のまま（#290・C85）。押すと保存せずに、取引の欄のシートが開いて最初に直す欄
+      // （L / S）へフォーカスが移り、欄の下に赤の 1 行
+      expectEq(await p.locator('#record-submit').isDisabled(), false, '[記録する] は押せる形');
       expectEq(
-        await p.locator('button[type="submit"]').isDisabled(),
-        true,
-        '[記録する] が押せない',
+        await p.locator('#record-submit').getAttribute('aria-disabled'),
+        null,
+        '[記録する] の aria-disabled',
       );
+      await closeSheets(p);
+      const posts = fake.posts.length;
+      await p.locator('#record-submit').click();
+      await p.locator('#record-fields-sheet[open]').waitFor({ timeout: 5000 });
+      await settleSheet(p);
+      await expectPollAsync(
+        async () =>
+          (await p.evaluate(
+            () => document.activeElement?.closest('[role="radiogroup"]')?.id ?? null,
+          )) === 'record-side',
+        '押した後のフォーカス（L / S）',
+      );
+      expectEq(
+        (await p.locator('#record-side-error').textContent())?.trim(),
+        '選んでください',
+        'L / S の下の 1 行',
+      );
+      expectEq(
+        await p.locator('#record-side').getAttribute('aria-invalid'),
+        'true',
+        'L / S の aria-invalid',
+      );
+      expectEq(fake.posts.length, posts, '押した後の保存の要求');
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();
     }
-    return '開いた → 銘柄 US30・数量 2・決済の時刻 = 今、L / S とタップは未選択、[記録する] は押せない';
+    return '開いた → 銘柄 US30・数量 2・決済の時刻 = 今、L / S とタップは未選択、[記録する] は押せる形で、押すと保存せずにシートの L / S へフォーカスと赤の 1 行';
+  });
+
+  // R1b（#290・C85・例 1・例 3）: 取引の欄はそろい LC・2 つのタップが空。押す前は赤なし・帯は名前（1 行で切れない）、押すと
+  // 画面の上の LC へフォーカス（シートは開かない）・LC と 2 つのタップに赤の 1 行・保存しない。LC を入れると LC の赤だけ消える
+  await check('R1b', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await openRecord(p, base);
+      await toReview(p);
+      await fillRecord(p, { ...EX_E1, lc: '' }, false);
+      await settle(p);
+      expectEq(await p.locator('.field__error').count(), 0, '押す前の赤の 1 行');
+      const status = p.locator('#record-verdict-line .record__status');
+      expectEq(
+        (await status.textContent())?.trim(),
+        '未入力: LC・LC を動かしたか ほか 1',
+        '帯の文',
+      );
+      const cut = await status.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      expectEq(cut, false, '帯の文が切れる');
+      const posts = fake.posts.length;
+      await p.locator('#record-submit').click();
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-lc',
+        '押した後のフォーカス（LC）',
+      );
+      expectEq(await p.locator('dialog.sheet[open]').count(), 0, '開いたシート');
+      expectEq(
+        (await p.locator('#record-lc-error').textContent())?.trim(),
+        '価格を入れるか「LC なし」を選んでください',
+        'LC の下の 1 行',
+      );
+      expectEq(
+        await p.locator('#record-lc').getAttribute('aria-invalid'),
+        'true',
+        'LC の aria-invalid',
+      );
+      for (const id of ['record-lc-move', 'record-timeframe-change']) {
+        expectEq(
+          await p.locator(`#${id}`).getAttribute('aria-invalid'),
+          'true',
+          `${id} の aria-invalid`,
+        );
+      }
+      expectEq(await p.locator('.field--error .field__error').count(), 3, '赤の 1 行の数');
+      // 赤は危険の色のトークン（文字と枠）
+      const red = await p.evaluate(() => {
+        const danger = getComputedStyle(document.documentElement)
+          .getPropertyValue('--danger')
+          .trim();
+        const probe = document.createElement('span');
+        probe.style.color = danger;
+        document.body.append(probe);
+        const want = getComputedStyle(probe).color;
+        probe.remove();
+        const err = document.querySelector('#record-lc-error');
+        const box = document.querySelector('#record-lc')?.closest('.numfield');
+        return {
+          text: err ? getComputedStyle(err).color === want : false,
+          border: box ? getComputedStyle(box).borderTopColor === want : false,
+        };
+      });
+      expectEq(red.text, true, '赤の 1 行の色');
+      expectEq(red.border, true, 'LC の枠の色');
+      expectEq(fake.posts.length, posts, '押した後の保存の要求');
+      // 例 3: LC を入れたら LC の赤だけ消える
+      await p.locator('#record-lc').fill('99.50');
+      await expectPollAsync(
+        async () => (await p.locator('#record-lc-error').count()) === 0,
+        'LC の赤が消える',
+      );
+      expectEq(await p.locator('.field--error .field__error').count(), 2, '残る赤の 1 行');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '幅 360: 押す前は赤 0・帯「未入力: LC・LC を動かしたか ほか 1」が切れない、押すと LC へフォーカス（シートなし）・赤の 1 行 3 つ（危険の色の文と枠）・保存 0、LC を入れると LC の赤だけ消える';
   });
 
   await check('R2', async () => {

@@ -594,7 +594,16 @@ export async function flows(kit) {
       expectEq(await hscroll(), 0, '読み取り中の横のスクロール');
       await shot('opt260-reading');
       await closeSheets(p);
-      expectEq(await p.locator('#record-submit').isDisabled(), true, '読み取り中の ［記録する］');
+      // 読み取り中も ［記録する］ は押せる形のまま。押しても保存せず、欄へも移さない（#290・C85 の R6）
+      expectEq(await p.locator('#record-submit').isDisabled(), false, '読み取り中の ［記録する］');
+      {
+        const before = fake.posts.length;
+        await p.locator('#record-submit').click();
+        await p.waitForTimeout(300);
+        expectEq(fake.posts.length, before, '読み取り中に押した後の保存の要求');
+        expectEq(await p.locator('dialog.sheet[open]').count(), 0, '読み取り中に押した後のシート');
+        expectEq(await p.locator('.field__error').count(), 0, '読み取り中に押した後の赤の 1 行');
+      }
       await openFields(p);
       // 追加した後: 3 本・知らせ・［元に戻す］
       await expectPollAsync(async () => (await items()) === 3, '追加した後の足');
@@ -963,7 +972,15 @@ export async function flows(kit) {
       expectEq(await hscroll(), 0, '読み取り中の横のスクロール');
       await shot('opt263-reading');
       await closeSheets(p);
-      expectEq(await p.locator('#edit-submit').isDisabled(), true, '読み取り中の ［保存する］');
+      // 読み取り中も ［保存］ は押せる形のまま。押しても送らず、欄へも移さない（#290・C85 の R6）
+      expectEq(await p.locator('#edit-submit').isDisabled(), false, '読み取り中の ［保存する］');
+      {
+        const before = fake.puts.length;
+        await p.locator('#edit-submit').click();
+        await p.waitForTimeout(300);
+        expectEq(fake.puts.length, before, '読み取り中に押した後の PUT');
+        expectEq(await p.locator('dialog.sheet[open]').count(), 0, '読み取り中に押した後のシート');
+      }
       await openEditFields(p);
       await expectPollAsync(async () => (await items()) === 3, '追加した後の足');
       expectEq(fake.reads.length, sent + 1, 'AI への送信 1 回');

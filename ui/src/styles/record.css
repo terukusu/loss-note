@@ -1104,3 +1104,15 @@
 .rart__glyph--in {
   stroke: var(--accent);
 }
+
+/* 明細を追加した結果の 1 行（#288。削除の後の 1 行と同じ面）。文は左・［元に戻す］ / ［キャンセル］ は右 */
+.rin__legadd {
+  display: contents;
+}
+
+/* ［明細を追加］ を押せない理由（#288。ボタンの下の 1 行） */
+.rin__why {
+  margin: var(--sp-1) 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}

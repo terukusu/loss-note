@@ -15,6 +15,7 @@ import {
   joinParts,
   NAMED_LEAD,
   namedLabel,
+  optionStatement,
   READ_CANCELLED,
   REVERTED_TAIL,
   readFinished,
@@ -558,5 +559,15 @@ describe('読み直しの文（#184 のデザインレビュー 1・5）', () =>
     const reading = { phase: 'reading' as const, rows: [], index: 0, notice: null };
     expect(statementStatus({ ...reading, rereading: true }, 0)?.text).toBe('別の明細を読み取り中…');
     expect(statementStatus(reading, 0)?.text).toBe('読み取り中…');
+  });
+});
+
+describe('今の件がオプションのポジションの明細か（#288）', () => {
+  it('読めた明細の今の件が足のまとまりなら true、先物の行・読み取り中・明細なしは false', () => {
+    const opt = { legs: [{}] };
+    expect(optionStatement({ phase: 'ready', index: 0, rows: [opt] })).toBe(true);
+    expect(optionStatement({ phase: 'ready', index: 1, rows: [opt, {}] })).toBe(false);
+    expect(optionStatement({ phase: 'reading', index: 0, rows: [opt] })).toBe(false);
+    expect(optionStatement(undefined)).toBe(false);
   });
 });

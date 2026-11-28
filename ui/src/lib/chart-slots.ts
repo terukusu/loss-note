@@ -71,6 +71,11 @@ export interface ChartState {
   readonly read?: 'reading' | 'done';
   /** 読み取りの知らせ（読めない・チャートでない・失敗。決まった文言だけ） */
   readonly readNote?: string | null;
+  /**
+   * 読み取りの答えが「チャートでない」だった（#288。追加の枠は知らせを出さないので readNote では分からない。まとめて選んだ
+   * 2 枚目からを明細として読むかを決める = bulk-pick.ts の chartCheckOf）
+   */
+  readonly notChart?: true;
   /** 時間足の欄を読み取りで埋めた（印「チャートから読み取り」。利用者が直すと消える） */
   readonly readMark?: boolean;
   /** 利用者が違う値を選んでいたときの、チャートから読めた値（上書きしない。[〈値〉にする] で 1 タップで直せる） */
@@ -403,11 +408,13 @@ export function createChartSlots(deps: ChartSlotsDeps): ChartSlots {
       const current = inherited.has(slot) ? null : timeframeOf(slot);
       const applied = applyChartRead(result, current, touched.has(slot));
       if (applied.value !== undefined) inherited.delete(slot);
-      const c = charts[slot];
-      if (!c) return;
+      const c0 = charts[slot];
+      if (!c0) return;
+      const { notChart: _was, ...c } = c0;
       const { keptTf: _kept, ...base } = c;
       patch(slot, {
         ...(applied.value !== undefined ? base : c),
+        ...(result.kind === 'not_chart' ? { notChart: true as const } : {}),
         read: 'done',
         readNote: applied.value !== undefined ? null : quiet(applied.note),
         readMark: applied.marked,

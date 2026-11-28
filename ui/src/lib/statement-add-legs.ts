@@ -267,7 +267,17 @@ export interface LegAddState {
   readonly notice: string | null;
   /** ［元に戻す］ が押せる（追加した直後だけ） */
   readonly undo: boolean;
+  /**
+   * 知らせを出す場所（#288・C84）: 省略 = 足の一覧（［明細から追加］）、statement = 明細の場所（1 段目の明細の枠の ［明細を追加］ と、
+   * まとめて選んだ 2 枚目からの明細。1 段目の明細の枠と 2 段目の入れたもののカード）
+   */
+  readonly place?: LegAddPlace;
 }
+
+export type LegAddPlace = 'statement';
+
+/** 1 段目の明細の枠の操作の文字（#288。足の一覧の ［明細から追加］ と同じ動き。操作の言葉は「追加」= ui-guidelines 8.1） */
+export const STAGE1_ADD_LEGS_LABEL = '明細を追加';
 
 /** 足と POINT_FIELDS の写し（［元に戻す］ の戻り先・最初に追加する前の値） */
 export function pointFields(d: Draft): Partial<Draft> {

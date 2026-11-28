@@ -5,6 +5,7 @@ import {
   bulkDroppedText,
   bulkSwapLabel,
   chartCheckOf,
+  legSheetSlot,
   planPicks,
   swapTargetOf,
 } from '../../ui/src/lib/bulk-pick';
@@ -159,5 +160,37 @@ describe('入れ替えの相手（例 #6〜#9・#12）', () => {
     expect(chartCheckOf(unknown)).toBe('unknown');
     expect(chartCheckOf({ ...chartOk, readNote: CHART_READ_MSG.noTimeframe })).toBe('unknown');
     expect(bulkSwapLabel('エントリー時')).toBe('明細とエントリー時のチャートを入れ替える');
+  });
+});
+
+describe('足に追加する明細として読む枠（#288・C84）', () => {
+  const ready = (readNote: string | null, notChart?: true) => ({
+    phase: 'ready',
+    read: 'done' as const,
+    readNote,
+    ...(notChart ? { notChart } : {}),
+  });
+  it('オプションのポジションなら「チャートでない」と読めた最初の枠（選んだ順）', () => {
+    const charts = {
+      entry: ready(null),
+      exit: ready(CHART_READ_MSG.notChart, true),
+      x1: ready(null, true),
+    };
+    expect(legSheetSlot({ option: true, charts, slots: ['entry', 'exit', 'x1'] })).toBe('exit');
+    expect(legSheetSlot({ option: true, charts, slots: ['x1', 'exit'] })).toBe('x1');
+  });
+  it('オプションでない・確かめられない・読み取り中・組から外れた枠は選ばない', () => {
+    const charts = {
+      entry: ready(CHART_READ_MSG.notChart, true),
+      exit: ready(CHART_READ_MSG.failed),
+      x1: { phase: 'ready', read: 'reading' as const },
+    };
+    expect(legSheetSlot({ option: false, charts, slots: ['entry'] })).toBeNull();
+    expect(legSheetSlot({ option: true, charts, slots: ['exit', 'x1'] })).toBeNull();
+    expect(legSheetSlot({ option: true, charts, slots: [] })).toBeNull();
+  });
+  it('追加の枠は知らせが無くても答え（notChart）で「チャートでない」', () => {
+    expect(chartCheckOf(ready(null, true))).toBe('notChart');
+    expect(chartCheckOf(ready(null))).toBe('chart');
   });
 });

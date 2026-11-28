@@ -935,5 +935,20 @@ describe('［明細から追加］ の部品（#260・C73。AC-1）', () => {
     // 先物（足の一覧が出ない）には出さない（KEEP-5）
     const fut = { ...EMPTY_DRAFT, instrumentName: '架空先物' };
     expect(byId(recordTree({}, fut), LEG_ADD_FROM_ID)).toBeUndefined();
+    // 明細の場所から追加した知らせ（#288）は足の一覧に出さない（2 段目の入れたもののカードに出す）。読み取り中は押せない
+    const placedDone = recordTree({
+      legAdd: {
+        phase: 'done',
+        notice: '明細から足を 1 本追加しました',
+        undo: true,
+        place: 'statement',
+      },
+    });
+    expect(byId(placedDone, LEG_ADD_UNDO_ID)).toBeUndefined();
+    const placedReading = recordTree({
+      legAdd: { phase: 'reading', notice: null, undo: false, place: 'statement' },
+    });
+    expect(btn(placedReading).props.disabled).toBe(true);
+    expect(byId(placedReading, LEG_ADD_CANCEL_ID)).toBeUndefined();
   });
 });

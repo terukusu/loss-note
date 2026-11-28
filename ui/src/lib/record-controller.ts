@@ -55,7 +55,7 @@ import {
   readNewAccountDraft,
   sortAccounts,
 } from './accounts';
-import { planPicks, swapTargetOf } from './bulk-pick';
+import { legSheetSlot, planPicks, swapTargetOf } from './bulk-pick';
 import { CHART_READ_MSG } from './chart-read';
 import {
   CHART_MSG,
@@ -101,7 +101,7 @@ import {
   type Summary,
   summarize,
 } from './record-form';
-import type { RecordStage } from './record-screen';
+import { optionStatement, type RecordStage } from './record-screen';
 import {
   type ApiFn,
   AUTH_EXPIRED,
@@ -123,6 +123,7 @@ import {
 import {
   ADD_LEGS_MSG,
   failedText,
+  type LegAddPlace,
   type LegAddState,
   planAddLegs,
   pointAfterAdd,
@@ -478,11 +479,16 @@ export interface RecordController {
    * 今の足の後ろに足す。今の足・LC・ほかの欄・口座・明細の特徴の覚えは変えない
    */
   addLegsFromStatement(file: Blob): Promise<void>;
+  /**
+   * 1 段目の明細の枠の ［明細を追加］（#288・C84）: addLegsFromStatement と同じ規則で、今の件がオプションのポジションの明細の
+   * ときだけ足に追加する。知らせは明細の場所（legAdd.place = statement）
+   */
+  addStatementLegs(file: Blob): Promise<void>;
   /** 足の読み取りをやめる（足は変えない） */
   cancelLegRead(): void;
   /** 足した直後の ［元に戻す］: 足す前の足・時刻・注文の種類・決済の理由に戻す（AI へ送らない） */
   undoAddLegs(): void;
-  /** 足の一覧の知らせと ［元に戻す］ を消す（シートを閉じた。読み取り中は続ける） */
+  /** 足の一覧の知らせと ［元に戻す］ を消す（シートを閉じた。読み取り中は続ける。明細の場所の知らせは消さない。#288） */
   dismissLegAdd(): void;
   /** ［明細なしで手入力］: 明細の場所を要約の状態にする（取引の欄のシートを開くのは画面。#130） */
   startManual(): void;
@@ -664,6 +670,8 @@ export function createRecordController(deps: {
   let legAbort: AbortController | null = null;
   /** 今のポジションに足した明細の数（足した足の LegRead.sheet の通し番号。次の行・空の下書きで 0） */
   let legSheets = 0;
+  /** 今の ［明細から足す］ の知らせの場所（#288。null = 足の一覧） */
+  let legPlace: LegAddPlace | null = null;
   /** 足した直後の ［元に戻す］ の戻り先（足す前と足した直後の足・時刻・注文の種類・決済の理由と印） */
   let legUndo: {
     readonly before: Partial<Draft>;
@@ -786,6 +794,8 @@ export function createRecordController(deps: {
         draft,
         ...(c.authExpired ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : {}),
       });
+      // チャートの読み取りで「チャートでない」と分かった、まとめて選んだ枠を足に追加する（#288）
+      if ((state.bulkSlots?.length ?? 0) > 0) routeBulkLegs();
     },
   });
   const pump = () => slots.pump();
@@ -1285,6 +1295,7 @@ export function createRecordController(deps: {
       await readImageInner(file);
     } finally {
       pump();
+      routeBulkLegs();
     }
   };
 
@@ -1554,18 +1565,25 @@ export function createRecordController(deps: {
   /** 足の読み取りの失敗・やめた: 足も下書きも変えず、決まった文言の 1 文目 +「足は変わっていません。」（R4） */
   const legFailed = (gen: number, notice: string) => {
     if (gen !== legGen) return;
-    set({ legAdd: { phase: 'failed', notice, undo: false } });
+    set({ legAdd: { phase: 'failed', notice, undo: false, ...legPlaceOf() } });
   };
+  const legPlaceOf = (): { place?: LegAddPlace } => (legPlace ? { place: legPlace } : {});
 
-  const addLegsFromStatement = async (file: Blob) => {
-    if (!deps.prepare || state.phase !== 'editing' || !state.read.option) return;
+  /**
+   * 足に追加する（#260・#288）。place = statement は明細の場所から（1 段目の ［明細を追加］・まとめて選んだ 2 枚目から）で、
+   * 今の件がオプションのポジションの明細のときだけ（銘柄の欄がまだ一覧に無いオプションでも、明細の足には追加する）
+   */
+  const addLegs = async (file: Blob, place: LegAddPlace | null) => {
+    if (!deps.prepare || state.phase !== 'editing') return;
+    if (place === null ? !state.read.option : !optionStatement(state.statement)) return;
     if (statementBusy() || state.legAdd?.phase === 'reading') return;
     if (state.draft.legs.length >= MAX_LEGS) return;
     endLegAdd(true);
+    legPlace = place;
     const gen = legGen;
     const ctl = new AbortController();
     legAbort = ctl;
-    set({ legAdd: { phase: 'reading', notice: null, undo: false }, error: null });
+    set({ legAdd: { phase: 'reading', notice: null, undo: false, ...legPlaceOf() }, error: null });
     try {
       let prepared: PrepareResult;
       try {
@@ -1649,7 +1667,7 @@ export function createRecordController(deps: {
       set({
         draft: point.draft,
         error: null,
-        legAdd: { phase: 'done', notice, undo: true },
+        legAdd: { phase: 'done', notice, undo: true, ...legPlaceOf() },
         ...(st && point.marks ? { statement: { ...st, marks: point.marks } } : {}),
       });
       // set の syncExpiry（C54）が時刻を替えたら、戻すときの「足した直後」もその値
@@ -1668,7 +1686,47 @@ export function createRecordController(deps: {
     } finally {
       if (legAbort === ctl) legAbort = null;
       pump();
+      // まとめて選んだ残りの「チャートでない」枠を続けて読む（1 つずつ。#288）
+      routeBulkLegs();
     }
+  };
+  const addLegsFromStatement = (file: Blob) => addLegs(file, null);
+  const addStatementLegs = (file: Blob) => addLegs(file, 'statement');
+
+  /**
+   * まとめて選んだ 2 枚目から（#288・C84）: 今の件がオプションのポジションの明細なら、まとめて選んだ枠のうち「チャートでない」と
+   * 読めた枠の画像をチャートの枠から外し、明細として読んで足に追加する（1 枚ずつ。足に追加できなくてもチャートの枠へ戻さない）。
+   * 明細・足の読み取り中・前の保存が届いたか分からない間は待つ（読み取りの終わり・チャートの読み取りの結果のたびに呼ぶ）
+   */
+  const routeBulkLegs = () => {
+    queueMicrotask(() => {
+      const b = bulk;
+      if (!b || disposed || state.phase !== 'editing' || uncertain !== null) return;
+      if (statementBusy() || state.legAdd?.phase === 'reading') return;
+      const slot = legSheetSlot({
+        option: optionStatement(state.statement),
+        charts: state.charts,
+        slots: state.bulkSlots ?? [],
+      });
+      const img = slot ? b.slots.get(slot) : undefined;
+      if (!slot || !img) return;
+      // 根拠の足のチャートとして保存させない（足に追加できなくても枠へ戻さない = 例 #3・#4）
+      unbulkSlot(slot);
+      slots.remove(slot);
+      if (state.draft.legs.length >= MAX_LEGS) {
+        set({
+          legAdd: {
+            phase: 'failed',
+            notice: ADD_LEGS_MSG.full,
+            undo: false,
+            place: 'statement',
+          },
+        });
+        routeBulkLegs();
+        return;
+      }
+      void addLegs(img, 'statement');
+    });
   };
 
   const undoAddLegs = () => {
@@ -2272,17 +2330,22 @@ export function createRecordController(deps: {
       regroup(st, units, POSITION_MERGED(st.units[j]?.length ?? 0));
     },
     addLegsFromStatement,
+    addStatementLegs,
     cancelLegRead() {
       if (state.legAdd?.phase !== 'reading') return;
       legGen++;
       legAbort?.abort();
       legAbort = null;
-      set({ legAdd: { phase: 'failed', notice: ADD_LEGS_MSG.cancelled, undo: false } });
+      set({
+        legAdd: { phase: 'failed', notice: ADD_LEGS_MSG.cancelled, undo: false, ...legPlaceOf() },
+      });
       pump();
+      routeBulkLegs();
     },
     undoAddLegs,
     dismissLegAdd() {
       if (!state.legAdd || state.legAdd.phase === 'reading') return;
+      if (state.legAdd.place === 'statement') return;
       dropLegNotice();
       set({});
     },

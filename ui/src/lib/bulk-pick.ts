@@ -3,6 +3,8 @@
 //   エントリー時 → 決済時 → 追加 1〜5 の順。入らなかった枚数は知らせる（黙って捨てない）
 // - 取り違え（明細とチャートが逆）: まとめて選んだ明細が「明細として読めない」で終わり、まとめて選んだチャートに入れ替える
 //   相手（「チャートでない」と読めた最初の枠、無ければ読み取りで確かめられなかった最初の枠）があるときだけ、［入れ替える］ を出す
+// - オプションの明細の 2 枚目から（#288・設計書 C84）: 1 枚目の明細がオプションのポジションなら、まとめて選んだ枠のうち
+//   「チャートでない」と読めた枠の画像を明細として読んで足に追加する（legSheetSlot。確かめられなかった枠はチャートのまま）
 import { CHART_READ_MSG } from './chart-read';
 import type { AnySlot, ChartSlot } from './charts';
 import { READ_MSG } from './statement-fill';
@@ -52,6 +54,8 @@ export interface ChartLikeState {
   readonly phase: string;
   readonly read?: 'reading' | 'done' | undefined;
   readonly readNote?: string | null | undefined;
+  /** 読み取りの答えが「チャートでない」（追加の枠は知らせを出さないので、これで見る。#288） */
+  readonly notChart?: true | undefined;
 }
 
 /** 枠の状態 → 読み取りで分かったこと（画像が無い・使えない枠は null） */
@@ -60,7 +64,7 @@ export function chartCheckOf(c: ChartLikeState | undefined): ChartCheck | null {
   if (c.phase === 'preparing') return 'pending';
   if (c.phase !== 'ready') return null;
   if (c.read !== 'done') return 'pending';
-  if (c.readNote === CHART_READ_MSG.notChart) return 'notChart';
+  if (c.notChart === true || c.readNote === CHART_READ_MSG.notChart) return 'notChart';
   return c.readNote ? 'unknown' : 'chart';
 }
 
@@ -83,6 +87,20 @@ export function swapTargetOf(input: {
   // 読み取り中の枠があれば結果を待つ（後で「チャートでない」と分かる枠を相手にするため）
   if (checks.some((c) => c.check === 'pending')) return null;
   return checks.find((c) => c.check === 'unknown')?.slot ?? null;
+}
+
+/**
+ * 足に追加する明細として読む枠（#288・C84。無ければ null）: 今の件がオプションのポジション（option）のとき、まとめて選んだ
+ * 画像がまだ入っている枠（slots。選んだ順）のうち「チャートでない」と読めた最初の枠。チャートと読めた枠・確かめられなかった
+ * 枠・読み取り中の枠は選ばない（振り分けのために AI を呼ばない。今あるチャートの読み取りの結果だけで決める）
+ */
+export function legSheetSlot(input: {
+  readonly option: boolean;
+  readonly charts: Readonly<Partial<Record<AnySlot, ChartLikeState>>> | undefined;
+  readonly slots: readonly AnySlot[];
+}): AnySlot | null {
+  if (!input.option) return null;
+  return input.slots.find((slot) => chartCheckOf(input.charts?.[slot]) === 'notChart') ?? null;
 }
 
 /** 2 段目の入れ替えの案内（相手の枠があるとき） */

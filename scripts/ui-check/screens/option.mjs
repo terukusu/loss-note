@@ -17,12 +17,12 @@ import {
 
 /**
  * 画面の検査の単位「オプションのポジション」: 足の記録・詳細・編集 OPT117 と、明細のオプションの行 OPT118・OPT118N、
- * 2 枚目の明細から足を追加する OPT260、編集の画面で明細から足を追加する OPT263
+ * 2 枚目の明細から足を追加する OPT260、1 段目でオプションの明細を複数受け取る OPT288、編集の画面で明細から足を追加する OPT263
  */
 export const id = 'option';
 export const title = 'オプションのポジション';
 
-/** 手順（OPT117・OPT118・OPT118N・OPT260・OPT263） */
+/** 手順（OPT117・OPT118・OPT118N・OPT260・OPT288・OPT263） */
 export async function flows(kit) {
   const { base, check, expectEq, recordContext } = kit;
   // OPT117（#117）: オプションのポジションの足。架空の銘柄（商品の形 = オプション）と、合成の fixture（option-legs.json の P1）の
@@ -666,6 +666,152 @@ export async function flows(kit) {
       await c.close();
     }
     return '幅 360: ［明細から追加］ が ［＋ 足］ と同じ行か折り返し・読み取り中は押せず ［キャンセル］・［記録する］ も押せない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］、戻して追加し直し、同じ明細は追加しない知らせ、9 本で 2 本の明細は追加しない理由。どれも横 0・シートが窓の中';
+  });
+
+  // OPT288（#288・C84）: 1 段目でオプションの明細を複数受け取ったら足に追加する。幅 360 で、(1) まとめて選ぶ [明細 A, 明細 B]
+  // → B はチャートの読み取りで「チャートでない」と分かり、明細として読まれて足 3 本・2 段目の入れたもののカードに知らせと
+  // ［元に戻す］・エントリー時の枠は空、(2) ［元に戻す］ → 1 段目の明細の枠の ［明細を追加］ で B → 足 3 本・枠の中の知らせ。
+  // どれも横 0・1 段目は窓の中。--shots なら 2 枚（2 段目の知らせ・1 段目の ［明細を追加］ の後。ダーク）
+  await check('OPT288', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      await setupContext(c, 'dark');
+      await p.setViewportSize({ width: 360, height: 780 });
+      fake.instruments.push({
+        id: 'inst-xyzop',
+        name: '架空指数XYZOP',
+        underlyingKind: 'index',
+        productForm: 'option',
+        priceCurrency: 'JPY',
+        multiplier: 1000,
+        quantityStep: 1,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      });
+      const opt = (o) => ({
+        symbol: `架空指数XYZOP ${o.pc === 'put' ? 'P' : 'C'} ${o.strike}`,
+        side: o.side === 'sell' ? 'S' : 'L',
+        entryPrice: o.entry,
+        exitPrice: o.exit,
+        quantity: 1,
+        pnl: o.pnl,
+        pnlCurrency: 'JPY',
+        entryTime: o.opened,
+        exitTime: o.closed,
+        timeZoneNeedsCheck: false,
+        fees: [500],
+        feesTotal: 500,
+        exitOrderType: 'unknown',
+        option: {
+          underlying: '架空指数XYZOP',
+          expiry: '2027-01',
+          expiryYearInferred: false,
+          putCall: o.pc,
+          strike: o.strike,
+          side: o.side,
+          position: 0,
+        },
+      });
+      const first = [
+        opt({
+          pc: 'put',
+          strike: 36000,
+          side: 'sell',
+          entry: 300,
+          exit: 120,
+          pnl: 179500,
+          opened: jstTime(2026, 12, 1, 9, 0),
+          closed: jstTime(2026, 12, 9, 10, 0),
+        }),
+        opt({
+          pc: 'put',
+          strike: 35000,
+          side: 'buy',
+          entry: 150,
+          exit: 60,
+          pnl: -90500,
+          opened: jstTime(2026, 12, 1, 9, 1),
+          closed: jstTime(2026, 12, 9, 10, 0),
+        }),
+      ];
+      const second = [
+        opt({
+          pc: 'call',
+          strike: 40000,
+          side: 'sell',
+          entry: 200,
+          exit: 260,
+          pnl: -60500,
+          opened: jstTime(2026, 12, 2, 9, 30),
+          closed: jstTime(2026, 12, 10, 14, 0),
+        }),
+      ];
+      const shot = async (slug) => {
+        if (!opts.shots) return;
+        await p.mouse.move(0, 0);
+        await p.screenshot({ path: join(opts.shots, `360x780-dark-${slug}.png`) });
+      };
+      const hscroll = () =>
+        p.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+      const legsIn = async () => {
+        await openFields(p);
+        const n = await p.locator('#record-legs .legs__item').count();
+        await closeSheets(p);
+        return n;
+      };
+      const a = Buffer.from(await makeImage(p, STATEMENT_SPEC, 'bytes'));
+      const b = Buffer.from(
+        await makeImage(p, { ...STATEMENT_SPEC, w: STATEMENT_SPEC.w + 2 }, 'bytes'),
+      );
+      await openRecord(p, base);
+      // (1) まとめて選ぶ: 1 枚目の読み取りが終わったら、2 枚目の明細の答えに替える（チャートの読み取りの待ちの間に）
+      fake.read = { status: 200, holdMs: 0, rows: first };
+      fake.chartRead = { status: 200, kind: 'not_chart', holdMs: 1500 };
+      await p.locator('#record-statement-file').setInputFiles([
+        { name: 'statement-1.png', mimeType: 'image/png', buffer: a },
+        { name: 'statement-2.png', mimeType: 'image/png', buffer: b },
+      ]);
+      await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+      fake.read = { status: 200, holdMs: 0, rows: second };
+      const note = p.locator('.rbulk', { hasText: '明細から足を 1 本追加しました' });
+      await note.waitFor({ timeout: 15000 });
+      await p.locator('#record-statement-legs-undo').waitFor({ state: 'visible' });
+      expectEq(fake.reads.length, 2, '明細の読み取りは 2 回');
+      expectEq(fake.chartReads, 1, 'チャートの読み取りは 1 回');
+      expectEq(await p.locator('#record-mini-entry canvas').count(), 0, 'エントリー時の枠は空');
+      expectEq(await hscroll(), 0, '2 段目の知らせの横のスクロール');
+      await shot('opt288-bulk');
+      expectEq(await legsIn(), 3, 'まとめて選んだ後の足');
+      // (2) ［元に戻す］ → 2 本。1 段目の ［明細を追加］ で同じ明細 → 3 本
+      await p.locator('#record-statement-legs-undo').click();
+      expectEq(await legsIn(), 2, '戻した後の足');
+      await p.locator('#record-to-input').click();
+      const add = p.locator('#record-statement-legs');
+      await add.waitFor({ state: 'visible', timeout: 5000 });
+      expectEq(await add.isDisabled(), false, '［明細を追加］ が押せる');
+      expectEq(await hscroll(), 0, '1 段目の横のスクロール');
+      await p
+        .locator('#record-statement-legs-file')
+        .setInputFiles({ name: 'statement-2.png', mimeType: 'image/png', buffer: b });
+      await p
+        .locator('.rin__legline', { hasText: '明細から足を 1 本追加しました' })
+        .waitFor({ timeout: 10000 });
+      await p.locator('#record-statement-legs-undo').waitFor({ state: 'visible' });
+      expectEq(await hscroll(), 0, '1 段目の知らせの横のスクロール');
+      const inWindow = await p.evaluate(() => {
+        const r = document.getElementById('record-statement-legs-undo')?.getBoundingClientRect();
+        return r ? r.bottom <= window.innerHeight && r.top >= 0 : false;
+      });
+      expectEq(inWindow, true, '1 段目の ［元に戻す］ が窓の中');
+      await shot('opt288-stage1');
+      expectEq(fake.reads.length, 3, '明細の読み取りは 3 回');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '幅 360: まとめて選んだ 2 枚目の明細は足に追加（足 3 本・チャートの枠は空・2 段目に知らせと ［元に戻す］・送信は明細 2 回とチャート 1 回）、1 段目の ［明細を追加］ で追加（枠の中の知らせと ［元に戻す］ が窓の中）。どれも横 0';
   });
 
   // OPT263（#263・C82）: 編集の画面で明細から足を追加する。幅 360 で、保存済みの足 2 本（架空）の取引を編集で開き、取引の欄の

@@ -10,6 +10,7 @@ import { CHART_SLOT_TEXT } from '../../ui/src/lib/charts';
 import { formatHolding } from '../../ui/src/lib/datetime';
 import { TOAST_TEXT } from '../../ui/src/lib/deletions';
 import { EDIT_SAVE_FAILED } from '../../ui/src/lib/edit-controller';
+import { EDIT_PART_TITLE } from '../../ui/src/lib/edit-screen';
 import {
   GLOSSARY,
   GLOSSARY_GROUPS,
@@ -17,6 +18,7 @@ import {
   glossaryTerm,
 } from '../../ui/src/lib/glossary';
 import { FIELD_LABEL, MISSING_LABEL, MSG } from '../../ui/src/lib/record-form';
+import { FIELDS_SHEET_TITLE } from '../../ui/src/lib/record-screen';
 import { titleOf } from '../../ui/src/lib/routes';
 import { LATE_LC_NAME, POINT_NAME, RULER_LABEL } from '../../ui/src/lib/ruler-view';
 import { ADD_FAILED, instrumentAdded } from '../../ui/src/lib/settings-controller';
@@ -162,6 +164,10 @@ function resolve(id: string): string | undefined {
       return (pick(CHART_SLOT_TEXT) as { name: string } | undefined)?.name;
     case 'SIDE_TEXT':
       return pick(SIDE_TEXT) as string | undefined;
+    case 'FIELDS_SHEET_TITLE':
+      return FIELDS_SHEET_TITLE;
+    case 'EDIT_PART_TITLE':
+      return pick(EDIT_PART_TITLE) as string | undefined;
     case 'ROUTE_TITLE':
       return key === 'tradeEdit'
         ? titleOf({ name: 'tradeEdit', id: 'x' }).replace(/ — .*$/, '')

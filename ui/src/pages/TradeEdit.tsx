@@ -30,7 +30,13 @@ import {
   LEG_ADD_UNDO_ID,
   LEG_LIST_ID,
 } from '../components/LegList';
-import { MiniCharts, partIds, SummaryCard, VerdictLineButton } from '../components/RecordParts';
+import {
+  MiniCharts,
+  PartTitle,
+  partIds,
+  SummaryCard,
+  VerdictLineButton,
+} from '../components/RecordParts';
 import { ResnapshotBody } from '../components/Resnapshot';
 import { Segment } from '../components/Segment';
 import { Sheet } from '../components/Sheet';
@@ -60,7 +66,15 @@ import { editKey } from '../lib/drafts';
 import { DraftsContext } from '../lib/drafts-context';
 import { createEditController, type EditController, type EditState } from '../lib/edit-controller';
 import { asksLcDecided, bandText, changeText } from '../lib/edit-form';
-import { EDIT_SHEET_ID, type EditSheet, editValuesNote, editVerdictLine } from '../lib/edit-screen';
+import {
+  EDIT_ELSEWHERE_NOTE,
+  EDIT_PART_TITLE,
+  EDIT_SHEET_ID,
+  type EditSheet,
+  editHeading,
+  editValuesNote,
+  editVerdictLine,
+} from '../lib/edit-screen';
 import {
   fromAddedStatement,
   type LegUndo,
@@ -70,7 +84,7 @@ import {
 } from '../lib/legs-form';
 import { TIMEFRAME_NAME } from '../lib/reasons';
 import { type DraftAction, FIELD_LABEL, OPTIONAL_FIELDS } from '../lib/record-form';
-import { FIELD_INPUT_ID, tradeSummary } from '../lib/record-screen';
+import { FIELD_INPUT_ID, FIELDS_SHEET_TITLE, tradeSummary } from '../lib/record-screen';
 import {
   CHOICE_NAME,
   COMPARE_ROW_LABEL,
@@ -399,10 +413,14 @@ export function orphanNotice(state: Pick<EditState, 'orphans'>): string | null {
  */
 export function TradeEditView(p: TradeEditViewProps) {
   const saving = p.state.phase === 'saving' || p.state.phase === 'saved';
+  // 題は「どの取引か」（詳細と同じ「US30 · L ロング」）と「決済 11/09 14:30 · 編集中」。読み上げは「US30 L の取引を編集」（#280・C83）
+  const heading = editHeading(p.state.trade, p.state.instruments, p.now ?? Date.now());
   return (
     <>
       <SheetBar
-        title="取引を編集"
+        title={heading.title}
+        titleLabel={heading.label}
+        {...(heading.sub ? { sub: heading.sub } : {})}
         {...(p.onCancel
           ? { onCancel: p.onCancel, cancelDisabled: saving }
           : { cancelHref: `/trades/${p.id}` })}
@@ -560,9 +578,9 @@ function TradeEditBody(p: TradeEditViewProps) {
         ) : null}
 
         <section class="rstmt" data-area="summary" aria-labelledby="edit-trade-title">
-          <h2 class="sr-only" id="edit-trade-title">
-            取引
-          </h2>
+          <PartTitle id="edit-trade-title" visible>
+            {read.option ? EDIT_PART_TITLE.position : EDIT_PART_TITLE.trade}
+          </PartTitle>
           <SummaryCard
             prefix="edit"
             summary={tradeSummary(d, e, {}, read.option, read.currency?.account)}
@@ -591,6 +609,7 @@ function TradeEditBody(p: TradeEditViewProps) {
           charts={state.charts}
           timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
           markChanges
+          visibleTitle
           onPick={(slot, f) => p.onPickChart?.(slot, f)}
           onOpen={() => openSheet({ kind: 'chart' })}
         />
@@ -600,11 +619,17 @@ function TradeEditBody(p: TradeEditViewProps) {
           </p>
         ) : null}
 
-        <div class="record__lc">
+        <section class="record__lc" aria-labelledby="edit-plan-title">
+          <PartTitle id="edit-plan-title" visible>
+            {EDIT_PART_TITLE.plan}
+          </PartTitle>
           <LcFields {...fields} />
-        </div>
+        </section>
 
-        <div class="record__taps">
+        <section class="record__taps" aria-labelledby="edit-action-title">
+          <PartTitle id="edit-action-title" visible>
+            {EDIT_PART_TITLE.action}
+          </PartTitle>
           <TapFields {...fields} moveHintInInfo />
           {state.preview.showGapSlip ? (
             <Segment
@@ -617,7 +642,7 @@ function TradeEditBody(p: TradeEditViewProps) {
               ]}
             />
           ) : null}
-        </div>
+        </section>
 
         {offer ? (
           <div class="dlist edit__compare">
@@ -631,7 +656,9 @@ function TradeEditBody(p: TradeEditViewProps) {
           </div>
         ) : null}
 
-        {/* 取引の欄（要約の ［編集］・名指しの欄）。段 2 = ほかの欄（任意） */}
+        <p class="edit__elsewhere">{EDIT_ELSEWHERE_NOTE}</p>
+
+        {/* シート「取引」（要約の ［編集］・名指しの欄）。段 2 = ほかの欄（任意） */}
         <Sheet
           id={EDIT_SHEET_ID.fields}
           open={sheet?.kind === 'fields'}
@@ -641,18 +668,18 @@ function TradeEditBody(p: TradeEditViewProps) {
               ? 'ほかの欄（任意）'
               : legIndex !== null
                 ? `足 ${legIndex + 1}`
-                : '取引の欄'
+                : FIELDS_SHEET_TITLE
           }
           lead={
             step2 ? (
               <button
                 type="button"
                 class="info__up"
-                aria-label="取引の欄へ戻る"
+                aria-label={`${FIELDS_SHEET_TITLE}へ戻る`}
                 onClick={() => openSheet({ kind: 'fields', step: 'main' })}
               >
                 <Icon name="back" />
-                <span>取引の欄</span>
+                <span>{FIELDS_SHEET_TITLE}</span>
               </button>
             ) : null
           }

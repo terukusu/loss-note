@@ -107,7 +107,7 @@ export async function flows(kit) {
       const toMain = async () => {
         await p.keyboard.press('Escape');
         await expectPollAsync(
-          async () => (await titleOf('record-fields-sheet')) === '取引の欄',
+          async () => (await titleOf('record-fields-sheet')) === '取引',
           '段 1 へ戻る',
         );
       };
@@ -132,7 +132,7 @@ export async function flows(kit) {
       );
       await p.locator('#leg-9-remove').click();
       await expectPollAsync(
-        async () => (await titleOf('record-fields-sheet')) === '取引の欄',
+        async () => (await titleOf('record-fields-sheet')) === '取引',
         '消した後は段 1',
       );
       await p.locator('#record-legs-undo').waitFor({ state: 'visible', timeout: 5000 });
@@ -622,7 +622,7 @@ export async function flows(kit) {
         await p.locator('#record-legs-add').click();
         await expectPollAsync(async () => (await titleOf()) === `足 ${n + 1}`, `足 ${n + 1} の段`);
         await p.keyboard.press('Escape');
-        await expectPollAsync(async () => (await titleOf()) === '取引の欄', '段 1 へ戻る');
+        await expectPollAsync(async () => (await titleOf()) === '取引', '段 1 へ戻る');
       }
       expectEq(await items(), 9, '9 本');
       fake.read = {

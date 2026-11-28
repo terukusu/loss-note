@@ -573,3 +573,6 @@ export function readFinished(
   const wasReading = before === 'preparing' || before === 'reading';
   return wasReading && (after === 'ready' || after === 'failed');
 }
+
+/** 取引の欄のシートの題（記録する画面・編集の画面。#280・設計書 C83 で「取引の欄」から名詞「取引」に） */
+export const FIELDS_SHEET_TITLE = '取引';

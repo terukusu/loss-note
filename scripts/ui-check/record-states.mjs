@@ -845,7 +845,7 @@ export const RECORD_STATES = [
       await openMore(p);
       await p.locator('#record-pnl').fill('-9100');
       await p.locator('#record-fee').fill('100');
-      await p.getByRole('button', { name: '取引の欄へ戻る' }).click();
+      await p.getByRole('button', { name: '取引へ戻る' }).click();
       await p.locator('#record-fx-line', { hasText: '明細から 1 USD = 150.00円' }).waitFor();
     },
   },

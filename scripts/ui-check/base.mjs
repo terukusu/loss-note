@@ -734,10 +734,20 @@ export async function measureZoom(page, minFont) {
 }
 
 export async function waitReady(page, h1) {
+  // 編集の画面の題は「どの取引か」（詳細と同じ「US30 · L ロング」）で、読み上げの名前が「US30 L の取引を編集」（#280・C83）。
+  // 「取引を編集」は、取引が読めた後の読み上げの名前（〈銘柄〉 L / S の取引を編集）まで待つ（読み込み中の題「取引を編集」では止めない）
+  if (h1 === '取引を編集') {
+    await page
+      .locator('main h1[aria-label$="の取引を編集"]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 15000 });
+    return;
+  }
   // 「取引」（取引のタブの根の題）は「取引の詳細」「取引を編集」に部分一致しないよう、題の全体で比べる（#127）
   const text = h1 === '取引' ? /^\s*取引\s*$/ : h1;
+  // 詳細の題（US30 · L）は、同じ題を持つ編集の画面の題（読み上げの名前が「… の取引を編集」）には当てない（保存の後に詳細へ戻るのを待つ。#280）
   await page
-    .locator('main h1', { hasText: text })
+    .locator('main h1:not([aria-label$="の取引を編集"])', { hasText: text })
     .first()
     .waitFor({ state: 'visible', timeout: 15000 });
 }

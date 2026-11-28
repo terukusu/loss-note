@@ -1633,7 +1633,7 @@ export async function flows(kit) {
       const waitBack = (n) =>
         p.waitForFunction((n) => history.state?.back === n, n, { timeout: 5000 });
       await p.locator('#record-edit-fields').click();
-      await expectSheet('record-fields-sheet', '取引の欄', '取引の欄');
+      await expectSheet('record-fields-sheet', '取引', '取引の欄');
       await waitBack(1);
       await p.locator('#record-more').click();
       await expectPollAsync(
@@ -1646,8 +1646,7 @@ export async function flows(kit) {
       await p.goBack();
       await expectPollAsync(
         async () =>
-          (await p.locator('#record-fields-sheet .sheet__title').textContent())?.trim() ===
-          '取引の欄',
+          (await p.locator('#record-fields-sheet .sheet__title').textContent())?.trim() === '取引',
         '戻るで段 1',
       );
       expectEq(new URL(p.url()).pathname, '/record', '段 1 へ戻った後の URL');
@@ -1661,7 +1660,7 @@ export async function flows(kit) {
       );
       // Esc で段 2 → 段 1 → 閉じる
       await p.locator('#record-edit-fields').click();
-      await expectSheet('record-fields-sheet', '取引の欄', '取引の欄（2 回目）');
+      await expectSheet('record-fields-sheet', '取引', '取引の欄（2 回目）');
       await p.locator('#record-more').click();
       await p.locator('#record-fields-sheet #record-pnl').waitFor();
       await p.keyboard.press('Escape');

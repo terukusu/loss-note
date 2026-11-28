@@ -2756,9 +2756,11 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     expect(text(all(tree, hasClass('rsum__status')))).toBe('読み取りました · 入力が必要な欄 1');
     expect(text(all(tree, hasClass('rsum__l2')))).toBe('L · 数量 10,000 · イン 100 → 決済 —');
     expect(text(all(tree, hasClass('rsum__l3')))).toBe('3/4 10:00 決済');
+    // 記録する画面の 2 段目は見える部分の見出しを足さない（1 画面の約束。編集の画面だけ見せる。#280・C83）
+    expect(all(tree, hasClass('part__title'))).toEqual([]);
     const edit = all(tree, (e) => e.props.id === 'record-edit-fields')[0] as El;
     expect(text(edit)).toBe('編集');
-    expect(edit.props['aria-label']).toBe('取引の欄を編集');
+    expect(edit.props['aria-label']).toBe('取引を編集');
     (edit.props.onClick as () => void)();
     const chips = all(tree, hasClass('rsum__chip'));
     expect(chips.map((c) => c.props['aria-label'])).toEqual([
@@ -2905,7 +2907,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     const row = all(tree, (e) => e.props.id === 'record-more')[0] as El;
     (row.props.onClick as () => void)();
     const more = moreView(stateFor(E1, NO_CAPITAL), { onSheet });
-    const up = all([fieldsSheet(more)], (e) => e.props['aria-label'] === '取引の欄へ戻る')[0] as El;
+    const up = all([fieldsSheet(more)], (e) => e.props['aria-label'] === '取引へ戻る')[0] as El;
     (up.props.onClick as () => void)();
     expect(got).toEqual([
       { kind: 'fields', step: 'more' },

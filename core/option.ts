@@ -1,10 +1,11 @@
 // オプションのポジション（原資産の取引 + 足）の計算（設計書 4.7・5.7・C47〜C49・C54・ADR-0020）。
 // 判定は 5.3・5.4 の同じ関数（judge.ts）を通り、ここは足に特有の数だけを出す: ポジションの損益（満期で消えた足を必ず加える）・
 // 手数料を除いた損益・1R（(1) 見込み・(2) 実際の動きから・(3) 満期の損益から・「最大損失まで」）・満期の損益と最大損失の口座の通貨の額・
-// 向き（LC の側と満期の損益の比べ方・食い違い）・決済の時点と注文の種類。区分線形の式は expiry.ts（価格の通貨）。
+// 向き（LC の側と満期の損益の比べ方・食い違い・見せ方。建てたときの Δ・ベガは option-greeks.ts。C86）・決済の時点と注文の種類。区分線形の式は expiry.ts（価格の通貨）。
 // 金額は口座の通貨。丸めずに返す。I/O・時刻・乱数なし
 import { expiryPnlPrice, maxLossPrice, sameContractMonth, sideFromExpiry } from './expiry';
 import { signOf } from './numeric';
+import { type EntryGreeks, type EntryGreeksFailure, entryGreeks } from './option-greeks';
 import type { ExitOrderType, Leg, Side, TradeInput } from './trade';
 
 /** 足の本数の上限（4.7） */
@@ -191,14 +192,51 @@ export function optionSide(t: TradeInput): Side | undefined {
 }
 
 /**
- * LC から決めた向きと満期の損益の比べ方の向きが食い違うか（C47。建てたときの原資産の打ち間違いなど。
- * 判定の枠に警告を 1 行出す）。どちらかが出なければ食い違いにしない
+ * LC から決めた向きと足の形の向きが食い違うか（C47・C86。建てたときの原資産の打ち間違いなど。判定の枠に警告を 1 行出す）。
+ * 足の形の向きは、建てたときの Δ が出るときは Δ の向き（中立なら食い違いにしない）、出ないときは満期の損益の比べ方。
+ * どちらかが出なければ食い違いにしない。判定・R には入らない（警告だけ）
  */
 export function optionSideMismatch(t: TradeInput): boolean {
   if (t.option === undefined) return false;
   const fromLc = optionSideFromLc(t.entries[0].price, plannedLc(t));
+  if (fromLc === undefined) return false;
+  const g = entryGreeks(t);
+  if (g?.ok === true) {
+    const d = g.greeks.deltaDirection;
+    return d !== 'neutral' && (d === 'long' ? 'L' : 'S') !== fromLc;
+  }
   const fromExpiry = optionSideFromExpiry(t);
-  return fromLc !== undefined && fromExpiry !== undefined && fromLc !== fromExpiry;
+  return fromExpiry !== undefined && fromLc !== fromExpiry;
+}
+
+/**
+ * ポジションの向きの見せ方（C86）。greeks = 建てたときの Δ・ベガが出た。view = 出ないので目線（上 = L・下 = S）で見せる。
+ * 目線の出どころ: lc = LC の側・expiry = 満期の損益の比べ方・chosen = 保存した L / S（本人が選んだ）
+ */
+export type PositionDirection =
+  | { readonly kind: 'greeks'; readonly greeks: EntryGreeks }
+  | {
+      readonly kind: 'view';
+      readonly side: Side;
+      readonly source: 'lc' | 'expiry' | 'chosen';
+      readonly reason: EntryGreeksFailure;
+    };
+
+/** 足を持つ取引の向きの見せ方（足を持たない取引は無し。見せるだけで判定・R・保存に使わない） */
+export function positionDirection(t: TradeInput): PositionDirection | undefined {
+  const g = entryGreeks(t);
+  if (g === undefined || t.option === undefined) return undefined;
+  if (g.ok) return { kind: 'greeks', greeks: g.greeks };
+  const lc = plannedLc(t);
+  const fromLc =
+    lc !== undefined && t.option.riskPlan !== 'maxLoss'
+      ? optionSideFromLc(t.entries[0].price, lc)
+      : undefined;
+  if (fromLc !== undefined) return { kind: 'view', side: fromLc, source: 'lc', reason: g.reason };
+  const fromExpiry = optionSideFromExpiry(t);
+  if (fromExpiry !== undefined)
+    return { kind: 'view', side: fromExpiry, source: 'expiry', reason: g.reason };
+  return { kind: 'view', side: t.side, source: 'chosen', reason: g.reason };
 }
 
 /**

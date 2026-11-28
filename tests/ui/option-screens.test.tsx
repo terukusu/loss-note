@@ -610,7 +610,7 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
       const { c, tree } = await open();
       const leg2 = fieldsSheet(tree({ kind: 'fields', step: 'leg', leg: 1 }));
       expect(text(leg2)).toContain('足 2');
-      expect(text(leg2)).toContain('取引の欄');
+      expect(text(leg2)).toMatch(/^取引足 2/);
       expect(labels([leg2])).toEqual(expect.arrayContaining(['行使価格', '枚数']));
       // 無い番号の段は取引の欄（足を消した後など）
       const gone = fieldsSheet(tree({ kind: 'fields', step: 'leg', leg: 9 }));

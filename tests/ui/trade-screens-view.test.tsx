@@ -898,7 +898,21 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     expect(all([actions], (e) => e.props['aria-label'] === 'キャンセル')).toEqual([]);
     const bar = all(tree, hasClass('appbar--sheet'))[0] as El;
     expect(all([bar], (e) => e.type === 'button')[0]).toBe(cancelOf(tree));
-    expect(text(all([bar], (e) => e.type === 'h1')[0] as El)).toBe('取引を編集');
+    // 題は「どの取引か」（詳細と同じ題）、読み上げは動詞を残す。題の下は決済の日時と「編集中」（#280・C83）
+    const h1 = all([bar], (e) => e.type === 'h1')[0] as El;
+    expect(text(h1)).toBe('US30 · L ロング');
+    expect(h1.props['aria-label']).toBe('US30 L の取引を編集');
+    expect(text(all([bar], hasClass('appbar__sub'))[0] as El)).toMatch(/^決済 .+ · 編集中$/);
+    // 部分の見える小さな見出し（取引・チャート・計画・実行）と、末尾の 1 行（#280・C83）
+    expect(all(tree, hasClass('part__title')).map((e) => text(e as El))).toEqual([
+      '取引',
+      'チャート',
+      '計画（入る前に決めたこと）',
+      '実行（決済までの行動）',
+    ]);
+    expect(text(all(tree, hasClass('edit__elsewhere'))[0] as El)).toBe(
+      '心理・Good / More は詳細の画面で直せます',
+    );
     expect(cancelOf(tree).props.disabled).toBe(false);
     (cancelOf(tree).props.onClick as () => void)();
     expect(cancelled).toBe(1);

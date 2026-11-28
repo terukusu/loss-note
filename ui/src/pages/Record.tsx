@@ -121,6 +121,7 @@ import {
 import { type DraftAction, FIELD_LABEL, OPTIONAL_FIELDS, summarize } from '../lib/record-form';
 import {
   FIELD_INPUT_ID,
+  FIELDS_SHEET_TITLE,
   focusLcAfterRead,
   miniChartId,
   opensEmotionSheet,
@@ -1306,18 +1307,18 @@ function RecordForm(p: RecordViewProps) {
               ? 'ほかの欄（任意）'
               : legIndex !== null
                 ? `足 ${legIndex + 1}`
-                : '取引の欄'
+                : FIELDS_SHEET_TITLE
           }
           lead={
             step2 ? (
               <button
                 type="button"
                 class="info__up"
-                aria-label="取引の欄へ戻る"
+                aria-label={`${FIELDS_SHEET_TITLE}へ戻る`}
                 onClick={() => openSheet({ kind: 'fields', step: 'main' })}
               >
                 <Icon name="back" />
-                <span>取引の欄</span>
+                <span>{FIELDS_SHEET_TITLE}</span>
               </button>
             ) : null
           }

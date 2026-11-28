@@ -70,6 +70,8 @@ export interface SheetBarProps {
   readonly end?: ComponentChildren;
   /** 題の下の小さな行（記録するの明細の行の進み具合「1 / 2 行目」。2026-11-21）。省けば題だけ（今の DOM のまま） */
   readonly sub?: ComponentChildren;
+  /** 題の読み上げの名前（見える題と違う言い方にするとき。編集の画面「US30 L の取引を編集」。#280）。省けば見える題のまま */
+  readonly titleLabel?: string;
 }
 
 /** 全画面のシートの帯（左上の ✕ = キャンセル。広い形でも同じ左上） */
@@ -88,13 +90,21 @@ export function SheetBar(p: SheetBarProps) {
       </div>
       {p.sub ? (
         <div class="appbar__titles">
-          <h1 class="appbar__title" tabIndex={-1}>
+          <h1
+            class="appbar__title"
+            tabIndex={-1}
+            {...(p.titleLabel ? { 'aria-label': p.titleLabel } : {})}
+          >
             {p.title}
           </h1>
           <p class="appbar__sub">{p.sub}</p>
         </div>
       ) : (
-        <h1 class="appbar__title" tabIndex={-1}>
+        <h1
+          class="appbar__title"
+          tabIndex={-1}
+          {...(p.titleLabel ? { 'aria-label': p.titleLabel } : {})}
+        >
           {p.title}
         </h1>
       )}

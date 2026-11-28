@@ -118,7 +118,7 @@ export function SummaryCard(p: SummaryCardProps) {
             variant="secondary"
             size="sm"
             id={ids.editFields}
-            label="取引の欄を編集"
+            label="取引を編集"
             onClick={() => p.onFields()}
           >
             編集
@@ -203,12 +203,30 @@ export function LineParts({ parts }: { readonly parts: readonly LinePart[] }) {
   );
 }
 
+/**
+ * 部分の見出し（#280・設計書 C83）: 編集の画面は見える小さな見出し、記録する画面の 2 段目は読み上げだけ（1 画面の約束。高さを足さない）。
+ * どちらも h2 で、部分の section の aria-labelledby が指す
+ */
+export function PartTitle(p: {
+  readonly id: string;
+  readonly visible: boolean;
+  readonly children: ComponentChildren;
+}) {
+  return (
+    <h2 class={p.visible ? 'part__title' : 'sr-only'} id={p.id}>
+      {p.children}
+    </h2>
+  );
+}
+
 export interface MiniChartsProps {
   readonly prefix: string;
   readonly charts: ChartsState | undefined;
   readonly timeframes: { readonly entry: Timeframe | null; readonly exit: Timeframe | null };
   /** 編集の画面: 変えた枠の印（差し替え・追加・削除）を 2 行目に出す */
   readonly markChanges?: boolean;
+  /** 見出し「チャート」を見せる（編集の画面。#280）。省けば読み上げだけの「チャート（任意）」（記録する画面の 1 画面の約束） */
+  readonly visibleTitle?: boolean;
   /** 読み取りの上限などで送れない知らせ（記録する画面） */
   readonly blocked?: string | null | undefined;
   /** 付属のチャート（x1〜x5）の枚数（記録する画面。1 以上なら 2 枠の下に押せる 1 行「追加のチャート N 枚」= チャートのシート） */
@@ -225,9 +243,9 @@ export function MiniCharts(p: MiniChartsProps) {
   const ids = partIds(p.prefix);
   return (
     <section class="rcharts" aria-labelledby={ids.chartsTitle}>
-      <h2 class="sr-only" id={ids.chartsTitle}>
-        チャート（任意）
-      </h2>
+      <PartTitle id={ids.chartsTitle} visible={p.visibleTitle === true}>
+        {p.visibleTitle ? 'チャート' : 'チャート（任意）'}
+      </PartTitle>
       <div class="rcharts__grid">
         {CHART_SLOTS.map((slot) => (
           <MiniChart

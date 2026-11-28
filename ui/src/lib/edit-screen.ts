@@ -2,8 +2,10 @@
 // - 要約 + ［編集］（取引の欄のシート）・チャートの小さな 2 枠（チャートのシート）・LC（前からの「価格あり・決めていなかった」の
 //   取引は行の下に決めていたかの問い。#202）・一言・決済までの行動のタップ・下の帯に判定の 1 行と ［保存］。比較（#31）はシートの中の 1 行「今の値と比べる」→ 比較のシート
 // - 判定の 1 行は記録する画面と同じ規則（record-screen.ts の verdictLine）で、編集のプレビュー（写した値・今の値）で出す
+import type { InstrumentRecord, StoredTrade } from '../../../core/record';
 import type { DraftField, DraftReading, Preview } from './record-form';
 import { type VerdictLine, verdictLine } from './record-screen';
+import { detailHeading, instrumentNameOf, SIDE_SHORT } from './trade-view';
 
 /** 開いているシート（TradeEditScreen が持つ。View は受けて描くだけ） */
 export type EditSheet =
@@ -44,4 +46,43 @@ export function editValuesNote(refresh: boolean): string {
   return refresh
     ? '資金・許容リスクと銘柄の値は、今の値で計算しています。保存すると、この取引の値が今の値に更新されます。'
     : '資金・許容リスクと銘柄の値は、記録したときの値で計算します。';
+}
+
+/** 取引がまだ読めていない間の上の帯の題（読み込み中・読めない・直せない取引） */
+export const EDIT_TITLE_FALLBACK = '取引を編集';
+
+/** 画面に見える部分の見出し（#280・設計書 C83。詳細と同じ名詞。チャートの見出しは部品 MiniCharts の visibleTitle） */
+export const EDIT_PART_TITLE = {
+  trade: '取引',
+  /** 足を持つ取引（オプションのポジション） */
+  position: 'ポジション',
+  plan: '計画（入る前に決めたこと）',
+  action: '実行（決済までの行動）',
+} as const;
+
+/** 編集の画面の末尾の 1 行（心理・Good / More は編集の画面では直さない。ADR-0022・0024） */
+export const EDIT_ELSEWHERE_NOTE = '心理・Good / More は詳細の画面で直せます';
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * 編集の画面の上の帯（#280・設計書 C83）: 題は動詞ではなく「どの取引か」（詳細の見出し detailHeading と同じ題）、
+ * 題の下は「決済 MM/DD HH:mm · 編集中」（決済が今年でなければ年も）。読み上げの名前は動詞を残す「US30 L の取引を編集」。
+ * 取引がまだ無ければ（読み込み中など）題「取引を編集」だけ
+ */
+export function editHeading(
+  trade: StoredTrade | null,
+  instruments: readonly InstrumentRecord[],
+  now: number = Date.now(),
+): { readonly title: string; readonly sub: string | null; readonly label: string } {
+  if (trade === null) return { title: EDIT_TITLE_FALLBACK, sub: null, label: EDIT_TITLE_FALLBACK };
+  const name = instrumentNameOf(trade, instruments);
+  const d = new Date(trade.record.exit.time);
+  const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `${d.getFullYear()}/`;
+  const when = `${year}${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return {
+    title: detailHeading(trade, name).title,
+    sub: `決済 ${when} · 編集中`,
+    label: `${name} ${SIDE_SHORT[trade.record.side]} の取引を編集`,
+  };
 }

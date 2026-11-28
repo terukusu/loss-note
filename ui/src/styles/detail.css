@@ -384,3 +384,18 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
 }
+
+/* 編集の画面の部分の見える小さな見出し（取引 / ポジション・計画・実行・チャート。#280・設計書 C83。記録する画面の 2 段目は読み上げだけ） */
+.part__title {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  color: var(--ink-3);
+}
+
+/* 編集の画面の末尾の 1 行（心理・Good / More を直せる場所。静かな文） */
+.record--edit .edit__elsewhere {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}

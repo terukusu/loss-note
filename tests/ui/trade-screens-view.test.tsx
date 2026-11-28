@@ -4,10 +4,12 @@ import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import type { AccountRecord, StoredTrade } from '../../core/record';
 import { Toast } from '../../ui/src/components/Toast';
+import { toLocalInput } from '../../ui/src/lib/datetime';
 import { createDeletions, type ToastState } from '../../ui/src/lib/deletions';
 import { createEditController } from '../../ui/src/lib/edit-controller';
 import { EDIT_BLOCKED } from '../../ui/src/lib/edit-form';
 import { summarize } from '../../ui/src/lib/record-form';
+import { timeText } from '../../ui/src/lib/record-screen';
 import { Link } from '../../ui/src/lib/router';
 import type { PreviewHandle } from '../../ui/src/lib/statement-image';
 import type { ChartView, DetailState } from '../../ui/src/lib/trade-detail-controller';
@@ -840,7 +842,9 @@ describe('AC-4: 直す（例 E1・E2）', () => {
         c.update({ type: 'set', field: 'feeYen', value: '120' });
       });
       const summary = all(tree, (e) => e.props.id === 'edit-summary')[0] as El;
-      expect(text(all([summary], hasClass('rsum__l3')))).toBe('11/10 09:00 決済');
+      expect(text(all([summary], hasClass('rsum__l3')))).toBe(
+        `${timeText(toLocalInput(E1.record.exit.time))} 決済`,
+      );
       expect(text(all([summary], hasClass('rsum__l4')))).toBe('損益 −5,000円 · 手数料 120円');
       expect(text(all([summary], hasClass('rsum__pnl')))).toBe('−5,000円');
     });
@@ -949,7 +953,9 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     const summary = all(tree, (e) => e.props.id === 'edit-summary')[0] as El;
     expect(text(all([summary], hasClass('rsum__l1')))).toBe('US30');
     expect(text(all([summary], hasClass('rsum__l2')))).toContain('L · 数量 10,000 · イン 100');
-    expect(text(all([summary], hasClass('rsum__l3')))).toBe('11/10 09:00 決済');
+    expect(text(all([summary], hasClass('rsum__l3')))).toBe(
+      `${timeText(toLocalInput(E1.record.exit.time))} 決済`,
+    );
     expect(text(all([summary], hasClass('rsum__l4')))).toBe('損益 −5,000円 · 手数料 —');
     const edit = all(tree, (e) => e.props.id === 'edit-edit-fields')[0] as El;
     (edit.props.onClick as () => void)();

@@ -40,6 +40,16 @@ export function sheetDismiss(reason: SheetDismiss, depth: number): 'up' | 'close
   return reason === 'escape' ? 'up' : 'close';
 }
 
+/**
+ * 入力のシートの次の段（取引の欄 → 足 1 本の欄・ほかの欄）の閉じ方。✕ と Esc は 1 つ前の段へ戻る（✕ でシートごと閉じると、
+ * 足を足しに来た利用者には 2 段戻ったように見える。2026-11-29 のオーナーの指摘）。外を押す・取り消せない close watcher・
+ * 戻るはシートごと閉じる（戻るは段の層が 1 つ前へ戻すので、ここへはシートの段から下りたときだけ来る）。段 0 は閉じる
+ */
+export function stepDismiss(reason: SheetDismiss, depth: number): 'up' | 'close' {
+  if (!(Number.isFinite(depth) && depth > 0)) return 'close';
+  return reason === 'escape' || reason === 'button' ? 'up' : 'close';
+}
+
 export interface ReturnFocusInput {
   /** 開いたボタンが文書の中にまだある */
   readonly openerConnected: boolean;

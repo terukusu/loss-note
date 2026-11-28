@@ -12,6 +12,7 @@ import {
   sheetEscapeKey,
   sheetReturnFocus,
   sheetStackNext,
+  stepDismiss,
 } from '../../ui/src/lib/sheet';
 import { createSheetsHost } from '../../ui/src/lib/sheets-context';
 
@@ -196,5 +197,20 @@ describe('sheetCloseEvent（遅れて届く dialog の close。#131）', () => {
 
   it('閉じてすぐ開き直した（own 1・open true）: 遅れて届いた前の close で開き直したシートを閉じない（#131 のレビュー N7）', () => {
     expect(sheetCloseEvent(1, true)).toBe('ignore');
+  });
+});
+
+describe('stepDismiss（入力のシートの次の段の閉じ方）', () => {
+  it('次の段では ✕ と Esc は 1 つ前の段へ、外・取り消せない close watcher・戻るはシートごと閉じる', () => {
+    expect(stepDismiss('button', 1)).toBe('up');
+    expect(stepDismiss('escape', 1)).toBe('up');
+    expect(stepDismiss('backdrop', 1)).toBe('close');
+    expect(stepDismiss('native', 1)).toBe('close');
+    expect(stepDismiss('back', 1)).toBe('close');
+  });
+  it('段 0 はどの閉じ方でも閉じる', () => {
+    for (const r of ['button', 'escape', 'backdrop', 'back', 'native'] as const) {
+      expect(stepDismiss(r, 0)).toBe('close');
+    }
   });
 });

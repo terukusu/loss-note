@@ -44,6 +44,13 @@ export interface SegmentProps<V extends string> {
   readonly note?: string | null | undefined;
   /** 見出しの横の「i」（言葉の説明の InfoTip。#57）。radiogroup の外（見出しの段）に置き、説明は段の下に開く */
   readonly info?: ComponentChildren;
+  /**
+   * 誤りの文（押した後の「選んでください」。#290・C85）。部品の下の 1 行と赤の枠（NumberField と同じ field--error）にし、
+   * radiogroup の aria-invalid と読み上げの説明に結ぶ
+   */
+  readonly error?: string | undefined;
+  /** radiogroup の要素の id（押した後に最初に直す欄としてフォーカスを移す行き先。#290） */
+  readonly groupId?: string;
 }
 
 export function Segment<V extends string>(p: SegmentProps<V>) {
@@ -61,8 +68,9 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
     </span>
   ) : null;
   const fit = p.truncate === true && p.grow !== undefined && p.grow !== null;
+  const errorId = `${p.id ?? name.replace(/\s+/g, '_')}-error`;
   return (
-    <div class="field">
+    <div class={p.error ? 'field field--error' : 'field'}>
       {/* 名前の段は「i」・印・添えの有無にかかわらず同じ形（#210。NumberField と同じ直し方）。形を替えると Preact が後ろの
           radio を作り直し、選んでいる間に印が出入りするとフォーカスが外れる。見出しを見せず何も無い段は CSS で隠す
           （.field__head:empty） */}
@@ -79,9 +87,13 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
       <div
         class={p.truncate ? (fit ? 'seg seg--truncate seg--fit' : 'seg seg--truncate') : 'seg'}
         role="radiogroup"
+        {...(p.groupId ? { id: p.groupId } : {})}
         aria-label={p.label}
+        aria-invalid={p.error ? 'true' : undefined}
         aria-describedby={
-          [p.mark ? markId : null, p.describedBy ?? null].filter(Boolean).join(' ') || undefined
+          [p.mark ? markId : null, p.describedBy ?? null, p.error ? errorId : null]
+            .filter(Boolean)
+            .join(' ') || undefined
         }
         data-count={p.options.length}
       >
@@ -116,6 +128,11 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
           </label>
         ))}
       </div>
+      {p.error ? (
+        <p id={errorId} class="field__error">
+          {p.error}
+        </p>
+      ) : null}
     </div>
   );
 }

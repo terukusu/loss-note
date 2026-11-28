@@ -298,14 +298,14 @@ describe('結果の枠（判定・理由・R・リスク）', () => {
 });
 
 describe('未入力の欄と [記録する]（AC-2）', () => {
-  it('E10: 判定なし（中立）・R は出る・[記録する] は押せず、帯は「あと 1 欄」、名前は判定の枠の案内に', () => {
+  it('E10: 判定なし（中立）・R は出る・[記録する] は押せる形のまま、帯は欄の名前（#290）、名前は判定の枠の案内にも', () => {
     const tree = view(stateFor(E10, NO_CAPITAL));
     expect(cls(badge(tree))).toBe('badge badge--neutral badge--lg');
     expect(all(tree, hasClass('reasons__item'))).toEqual([]);
     expect(text(tree)).toContain('−1.6R');
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
     const status = statusOf(tree);
-    expect(text(status)).toBe('あと 1 欄');
+    expect(text(status)).toBe('未入力: 時間足を変えたか');
     expect(status.props['aria-live']).toBe('polite');
     expect(text(hintOf(tree))).toContain('時間足を変えたか');
     expect(submit(tree).props['aria-describedby']).toBe('record-verdict-hint');
@@ -316,9 +316,9 @@ describe('未入力の欄と [記録する]（AC-2）', () => {
     expect(v).not.toContain('イン・決済・LC で出ます');
   });
 
-  it('開いた直後（例 1・AC-2）: 帯は「あと 6 欄」だけ。6 つの欄の名前は判定の枠の案内にあり、[記録する] の説明に結ぶ', () => {
+  it('開いた直後（例 1・AC-2）: 帯は先頭の名前 +「ほか N」（#290）。6 つの欄の名前はすべて判定の枠の案内にあり、[記録する] の説明に結ぶ', () => {
     const tree = view(stateFor(draft({}), NO_CAPITAL));
-    expect(text(statusOf(tree))).toBe('あと 6 欄');
+    expect(text(statusOf(tree))).toBe('未入力: L / S・イン・決済・LC ほか 2');
     const hint = text(hintOf(tree));
     for (const name of [
       'L / S',
@@ -329,19 +329,17 @@ describe('未入力の欄と [記録する]（AC-2）', () => {
       '決済までの行動の 2 つ',
     ]) {
       expect(hint).toContain(name);
-      // 帯には名前を出さない
-      expect(text(statusOf(tree))).not.toContain(name);
     }
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
     expect(submit(tree).props['aria-describedby']).toBe('record-verdict-hint');
     expect(count(text(verdictOf(tree)), '判定が表示されます')).toBe(1);
   });
 
-  it('決済に誤り 1 つ（例 3）: 帯は「誤り 1 欄・あと 5 欄」、案内に「決済」', () => {
+  it('決済に誤り 1 つ（例 3）: 帯は誤りが先の名前（#290）、案内に「決済」', () => {
     const tree = view(
       stateFor(applyDraft(draft({}), { type: 'set', field: 'exitPrice', value: 'x' }), NO_CAPITAL),
     );
-    expect(text(statusOf(tree))).toBe('誤り 1 欄・あと 5 欄');
+    expect(text(statusOf(tree))).toBe('誤り: 決済 · 未入力: L / S・イン ほか 3');
     expect(text(hintOf(tree))).toContain('誤りのある欄（決済）');
     expect(submit(tree).props['aria-describedby']).toBe('record-verdict-hint');
   });
@@ -447,7 +445,88 @@ describe('入力の誤り（AC-7）', () => {
     expect(cls(err)).toBe('field__error');
     expect(text(err)).toBe('ロングの LC はインより下にしてください');
     expect(all(tree, hasClass('reasons__item'))).toEqual([]);
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
+  });
+});
+
+describe('押した後の欄の赤（#290・設計書 C85）', () => {
+  // 例 1: 明細を読み取った後。取引の欄はそろい、LC・2 つのタップが空
+  const ex1 = draft({ side: 'L', entryPrice: '100.00', exitPrice: '99.20' });
+  const radioOf = (tree: Node[], id: string) =>
+    all(tree, (e) => e.props.role === 'radiogroup' && e.props.id === id)[0] as El;
+  const lcInput = (tree: Node[]) =>
+    all(tree, (e) => e.type === 'input' && e.props.id === 'record-lc')[0] as El;
+
+  it('AC-1: 足りなくても ［記録する］ は押せる形（disabled・aria-disabled なし）。保存中だけ押せない', () => {
+    const tree = view(stateFor(ex1, NO_CAPITAL));
+    expect(submit(tree).props.disabled).toBe(false);
+    expect(submit(tree).props['aria-disabled']).toBeUndefined();
+    expect(submit(view(stateFor(E1, NO_CAPITAL, { phase: 'saving' }))).props.disabled).toBe(true);
+  });
+
+  it('例 6・AC-5: 押す前は足りない欄を赤くしない', () => {
+    const tree = view(stateFor(ex1, NO_CAPITAL));
+    expect(lcInput(tree).props['aria-invalid']).toBeUndefined();
+    expect(all(tree, hasClass('field__error'))).toEqual([]);
+    expect(radioOf(tree, 'record-lc-move').props['aria-invalid']).toBeUndefined();
+  });
+
+  it('例 1・AC-5: 押した後は LC と 2 つのタップに赤の枠と 1 行、欄の aria-invalid と説明', () => {
+    const tree = view(stateFor(ex1, NO_CAPITAL), { attempted: true });
+    expect(lcInput(tree).props['aria-invalid']).toBe('true');
+    expect(String(lcInput(tree).props['aria-describedby'])).toContain('record-lc-error');
+    expect(text(all(tree, (e) => e.props.id === 'record-lc-error')[0] as El)).toBe(
+      '価格を入れるか「LC なし」を選んでください',
+    );
+    for (const id of ['record-lc-move', 'record-timeframe-change']) {
+      const g = radioOf(tree, id);
+      expect(g.props['aria-invalid'], id).toBe('true');
+      const err = String(g.props['aria-describedby']);
+      expect(err, id).toMatch(/-error$/);
+      const line = all(tree, (e) => e.props.id === err.split(' ').at(-1))[0] as El;
+      expect(text(line), id).toBe('選んでください');
+      expect(cls(line), id).toBe('field__error');
+    }
+    // 赤の枠は欄の包み（field--error）。色だけに頼らず文の 1 行と一緒
+    expect(all(tree, hasClass('field--error')).length).toBe(3);
+  });
+
+  it('例 3・AC-6: LC を入れたら LC の赤が消え、タップの 2 つは残る', () => {
+    const d = applyDraft(ex1, { type: 'set', field: 'lc', value: '99' });
+    const tree = view(stateFor(d, NO_CAPITAL), { attempted: true });
+    expect(lcInput(tree).props['aria-invalid']).toBeUndefined();
+    expect(all(tree, hasClass('field--error')).length).toBe(2);
+  });
+
+  it('AC-7: 帯は欄の名前（例 1「未入力: LC・LC を動かしたか ほか 1」）', () => {
+    expect(text(statusOf(view(stateFor(ex1, NO_CAPITAL))))).toBe(
+      '未入力: LC・LC を動かしたか ほか 1',
+    );
+  });
+
+  it('要約の名指しのチップは押した後に誤りの形（赤）にそろう', () => {
+    const d = draft({ side: 'L', entryPrice: '100.00', lc: '99' });
+    const st = stateFor(d, NO_CAPITAL, { manual: true });
+    const chipsOf = (tree: Node[]) => all(tree, hasClass('rsum__chip'));
+    const before = chipsOf(view(st));
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.every((c) => !cls(c).includes('rsum__chip--error'))).toBe(true);
+    const after = chipsOf(view(st, { attempted: true }));
+    expect(after.every((c) => cls(c).includes('rsum__chip--error'))).toBe(true);
+  });
+
+  it('AC-10: 任意の欄の名前に「（任意）」、必須の印は無い', () => {
+    const d = applyDraft(E1, { type: 'set', field: 'lcMove', value: 'widened' });
+    const tree = view(stateFor(d, NO_CAPITAL), { sheet: { kind: 'fields', step: 'main' } });
+    const t = text(tree);
+    for (const name of [
+      'エントリーの時刻（任意）',
+      '根拠が崩れる条件（任意）',
+      '広げた後の LC（任意）',
+    ])
+      expect(t, name).toContain(name);
+    expect(t).not.toContain('必須');
+    expect(t).not.toMatch(/[*＊]/);
   });
 });
 
@@ -457,7 +536,7 @@ describe('入力の誤り（AC-7・E9）', () => {
     const err = all(tree, (e) => e.props.id === 'record-lc-after-error')[0] as El;
     expect(text(err)).toBe('広げた後の LC は、入る前の LC より下にしてください');
     expect(cls(badge(tree))).toBe('badge badge--neutral badge--lg');
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
   });
 });
 
@@ -980,23 +1059,24 @@ describe('保存の後', () => {
 });
 
 describe('畳んだ欄の誤り（レビュー指摘 1）', () => {
-  it('手数料に誤り → 「ほかの欄」の行に「誤りあり」、帯は「誤り 1 欄」、判定の枠は誤りの欄の名前つきで直す案内を 1 回', () => {
+  it('手数料に誤り → 「ほかの欄」の行に「誤りあり」、帯は「誤り: 手数料」、判定の枠は誤りの欄の名前つきで直す案内を 1 回', () => {
     const d = applyDraft(E1, { type: 'set', field: 'feeYen', value: 'x' });
     const tree = view(stateFor(d, NO_CAPITAL));
     // 「ほかの欄（任意）›」の行に誤りの印（#130。その場で開く折りたたみはやめた）
     expect(moreMetaOf(tree)).toBe('誤りあり');
     expect(all(tree, (e) => e.type === 'details')).toEqual([]);
-    expect(text(statusOf(tree))).toBe('誤り 1 欄');
+    expect(text(statusOf(tree))).toBe('誤り: 手数料');
     expect(text(hintOf(tree))).toBe('誤りのある欄（手数料）を直すと判定が表示されます。');
     expect(count(text(verdictOf(tree)), '直すと')).toBe(1);
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
   });
 
   it('誤りが無ければ「ほかの欄」の行に印は無い。誤りと未入力の欄は両方数え、案内に両方の名前', () => {
     expect(moreMetaOf(view(stateFor(E1, NO_CAPITAL)))).toBe('');
     const both = applyDraft(E10, { type: 'set', field: 'entryTime', value: '2026-03-04T11:00' });
     const tree = view(stateFor(both, NO_CAPITAL));
-    expect(text(statusOf(tree))).toBe('誤り 1 欄・あと 1 欄');
+    // 両方の名前は幅に入らないので、誤りの名前 +「ほか 1」（#290）
+    expect(text(statusOf(tree))).toBe('誤り: エントリーの時刻 ほか 1');
     expect(text(hintOf(tree))).toContain('誤りのある欄（エントリーの時刻）');
     expect(text(hintOf(tree))).toContain(
       'あと 1 欄を入力すると判定が表示されます（時間足を変えたか）',
@@ -1146,7 +1226,7 @@ describe('送る前の注意（AC-11・R10）', () => {
 });
 
 describe('読み取り中（AC-3）', () => {
-  it('控えめな状態の文と [読み取りをキャンセル]。[記録する] は押せず理由「明細を読み取っています」。欄は入れられる', () => {
+  it('控えめな状態の文と [読み取りをキャンセル]。[記録する] は押せる形のまま（押しても保存しない。#290）で理由「明細を読み取っています」。欄は入れられる', () => {
     let cancel = 0;
     const tree = view(withStatement(E1, { phase: 'reading', rows: [] }, true), {
       onCancelRead: () => {
@@ -1168,7 +1248,7 @@ describe('読み取り中（AC-3）', () => {
       expect(all(tree, (e) => e.props.id === id)[0]?.props.disabled, id).not.toBe(true);
     (btn.props.onClick as () => void)();
     expect(cancel).toBe(1);
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
     expect(text(statusOf(tree))).toBe('明細を読み取っています');
     expect(text(hintOf(tree))).toContain('明細を読み取っています。');
     expect(all(tree, (e) => e.type === 'fieldset')[0]?.props.disabled).toBe(false);
@@ -1308,7 +1388,7 @@ describe('読み取りの後（AC-4・AC-6・AC-7）', () => {
     expect(other).toBe(1);
     expect(all(tree, (e) => e.type === 'select' && e.props.id === 'record-tz-other')).toEqual([]);
     expect(text(hintOf(tree))).toContain('決済の時刻（タイムゾーンの確認）');
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
   });
 
   it('Z3・Z5: ほかのタイムゾーンの一覧に結果の日本時間。その時間帯に無い時刻の項目は選べない', () => {
@@ -2802,7 +2882,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     expect(stages).toEqual(['review']);
   });
 
-  it('2 段目のやり直し: 読み取りの失敗で取引の値が無い → 理由と ［スクショを選ぶ］（1 段目へ）・［手入力で続ける］。［記録する］ は押せない（7.5）', () => {
+  it('2 段目のやり直し: 読み取りの失敗で取引の値が無い → 理由と ［スクショを選ぶ］（1 段目へ）・［手入力で続ける］。［記録する］ は押しても保存しない（7.5・#290）', () => {
     const stages: unknown[] = [];
     let manual = 0;
     const tree = view(
@@ -2820,7 +2900,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     (cont.props.onClick as () => void)();
     expect(manual).toBe(1);
     const submit = all(tree, (e) => e.props.id === 'record-submit')[0] as El;
-    expect(submit.props.disabled).toBe(true);
+    expect(submit.props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
   });
 
   it('AC-4: 読み取りの後は要約 3 行と ［編集］。読めなかった欄を名指し、押すとその欄で取引の欄のシート', () => {
@@ -2873,7 +2953,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     (btn.props.onClick as () => void)();
     expect(got).toEqual([{ kind: 'tz' }]);
     expect(text(statusOf(tree))).toBe('タイムゾーンが未選択');
-    expect(submit(tree).props.disabled).toBe(true);
+    expect(submit(tree).props.disabled).toBe(false); // 足りなくても押せる形のまま（押すと保存せずに最初の欄へ。#290・C85）
     const opened = view(st, { sheet: { kind: 'tz' } });
     expect(sheetOf(opened, 'record-tz-sheet').props['data-open']).toBe('true');
   });
@@ -2893,7 +2973,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     const open = view(stateFor(draft({}), NO_CAPITAL));
     const l2 = all(open, (e) => e.props.id === 'record-verdict-line')[0] as El;
     expect(all([l2], hasClass('badge'))).toEqual([]);
-    expect(text(statusOf(open))).toMatch(/^あと \d+ 欄$/);
+    expect(text(statusOf(open))).toMatch(/^未入力: .+ ほか \d+$/);
   });
 
   it('#261: 2 段目のチャートの入れ口は編集の画面と同じ 2 枠（カードの外）。空の枠は 1 タップで選ぶ、入った枠は押すとチャートのシート', () => {

@@ -44,6 +44,7 @@ import {
 } from '../components/LegList';
 import { CandleArt, StatementArt } from '../components/RecordArt';
 import {
+  focusFixField,
   MiniChart,
   MiniCharts,
   partIds,
@@ -174,6 +175,7 @@ import {
   wallToEpoch,
   writtenLine,
 } from '../lib/statement-tz';
+import { type FixTarget, firstFix, shownErrors } from '../lib/submit-check';
 import { blockReason, submitStatus } from '../lib/verdict-notes';
 import { deviceZoneMemory } from '../lib/zone-memory';
 
@@ -349,6 +351,10 @@ export function RecordScreen() {
   const [sheet, setSheet] = useState<RecordSheet | null>(null);
   // 直前に消した足（［元に戻す］。シートを閉じたら忘れる。#117）
   const [legUndo, setLegUndo] = useState<LegUndo | null>(null);
+  // ［記録する］ を押した後（#290・C85）: 押したときの取引の鍵。取引が替わったら（次の行・保存の後・明細の読み直し）忘れる
+  const [attempt, setAttempt] = useState<string | null>(null);
+  const attemptKey = attemptKeyOf(state);
+  useEffect(() => setAttempt(null), [attemptKey]);
   /** ［別のポジションにする］ の後の知らせ（シートを閉じたら忘れる。#118 のデザインレビュー 4） */
   const [legNotice, setLegNotice] = useState<string | null>(null);
   // 枠・行に貼ってチャートを差し替えた知らせ（段が替わる・チャートを選ぶ・消すと消す）
@@ -606,6 +612,20 @@ export function RecordScreen() {
     }
   };
 
+  /** 押した後に最初に直す欄へ: シートの中ならシートをその段で開き、画面の上ならシートを閉じてその欄へ（#290・C85） */
+  const goToFix = (t: FixTarget) => {
+    if (t.place === 'tz') {
+      onSheet({ kind: 'tz' });
+      return;
+    }
+    if (t.place === 'main' || t.place === 'more') {
+      const want = t.place;
+      const cur = sheet;
+      if (!(cur?.kind === 'fields' && cur.step === want)) setSheet({ kind: 'fields', step: want });
+    } else if (sheet !== null) setSheet(null);
+    if (t.elementId) focusFixField(t.elementId);
+  };
+
   /** 押すと消えるボタンの後に、次に触る所へフォーカスを移す（描き直しの後） */
   const focusSoon = (id: string) => {
     setTimeout(() => document.getElementById(id)?.focus(), 0);
@@ -695,8 +715,24 @@ export function RecordScreen() {
       }}
       onStage={controller.setStage}
       onUpdate={onUpdate}
+      attempted={attempt !== null && attempt === attemptKey}
       onSave={() => {
-        void controller.save();
+        const s = controller.getState();
+        if (s.phase !== 'editing' || s.read.canSave) {
+          void controller.save();
+          return;
+        }
+        // 足りない・誤りがある: 保存せずに、最初に直す欄へ移して赤を出す（#290・C85）。読み取り中は帯の知らせのまま（R6）
+        const st = s.statement;
+        const reading =
+          st?.phase === 'preparing' || st?.phase === 'reading' || s.legAdd?.phase === 'reading';
+        if (reading) return;
+        setAttempt(attemptKeyOf(s));
+        const target = firstFix(s.read, {
+          reading,
+          lossPlanUp: s.read.option?.lossPlanUp === true,
+        });
+        if (target) goToFix(target);
       }}
       onNext={controller.next}
       {...(ctx ? { onCancel: () => ctx.cancel(recordKey(), '/') } : {})}
@@ -845,6 +881,11 @@ export interface RecordViewProps {
   readonly onStage?: (stage: RecordStage) => void;
   readonly onUpdate: (action: DraftAction) => void;
   readonly onSave: () => void;
+  /**
+   * ［記録する］ を押した後（足りない・誤りがあって保存しなかった。#290・C85）。足りない欄にも赤の枠と欄の下の 1 行を出し、
+   * 要約の名指しのチップを誤りの形にする。押す前は足りない欄を赤くしない
+   */
+  readonly attempted?: boolean;
   readonly onNext: () => void;
   /** [キャンセル]（#75）。帯の [記録する] の左に出す（幅 720 以上だけ。360 は見出しの右）。省けば出さない */
   readonly onCancel?: () => void;
@@ -926,6 +967,15 @@ export function lcTakesFocus(lc: {
  * シートを閉じた後、フォーカスが body に落ちていたら LC（使えなければ要約の ［編集］）へ。開いたボタンへ戻せた・ほかへ移した
  * ときは何もしない
  */
+/**
+ * 押した後の印の鍵（#290）: どの取引の入力か（明細の何行目か・手入力か）。保存の後・明細の読み直しで変わり、印を忘れる
+ */
+function attemptKeyOf(s: RecordState): string {
+  const st = s.statement;
+  if (s.phase === 'saved') return 'saved';
+  return st?.phase === 'ready' ? `row:${st.index}` : `stmt:${st?.phase ?? 'none'}`;
+}
+
 function focusAfterSheet() {
   if (typeof document === 'undefined') return;
   const a = document.activeElement;
@@ -1187,7 +1237,11 @@ function RecordForm(p: RecordViewProps) {
   const unitLegCount = st?.phase === 'ready' ? (unitsNow?.[st.index]?.length ?? 0) : 0;
   const fields: TradeFieldsProps = {
     draft: d,
-    errors: e,
+    // 押した後は足りない欄にも 1 行（#290・C85）。押す前は誤りの文だけ
+    errors: shownErrors(read, p.attempted === true, {
+      lossPlanUp: read.option?.lossPlanUp === true,
+      option: read.option !== undefined,
+    }),
     instruments: state.instruments,
     marks,
     onUpdate,
@@ -1506,7 +1560,8 @@ function RecordForm(p: RecordViewProps) {
             id={SUBMIT_ID}
             icon="record"
             block
-            disabled={!read.canSave || saving}
+            // 足りない・誤りがあっても押せる形のまま（押すと保存せずに最初に直す欄へ。#290・C85）。保存中だけ押せない
+            disabled={saving}
             {...(describe ? { describedBy: describe } : {})}
           >
             {saving
@@ -1751,6 +1806,7 @@ function RecordSummary(
       summary={p.summary}
       status={p.status}
       accountChip={p.accountChip}
+      attempted={p.attempted === true}
       onFields={(focus) => p.onOpen({ kind: 'fields', step: 'main', ...(focus ? { focus } : {}) })}
     >
       {p.tzNeed ? (

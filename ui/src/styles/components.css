@@ -811,6 +811,11 @@ a.chip.chip--selected:active,
   }
 }
 
+/* 押した後に選んでいない 2〜3 択（「選んでください」。#290・C85）: 項目の枠を危険の色に（文の 1 行と一緒。色だけに頼らない） */
+.field.field--error .seg .seg__item:not(.seg__item--off) {
+  border-color: var(--danger);
+}
+
 .seg__item .seg__check--off.icon {
   visibility: hidden;
 }

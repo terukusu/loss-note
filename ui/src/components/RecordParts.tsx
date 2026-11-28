@@ -55,6 +55,8 @@ export interface SummaryCardProps {
   readonly onFields: (focus?: DraftField) => void;
   /** 要約の下の行（タイムゾーン・口座の Segment・状態の文など。順に並べる） */
   readonly children?: ComponentChildren;
+  /** ［記録する］ / ［保存］ を押した後（#290・C85）: 未入力・読み取れなかったのチップも誤りと同じ赤の形にする */
+  readonly attempted?: boolean;
 }
 
 /** 読み取りの後・手入力の後（記録する）・開いた取引（編集）の要約 */
@@ -139,7 +141,7 @@ export function SummaryCard(p: SummaryCardProps) {
             <li key={n.field}>
               <button
                 type="button"
-                class={`chip rsum__chip rsum__chip--${n.kind}`}
+                class={`chip rsum__chip rsum__chip--${n.kind}${p.attempted && n.kind !== 'error' ? ' rsum__chip--error' : ''}`}
                 aria-label={namedLabel(n)}
                 onClick={() => p.onFields(n.field)}
               >
@@ -426,4 +428,23 @@ export function VerdictLineButton(p: {
       <Icon name="chevron" class="vline__chev" />
     </button>
   );
+}
+
+/**
+ * 押した後に最初に直す欄へフォーカスを移す（#290・C85）。描き直し（シートを開く・赤の 1 行を出す）の後に移す。
+ * 2〜3 択（radiogroup）は選んでいる radio か、押せる最初の radio へ。帯やキーボードに隠れないよう真ん中へ寄せる
+ */
+export function focusFixField(id: string): void {
+  setTimeout(() => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const target =
+      el.getAttribute('role') === 'radiogroup'
+        ? (el.querySelector<HTMLElement>('input:checked') ??
+          el.querySelector<HTMLElement>('input:not(:disabled)'))
+        : el;
+    if (!target) return;
+    target.scrollIntoView?.({ block: 'center' });
+    target.focus({ preventScroll: true });
+  }, 0);
 }

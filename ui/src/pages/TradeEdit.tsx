@@ -31,6 +31,7 @@ import {
   LEG_LIST_ID,
 } from '../components/LegList';
 import {
+  focusFixField,
   MiniCharts,
   PartTitle,
   partIds,
@@ -98,6 +99,7 @@ import { stepDismiss } from '../lib/sheet';
 import { addLegsBlock, legNoticeWithPnl } from '../lib/statement-add-legs';
 import { imageFileFromClipboard, type PasteTarget } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
+import { firstFix, shownErrors } from '../lib/submit-check';
 import { submitStatus } from '../lib/verdict-notes';
 import { deviceZoneMemory } from '../lib/zone-memory';
 import { notFoundState } from './TradeDetail';
@@ -156,6 +158,8 @@ function TradeEditScreen({
   const [sheet, setSheet] = useState<EditSheet | null>(null);
   // 直前に消した足（［元に戻す］。シートを閉じたら忘れる。#117）
   const [legUndo, setLegUndo] = useState<LegUndo | null>(null);
+  // ［保存］ を押した後（足りない・誤りがあって保存しなかった。#290・C85）。保存したら画面を離れるので戻さない
+  const [attempted, setAttempted] = useState(false);
   const del = useContext(DeletionsContext);
   const nav = useContext(NavigatorContext);
   const prev = useRef(state.phase);
@@ -303,8 +307,25 @@ function TradeEditScreen({
             ?.focus();
         }, 0);
       }}
+      attempted={attempted}
       onSave={() => {
-        void controller.save();
+        const s = controller.getState();
+        if (s.phase !== 'editing' || s.read.canSave) {
+          void controller.save();
+          return;
+        }
+        // 足りない・誤りがある: 保存せずに、最初に直す欄へ移して赤を出す（#290・C85）。足の読み取り中は帯の知らせのまま
+        const reading = s.legAdd?.phase === 'reading';
+        if (reading) return;
+        setAttempted(true);
+        const t = firstFix(s.read, { reading, lossPlanUp: s.read.option?.lossPlanUp === true });
+        if (!t) return;
+        if (t.place === 'main' || t.place === 'more') {
+          const want = t.place;
+          if (!(sheet?.kind === 'fields' && sheet.step === want))
+            setSheet({ kind: 'fields', step: want });
+        } else if (sheet !== null) setSheet(null);
+        if (t.elementId) focusFixField(t.elementId);
       }}
       onPickChart={(slot, file) => {
         void controller.setChart(slot, file);
@@ -358,6 +379,8 @@ export interface TradeEditViewProps {
   /** 判定のシートの注記のそばの [今の値で再計算]（#31。押すと「今の値」を選び、比較のシートでそこへフォーカスを移す） */
   readonly onRecalcNow?: () => void;
   readonly onSave: () => void;
+  /** ［保存］ を押した後（#290・C85）。足りない欄にも赤の枠と欄の下の 1 行、要約のチップを誤りの形に */
+  readonly attempted?: boolean;
   readonly onReload: () => void;
   readonly onRelogin: () => void;
   /**
@@ -504,7 +527,11 @@ function TradeEditBody(p: TradeEditViewProps) {
   const setLegs = (value: typeof d.legs) => p.onUpdate({ type: 'set', field: 'legs', value });
   const fields: TradeFieldsProps = {
     draft: d,
-    errors: e,
+    // 押した後は足りない欄にも 1 行（#290・C85）。押す前は誤りの文だけ
+    errors: shownErrors(read, p.attempted === true, {
+      lossPlanUp: read.option?.lossPlanUp === true,
+      option: read.option !== undefined,
+    }),
     instruments: state.instruments,
     marks: {},
     onUpdate: p.onUpdate,
@@ -585,6 +612,7 @@ function TradeEditBody(p: TradeEditViewProps) {
             prefix="edit"
             summary={tradeSummary(d, e, {}, read.option, read.currency?.account)}
             accountChip={choice === 'select' && account ? account.name : null}
+            attempted={p.attempted === true}
             onFields={(focus) =>
               openSheet({ kind: 'fields', step: 'main', ...(focus ? { focus } : {}) })
             }
@@ -833,7 +861,8 @@ function TradeEditBody(p: TradeEditViewProps) {
           </p>
         ) : null}
         {/* キャンセルは上の帯の左上の ✕（9.3・9.12。#127） */}
-        <Button type="submit" id={SUBMIT_ID} icon="check" block disabled={!read.canSave || saving}>
+        {/* 足りない・誤りがあっても押せる形のまま（押すと保存せずに最初に直す欄へ。#290・C85）。保存中だけ押せない */}
+        <Button type="submit" id={SUBMIT_ID} icon="check" block disabled={saving}>
           {saving ? (state.sendingCharts ? 'チャートを送っています…' : '保存しています…') : '保存'}
         </Button>
       </div>

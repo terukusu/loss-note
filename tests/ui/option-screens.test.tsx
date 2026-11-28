@@ -397,12 +397,12 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
     expect(cells[0]).toEqual(['限月', 'P / C', '行使価格', '売買', '枚数', 'イン', '決済', '損益']);
     expect(cells[1]).toEqual(['2027-01', 'P', '38,000', '買い', '1', '400', '300', '−100,000円']);
   });
-  it('一覧の行: 「銘柄 · S · 足 2」', () => {
+  it('一覧の行: 「銘柄 · 目線 下 · 足 2」（エントリーの時刻が無いので Δ・ベガは出ず目線。L / S の 1 文字を出さない。C86）', () => {
     const row = tradeRow(stored(spread), [XYZ]);
     expect(row.legsText).toBe('足 2');
     const tree = expand(<TradeRow row={row} />);
     expect(text(all(tree, (e) => e.props.class === 'traderow__head')[0] as El)).toBe(
-      '架空指数XYZオプションS足 2',
+      '架空指数XYZオプション目線 下足 2',
     );
     expect(row.label).toContain('足 2');
   });

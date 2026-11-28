@@ -10,6 +10,7 @@ import type { Grade } from '../../../core/judge';
 import type { AnySlot } from './charts';
 import { formatMoney, formatPrice, formatQuantity } from './format';
 import { hasYearInferred } from './legs-form';
+import { directionText, VIEW_TEXT } from './option-view';
 import type { RecordPhase } from './record-controller';
 import {
   type Draft,
@@ -144,8 +145,15 @@ export function tradeSummary(
     draft.instrumentName.trim() === '' || errors.instrumentName !== undefined
       ? DASH
       : draft.instrumentName.trim();
-  const side =
-    (option ? (option.autoSide ?? (option.askSide ? draft.side : null)) : draft.side) ?? DASH;
+  // オプションの形は向きを Δ・ベガで（判定の枠のプレビューが出てから。出るまでは目線。C86）。L / S の 1 文字を出さない
+  const letter = option ? (option.autoSide ?? (option.askSide ? draft.side : null)) : draft.side;
+  const side = option
+    ? option.direction !== undefined
+      ? directionText(option.direction)
+      : letter === null
+        ? DASH
+        : VIEW_TEXT[letter]
+    : (letter ?? DASH);
   const qty = numText(draft.quantity, formatQuantity);
   const entry = numText(draft.entryPrice, formatPrice);
   const exit = numText(draft.exitPrice, formatPrice);

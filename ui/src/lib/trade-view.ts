@@ -7,11 +7,13 @@
 // 通貨（#47 PR-2）: 金額は取引の口座の通貨（snapshot の accountCurrency。無い = JPY）。「すべての欄」に 1R・建ての通貨・為替
 // （通貨が違う取引だけ）を出す（U32・D2・D3）
 import type { Grade, Judgment } from '../../../core/judge';
+import { positionDirection } from '../../../core/option';
 import {
   type AccountRecord,
   accountCurrencyOf,
   type InstrumentRecord,
   type StoredTrade,
+  toTradeInput,
 } from '../../../core/record';
 import { isLongerTimeframe } from '../../../core/trade';
 import { hasManyAccounts, tradeAccountName } from './accounts';
@@ -37,7 +39,15 @@ import {
   formatTimes,
 } from './format';
 import { GROUP_MARK, ROLE_TEXT } from './group-text';
-import { legCountText, ONE_R_SOURCE_LABEL } from './option-view';
+import {
+  directionShort,
+  directionText,
+  formatDelta,
+  GREEK_DIRECTION_TEXT,
+  GREEKS_FAILURE_TEXT,
+  legCountText,
+  ONE_R_SOURCE_LABEL,
+} from './option-view';
 import type { GroupRowInfo } from './position-group';
 import { TIMEFRAME_NAME } from './reasons';
 import { lcMoveLabel, OPTION_LABEL, RISK_NOTE, type Summary, summarize } from './record-form';
@@ -50,6 +60,21 @@ export const RECENT_COUNT = 5;
 export const SIDE_TEXT = { L: 'L ロング', S: 'S ショート' } as const;
 /** 一覧の行の L / S（記号だけ。読み上げは SIDE_TEXT） */
 export const SIDE_SHORT = { L: 'L', S: 'S' } as const;
+/**
+ * 取引の向きの文字（C86。#293）。足を持つ取引は建てたときの Δ・ベガの向き（出なければ目線）、そうでなければ L / S。
+ * short = 一覧・ホームの行・トースト（「ΔL ベガS」/「L」）、full = 詳細の題・読み上げ・「すべての欄」（「Δ ロング · ベガ ショート」/「L ロング」）
+ */
+export function sideTextOf(
+  t: Pick<StoredTrade, 'record' | 'snapshot'>,
+  form: 'short' | 'full',
+): string {
+  if (t.record.legs !== undefined) {
+    const d = positionDirection(toTradeInput(t));
+    if (d !== undefined) return form === 'short' ? directionShort(d) : directionText(d);
+  }
+  return (form === 'short' ? SIDE_SHORT : SIDE_TEXT)[t.record.side];
+}
+
 /** 一覧で値が出ないときの印（理由は一覧の上に 1 回だけ出す。missingNotes） */
 export const MISSING = '—';
 
@@ -70,7 +95,7 @@ export interface TradeRow {
   readonly instrumentName: string;
   /** 口座の名前（口座が 2 つ以上のときだけ。U16） */
   readonly accountName?: string;
-  /** L / S（記号だけ） */
+  /** L / S（記号だけ）。足を持つ取引は Δ・ベガの向きの短い形「ΔL ベガS」（C86） */
   readonly sideText: string;
   /** オプションのポジションの足の数（「足 3」。#117・設計書 7.6。足の無い取引には無い） */
   readonly legsText?: string;
@@ -156,12 +181,12 @@ export function tradeRow(
     riskNote,
     instrumentName,
     ...(accountName === undefined ? {} : { accountName }),
-    sideText: SIDE_SHORT[t.record.side],
+    sideText: sideTextOf(t, 'short'),
     ...(legsText === null ? {} : { legsText }),
     dateText,
     dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
     exitTime: t.record.exit.time,
-    label: `${dateText} ${instrumentName} ${SIDE_TEXT[t.record.side]}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
+    label: `${dateText} ${instrumentName} ${sideTextOf(t, 'full')}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
     ...(group ? { groupMark: GROUP_MARK } : {}),
   };
 }
@@ -443,13 +468,35 @@ export function recordFields(
   const legs = r.legs;
   const maxLoss = isMaxLossTrade(t);
   rows.push(
-    { label: 'L / S', value: SIDE_TEXT[r.side] },
+    // 足を持つ取引は「向き」= 建てたときの Δ・ベガの向き（出なければ目線。C86）
+    legs
+      ? { label: '向き', value: sideTextOf(t, 'full') }
+      : { label: 'L / S', value: SIDE_TEXT[r.side] },
     { label: legs ? OPTION_LABEL.entryPrice : 'イン', value: formatPrice(e.price) },
     { label: legs ? OPTION_LABEL.exitPrice : '決済', value: formatPrice(x.price) },
     legs
       ? { label: '足', value: `${legs.length} 本` }
       : { label: '数量', value: formatQuantity(e.quantity) },
   );
+  // 建てたときの Δ・ベガの数（C86。出せないときは理由を 1 行）
+  const dir = sum.option?.direction;
+  if (dir !== undefined) {
+    if (dir.kind === 'greeks') {
+      const g = dir.greeks;
+      rows.push(
+        { label: 'Δ（エントリー時）', value: formatDelta(g.delta) },
+        {
+          label: 'ベガ（エントリー時）',
+          value:
+            g.vegaYen === undefined
+              ? GREEK_DIRECTION_TEXT[g.vegaDirection]
+              : `${formatMoney(g.vegaYen, currency)} / IV 1pt`,
+        },
+      );
+    } else {
+      rows.push({ label: 'Δ・ベガ（エントリー時）', value: GREEKS_FAILURE_TEXT[dir.reason] });
+    }
+  }
   // 提案の数量と数量の比（#67。記録したときの資金・許容リスクで。数量どうしを隣に並べる。出ないときは行ごと出さない）
   const sizing = sum.sizing;
   if (sizing !== undefined) {
@@ -572,7 +619,7 @@ export function chartSlots(t: StoredTrade): readonly ChartSlotView[] {
 /** どの取引かが分かる短い名前（トースト「US30 L 11/09 を消しました」・詳細の見出し。端末の時間帯） */
 export function shortLabel(t: StoredTrade, instrumentName: string): string {
   const d = new Date(t.record.exit.time);
-  return `${instrumentName} ${SIDE_SHORT[t.record.side]} ${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
+  return `${instrumentName} ${sideTextOf(t, 'short')} ${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
 }
 
 /** エントリーの時刻（時刻のあるエントリーのうち最も早いもの。事後の記録は entries[0] だけ。無ければ undefined。#58） */
@@ -581,7 +628,7 @@ function firstEntryTime(t: StoredTrade): number | undefined {
   return times.length > 0 ? Math.min(...times) : undefined;
 }
 
-/** 詳細の見出し（銘柄 · L ロング）と添え書き（決済の日時。エントリーの時刻があれば「· 保有 2 日 4 時間」（#58）、口座が 2 つ以上なら「· 口座 A」も。U17） */
+/** 詳細の見出し（銘柄 · L ロング。足を持つ取引は「銘柄 · Δ ロング · ベガ ショート」。C86）と添え書き（決済の日時。エントリーの時刻があれば「· 保有 2 日 4 時間」（#58）、口座が 2 つ以上なら「· 口座 A」も。U17） */
 export function detailHeading(
   t: StoredTrade,
   instrumentName: string,
@@ -592,7 +639,7 @@ export function detailHeading(
   const entryMs = firstEntryTime(t);
   const holding = entryMs === undefined ? null : formatHolding(entryMs, t.record.exit.time);
   return {
-    title: `${instrumentName} · ${SIDE_TEXT[t.record.side]}`,
+    title: `${instrumentName} · ${sideTextOf(t, 'full')}`,
     sub: `決済 ${formatDateTime(t.record.exit.time)}${holding ? ` · ${holding}` : ''}${account}`,
     // 広い幅だけ添え書きの頭に出すエントリーの時刻（保有時間を出す取引だけ。#58 デザインレビュー 5）
     ...(holding && entryMs !== undefined ? { entry: `エントリー ${formatDateTime(entryMs)}` } : {}),

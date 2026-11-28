@@ -1,6 +1,7 @@
-// 編集の全画面のシート（#131。設計書 9.2 の編集の行「形は記録すると同じ」・9.3）の純関数。DOM なし。
-// - 要約 + ［編集］（取引の欄のシート）・チャートの小さな 2 枠（チャートのシート）・LC（前からの「価格あり・決めていなかった」の
-//   取引は行の下に決めていたかの問い。#202）・一言・決済までの行動のタップ・下の帯に判定の 1 行と ［保存］。比較（#31）はシートの中の 1 行「今の値と比べる」→ 比較のシート
+// 編集の全画面のシート（#131。設計書 9.2 の編集の行・9.3・C83）の純関数。DOM なし。
+// - 要約 + ［編集］（取引の欄のシート）・足を持つ取引は足のカード（行を押すと足のシート。#281）・LC（前からの「価格あり・決めていなかった」の
+//   取引は行の下に決めていたかの問い。#202）・一言・決済までの行動のタップ・チャートの小さな 2 枠（チャートのシート）・
+//   下の帯に判定の 1 行と ［保存］。比較（#31）はシートの中の 1 行「今の値と比べる」→ 比較のシート
 // - 判定の 1 行は記録する画面と同じ規則（record-screen.ts の verdictLine）で、編集のプレビュー（写した値・今の値）で出す
 import type { InstrumentRecord, StoredTrade } from '../../../core/record';
 import type { DraftField, DraftReading, Preview } from './record-form';
@@ -11,15 +12,15 @@ import { detailHeading, instrumentNameOf, SIDE_SHORT } from './trade-view';
 export type EditSheet =
   | {
       readonly kind: 'fields';
-      /**
-       * main = 取引の欄、more = ほかの欄（任意。同じシートの次の段）、leg = 足 1 本の欄（#117。同じシートの次の段。
-       * 同時に開くのは 1 本。設計書 7.6。記録する画面の RecordSheet と同じ形）
-       */
-      readonly step: 'main' | 'more' | 'leg';
-      /** step = leg のときの足の並びの番号（0 から） */
-      readonly leg?: number;
+      /** main = 取引の欄、more = ほかの欄（任意。同じシートの次の段） */
+      readonly step: 'main' | 'more';
       readonly focus?: DraftField;
     }
+  /**
+   * 足 1 本の欄（#281・設計書 C83・7.6）: 画面の足のカードの行・［＋ 足］ から開く並列のシート「足 N」（段なし。戻るの層は
+   * シートの 1 段だけ）。同時に開くのは 1 本。記録する画面は取引の欄のシートの段 leg のまま（RecordSheet）
+   */
+  | { readonly kind: 'leg'; readonly index: number }
   | { readonly kind: 'chart' }
   | { readonly kind: 'verdict' }
   | { readonly kind: 'compare' };
@@ -27,10 +28,22 @@ export type EditSheet =
 /** シートの ID（dialog の id） */
 export const EDIT_SHEET_ID = {
   fields: 'edit-fields-sheet',
+  leg: 'edit-leg-sheet',
   chart: 'edit-chart-sheet',
   verdict: 'edit-verdict-sheet',
   compare: 'edit-compare-sheet',
 } as const;
+
+/** 開いている足のシートの足の番号（無い番号 = 足を消した後などは null = シートを開かない） */
+export function openLegIndex(sheet: EditSheet | null, legs: number): number | null {
+  if (sheet?.kind !== 'leg') return null;
+  return Number.isInteger(sheet.index) && sheet.index >= 0 && sheet.index < legs
+    ? sheet.index
+    : null;
+}
+
+/** 足のシートの題（「足 2」） */
+export const legSheetTitle = (index: number) => `足 ${index + 1}`;
 
 /** 判定の 1 行: 記録する画面と同じ規則で、判定・R・リスクは編集のプレビュー（写した値か、選んだ今の値）から */
 export function editVerdictLine(
@@ -51,7 +64,10 @@ export function editValuesNote(refresh: boolean): string {
 /** 取引がまだ読めていない間の上の帯の題（読み込み中・読めない・直せない取引） */
 export const EDIT_TITLE_FALLBACK = '取引を編集';
 
-/** 画面に見える部分の見出し（#280・設計書 C83。詳細と同じ名詞。チャートの見出しは部品 MiniCharts の visibleTitle） */
+/**
+ * 画面に見える部分の見出し（#280・設計書 C83。詳細と同じ名詞。チャートの見出しは部品 MiniCharts の visibleTitle、足を持つ取引の
+ * 足のカードの見出し「足」は部品 LegList の partTitle。#281）
+ */
 export const EDIT_PART_TITLE = {
   trade: '取引',
   /** 足を持つ取引（オプションのポジション） */

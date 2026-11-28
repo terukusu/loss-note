@@ -5,6 +5,8 @@ import {
   EDIT_PART_TITLE,
   EDIT_TITLE_FALLBACK,
   editHeading,
+  legSheetTitle,
+  openLegIndex,
 } from '../../ui/src/lib/edit-screen';
 import { detailHeading } from '../../ui/src/lib/trade-view';
 import { E1, INSTRUMENTS, stored, T_1110 } from './helpers/trade-examples';
@@ -55,5 +57,23 @@ describe('editHeading（#280）', () => {
       action: '実行（決済までの行動）',
     });
     expect(EDIT_ELSEWHERE_NOTE).toBe('心理・Good / More は詳細の画面で直せます');
+  });
+});
+
+describe('足のシート（#281・C83）: 並列のシート「足 N」', () => {
+  it('開いている足の番号は足の並びの中だけ（無い番号・ほかのシート・閉じている = null）', () => {
+    expect(openLegIndex({ kind: 'leg', index: 1 }, 2)).toBe(1);
+    expect(openLegIndex({ kind: 'leg', index: 0 }, 1)).toBe(0);
+    // 足を消した後に残った番号・負の番号・小数はシートを開かない
+    expect(openLegIndex({ kind: 'leg', index: 2 }, 2)).toBeNull();
+    expect(openLegIndex({ kind: 'leg', index: -1 }, 2)).toBeNull();
+    expect(openLegIndex({ kind: 'leg', index: 0.5 }, 2)).toBeNull();
+    expect(openLegIndex({ kind: 'fields', step: 'main' }, 2)).toBeNull();
+    expect(openLegIndex(null, 2)).toBeNull();
+  });
+
+  it('題は 1 から数える「足 N」', () => {
+    expect(legSheetTitle(0)).toBe('足 1');
+    expect(legSheetTitle(9)).toBe('足 10');
   });
 });

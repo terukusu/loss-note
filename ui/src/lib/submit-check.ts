@@ -28,9 +28,10 @@ export interface Problem {
 
 /**
  * 欄の置き場: main = 取引の欄のシート、more = 同じシートの次の段（ほかの欄）、tz = タイムゾーンのシート、
+ * legs = 画面の足のカード（編集の画面。#281・C83。記録する画面の足は main = 取引の欄のシートの中）、
  * page = 画面の上（LC・一言・タップ）
  */
-export type FixPlace = 'main' | 'more' | 'tz' | 'page';
+export type FixPlace = 'main' | 'legs' | 'more' | 'tz' | 'page';
 
 export interface FixTarget {
   readonly field: CheckField;
@@ -49,7 +50,9 @@ export const REQUIRED_MSG = {
   leg: (n: number) => `足 ${n} に入力していない欄があります`,
 } as const;
 
-/** 画面の並び（取引の欄 → タイムゾーン → ほかの欄 → LC・一言・タップ）。置き場の順の中でこの順 */
+/**
+ * 画面の並び（取引の欄 → 足のカード（編集の画面だけ）→ タイムゾーン → ほかの欄 → LC・一言・タップ）。置き場の順の中でこの順
+ */
 const ORDER: readonly CheckField[] = [
   'accountId',
   'instrumentName',
@@ -79,7 +82,13 @@ const ORDER: readonly CheckField[] = [
   'gapSlip',
 ];
 
-const PLACE_RANK: Readonly<Record<FixPlace, number>> = { main: 0, tz: 1, more: 2, page: 3 };
+const PLACE_RANK: Readonly<Record<FixPlace, number>> = {
+  main: 0,
+  legs: 1,
+  tz: 2,
+  more: 3,
+  page: 4,
+};
 
 const MAIN: readonly CheckField[] = [
   'accountId',
@@ -179,12 +188,18 @@ function missingProblem(label: string): Problem | null {
 export interface CheckOptions {
   /** LC での損失の見込みの欄が LC の枠にある（売りの裸。readDraft の option.lossPlanUp）。無ければほかの欄 */
   readonly lossPlanUp?: boolean;
+  /**
+   * 足の一覧が画面の足のカードにある（編集の画面。#281）。足の問題の置き場は legs（シートを開かずに足の行・［＋ 足］ へ）。
+   * 省けば取引の欄のシートの中（記録する画面）
+   */
+  readonly legsOnPage?: boolean;
 }
 
 /** 欄の置き場 */
 export function placeOf(field: CheckField, opts: CheckOptions = {}): FixPlace | null {
   if (field === 'tz') return 'tz';
   if (field === 'lcLossPlan') return opts.lossPlanUp ? 'page' : 'more';
+  if (field === 'legs' && opts.legsOnPage) return 'legs';
   if (MAIN.includes(field)) return 'main';
   if (MORE.includes(field)) return 'more';
   if (PAGE.includes(field)) return 'page';

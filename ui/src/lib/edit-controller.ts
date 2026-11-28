@@ -215,7 +215,7 @@ export interface EditController {
   cancelLegRead(): void;
   /** 追加した直後の ［元に戻す］: 追加する前の足・時刻・注文の種類・逆指値を入れたかに戻す（AI へ送らない） */
   undoAddLegs(): void;
-  /** 足の一覧の知らせと ［元に戻す］ を消す（シートを閉じた。読み取り中は続ける） */
+  /** 足の一覧の知らせと ［元に戻す］ を消す（編集の画面を離れた。足は画面の足のカードにある・#281。読み取り中は続ける） */
   dismissLegAdd(): void;
   dispose(): void;
 }

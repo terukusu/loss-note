@@ -1,6 +1,7 @@
 // 取引を編集（Issue #9 契約 U-3。設計書 C36・4 章の冒頭・7.5・9.2。#131 で記録する画面と同じ全画面のシートの形にした）:
-// 上の帯は左上の ✕（キャンセル）と題「取引を編集」。中身は記録する画面（#130）と同じ部品（components/RecordParts.tsx）で、
-// 要約 + ［編集］（取引の欄のシート。段 2 = ほかの欄）・チャートの小さな 2 枠（チャートのシート）・LC・一言・決済までの行動のタップ、
+// 上の帯は左上の ✕（キャンセル）と題「どの取引か」（#280）。中身は記録する画面（#130）と同じ部品（components/RecordParts.tsx）で、
+// 要約 + ［編集］（取引の欄のシート。段 2 = ほかの欄）・足を持つ取引は足のカード（行を押すと並列のシート「足 N」。#281・C83）・
+// LC・一言・決済までの行動のタップ・チャートの小さな 2 枠（チャートのシート）、
 // 下の帯に判定の 1 行（押すと判定のシート）と ［保存］。記録したときの値と今の値（#31）は 1 行「今の値と比べる」→ 比較のシート
 // （2 択「計算に使う値」）。詳細の比較のシートの ［編集で今の値にする］ から来たとき（?values=current）は、読み込んだ後に
 // 「今の値」を選ぶ（保存までは写し直さない）。
@@ -29,6 +30,8 @@ import {
   LEG_ADD_FROM_ID,
   LEG_ADD_UNDO_ID,
   LEG_LIST_ID,
+  LEG_LIST_TITLE_ID,
+  LEG_UNDO_ID,
 } from '../components/LegList';
 import {
   focusFixField,
@@ -43,6 +46,7 @@ import { Segment } from '../components/Segment';
 import { Sheet } from '../components/Sheet';
 import {
   LcFields,
+  LegFields,
   TapFields,
   TradeCoreFields,
   type TradeFieldsProps,
@@ -75,6 +79,8 @@ import {
   editHeading,
   editValuesNote,
   editVerdictLine,
+  legSheetTitle,
+  openLegIndex,
 } from '../lib/edit-screen';
 import {
   fromAddedStatement,
@@ -114,7 +120,7 @@ const IDS = partIds('edit');
 /** 「今の値と比べる」の行（比較のシートを閉じたらここへフォーカスが戻る） */
 export const COMPARE_ROW_ID = 'edit-compare';
 const MORE_ROW_ID = 'edit-more';
-/** 取引の欄のシートの段 2（ほかの欄・足 1 本の欄。#117）の戻るの層 */
+/** 取引の欄のシートの段 2（ほかの欄）の戻るの層（足 1 本の欄は並列のシートで、シート自身の 1 段。#281） */
 const MORE_LAYER = `${EDIT_SHEET_ID.fields}~more`;
 
 function TradeEditScreen({
@@ -154,10 +160,13 @@ function TradeEditScreen({
     });
   }, [id, store]);
   const [state, setState] = useState<EditState>(controller.getState());
-  // 開いているシート（取引の欄・チャート・判定・比較。#131。書きかけには残さない）
+  // 開いているシート（取引の欄・足 1 本の欄・チャート・判定・比較。#131・#281。書きかけには残さない）
   const [sheet, setSheet] = useState<EditSheet | null>(null);
-  // 直前に消した足（［元に戻す］。シートを閉じたら忘れる。#117）
+  // 直前に消した足（［元に戻す］。足のカードの中なので、シートを閉じても残し、画面を離れたら忘れる。足の一覧が変わる次の操作 =
+  // ほかの足を直す・［＋ 足］ でも忘れる = 知らせの「足 N」と戻る位置をずらさない。#117・#281）
   const [legUndo, setLegUndo] = useState<LegUndo | null>(null);
+  // 足のシートの ［この足を削除］ で閉じた: 閉じた後のフォーカスは足の行ではなく ［元に戻す］ へ（#281）
+  const removedLeg = useRef(false);
   // ［保存］ を押した後（足りない・誤りがあって保存しなかった。#290・C85）。保存したら画面を離れるので戻さない
   const [attempted, setAttempted] = useState(false);
   const del = useContext(DeletionsContext);
@@ -168,6 +177,9 @@ function TradeEditScreen({
     if (!restored) void controller.load();
     return () => {
       off();
+      // ［明細から追加］ の知らせと ［元に戻す］ は画面の足のカードの中なので、画面を離れたら忘れる（読み取り中は続ける。#281）。
+      // 書きかけの置き場に残る controller の足そのものは残す
+      controller.dismissLegAdd();
       if (store) store.release(editKey(id), controller);
       else controller.dispose();
     };
@@ -208,7 +220,7 @@ function TradeEditScreen({
     }
   }, [state.phase, state.error, id, nav]);
 
-  // 取引の欄のシートの段 2（ほかの欄・足 1 本の欄）は戻るの層を 1 段積む（戻る・Esc で段 1 へ。記録する画面と同じ。ui-guidelines 9.3・9.7）
+  // 取引の欄のシートの段 2（ほかの欄）は戻るの層を 1 段積む（戻る・Esc で段 1 へ。記録する画面と同じ。ui-guidelines 9.3・9.7）
   const moreLayered = useRef(false);
   useEffect(
     () => () => {
@@ -221,7 +233,7 @@ function TradeEditScreen({
   useLayoutEffect(() => {
     const layers = backLayers();
     if (!layers) return;
-    const want = sheet?.kind === 'fields' && (sheet.step === 'more' || sheet.step === 'leg');
+    const want = sheet?.kind === 'fields' && sheet.step === 'more';
     if (want && !moreLayered.current) {
       layers.open(MORE_LAYER, () => {
         moreLayered.current = false;
@@ -234,13 +246,18 @@ function TradeEditScreen({
     }
   });
 
-  /** シートを開く・替える・閉じる。名指した欄から開いたら、開いた後にその欄へフォーカスを移す */
+  /**
+   * シートを開く・替える・閉じる。名指した欄から開いたら、開いた後にその欄へフォーカスを移す。足のシートを閉じたら、その足の行
+   * （［＋ 足］ で足した足も、足した行）へ。消して閉じたら ［元に戻す］ へ（#281。シートの部品が開いたボタンへ戻した後に移す）。
+   * 足のカードの知らせ・［元に戻す］ はシートを閉じても消さない（画面を離れたら忘れる。#281）
+   */
   const onSheet = (next: EditSheet | null) => {
+    const closedLeg = sheet?.kind === 'leg' && next?.kind !== 'leg' ? sheet.index : null;
     setSheet(next);
-    if (next === null) {
-      setLegUndo(null);
-      // ［明細から追加］ の知らせと ［元に戻す］ もシートを閉じたら消す（読み取り中は続ける。#263）
-      controller.dismissLegAdd();
+    if (closedLeg !== null) {
+      const removed = removedLeg.current;
+      removedLeg.current = false;
+      focusLater(removed ? LEG_UNDO_ID : `${LEG_LIST_ID}-${closedLeg}`);
     }
     if (next?.kind === 'fields' && next.focus) {
       const f = next.focus;
@@ -263,7 +280,10 @@ function TradeEditScreen({
       sheet={sheet}
       onSheet={onSheet}
       legUndo={legUndo}
-      onLegRemoved={setLegUndo}
+      onLegRemoved={(u) => {
+        removedLeg.current = true;
+        setLegUndo(u);
+      }}
       onLegUndo={() => {
         if (!legUndo) return;
         controller.update({
@@ -295,7 +315,12 @@ function TradeEditScreen({
       }}
       hidden={del?.state.hidden ?? NO_HIDDEN}
       notFound={notFound}
-      onUpdate={controller.update}
+      onUpdate={(action) => {
+        // 消した直後の足の一覧の更新（削除そのもの）以外で足の一覧が変わったら、消した足の ［元に戻す］ を忘れる（#281）
+        if (action.type === 'set' && action.field === 'legs' && !removedLeg.current)
+          setLegUndo(null);
+        controller.update(action);
+      }}
       onSetRefresh={controller.setRefresh}
       onRecalcNow={() => {
         // 判定のシートのボタンは押すと消えるので、比較のシートを開いて行き先の「今の値」へフォーカスを移す（N-3）
@@ -315,6 +340,8 @@ function TradeEditScreen({
           editing: s.phase === 'editing',
           reading: s.legAdd?.phase === 'reading',
           lossPlanUp: s.read.option?.lossPlanUp === true,
+          // 足は画面の足のカード（シートを開かずに足の行・［＋ 足］ へ。#281）
+          legsOnPage: true,
         });
         if (press.kind === 'save') {
           void controller.save();
@@ -435,8 +462,9 @@ export function orphanNotice(state: Pick<EditState, 'orphans'>): string | null {
 }
 
 /**
- * 編集の全画面のシート（hook を持たない）: 上の帯（左上の ✕ = キャンセル・題「取引を編集」）と、要約・チャート・LC・
- * 決済までの行動のタップ（前からの「価格あり・決めていなかった」の取引だけ LC を入る前に決めていたかも。#202）・下の帯（判定の 1 行・[保存]）。✕ は保存中は押せない（#75 R4）。置き場の無いテストの描画では詳細へのリンク
+ * 編集の全画面のシート（hook を持たない）: 上の帯（左上の ✕ = キャンセル・題 = どの取引か）と、要約・足のカード（足を持つ取引だけ。
+ * Issue 281）・LC・決済までの行動のタップ（前からの「価格あり・決めていなかった」の取引だけ LC を入る前に決めていたかも。#202）・
+ * チャート・下の帯（判定の 1 行・[保存]）。✕ は保存中は押せない（#75 R4）。置き場の無いテストの描画では詳細へのリンク
  */
 export function TradeEditView(p: TradeEditViewProps) {
   const saving = p.state.phase === 'saving' || p.state.phase === 'saved';
@@ -524,10 +552,9 @@ function TradeEditBody(p: TradeEditViewProps) {
     <K extends keyof typeof d>(field: K) =>
     (value: (typeof d)[K]) =>
       p.onUpdate({ type: 'set', field, value } as DraftAction);
-  // オプションのポジション（#117。元の取引に足がある）: 足の行・[＋ 足] は取引の欄のシートの段 2（足 1 本の欄）
-  const legAt = sheet?.kind === 'fields' && sheet.step === 'leg' ? (sheet.leg ?? 0) : null;
-  const legIndex = legAt !== null && d.legs[legAt] !== undefined ? legAt : null;
-  const openLeg = (i: number) => openSheet({ kind: 'fields', step: 'leg', leg: i });
+  // オプションのポジション（#117。元の取引に足がある）: 足の行・[＋ 足] は画面の足のカード。押すと並列のシート「足 N」（#281・C83）
+  const legIndex = openLegIndex(sheet, d.legs.length);
+  const openLeg = (i: number) => openSheet({ kind: 'leg', index: i });
   const setLegs = (value: typeof d.legs) => p.onUpdate({ type: 'set', field: 'legs', value });
   const fields: TradeFieldsProps = {
     draft: d,
@@ -539,6 +566,8 @@ function TradeEditBody(p: TradeEditViewProps) {
     instruments: state.instruments,
     marks: {},
     onUpdate: p.onUpdate,
+    // 足の一覧は取引の欄のシートではなく画面の足のカード（#281）
+    legsOnPage: true,
     // 前からの「価格あり・決めていなかった」の取引だけ、LC を入る前に決めていたかを聞く（C57・#202）
     ...(state.trade && asksLcDecided(state.trade.record) ? { askLcDecided: true } : {}),
     ...(currency ? { currency } : {}),
@@ -546,7 +575,10 @@ function TradeEditBody(p: TradeEditViewProps) {
       ? {
           option: {
             reading: read.option,
-            legErrorAt: legFixOf(read, { lossPlanUp: read.option.lossPlanUp === true }),
+            legErrorAt: legFixOf(read, {
+              lossPlanUp: read.option.lossPlanUp === true,
+              legsOnPage: true,
+            }),
             onOpenLeg: openLeg,
             onAddLeg: () => {
               setLegs([...d.legs, nextLeg(d.legs)]);
@@ -582,7 +614,7 @@ function TradeEditBody(p: TradeEditViewProps) {
         }
       : {}),
   };
-  const step2 = sheet?.kind === 'fields' && (sheet.step === 'more' || legIndex !== null);
+  const step2 = sheet?.kind === 'fields' && sheet.step === 'more';
   const choice = accountChoiceKind(state.accounts.length);
   const account = findAccount(accountId, state.accounts);
   const line = editVerdictLine(read, state.preview, errorLabels);
@@ -637,19 +669,11 @@ function TradeEditBody(p: TradeEditViewProps) {
           </SummaryCard>
         </section>
 
-        <MiniCharts
-          prefix="edit"
-          charts={state.charts}
-          timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
-          markChanges
-          visibleTitle
-          onPick={(slot, f) => p.onPickChart?.(slot, f)}
-          onOpen={() => openSheet({ kind: 'chart' })}
-        />
-        {notice ? (
-          <p class="notice edit__orphans" id="edit-orphans">
-            {notice}
-          </p>
+        {read.option ? (
+          // 足のカード（#281・C83）: 見出し「足」・すべての足の行・［＋ 足］・［明細から追加］ と、その知らせ・［元に戻す］
+          <section class="edit__legs" aria-labelledby={LEG_LIST_TITLE_ID}>
+            <LegFields {...fields} partTitle />
+          </section>
         ) : null}
 
         <section class="record__lc" aria-labelledby="edit-plan-title">
@@ -677,6 +701,21 @@ function TradeEditBody(p: TradeEditViewProps) {
           ) : null}
         </section>
 
+        <MiniCharts
+          prefix="edit"
+          charts={state.charts}
+          timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
+          markChanges
+          visibleTitle
+          onPick={(slot, f) => p.onPickChart?.(slot, f)}
+          onOpen={() => openSheet({ kind: 'chart' })}
+        />
+        {notice ? (
+          <p class="notice edit__orphans" id="edit-orphans">
+            {notice}
+          </p>
+        ) : null}
+
         {offer ? (
           <div class="dlist edit__compare">
             <RowLink
@@ -691,7 +730,7 @@ function TradeEditBody(p: TradeEditViewProps) {
 
         <p class="edit__elsewhere">{EDIT_ELSEWHERE_NOTE}</p>
 
-        {/* シート「取引」（要約の ［編集］・名指しの欄）。段 2 = ほかの欄（任意） */}
+        {/* シート「取引」（要約の ［編集］・名指しの欄。足の一覧は画面の足のカード・#281）。段 2 = ほかの欄（任意） */}
         <Sheet
           id={EDIT_SHEET_ID.fields}
           open={sheet?.kind === 'fields'}
@@ -699,9 +738,7 @@ function TradeEditBody(p: TradeEditViewProps) {
           title={
             sheet?.kind === 'fields' && sheet.step === 'more'
               ? 'ほかの欄（任意）'
-              : legIndex !== null
-                ? `足 ${legIndex + 1}`
-                : FIELDS_SHEET_TITLE
+              : FIELDS_SHEET_TITLE
           }
           lead={
             step2 ? (
@@ -716,36 +753,13 @@ function TradeEditBody(p: TradeEditViewProps) {
               </button>
             ) : null
           }
-          focusKey={
-            sheet?.kind === 'fields'
-              ? sheet.step === 'leg'
-                ? `leg-${legIndex}`
-                : sheet.step
-              : 'none'
-          }
+          focusKey={sheet?.kind === 'fields' ? sheet.step : 'none'}
           onDismiss={(reason) => {
             const up = step2 ? stepDismiss(reason, 1) === 'up' : false;
             openSheet(up ? { kind: 'fields', step: 'main' } : null);
           }}
         >
-          {legIndex !== null && d.legs[legIndex] ? (
-            <div class="record__sheetbody">
-              <LegEditor
-                leg={d.legs[legIndex]}
-                index={legIndex}
-                {...(read.option?.legErrors[legIndex]
-                  ? { errors: read.option.legErrors[legIndex] }
-                  : {})}
-                onChange={(leg) => setLegs(d.legs.map((x, i) => (i === legIndex ? leg : x)))}
-                onRemove={() => {
-                  const leg = d.legs[legIndex];
-                  if (leg) p.onLegRemoved?.({ leg, index: legIndex });
-                  setLegs(d.legs.filter((_, i) => i !== legIndex));
-                  openSheet({ kind: 'fields', step: 'main' });
-                }}
-              />
-            </div>
-          ) : sheet?.kind === 'fields' && sheet.step === 'more' ? (
+          {sheet?.kind === 'fields' && sheet.step === 'more' ? (
             <div class="record__sheetbody">
               <TradeMoreBody {...fields} />
             </div>
@@ -766,6 +780,35 @@ function TradeEditBody(p: TradeEditViewProps) {
               </RowLink>
             </div>
           )}
+        </Sheet>
+
+        {/* シート「足 N」（足のカードの行・［＋ 足］。段なし = 戻るの層はシートの 1 段だけ。#281・C83・7.6） */}
+        <Sheet
+          id={EDIT_SHEET_ID.leg}
+          open={legIndex !== null}
+          kind="form"
+          title={legIndex !== null ? legSheetTitle(legIndex) : ''}
+          focusKey={legIndex ?? 'none'}
+          onDismiss={() => openSheet(null)}
+        >
+          {legIndex !== null && d.legs[legIndex] ? (
+            <div class="record__sheetbody">
+              <LegEditor
+                leg={d.legs[legIndex]}
+                index={legIndex}
+                {...(read.option?.legErrors[legIndex]
+                  ? { errors: read.option.legErrors[legIndex] }
+                  : {})}
+                onChange={(leg) => setLegs(d.legs.map((x, i) => (i === legIndex ? leg : x)))}
+                onRemove={() => {
+                  const leg = d.legs[legIndex];
+                  if (leg) p.onLegRemoved?.({ leg, index: legIndex });
+                  setLegs(d.legs.filter((_, i) => i !== legIndex));
+                  openSheet(null);
+                }}
+              />
+            </div>
+          ) : null}
         </Sheet>
 
         <Sheet

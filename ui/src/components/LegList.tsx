@@ -1,9 +1,10 @@
 // オプションのポジションの足の一覧（#117。設計書 7.6「足は 1 本 2 行のカード … 押すとその足のシート」）。
-// 記録する画面（取引の欄のシート）と直す画面が共有する。hook を持たない。値はテキストのノードだけ。
+// 記録する画面（取引の欄のシート）と編集の画面（画面の足のカード。#281・C83）が共有する。hook を持たない。値はテキストのノードだけ。
 // - 1 本 = 押せる行（RowLink。右に ›）の 2 行: 1 行目「売り 2 · P 36,000 · 2027-01」、2 行目「120 → 60」。誤り・未入力は右の添え
 // - 下に [＋ 足]（tonal。10 本で押せない）。10 本まで並べても横にスクロールしない（行の中で折る）
 // - [＋ 足] の隣に ［明細から追加］（記録する画面は「#260」・C73、編集の画面は「#263」・C82）。押せない理由・読み取り中の 1 行と
-//   ［キャンセル］・結果の知らせと ［元に戻す］ は一覧の中（シートの中なのでトーストではない）
+//   ［キャンセル］・結果の知らせと ［元に戻す］ は一覧の中（トーストではない。編集の画面は画面のカードの中なので、シートを閉じても
+//   消えず、画面を離れたら忘れる。#281）
 // - 損益の内訳は出さない（記録の画面は判定が主役。7.6）
 import type { ComponentChildren } from 'preact';
 import type { LegDraft, LegField } from '../lib/legs-form';
@@ -19,6 +20,8 @@ import '../styles/legs.css';
 import { Button, RowLink } from './Button';
 
 export const LEG_LIST_ID = 'record-legs';
+/** 見出し「足」（一覧の読み上げの名前。編集の画面の足のカードの aria-labelledby も。#281） */
+export const LEG_LIST_TITLE_ID = `${LEG_LIST_ID}-title`;
 
 export interface LegListProps {
   readonly legs: readonly LegDraft[];
@@ -46,6 +49,10 @@ export interface LegListProps {
   readonly notice?: string | null;
   /** ［明細から追加］（記録する画面は「#260」・編集の画面は「#263」）。省けば出さない */
   readonly fromStatement?: LegAddView;
+  /**
+   * 見出し「足」を画面の部分の見出し（h2。編集の画面の足のカード。#281・C83）にする。省けば欄の名前の形（取引の欄のシートの中）
+   */
+  readonly partTitle?: boolean;
 }
 
 /** ［明細から追加］ の見せ方（#260） */
@@ -120,13 +127,19 @@ export function LegList(p: LegListProps) {
   return (
     <div class="legs" id={LEG_LIST_ID}>
       <div class="legs__head">
-        <span class="field__label" id={`${LEG_LIST_ID}-title`}>
-          足
-        </span>
+        {p.partTitle ? (
+          <h2 class="part__title" id={LEG_LIST_TITLE_ID}>
+            足
+          </h2>
+        ) : (
+          <span class="field__label" id={LEG_LIST_TITLE_ID}>
+            足
+          </span>
+        )}
         <span class="legs__count">{p.legs.length === 0 ? '' : `${p.legs.length} 本`}</span>
       </div>
       {p.legs.length > 0 ? (
-        <ul class="legs__list" aria-labelledby={`${LEG_LIST_ID}-title`}>
+        <ul class="legs__list" aria-labelledby={LEG_LIST_TITLE_ID}>
           {p.legs.map((l, i) => {
             const { head, prices } = legCardText(l);
             const meta = legMeta(l, p.errors?.[i]);

@@ -469,7 +469,7 @@ export async function flows(kit) {
   });
 
   // OPT260（#260・C73）: 2 枚目の明細から足を追加する。幅 360 で、1 枚目の明細（架空のオプションの行 2 本）→ 取引の欄のシートの
-  // 足の一覧 → ［明細から追加］ → 2 枚目（1 本）を見る。状態: 押せる・読み取り中（押せない・［キャンセル］・［記録する］ は押せない）・
+  // 足の一覧 → ［明細から追加］ → 2 枚目（1 本）を見る。状態: 押せる・読み取り中（押せない・［キャンセル］・［記録する］ は押しても保存しない。#290）・
   // 追加した後の知らせと ［元に戻す］・同じ明細をもう一度（追加しない知らせ）・10 本を超える（追加しない理由）。どれも横 0・
   // シートが窓の中。--shots なら 3 枚（読み取り中・追加した後・10 本を超えた。ダーク）
   await check('OPT260', async () => {
@@ -594,7 +594,16 @@ export async function flows(kit) {
       expectEq(await hscroll(), 0, '読み取り中の横のスクロール');
       await shot('opt260-reading');
       await closeSheets(p);
-      expectEq(await p.locator('#record-submit').isDisabled(), true, '読み取り中の ［記録する］');
+      // 読み取り中も ［記録する］ は押せる形のまま。押しても保存せず、欄へも移さない（#290・C85 の R6）
+      expectEq(await p.locator('#record-submit').isDisabled(), false, '読み取り中の ［記録する］');
+      {
+        const before = fake.posts.length;
+        await p.locator('#record-submit').click();
+        await p.waitForTimeout(300);
+        expectEq(fake.posts.length, before, '読み取り中に押した後の保存の要求');
+        expectEq(await p.locator('dialog.sheet[open]').count(), 0, '読み取り中に押した後のシート');
+        expectEq(await p.locator('.field__error').count(), 0, '読み取り中に押した後の赤の 1 行');
+      }
       await openFields(p);
       // 追加した後: 3 本・知らせ・［元に戻す］
       await expectPollAsync(async () => (await items()) === 3, '追加した後の足');
@@ -665,7 +674,7 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '幅 360: ［明細から追加］ が ［＋ 足］ と同じ行か折り返し・読み取り中は押せず ［キャンセル］・［記録する］ も押せない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］、戻して追加し直し、同じ明細は追加しない知らせ、9 本で 2 本の明細は追加しない理由。どれも横 0・シートが窓の中';
+    return '幅 360: ［明細から追加］ が ［＋ 足］ と同じ行か折り返し・読み取り中は押せず ［キャンセル］、［記録する］ は押せる形で押しても保存しない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］、戻して追加し直し、同じ明細は追加しない知らせ、9 本で 2 本の明細は追加しない理由。どれも横 0・シートが窓の中';
   });
 
   // OPT288（#288・C84）: 1 段目でオプションの明細を複数受け取ったら足に追加する。幅 360 で、(1) まとめて選ぶ [明細 A, 明細 B]
@@ -815,8 +824,8 @@ export async function flows(kit) {
   });
 
   // OPT263（#263・C82）: 編集の画面で明細から足を追加する。幅 360 で、保存済みの足 2 本（架空）の取引を編集で開き、取引の欄の
-  // シートの足の一覧 → ［明細から追加］ → 明細（1 本）を見る。状態: 押せる・読み取り中（押せない・［キャンセル］・［保存する］ は
-  // 押せない）・追加した後の知らせと ［元に戻す］。どれも横 0・シートが窓の中。保存の PUT の明細の損益 = 89,000 − 60,500 =
+  // シートの足の一覧 → ［明細から追加］ → 明細（1 本）を見る。状態: 押せる・読み取り中（押せない・［キャンセル］・［保存する］ は押しても
+  // 送らない。#290）・追加した後の知らせと ［元に戻す］。どれも横 0・シートが窓の中。保存の PUT の明細の損益 = 89,000 − 60,500 =
   // 28,500・手数料 1,000 + 500。--shots なら 2 枚（読み取り中・追加した後。ダーク）
   await check('OPT263', async () => {
     const { c, p, fake, errors } = await recordContext();
@@ -963,7 +972,15 @@ export async function flows(kit) {
       expectEq(await hscroll(), 0, '読み取り中の横のスクロール');
       await shot('opt263-reading');
       await closeSheets(p);
-      expectEq(await p.locator('#edit-submit').isDisabled(), true, '読み取り中の ［保存する］');
+      // 読み取り中も ［保存］ は押せる形のまま。押しても送らず、欄へも移さない（#290・C85 の R6）
+      expectEq(await p.locator('#edit-submit').isDisabled(), false, '読み取り中の ［保存する］');
+      {
+        const before = fake.puts.length;
+        await p.locator('#edit-submit').click();
+        await p.waitForTimeout(300);
+        expectEq(fake.puts.length, before, '読み取り中に押した後の PUT');
+        expectEq(await p.locator('dialog.sheet[open]').count(), 0, '読み取り中に押した後のシート');
+      }
       await openEditFields(p);
       await expectPollAsync(async () => (await items()) === 3, '追加した後の足');
       expectEq(fake.reads.length, sent + 1, 'AI への送信 1 回');
@@ -988,6 +1005,6 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '編集の画面・幅 360: ［明細から追加］ が押せる・読み取り中は押せず ［キャンセル］・［保存する］ も押せない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］、保存の PUT は明細の損益 28,500・手数料 1,500。どれも横 0・シートが窓の中';
+    return '編集の画面・幅 360: ［明細から追加］ が押せる・読み取り中は押せず ［キャンセル］、［保存する］ は押せる形で押しても PUT しない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］、保存の PUT は明細の損益 28,500・手数料 1,500。どれも横 0・シートが窓の中';
   });
 }

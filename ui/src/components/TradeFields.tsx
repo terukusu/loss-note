@@ -88,6 +88,8 @@ export interface OptionFields {
   readonly legNotice?: string | null;
   /** ［明細から追加］（記録する画面だけ。#260） */
   readonly fromStatement?: LegAddView;
+  /** 足の一覧の誤りの 1 行が指す先（submit-check の legFixOf。足の行の番号・［＋ 足］ = 'add'。#290） */
+  readonly legErrorAt?: number | 'add' | null;
 }
 
 /** 明細のポジションで足すオプションの銘柄の乗数の欄（#118） */
@@ -317,7 +319,9 @@ export function TradeCoreFields(p: TradeFieldsProps) {
         <Segment
           label="L / S"
           id="record-side"
+          groupId="record-side"
           {...mark('side')}
+          error={e.side}
           value={d.side}
           onChange={set('side')}
           options={[
@@ -381,6 +385,7 @@ export function TradeCoreFields(p: TradeFieldsProps) {
           {...(p.option.legNotice ? { notice: p.option.legNotice } : {})}
           {...(p.option.fromStatement ? { fromStatement: p.option.fromStatement } : {})}
           {...(e.legs ? { error: e.legs } : {})}
+          errorAt={p.option.legErrorAt ?? null}
         />
       ) : null}
       {times}
@@ -486,6 +491,8 @@ export function LcFields(p: TradeFieldsProps) {
           <Segment
             label="LC を入る前に決めていたか"
             id="record-lc-decided"
+            groupId="record-lc-decided"
+            error={e.lcDecided}
             info={<InfoTip term="lcDecided" prefer="above" />}
             value={d.lcDecided === null ? null : d.lcDecided ? 'yes' : 'no'}
             onChange={(v) => onUpdate({ type: 'set', field: 'lcDecided', value: v === 'yes' })}
@@ -574,6 +581,8 @@ export function TapFields(p: TradeFieldsProps) {
             <>
               <Segment
                 label="LC を動かしたか"
+                groupId="record-lc-move"
+                error={e.lcMove}
                 info={<InfoTip term="lcMove" prefer="above" />}
                 value={d.lcMove}
                 onChange={set('lcMove')}
@@ -623,6 +632,8 @@ export function TapFields(p: TradeFieldsProps) {
       )}
       <Segment
         label="時間足を変えたか"
+        groupId="record-timeframe-change"
+        error={e.timeframeChange}
         info={<InfoTip term="timeframeChange" prefer="above" />}
         value={d.timeframeChange}
         onChange={set('timeframeChange')}

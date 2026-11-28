@@ -24,6 +24,8 @@ export interface ButtonProps {
   readonly label?: string | undefined;
   /** 読み上げの説明の要素の id（押せない理由など。aria-describedby） */
   readonly describedBy?: string;
+  /** 押した後に直す先の誤り（aria-invalid。足が無いときの ［＋ 足］。#290） */
+  readonly invalid?: boolean;
   readonly onClick?: (() => void) | undefined;
   /** 書きかけの印の点（#75）。読み上げに足す文（例: 「入力の途中あり」）。省けば点を出さない */
   readonly dot?: string;
@@ -78,6 +80,7 @@ export function Button(p: ButtonProps) {
       id={p.id}
       aria-label={p.label}
       aria-describedby={p.describedBy}
+      aria-invalid={p.invalid ? 'true' : undefined}
       class={cls}
       disabled={p.disabled}
       onClick={p.onClick}
@@ -128,6 +131,10 @@ export interface RowLinkProps {
   /** 行の右の添え（件数・「未記入」など。› の左） */
   readonly meta?: ComponentChildren;
   readonly id?: string;
+  /** 読み上げの説明の要素の id（押した後の足の行の誤りの 1 行。#290） */
+  readonly describedBy?: string | undefined;
+  /** 押した後に直す先の誤り（aria-invalid と危険の色の枠。#290） */
+  readonly invalid?: boolean;
   readonly children: ComponentChildren;
 }
 
@@ -147,7 +154,14 @@ export function RowLink(p: RowLinkProps) {
     );
   }
   return (
-    <button type="button" class="rowlink" id={p.id} onClick={p.onClick}>
+    <button
+      type="button"
+      class={p.invalid ? 'rowlink rowlink--invalid' : 'rowlink'}
+      id={p.id}
+      aria-describedby={p.describedBy}
+      aria-invalid={p.invalid ? 'true' : undefined}
+      onClick={p.onClick}
+    >
       {body}
     </button>
   );

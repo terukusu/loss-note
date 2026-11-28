@@ -1041,6 +1041,48 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     noDialog(after);
   });
 
+  it('#290 AC-2・AC-5（例 7）: イン を空にしても ［保存］ は押せる形。押した後だけインの欄に赤の 1 行（aria-invalid と説明）', async () => {
+    const fake = createFakeApi({ trades: [E1], instruments: [US30], capitalYen: CAPITAL_NOW });
+    const c = createEditController({ api: fake.api, id: E1.id });
+    await c.load();
+    c.update({ type: 'set', field: 'entryPrice', value: '' });
+    const render = (attempted: boolean) =>
+      expand(
+        <TradeEditView
+          id={E1.id}
+          state={c.getState()}
+          hidden={EMPTY}
+          notFound={notFoundState()}
+          onUpdate={c.update}
+          onSave={noop}
+          onReload={noop}
+          onRelogin={noop}
+          sheet={{ kind: 'fields', step: 'main' }}
+          attempted={attempted}
+        />,
+      );
+    const before = render(false);
+    const submit = all(before, (e) => e.props.id === 'edit-submit')[0] as El;
+    expect(c.getState().read.canSave).toBe(false);
+    expect(submit.props.disabled).toBe(false);
+    expect(submit.props['aria-disabled']).toBeUndefined();
+    const entryOf = (tree: Node[]) =>
+      all(tree, (e) => e.type === 'input' && e.props.id === 'record-entry')[0] as El;
+    expect(entryOf(before).props['aria-invalid']).toBeUndefined();
+    expect(all(before, (e) => e.props.id === 'record-entry-error')).toEqual([]);
+    const after = render(true);
+    expect(entryOf(after).props['aria-invalid']).toBe('true');
+    expect(String(entryOf(after).props['aria-describedby'])).toContain('record-entry-error');
+    expect(text(all(after, (e) => e.props.id === 'record-entry-error')[0] as El)).toBe(
+      '入力してください',
+    );
+    // 要約の名指しのチップも誤りの形（赤）にそろう
+    const chip = all(after, hasClass('rsum__chip'))[0] as El;
+    expect(cls(chip)).toContain('rsum__chip--error');
+    // 帯は数ではなく名前
+    expect(text(all(after, hasClass('record__status'))[0] as El)).toBe('未入力: イン');
+  });
+
   it('E2: チャートの無い枠の時間足を外す旨を判定の枠の上に出し、プレビューは A', async () => {
     const tree = await editTree(E2);
     const notice = all(tree, (e) => e.props.id === 'edit-orphans')[0] as El;

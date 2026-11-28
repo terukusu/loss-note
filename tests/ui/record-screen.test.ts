@@ -221,9 +221,9 @@ describe('判定の 1 行（AC-9）', () => {
       expect(v.riskPct).toBe(r.preview.riskPct);
     }
   });
-  it('足りない欄は「あと n 欄」、読み取り中は「明細を読み取っています」が先', () => {
+  it('足りない欄は名前（「未入力: 時間足を変えたか」。#290）、読み取り中は「明細を読み取っています」が先', () => {
     const r = readDraft(E10, CAPITAL_1M);
-    expect(verdictLine(r, [], false)).toEqual({ kind: 'status', text: 'あと 1 欄' });
+    expect(verdictLine(r, [], false)).toEqual({ kind: 'status', text: '未入力: 時間足を変えたか' });
     const g = gateReading(readDraft(E1, CAPITAL_1M), { reading: true, marks: {} });
     expect(verdictLine(g, [], true)).toEqual({ kind: 'status', text: '明細を読み取っています' });
   });

@@ -34,23 +34,25 @@ function errorLabelsOf(errors: Readonly<Partial<Record<keyof typeof FIELD_LABEL,
 }
 
 describe('submitStatus: 帯の 1 行の文（AC-1・AC-2・例 1・2・3）', () => {
-  it('開いた直後は「あと 6 欄」（名前は並べない）', () => {
+  it('開いた直後は数ではなく名前（幅 360 の 1 行に入るだけ +「ほか N」。#290・C85）', () => {
     expect(OPENED_READ.missing).toEqual(SIX);
-    expect(submitStatus(OPENED_READ, [])).toBe('あと 6 欄');
+    expect(submitStatus(OPENED_READ, [])).toBe('未入力: L / S・イン・決済・LC ほか 2');
   });
 
-  it('決済の欄に誤り 1 つ → 「誤り 1 欄・あと 5 欄」。未入力の欄が無ければ「誤り 1 欄」', () => {
+  it('決済の欄に誤り 1 つ → 誤りが先「誤り: 決済 · 未入力: …」。未入力の欄が無ければ「誤り: 決済」（#290）', () => {
     const r = readDraft(
       applyDraft(OPENED, { type: 'set', field: 'exitPrice', value: 'x' }),
       NO_CAPITAL,
     );
     expect(errorLabelsOf(r.errors)).toEqual(['決済']);
-    expect(submitStatus(r, errorLabelsOf(r.errors))).toBe('誤り 1 欄・あと 5 欄');
+    expect(submitStatus(r, errorLabelsOf(r.errors))).toBe(
+      '誤り: 決済 · 未入力: L / S・イン ほか 3',
+    );
     const full = readDraft(
       applyDraft(E1, { type: 'set', field: 'exitPrice', value: 'x' }),
       NO_CAPITAL,
     );
-    expect(submitStatus(full, errorLabelsOf(full.errors))).toBe('誤り 1 欄');
+    expect(submitStatus(full, errorLabelsOf(full.errors))).toBe('誤り: 決済');
   });
 
   it('チャートの準備中は短い一言（帯に長い知らせを入れない）。案内は全文で句点を重ねない', () => {
@@ -70,8 +72,8 @@ describe('submitStatus: 帯の 1 行の文（AC-1・AC-2・例 1・2・3）', ()
     expect(submitStatus(readDraft(E16, NO_CAPITAL), [])).toBe('C 極悪な損失');
   });
 
-  it('時間足だけが足りない（E10）→「あと 1 欄」', () => {
-    expect(submitStatus(readDraft(E10, NO_CAPITAL), [])).toBe('あと 1 欄');
+  it('時間足だけが足りない（E10）→「未入力: 時間足を変えたか」', () => {
+    expect(submitStatus(readDraft(E10, NO_CAPITAL), [])).toBe('未入力: 時間足を変えたか');
   });
 });
 

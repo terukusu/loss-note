@@ -64,6 +64,7 @@ const RECORD_UNIT = {
     'record-6d-saved-more',
     'record-6c-saved-closed',
     'record-13-error',
+    'record-13-attempted',
     'record-14-safe-win',
     'record-20-more-open',
     'record-42-manual',

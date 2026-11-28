@@ -160,9 +160,10 @@ function TradeEditScreen({
     });
   }, [id, store]);
   const [state, setState] = useState<EditState>(controller.getState());
-  // 開いているシート（取引の欄・チャート・判定・比較。#131。書きかけには残さない）
+  // 開いているシート（取引の欄・足 1 本の欄・チャート・判定・比較。#131・#281。書きかけには残さない）
   const [sheet, setSheet] = useState<EditSheet | null>(null);
-  // 直前に消した足（［元に戻す］。足のカードの中なので、シートを閉じても残し、画面を離れたら忘れる。#117・#281）
+  // 直前に消した足（［元に戻す］。足のカードの中なので、シートを閉じても残し、画面を離れたら忘れる。足の一覧が変わる次の操作 =
+  // ほかの足を直す・［＋ 足］ でも忘れる = 知らせの「足 N」と戻る位置をずらさない。#117・#281）
   const [legUndo, setLegUndo] = useState<LegUndo | null>(null);
   // 足のシートの ［この足を削除］ で閉じた: 閉じた後のフォーカスは足の行ではなく ［元に戻す］ へ（#281）
   const removedLeg = useRef(false);
@@ -314,7 +315,12 @@ function TradeEditScreen({
       }}
       hidden={del?.state.hidden ?? NO_HIDDEN}
       notFound={notFound}
-      onUpdate={controller.update}
+      onUpdate={(action) => {
+        // 消した直後の足の一覧の更新（削除そのもの）以外で足の一覧が変わったら、消した足の ［元に戻す］ を忘れる（#281）
+        if (action.type === 'set' && action.field === 'legs' && !removedLeg.current)
+          setLegUndo(null);
+        controller.update(action);
+      }}
       onSetRefresh={controller.setRefresh}
       onRecalcNow={() => {
         // 判定のシートのボタンは押すと消えるので、比較のシートを開いて行き先の「今の値」へフォーカスを移す（N-3）

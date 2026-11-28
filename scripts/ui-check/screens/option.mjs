@@ -28,7 +28,7 @@ export async function flows(kit) {
   // OPT117（#117）: オプションのポジションの足。架空の銘柄（商品の形 = オプション）と、合成の fixture（option-legs.json の P1）の
   // 取引で、記録する画面の 2 段目の取引の欄のシートの段 leg（［＋ 足］）・詳細の足の表・編集の足のカードと足のシート（#281）を開き、シートが窓の中・
   // 横のスクロール 0 を見る。編集は何も変えずに保存し、PUT の本文に足が載る（#116 の 409 legsMissing を避ける）。
-  // --shots なら 3 つ（記録の段 leg・詳細・編集の段 leg）だけ撮る（ダーク）
+  // --shots なら 4 つ（記録の段 leg・詳細・編集の足のカード・編集の足のシート）だけ撮る（ダーク）
   await check('OPT117', async () => {
     const { c, p, fake, errors } = await recordContext();
     try {
@@ -286,6 +286,28 @@ export async function flows(kit) {
       await expectPollAsync(async () => fake.puts.length === 1, 'PUT が届く');
       const legs = fake.puts[0].body?.legs;
       expectEq(Array.isArray(legs) ? legs.length : -1, fx.record.legs.length, 'PUT の足の数');
+      // 例 9（#281 AC-7）: 足をすべて消して ［保存］ → 送らず、足のカードは出たまま、シートを開かずに ［＋ 足］ へ
+      await waitDetail(p);
+      await p.goto(`${base}/trades/x-opt1/edit`);
+      await waitReady(p, '取引を編集');
+      await p.locator('#edit-submit').waitFor();
+      await p.locator('#record-legs .legs__item').first().waitFor({ timeout: 10000 });
+      for (let i = nLegs - 1; i >= 0; i--) {
+        await openLegRow(i);
+        await p.locator(`#leg-${i}-remove`).click();
+        await closedTo('record-legs-undo', `足 ${i + 1} の削除`);
+      }
+      expectEq(await p.locator('#record-legs .legs__item').count(), 0, 'すべて消した後の行');
+      await p.locator('#edit-submit').click();
+      await p.waitForTimeout(300);
+      expectEq(fake.puts.length, 1, '足 0 本で押した後の PUT');
+      expectEq(await p.locator('dialog.sheet[open]').count(), 0, '足 0 本で押した後のシート');
+      expectEq(await activeId(), 'record-legs-add', '足 0 本で押した後のフォーカス');
+      expectEq(
+        await p.locator('#record-legs-add').getAttribute('aria-invalid'),
+        'true',
+        '［＋ 足］ の aria-invalid',
+      );
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();

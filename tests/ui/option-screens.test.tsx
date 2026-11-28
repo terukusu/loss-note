@@ -693,6 +693,25 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
       expect(row.props.invalid ?? row.props['aria-invalid']).toBeTruthy();
     });
 
+    it('#281 指摘 2: 消した足の ［元に戻す］ は、足の一覧が変わる次の操作（［＋ 足］・ほかの足を直す）で忘れる', async () => {
+      // hook の層の規則（TradeEdit の onUpdate の包み）は木のテストでは見えないので、View が渡す更新が legs の set であることを確かめる
+      const { tree } = await open();
+      const actions: unknown[] = [];
+      const main = page(tree(null, null, {}, { onUpdate: (a) => actions.push(a) }));
+      ((byId(main, `${LEG_LIST_ID}-add`) as El).props.onClick as () => void)();
+      expect(actions.at(-1)).toMatchObject({ type: 'set', field: 'legs' });
+    });
+
+    it('#281 例 9: 足をすべて消して押した後も足のカードは出たまま、赤の 1 行は ［＋ 足］ を指す', async () => {
+      const { c, tree } = await open();
+      c.update({ type: 'set', field: 'legs', value: [] });
+      const onPage = page(tree(null, null, {}, { attempted: true }));
+      expect(all(onPage, (e) => e.props.class === 'edit__legs')).toHaveLength(1);
+      expect(all(onPage, (e) => e.props.class === 'legs__item')).toHaveLength(0);
+      const add = byId(onPage, `${LEG_LIST_ID}-add`) as El;
+      expect(add.props['aria-invalid'] ?? add.props.invalid).toBeTruthy();
+    });
+
     it('何も変えずに保存した PUT の本文に足がそのまま載り、明細の損益も残る', async () => {
       const { t, fake, c } = await open();
       await c.save();

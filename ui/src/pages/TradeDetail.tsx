@@ -47,11 +47,14 @@ import {
   commentHref,
   DELETE_LABEL,
   DELETE_NOTE,
+  DETAIL_PART_EDIT,
   DETAIL_SHEET_ID,
   type DetailSheet,
   detailActions,
+  editPartHref,
   fieldsHref,
   groupActionOf,
+  partEditLabel,
   shownJudgment,
   WHY_INFO_ID,
   WHY_TITLE_ID,
@@ -499,7 +502,18 @@ function DetailBody(p: TradeDetailViewProps) {
       titleId="detail-verdict-title"
       rulerFirst
       {...(accountLine === undefined ? {} : { account: accountLine })}
-      taps={{ items: tapAnswers(t, state.summary.judgment), note: timeframeNote(t) }}
+      taps={{
+        items: tapAnswers(t, state.summary.judgment),
+        note: timeframeNote(t),
+        // 計画・実行の答えから編集のその部分へ（直せる取引だけ。#283・C83 の段階 E）
+        ...(block === null
+          ? {
+              edit: (
+                <PartEdit id={t.id} edit={DETAIL_PART_EDIT.taps} draft={p.editDraft === true} />
+              ),
+            }
+          : {}),
+      }}
     />
   );
   return (
@@ -540,7 +554,18 @@ function DetailBody(p: TradeDetailViewProps) {
       )}
       {block !== null ? <p class="detail__note">{block}</p> : null}
       {/* オプションのポジションの足（#117。設計書 7.6。1R の出どころ・最大損失は判定のカードの行） */}
-      {t.record.legs !== undefined ? <LegTable rows={legRows(t)} /> : null}
+      {t.record.legs !== undefined ? (
+        <LegTable
+          rows={legRows(t)}
+          {...(block === null
+            ? {
+                edit: (
+                  <PartEdit id={t.id} edit={DETAIL_PART_EDIT.legs} draft={p.editDraft === true} />
+                ),
+              }
+            : {})}
+        />
+      ) : null}
       <ChartsView {...p} />
       {/* なぜの段（#248・C69）: 心理 → Good / More → 総評を 1 枚のカードに。判定のカードとチャート 2 枚を最初の画面に収める
           （#131 の D131）ため、チャートの下に置く */}
@@ -607,6 +632,28 @@ function DetailWhy(p: TradeDetailViewProps) {
 }
 
 /**
+ * 詳細の部分の ［編集］（#283・C83 の段階 E）: 見える文字「編集」の 2 番目の重さの小さなボタン。編集の画面をその部分で開く。
+ * 書きかけがあれば上の帯の ［編集］ と同じ点を付け、読み上げにも同じ文を足す（部分から入っても書きかけの続きと分かる。#75）
+ */
+function PartEdit(p: {
+  readonly id: string;
+  readonly edit: (typeof DETAIL_PART_EDIT)[keyof typeof DETAIL_PART_EDIT];
+  readonly draft: boolean;
+}) {
+  return (
+    <Button
+      href={editPartHref(p.id, p.edit.part)}
+      variant="secondary"
+      size="sm"
+      label={partEditLabel(p.edit.label, p.draft)}
+      {...(p.draft ? { dot: DRAFT_DOT_TEXT } : {})}
+    >
+      編集
+    </Button>
+  );
+}
+
+/**
  * エントリー時・決済時のチャートを横に並べる（ある枠は押すと全画面で見る層。無い枠は「チャートなし」）。その下に小見出し
  * 「追加のチャート（判定には使いません）」で分けて、追加のチャート（#89。追加した順・一言と時間足つき）
  */
@@ -625,6 +672,9 @@ function ChartsView(p: TradeDetailViewProps) {
       onReload={() => p.onReloadChart(c.slot)}
     />
   );
+  // 直せる取引は、チャートの並びの最後の行の右に ［編集］（編集の画面のチャートのカードへ。#283）。1 画面目に判定とチャートを
+  // 収める（#131 の D131）ため、チャートの上には行を足さない
+  const editable = editBlock(state.trade) === null;
   return (
     <section class="dcharts" aria-labelledby="detail-charts-title">
       <h2 class="sr-only" id="detail-charts-title">
@@ -636,6 +686,15 @@ function ChartsView(p: TradeDetailViewProps) {
           <h3 class="charts__subtitle dcharts__subtitle">{EXTRA_TITLE}</h3>
           <div class="dcharts__grid">{extras.map(tile)}</div>
         </>
+      ) : null}
+      {editable ? (
+        <div class="dcharts__edit">
+          <PartEdit
+            id={state.trade.id}
+            edit={DETAIL_PART_EDIT.charts}
+            draft={p.editDraft === true}
+          />
+        </div>
       ) : null}
     </section>
   );

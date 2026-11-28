@@ -205,7 +205,7 @@ const E2_LIST = [
   'LC を 0.6R 超えて決済',
 ];
 
-/** 判定の枠の文字から 決済までの行動の答えの札と添え書きを除く（詳細だけにある。物差しの前からの中身と比べるため） */
+/** 判定の枠の文字から 決済までの行動の答えの札と添え書き（札の後ろの ［編集］。読み上げ「計画と実行を編集」も。#283）を除く（詳細だけにある。物差しの前からの中身と比べるため） */
 function withoutTaps(v: El): string {
   const tapsUl = all([v], hasClass('taps'))[0];
   let s = text(v);
@@ -389,7 +389,8 @@ describe('AC-7: 詳細の 決済までの行動の答え（判定の枠の中、
     const at = childIndex(v, 'taps');
     expect(at).toBeGreaterThan(childIndex(v, 'reasons'));
     expect(at).toBeGreaterThan(childIndex(v, 'ruler'));
-    return all([ul], (e) => e.type === 'li');
+    // 札（札の後ろの ［編集］〔読み上げ「計画と実行を編集」〕の li = taps__edit は数えない。#283）
+    return all([ul], (e) => e.type === 'li' && hasClass('taps__item')(e));
   }
   /** 札に見える文字（短い問い。#131 のデザインレビュー a1）と、読み上げの文字（問いの全文 + 外れの印） */
   const shown = (e: El) => text(all([e], hasClass('taps__text')));

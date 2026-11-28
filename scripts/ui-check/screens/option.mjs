@@ -17,12 +17,13 @@ import {
 
 /**
  * 画面の検査の単位「オプションのポジション」: 足の記録・詳細・編集 OPT117 と、明細のオプションの行 OPT118・OPT118N、
- * 2 枚目の明細から足を追加する OPT260、1 段目でオプションの明細を複数受け取る OPT288、編集の画面で明細から足を追加する OPT263
+ * 2 枚目の明細から足を追加する OPT260、1 段目でオプションの明細を複数受け取る OPT288、編集の画面で明細から足を追加する OPT263、
+ * 詳細の足の表の ［編集］ から編集の足のカードへ入る OPT283
  */
 export const id = 'option';
 export const title = 'オプションのポジション';
 
-/** 手順（OPT117・OPT118・OPT118N・OPT260・OPT288・OPT263） */
+/** 手順（OPT117・OPT118・OPT118N・OPT260・OPT288・OPT263・OPT283） */
 export async function flows(kit) {
   const { base, check, expectEq, recordContext } = kit;
   // OPT117（#117）: オプションのポジションの足。架空の銘柄（商品の形 = オプション）と、合成の fixture（option-legs.json の P1）の
@@ -1128,5 +1129,75 @@ export async function flows(kit) {
       await c.close();
     }
     return '編集の画面・幅 360: 足のカード（シートの外）の ［明細から追加］ が押せる・読み取り中は押せず ［キャンセル］、［保存する］ は押せる形で押しても PUT しない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］（シートを開け閉めしても残り、画面を離れて開き直すと消える）、保存の PUT は明細の損益 28,500・手数料 1,500。どれも横 0';
+  });
+
+  // OPT283（#283・C83 の段階 E）: 足を持つ取引の詳細の足の表の見出しの行に ［編集］（読み上げ「足を編集」）。押すと編集の画面が
+  // 足のカードへスクロールして見出し「足」へフォーカス（上の帯の下に見える）→ 戻るで詳細。幅 360 で横 0。値はすべて架空
+  await check('OPT283', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      await setupContext(c, 'dark');
+      const fx = JSON.parse(
+        readFileSync(join(ROOT, 'tests/fixtures/records/option-legs.json'), 'utf8'),
+      ).items.find((x) => x.name === 'P1');
+      const inst = {
+        id: 'inst-xyzopt',
+        ...fx.instrument,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      };
+      delete inst.underlying;
+      fake.instruments.push(inst);
+      fake.trades.push({
+        id: 'x-opt283',
+        schemaVersion: 2,
+        createdAt: 1700000000020,
+        updatedAt: 1700000000020,
+        record: { ...fx.record, instrumentId: inst.id },
+        snapshot: fx.snapshot,
+      });
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/trades/x-opt283`);
+      await waitDetail(p);
+      const legEdit = p.locator('.legtable a[aria-label="足を編集"]');
+      expectEq(await legEdit.count(), 1, '足の表の ［編集］');
+      expectEq(await legEdit.getAttribute('href'), '/trades/x-opt283/edit?part=legs', '行き先');
+      const h = Math.round((await legEdit.boundingBox())?.height ?? 0);
+      if (h < 44) throw new Error(`当たりの高さ ${h}px`);
+      const hscroll = () =>
+        p.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+      expectEq(await hscroll(), 0, '詳細の 360px の横スクロール');
+      await legEdit.click();
+      await waitReady(p, '取引を編集');
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-legs-title',
+        '足の見出しのフォーカス',
+      );
+      const pos = await p.evaluate(() => {
+        const r = document.getElementById('record-legs-title')?.getBoundingClientRect();
+        const bar = document.querySelector('.appbar')?.getBoundingClientRect();
+        return {
+          text: document.getElementById('record-legs-title')?.textContent?.trim() ?? '',
+          top: Math.round(r?.top ?? -1),
+          bottom: Math.round(r?.bottom ?? -1),
+          bar: Math.round(bar?.bottom ?? 0),
+        };
+      });
+      expectEq(pos.text, '足', '足の見出し');
+      if (pos.top < pos.bar || pos.bottom > 780)
+        throw new Error(
+          `見出し ${pos.top}〜${pos.bottom}px が上の帯（${pos.bar}px）の下・窓の中に無い`,
+        );
+      expectEq(await hscroll(), 0, '編集の 360px の横スクロール');
+      await p.goBack();
+      await waitDetail(p);
+      expectEq(new URL(p.url()).pathname, '/trades/x-opt283', '戻るの後の URL');
+      expectEq(errors.length, 0, 'ページのエラー');
+      return `幅 360: 詳細の足の表の ［編集］（当たり ${h}px・横 0）→ 編集の足の見出しにフォーカス（${pos.top}px・帯 ${pos.bar}px）→ 戻るで詳細`;
+    } finally {
+      await c.close();
+    }
   });
 }

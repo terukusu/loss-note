@@ -734,7 +734,54 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
     };
     const tree = detailTree(multi);
     expect(all(tree, (e) => e.type === 'a' && String(e.props.href).endsWith('/edit'))).toEqual([]);
+    // 部分の ［編集］（#283 AC-1 例 3）も 1 つも無い
+    expect(all(tree, (e) => e.type === 'a' && String(e.props.href).includes('/edit'))).toEqual([]);
     expect(text(tree)).toContain(EDIT_BLOCKED);
+  });
+
+  it('#283 AC-1 例 1: 答えの札の後ろに ［編集］（読み上げ「計画と実行を編集」→ 計画）、チャートの並びの後ろに ［編集］（読み上げ「チャートを編集」）。上の帯の ［編集］ はそのまま', () => {
+    const tree = detailTree(D1);
+    const edits = all(tree, (e) => e.type === 'a' && String(e.props.href).includes('/edit')).map(
+      (a) => [a.props.href, a.props['aria-label'] ?? text(a)],
+    );
+    expect(edits).toEqual([
+      ['/trades/d1/edit', '編集'],
+      ['/trades/d1/edit?part=plan', '計画と実行を編集'],
+      ['/trades/d1/edit?part=charts', 'チャートを編集'],
+      // 比較のシートの中（閉じている。KEEP-1）
+      ['/trades/d1/edit?values=current', '編集で今の値にする'],
+    ]);
+    // 札と同じ流れ（判定のカードの答えの一覧の最後）。見える文字は「編集」
+    const taps = all(all(tree, hasClass('taps')), hasClass('taps__edit'))[0] as El;
+    expect(all([taps], (e) => e.type === 'a').map(text)).toEqual(['編集']);
+    // チャートの ［編集］ はチャートの並びの後ろ（チャートの上に行を足さない。#131 の D131）
+    const charts = all(tree, hasClass('dcharts'))[0] as El;
+    const last = charts.children[charts.children.length - 1] as El;
+    expect(hasClass('dcharts__edit')(last)).toBe(true);
+    expect(all([last], (e) => e.type === 'a').map((a) => a.props['aria-label'])).toEqual([
+      'チャートを編集',
+    ]);
+    // 2 番目の重さの小さなボタン（主のボタンではない。9.12）
+    for (const a of all(tree, (e) => e.type === 'a' && String(e.props.href).includes('?part=')))
+      expect(cls(a)).toContain('btn--secondary');
+  });
+
+  it('#283 レビュー 3: 書きかけがあれば部分の ［編集］ にも上の帯と同じ点と読み上げの文。無ければ点は無い', () => {
+    const parts = (tree: Node[]) =>
+      all(tree, (e) => e.type === 'a' && String(e.props.href).includes('?part='));
+    const kept = parts(detailTree(D1, { editDraft: true }));
+    expect(kept.map((a) => a.props['aria-label'])).toEqual([
+      '計画と実行を編集（入力の途中あり）',
+      'チャートを編集（入力の途中あり）',
+    ]);
+    for (const a of kept) expect(all([a], hasClass('draftdot'))).toHaveLength(1);
+    // 上の帯の ［編集］ と同じ点
+    const top = all(
+      detailTree(D1, { editDraft: true }),
+      (e) => e.type === 'a' && e.props.href === '/trades/d1/edit',
+    )[0] as El;
+    expect(all([top], hasClass('draftdot'))).toHaveLength(1);
+    for (const a of parts(detailTree(D1))) expect(all([a], hasClass('draftdot'))).toHaveLength(0);
   });
 
   it('KEEP-3: 無い ID・消した印の取引は「この取引は見つかりません」と一覧へのリンク', () => {

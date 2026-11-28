@@ -11,7 +11,7 @@ import {
 } from '../helpers.mjs';
 
 /**
- * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E7
+ * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E8
  */
 export const id = 'edit';
 export const title = '取引の編集';
@@ -29,7 +29,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7） */
+/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7・T-E8） */
 export async function flows(kit) {
   const {
     base,
@@ -452,5 +452,119 @@ export async function flows(kit) {
       await c.close();
     }
     return '幅 360: 「ほかの欄」0・要約 4 行・計画に LC の根拠・実行に決済の理由・横スクロール 0。取引のシートの末尾は 決済の時刻 → 損益 → 手数料・戻るボタン 0、Esc で閉じて ［編集］ へ・戻る 1 回でシートだけ閉じる。手数料の誤りはチップ → シートの手数料、［保存］ で PUT 0・手数料へ。決済の理由 TP は PUT に入る';
+  });
+
+  // T-E8（#283・C83 の段階 E）: 詳細の部分の ［編集］（答えの札の後ろ = 計画と実行・チャート）→ 編集の画面がその部分のカードへスクロールし、
+  // 見出しへフォーカス（見出しは上の帯の下に見える）→ 戻るで詳細。?part=action を直接開くと実行のカード。知らない ?part=・足を持たない取引の ?part=legs は先頭のまま。幅 360 で横 0・当たり 44px
+  await check('T-E8', async () => {
+    const { c, p, errors } = await recordContext();
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/trades/x-e1`);
+      await waitDetail(p);
+      const parts = p.locator('main a[href*="/edit?part="]');
+      const sizes = await parts.evaluateAll((as) =>
+        as.map((a) => {
+          const r = a.getBoundingClientRect();
+          return { href: a.getAttribute('href'), w: Math.round(r.width), h: Math.round(r.height) };
+        }),
+      );
+      expectEq(
+        sizes.map((x) => x.href).join(','),
+        '/trades/x-e1/edit?part=plan,/trades/x-e1/edit?part=charts',
+        '詳細の部分の ［編集］',
+      );
+      // 当たりは 44px（見た目 36px の sm でも、::before の当たりではなく箱で測れる高さ）
+      const hits = await parts.evaluateAll((as) =>
+        as.map((a) => {
+          const r = a.getBoundingClientRect();
+          const b = getComputedStyle(a, '::before');
+          const bh = b.content !== 'none' ? Number.parseFloat(b.height) || 0 : 0;
+          return Math.max(Math.round(r.height), Math.round(bh));
+        }),
+      );
+      if (hits.some((h) => h < 44)) throw new Error(`当たりの高さ ${hits.join(',')}`);
+      expectEq(await overflowX(p), 0, '詳細の 360px の横スクロール');
+      expectEq(
+        await p.locator('main a[aria-label="チャートを編集"]').count(),
+        1,
+        'チャートの ［編集］ の読み上げ',
+      );
+      // [名前, 部分, 見出しの id, 見出しの文字]。名前が null は URL を直接開く（実行は答えの札の ［編集］ の行き先の計画の次のカード）
+      const want = [
+        ['計画と実行を編集', 'plan', 'edit-plan-title', '計画（入る前に決めたこと）'],
+        ['チャートを編集', 'charts', 'edit-mini-charts-title', 'チャート'],
+        [null, 'action', 'edit-action-title', '実行（決済までの行動）'],
+      ];
+      const seen = [];
+      for (const [name, part, headingId, title] of want) {
+        if (name) await p.getByRole('link', { name, exact: true }).click();
+        else await p.goto(`${base}/trades/x-e1/edit?part=${part}`);
+        await waitReady(p, '取引を編集');
+        expectEq(
+          path(p) + new URL(p.url()).search,
+          `/trades/x-e1/edit?part=${part}`,
+          `${part} の URL`,
+        );
+        await expectPollAsync(
+          async () => (await p.evaluate(() => document.activeElement?.id)) === headingId,
+          `${part} のフォーカス`,
+        );
+        const pos = await p.evaluate((hid) => {
+          const h = document.getElementById(hid);
+          const bar = document.querySelector('.appbar')?.getBoundingClientRect();
+          const r = h?.getBoundingClientRect();
+          return {
+            text: h?.textContent?.trim() ?? '',
+            top: Math.round(r?.top ?? -1),
+            bottom: Math.round(r?.bottom ?? -1),
+            bar: Math.round(bar?.bottom ?? 0),
+            y: Math.round(window.scrollY),
+          };
+        }, headingId);
+        expectEq(pos.text, title, `${part} の見出し`);
+        if (pos.top < pos.bar || pos.bottom > 780)
+          throw new Error(
+            `${part}: 見出し ${pos.top}〜${pos.bottom}px が上の帯（${pos.bar}px）の下・窓の中に無い`,
+          );
+        seen.push(`${part} 見出し ${pos.top}px（帯 ${pos.bar}px・scrollY ${pos.y}）`);
+        expectEq(await overflowX(p), 0, `${part} の 360px の横スクロール`);
+        if (name) {
+          await p.goBack();
+          await waitDetail(p);
+          expectEq(path(p), '/trades/x-e1', `${part} の戻るの後の URL`);
+        }
+      }
+      // 例 8: 知らない値・足を持たない取引の legs は、?part= の無い開き方と同じ（先頭のまま・同じ所へフォーカス。部分の見出しへは
+      // 移らない）。殻の最初の表示はフォーカスを動かさないので、?part= の無い開き方を基準にして比べる
+      const opened = async (search) => {
+        await p.goto(`${base}/trades/x-e1/edit${search}`);
+        await waitReady(p, '取引を編集');
+        await p.locator('#edit-submit').waitFor();
+        await p.waitForTimeout(400);
+        return p.evaluate(() => {
+          const a = document.activeElement;
+          return {
+            y: Math.round(window.scrollY),
+            focus: a
+              ? `${a.tagName.toLowerCase()}#${a.id}${a.matches('main h1') ? ' (題)' : ''}`
+              : '',
+            part: a?.classList.contains('part__title') ?? false,
+          };
+        });
+      };
+      const plain = await opened('');
+      for (const search of ['?part=foo', '?part=legs']) {
+        const got = await opened(search);
+        expectEq(got.y, 0, `${search} の位置`);
+        expectEq(got.part, false, `${search} で部分の見出しへ移らない`);
+        expectEq(got.focus, plain.focus, `${search} のフォーカス（?part= の無い開き方と同じ）`);
+      }
+      expectEq(await p.locator('#record-legs-title').count(), 0, '足を持たない取引の足の見出し');
+      expectEq(errors.length, 0, 'ページのエラー');
+      return `幅 360: 詳細の部分の ［編集］ 2 つ（当たり ${hits.join('/')}px・横 0）→ ${seen.join(' / ')} → 戻るで詳細。?part=foo・足を持たない取引の ?part=legs は先頭のまま・フォーカスは ?part= の無い開き方と同じ（${plain.focus || 'body'}）`;
+    } finally {
+      await c.close();
+    }
   });
 }

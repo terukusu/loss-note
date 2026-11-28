@@ -7,6 +7,8 @@ import type { Grade, Judgment } from '../../../core/judge';
 import type { StoredTrade } from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
 import type { AnySlot } from './charts';
+import { DRAFT_DOT_TEXT } from './drafts';
+import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
 import type { GroupDetail } from './trade-detail-controller';
 import type { ChartSlotView } from './trade-view';
 
@@ -174,4 +176,25 @@ export function whyCardModel(
     hint: off && empty && t.record.source !== 'import' ? WHY_HINT : null,
     comment: preview === null ? null : { preview },
   };
+}
+
+/** 詳細の部分の ［編集］ の行き先（#283・C83 の段階 E）: 編集の画面をその部分で開く */
+export function editPartHref(id: string, part: EditPart): string {
+  return `/trades/${id}/edit?${EDIT_PART_PARAM}=${part}`;
+}
+
+/**
+ * 詳細の部分の ［編集］（#283・C83 の段階 E。見える文字はどれも「編集」）: 行き先の部分と読み上げの名前。答えの札（計画の LC を入る前に
+ * 決めていたか・実行の LC を動かしたか・時間足）の後ろは 1 つにまとめ、行き先は計画のカード（実行のカードはそのすぐ下）。1 画面目に
+ * 判定とチャートを収める（#131 の D131）ため、札の下に 2 つの行を足さない。`?part=action` は URL で開ける
+ */
+export const DETAIL_PART_EDIT = {
+  legs: { part: 'legs', label: '足を編集' },
+  taps: { part: 'plan', label: '計画と実行を編集' },
+  charts: { part: 'charts', label: 'チャートを編集' },
+} as const satisfies Readonly<Record<string, { readonly part: EditPart; readonly label: string }>>;
+
+/** 部分の ［編集］ の読み上げの名前（書きかけがあれば、上の帯の ［編集］ の点と同じ文を足す。#75） */
+export function partEditLabel(label: string, draft: boolean): string {
+  return draft ? `${label}（${DRAFT_DOT_TEXT}）` : label;
 }

@@ -90,6 +90,13 @@
   gap: var(--sp-2);
 }
 
+/* チャートの並びの最後の行の右の ［編集］（#283）。チャートの上に行を足さない（1 画面目。#131）。当たりは 44px のまま上を食い込ませる */
+.dcharts__edit {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: calc(var(--sp-2) * -1);
+}
+
 .dcharts__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -403,4 +410,18 @@
   margin: 0;
   font-size: var(--fs-xs);
   color: var(--ink-3);
+}
+
+/* 詳細の部分の ［編集］ から入ったとき（?part=。#283）: 部分のカードを上の帯に隠れない位置へ寄せ、見出しへ移したフォーカスは
+   画面の移りの題と同じく輪を出さない（キーの操作の輪とは別） */
+.record--edit .record__lc,
+.record--edit .record__taps,
+.record--edit .edit__legs,
+.record--edit .rcharts {
+  scroll-margin-top: calc(var(--above) + var(--sp-3));
+}
+
+/* tabindex は TradeEdit.tsx の revealPart が付けて残す（同じ画面の中で見出しへフォーカスを移す仕組みを足すときは輪の扱いを見直す） */
+.record--edit .part__title[tabindex="-1"]:focus {
+  outline: none;
 }

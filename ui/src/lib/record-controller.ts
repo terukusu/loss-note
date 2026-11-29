@@ -55,7 +55,20 @@ import {
   readNewAccountDraft,
   sortAccounts,
 } from './accounts';
-import { chartCheckOf, legSheetSlot, planPicks, swapTargetOf } from './bulk-pick';
+import {
+  BATCH_RESULT,
+  BATCH_SAVE_NOTICE,
+  type BatchRow,
+  type BatchState,
+  batchDoneText,
+  batchLegsNotice,
+  chartDoneText,
+  type LegSheetOutcome,
+  statementDoneText,
+  statementFailText,
+} from './batch-read';
+import { type BatchRunner, createBatchRunner, STOPPED } from './batch-runner';
+import { planPicks, swapTargetOf } from './bulk-pick';
 import { CHART_READ_MSG } from './chart-read';
 import {
   CHART_MSG,
@@ -86,6 +99,14 @@ import { formatPlain } from './format';
 import { nameKey as nameKeyOf } from './instrument-name';
 import { resolveInstrument as resolveInstrumentId } from './instrument-resolve';
 import { fromAddedStatement, fromMainStatement, MAX_LEGS } from './legs-form';
+import {
+  type ChartFetch,
+  fatalRead,
+  fetchChartRead,
+  fetchStatementRead,
+  type StatementFetch,
+  type Upload,
+} from './read-fetch';
 import {
   applyDraft,
   applyFxRule,
@@ -125,10 +146,13 @@ import {
   failedText,
   type LegAddPlace,
   type LegAddState,
+  pickAddRows,
   planAddLegs,
   pointAfterAdd,
   pointFields,
+  positionUnderlying,
   repointLegs,
+  underlyingKey,
   undoAddPatch,
 } from './statement-add-legs';
 import {
@@ -141,6 +165,7 @@ import {
   parseReadResponse,
   READ_FIELDS,
   READ_MSG,
+  type ReadResult,
   type ReadRow,
   readFailureOf,
   refillMoney,
@@ -290,6 +315,8 @@ export interface StatementState {
   readonly reverted?: StatementReverted;
   /** 別の明細の読み直しの途中（キャンセル・失敗で前の明細に戻る。#184。読み取り中の文を「別の明細を読み取り中…」に） */
   readonly rereading?: true;
+  /** まとめて読んだ後の完了の 1 行（「明細 2 枚・チャート 1 枚を読み取りました · 足 3 本」。#299） */
+  readonly summary?: string;
 }
 
 /** 読み直しをやめて前の明細に戻した理由（#184 R6） */
@@ -430,6 +457,8 @@ export interface RecordState {
    * 押せるか。次の足の操作・シートを閉じる・記録する・次の行で消す
    */
   readonly legAdd?: LegAddState;
+  /** まとめて読んでいる間の進み具合のシート（#299・C87。開いている間だけ） */
+  readonly batch?: BatchState;
 }
 
 export interface RecordController {
@@ -478,12 +507,16 @@ export interface RecordController {
    * ［明細から足す］（#260・C73）: 明細の画像を 1 枚読み（1 枚目と同じ入口・上限）、今のポジションの原資産のオプションの行を
    * 今の足の後ろに足す。今の足・LC・ほかの欄・口座・明細の特徴の覚えは変えない
    */
-  addLegsFromStatement(file: Blob): Promise<void>;
+  addLegsFromStatement(file: Blob | readonly Blob[]): Promise<void>;
   /**
    * 1 段目の明細の枠の ［明細を追加］（#288・C84）: addLegsFromStatement と同じ規則で、今の件がオプションのポジションの明細の
    * ときだけ足に追加する。知らせは明細の場所（legAdd.place = statement）
    */
-  addStatementLegs(file: Blob): Promise<void>;
+  addStatementLegs(file: Blob | readonly Blob[]): Promise<void>;
+  /**
+   * 進み具合のシートの ［キャンセル］（戻る・Esc・✕ も。#299・C87）: まとめて読むのをやめ、まとめて選ぶ前の状態のまま閉じる
+   */
+  cancelBatch(): void;
   /** 足の読み取りをやめる（足は変えない） */
   cancelLegRead(): void;
   /** 足した直後の ［元に戻す］: 足す前の足・時刻・注文の種類・決済の理由に戻す（AI へ送らない） */
@@ -587,6 +620,23 @@ function messageOf(kind: FailureKind): string {
   return SAVE_FAILED;
 }
 
+/** まとめて読んでいる 1 回（#299） */
+interface BatchRun {
+  readonly runner: BatchRunner;
+  readonly previews: Set<PreviewHandle>;
+}
+
+type PreparedImage = Extract<PrepareResult, { ok: true }>['image'];
+
+/** まとめて選んだ 2 枚目からの 1 枚の結果（leg = 明細として読んだ結果。undefined = 明細として読んでいない、null = 送らなかった） */
+interface BatchChart {
+  readonly file: Blob;
+  readonly image: PreparedImage | null;
+  readonly read: ChartFetch | null;
+  readonly leg: StatementFetch | null | undefined;
+}
+type PlacedChart = BatchChart & { readonly image: PreparedImage };
+
 /** 空の下書きと、それを「入力が無い」の基準にする組（#75） */
 function withBaseline(draft: Draft): { draft: Draft; baseline: Draft } {
   return { draft, baseline: draft };
@@ -672,14 +722,16 @@ export function createRecordController(deps: {
   let legSheets = 0;
   /** 今の ［明細から足す］ の知らせの場所（#288。null = 足の一覧） */
   let legPlace: LegAddPlace | null = null;
-  /** まとめて選んだ 2 枚目からの足の読み取りを ［キャンセル］ で止めた（#288 のレビュー 2。次にまとめて選ぶ・組を解くまで） */
-  let bulkLegsStopped = false;
+  /** まとめて読んでいる読み取り（#299・C87。進み具合のシートが開いている間だけ。画像のプレビューは反映するか捨てるまで持つ） */
+  let batchRun: BatchRun | null = null;
   /** 足した直後の ［元に戻す］ の戻り先（足す前と足した直後の足・時刻・注文の種類・決済の理由と印） */
   let legUndo: {
     readonly before: Partial<Draft>;
     readonly after: Partial<Draft>;
     readonly marksBefore: Marks | null;
     readonly marksAfter: Marks | null;
+    /** 足した明細の枚数（まとめて読んだときは 2 枚以上。#299） */
+    readonly sheets: number;
   } | null = null;
   /**
    * 最初に足を追加する前の決済の時刻・注文の種類・決済の理由と印（#260 のレビュー N2）。決済の時点を決めていた追加の足を消したら、
@@ -742,6 +794,10 @@ export function createRecordController(deps: {
       // 銘柄がオプションの形でないポジションは保存しない（#118）
       read = gatePosition(read, unitRow0);
     }
+    // まとめて読んでいる間は保存しない（まだ何も反映していない。#299）
+    if (base.batch) {
+      read = { ...read, canSave: false, notice: read.notice ?? BATCH_SAVE_NOTICE };
+    }
     // 明細の足の読み取り中は保存しない（足りない足のまま保存しない。#260 の R1）
     if (base.legAdd?.phase === 'reading') {
       read = { ...read, canSave: false, notice: read.notice ?? ADD_LEGS_MSG.reading };
@@ -784,9 +840,9 @@ export function createRecordController(deps: {
     timeframeOf: (slot) => state.draft[CHART_TIMEFRAME_FIELD[slot]],
     // まとめて選んだチャートの描き直しが残っている間も待つ（全部そろってから枠の順に送る。#232）
     // 明細の足の読み取り（#260）の間も待つ（AI の読み取りは 1 つずつ）
-    // まとめて選んだ「チャートでない」枠を足に追加する前もチャートを送らない（明細の読み取りが先。#288 のレビュー 1）
+    // まとめて読んでいる間も待つ（同時の本数は batch-runner が数える。#299）
     othersBusy: () =>
-      statementBusy() || bulkPreparing() || state.legAdd?.phase === 'reading' || bulkLegPending(),
+      statementBusy() || bulkPreparing() || state.legAdd?.phase === 'reading' || batchRun !== null,
     commit: (c: ChartSlotsChange) => {
       let draft = state.draft;
       for (const [slot, tf] of Object.entries(c.timeframes ?? {})) {
@@ -798,8 +854,6 @@ export function createRecordController(deps: {
         draft,
         ...(c.authExpired ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : {}),
       });
-      // チャートの読み取りで「チャートでない」と分かった、まとめて選んだ枠を足に追加する（#288）
-      if ((state.bulkSlots?.length ?? 0) > 0) routeBulkLegs();
     },
   });
   const pump = () => slots.pump();
@@ -818,7 +872,6 @@ export function createRecordController(deps: {
   /** まとめて選んだ組を解く（入れ替えを出さない。入らなかった枚数の 1 行も消す。知らせは次の set で出す） */
   const dropBulk = () => {
     bulk = null;
-    bulkLegsStopped = false;
     if ((state.bulkSlots?.length ?? 0) > 0 || (state.bulkDropped ?? 0) > 0) {
       state = { ...state, bulkSlots: [], bulkDropped: 0 };
     }
@@ -1300,12 +1353,12 @@ export function createRecordController(deps: {
       await readImageInner(file);
     } finally {
       pump();
-      routeBulkLegs();
     }
   };
 
-  /** 本人が明細を選んだ・貼った（まとめて選んだ組は解く） */
+  /** 本人が明細を選んだ・貼った（まとめて選んだ組は解く。まとめて読んでいる途中なら、それをやめる） */
   const readImage = (file: Blob) => {
+    cancelBatch();
     dropBulk();
     return readStatement(file);
   };
@@ -1315,54 +1368,427 @@ export function createRecordController(deps: {
       if (files[0]) await readImage(files[0]);
       return;
     }
-    // 前にまとめて選んだ組の枠（本人が触っていない枠）は、まとめて選び直したら外して空きにする（取り違えた組を 1 段目で
-    // 選び直して直せる。本人が 1 枚ずつ入れた枠は今のまま飛ばす = 例 #3。C67）
-    const prevSlots = bulk ? [...bulk.slots.keys()] : [];
-    dropBulk();
+    cancelBatch();
     if (state.phase === 'saved') next();
     if (!deps.prepare) return;
     if (state.phase !== 'editing') {
       set({ readBlocked: state.phase === 'saving' ? READ_BLOCKED.saving : READ_BLOCKED.notReady });
       return;
     }
-    if (uncertain === null) {
-      for (const slot of prevSlots) slots.remove(slot);
+    // 前にまとめて選んだ組の枠（本人が触っていない枠）は、まとめて選び直したら外して空きにする（取り違えた組を 1 段目で
+    // 選び直して直せる。本人が 1 枚ずつ入れた枠は今のまま飛ばす = 例 #3。C67）。外すのは反映するとき（#299。キャンセルなら残す）
+    const prevSlots = bulk ? [...bulk.slots.keys()] : [];
+    if (uncertain !== null) {
+      // 前の保存が届いたか分からない間はチャートを変えない（今の setChart と同じ知らせ。入らなかった枚数に数える）。明細だけ読む
+      dropBulk();
+      const [statement] = files;
+      bulk = statement ? { statement, slots: new Map() } : null;
+      set({ chartBlocked: CHART_LOCKED, bulkSlots: [], bulkDropped: files.length - 1 });
+      if (statement) await readStatement(statement);
+      return;
     }
+    const plan = planPicks(files, freeSlots(prevSlots));
+    const statement = plan.statement;
+    if (!statement) return;
+    await pickBatch(
+      statement,
+      plan.charts.map((c) => c.file),
+      prevSlots,
+      plan.dropped,
+    );
+  };
+
+  /** 空いているチャートの枠（free = これから外す枠。まとめて選び直した前の組の枠） */
+  const freeSlots = (free: readonly AnySlot[]) => {
     const charts = state.charts ?? {};
     const taken = (slot: ChartSlot) => {
       const c = charts[slot];
-      return c !== undefined && c.phase !== 'failed';
+      return !free.includes(slot) && c !== undefined && c.phase !== 'failed';
     };
-    const plan = planPicks(files, {
+    const extras = (state.extras ?? []).filter((e) => !free.includes(e.slot)).length;
+    return {
       taken: { entry: taken('entry'), exit: taken('exit') },
-      extrasFree: EXTRA_SLOTS.length - (state.extras?.length ?? 0),
-    });
-    const statement = plan.statement;
-    if (!statement) return;
-    // 明細が先（描き直しに入った時点で明細の読み取り中になり、チャートの読み取りはその後に送る = 1 つずつ・明細が先。7.5）
-    const jobs: Promise<void>[] = [readStatement(statement)];
-    const placed = new Map<AnySlot, Blob>();
-    let dropped = plan.dropped;
-    if (uncertain !== null && plan.charts.length > 0) {
-      // 前の保存が届いたか分からない間はチャートを変えない（今の setChart と同じ知らせ。入らなかった枚数にも数える）
-      dropped += plan.charts.length;
-      set({ chartBlocked: CHART_LOCKED });
-    } else {
-      state = { ...state, chartBlocked: null };
-      for (const { target, file } of plan.charts) {
-        const slot = target.kind === 'main' ? target.slot : slots.addExtra();
-        if (!slot) {
-          dropped++;
-          continue;
-        }
-        placed.set(slot, file);
-        // 描き直しに失敗した枠は読み取りへ進まない: 待っているほかの枠を送り出す（bulkPreparing の待ちを解く）
-        jobs.push(slots.setChart(slot, file).finally(pump));
-      }
+      extrasFree: EXTRA_SLOTS.length - extras,
+    };
+  };
+
+  /** 描き直し（失敗は not_image と同じに扱う） */
+  const safePrepare = async (file: Blob): Promise<PrepareResult> => {
+    if (!deps.prepare) return { ok: false, error: 'not_image' };
+    try {
+      return await deps.prepare(file);
+    } catch {
+      return { ok: false, error: 'not_image' };
     }
+  };
+  const prepareFailText = (r: Extract<PrepareResult, { ok: false }>) =>
+    r.error === 'not_image' ? READ_MSG.notImage : READ_MSG.rejected;
+
+  /** まとめて読み始める: 進み具合のシートを開く（#299・C87） */
+  const startBatch = (source: BatchState['source'], rows: readonly BatchRow[]) => {
+    const run = { runner: createBatchRunner(), previews: new Set<PreviewHandle>() };
+    batchRun = run;
+    set({ batch: { source, rows }, error: null, readBlocked: null, chartBlocked: null });
+    return run;
+  };
+
+  /** シートの行を書き換える（そのまとまりがまだ読んでいる間だけ） */
+  const batchRow = (run: BatchRun, i: number, patch: Partial<BatchRow>) => {
+    if (batchRun !== run || !state.batch) return;
+    set({
+      batch: {
+        ...state.batch,
+        rows: state.batch.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)),
+      },
+    });
+  };
+
+  /** 描き直した画像のプレビューを、反映するか捨てるまで持つ（やめた後なら閉じて false） */
+  const holdPrepared = (run: BatchRun, prepared: PrepareResult): boolean => {
+    if (batchRun !== run) {
+      if (prepared.ok) prepared.image.preview.close();
+      return false;
+    }
+    if (prepared.ok) run.previews.add(prepared.image.preview);
+    return true;
+  };
+
+  /** まとめて読むのを終える（シートを閉じる。反映する前） */
+  const endBatch = (run: BatchRun) => {
+    if (batchRun !== run) return;
+    batchRun = null;
+    if (state.batch) {
+      const { batch: _b, ...rest } = state;
+      state = rest;
+    }
+  };
+
+  /**
+   * ［キャンセル］（戻る・Esc・✕ も）・画面を離れた・別の明細を選んだ: 送っている読み取りを止め、まとめて選ぶ前の状態のまま
+   * シートを閉じる（まだ何も反映していないので戻すものは無い。#299 R4）
+   */
+  const cancelBatch = () => {
+    const run = batchRun;
+    if (!run) return;
+    endBatch(run);
+    run.runner.cancel();
+    for (const p of run.previews) p.close();
+    run.previews.clear();
+    if (!disposed) set({});
+    pump();
+  };
+
+  /** 明細の読み取りを 1 つ送る（空きができたら。送り始めたら行を「読み取り中…」に。上限・ログイン切れなら残りを送らない） */
+  const sendStatement = (run: BatchRun, i: number, image: Upload) =>
+    run.runner.run((ctl) => {
+      batchRow(run, i, { phase: 'reading' });
+      return fetchStatementRead(request, image, { ms: readTimeoutMs, ctl }, () => warm(true));
+    }, fatalRead);
+
+  /** 明細の読み取りの結果 → 行（足に入れる行の数は原資産の鍵 key で数える） */
+  const statementRow = (out: StatementFetch, key: string | null): Partial<BatchRow> => {
+    if (out.kind === 'auth') return { phase: 'failed', result: BATCH_RESULT.auth };
+    if (out.kind === 'failed') return { phase: 'failed', result: statementFailText(out.message) };
+    if (key === null) {
+      const units = unitRows(out.result.rows, initialUnits(out.result.rows));
+      const legs = units[0]?.legs;
+      return {
+        phase: 'done',
+        result: statementDoneText({ rows: units.length, legs: legs ? legs.length : null }),
+      };
+    }
+    const n = pickAddRows(out.result.rows, key).rows.length;
+    return {
+      phase: 'done',
+      result: n > 0 ? statementDoneText({ rows: 0, legs: n }) : BATCH_RESULT.noLegs,
+    };
+  };
+
+  /**
+   * 1 段目でまとめて選んだ（2 枚以上。#299・C87）: 1 枚目を明細、2 枚目からをチャートとして同時に（BATCH_PARALLEL 本まで）読み、
+   * 1 枚目がオプションのポジションなら「チャートでない」と分かった画像を明細として読む。全部終わるまで画面に反映せず、終わったら
+   * 一度に反映する（明細 → 下書き・チャート → 空いている枠と時間足・足 → 足の追加）。AI の呼び出しの数は 1 枚ずつのときと同じ
+   */
+  const pickBatch = async (
+    statement: Blob,
+    charts: readonly Blob[],
+    prevSlots: readonly AnySlot[],
+    dropped0: number,
+  ) => {
+    const run = startBatch('pick', [
+      { kind: 'statement', phase: 'waiting', result: null },
+      ...charts.map((): BatchRow => ({ kind: 'chart', phase: 'waiting', result: null })),
+    ]);
+    // 1 枚目の明細を先に送る（チャートは明細を頼んだ後に頼む）。1 枚目がオプションのポジションか（原資産の鍵）は読めてから分かる
+    let sent: () => void = () => {};
+    const stSent = new Promise<void>((ok) => {
+      sent = ok;
+    });
+    let known: (key: string | null) => void = () => {};
+    const stKnown = new Promise<string | null>((ok) => {
+      known = ok;
+    });
+    await chartIdle();
+    const stJob = (async () => {
+      const prepared = await safePrepare(statement);
+      if (!holdPrepared(run, prepared)) {
+        sent();
+        known(null);
+        return null;
+      }
+      if (!prepared.ok) {
+        batchRow(run, 0, { phase: 'failed', result: BATCH_RESULT.notImage });
+        sent();
+        known(null);
+        return { prepared, fetch: null };
+      }
+      const req = sendStatement(run, 0, prepared.image);
+      sent();
+      const out = await req;
+      if (out === STOPPED) {
+        batchRow(run, 0, { phase: 'skipped' });
+        known(null);
+        return { prepared, fetch: null };
+      }
+      batchRow(run, 0, statementRow(out, null));
+      const first =
+        out.kind === 'ok' ? unitRows(out.result.rows, initialUnits(out.result.rows))[0] : undefined;
+      known(first?.legs && first.symbol !== null ? underlyingKey(first.symbol) : null);
+      return { prepared, fetch: out };
+    })();
+    // 明細として読む 2 枚目からは 1 枚ずつ・選んだ順（ログイン切れ・上限で次を送らない。チャートの読み取りは同時のまま）
+    const legTurns = charts.map(() => {
+      let ok: () => void = () => {};
+      const p = new Promise<void>((r) => {
+        ok = r;
+      });
+      return { p, ok };
+    });
+    const chartJobs = charts.map(async (file, k): Promise<BatchChart | null> => {
+      try {
+        return await chartJob(file, k);
+      } finally {
+        legTurns[k]?.ok();
+      }
+    });
+    async function chartJob(file: Blob, k: number): Promise<BatchChart | null> {
+      const i = k + 1;
+      const prepared = await safePrepare(file);
+      if (!holdPrepared(run, prepared)) return null;
+      if (!prepared.ok) {
+        batchRow(run, i, { phase: 'failed', result: BATCH_RESULT.notImage });
+        return { file, image: null, read: null, leg: undefined };
+      }
+      const image = prepared.image;
+      await stSent;
+      const read = await run.runner.run((ctl) => {
+        batchRow(run, i, { phase: 'reading' });
+        return fetchChartRead(request, image, { ms: readTimeoutMs, ctl });
+      }, fatalRead);
+      if (read === STOPPED) {
+        batchRow(run, i, { phase: 'skipped' });
+        return { file, image, read: null, leg: undefined };
+      }
+      if (read.kind !== 'ok') {
+        batchRow(run, i, {
+          phase: 'failed',
+          result:
+            read.kind === 'auth'
+              ? BATCH_RESULT.auth
+              : read.limited
+                ? BATCH_RESULT.limited
+                : BATCH_RESULT.failed,
+        });
+        return { file, image, read, leg: undefined };
+      }
+      if (read.result.kind === 'chart') {
+        batchRow(run, i, { phase: 'done', result: chartDoneText(read.result.timeframe) });
+        return { file, image, read, leg: undefined };
+      }
+      // チャートでない: 1 枚目がオプションのポジションの明細なら、明細として読んで足に入れる（#288・C84）
+      batchRow(run, i, { kind: 'judging', phase: 'waiting' });
+      const key = await stKnown;
+      if (key === null) {
+        batchRow(run, i, { kind: 'chart', phase: 'done', result: BATCH_RESULT.notChart });
+        return { file, image, read, leg: undefined };
+      }
+      batchRow(run, i, { kind: 'statement', phase: 'waiting' });
+      await legTurns[k - 1]?.p;
+      const leg = await sendStatement(run, i, image);
+      if (leg === STOPPED) {
+        batchRow(run, i, { phase: 'skipped' });
+        return { file, image, read, leg: null };
+      }
+      batchRow(run, i, statementRow(leg, key));
+      return { file, image, read, leg };
+    }
+    const [st, ...items] = await Promise.all([stJob, ...chartJobs]);
+    if (batchRun !== run || st === null || disposed) return;
+    const rows = state.batch?.rows ?? [];
+    endBatch(run);
+    if (state.phase !== 'editing') {
+      for (const p of run.previews) p.close();
+      return;
+    }
+    // ここから同じ 1 回で反映する（#299 R2）
+    dropBulk();
+    for (const slot of prevSlots) slots.remove(slot);
+    const gen = beginStatement();
+    const st0 = state.statement;
+    if (st.prepared.ok && st0) {
+      run.previews.delete(st.prepared.image.preview);
+      set({ statement: { ...st0, phase: 'reading', preview: st.prepared.image.preview } });
+    }
+    let auth = false;
+    if (!st.prepared.ok) statementFailed(gen, prepareFailText(st.prepared));
+    else if (st.fetch === null) statementFailed(gen, READ_MSG.failed);
+    else if (st.fetch.kind === 'ok') fillStatement(st.fetch.result);
+    else if (st.fetch.kind === 'failed') statementFailed(gen, st.fetch.message);
+    else {
+      statementFailed(gen, null);
+      auth = true;
+    }
+    // チャート: 足に入れる画像を除き、選んだ順に空いている枠へ（足が分かった後なので、1 枚目のチャートがエントリー時に入る）
+    const live = items.filter((x): x is BatchChart => x !== null);
+    const option = optionStatement(state.statement);
+    const legItems = option ? live.filter((x) => x.leg !== undefined) : [];
+    const chartItems = live.filter(
+      (x): x is PlacedChart => x.image !== null && !legItems.includes(x),
+    );
+    const plan = planPicks<PlacedChart | null>([null, ...chartItems], freeSlots([]));
+    const placed = new Map<AnySlot, Blob>();
+    let dropped = dropped0 + plan.dropped;
+    for (const { target, file: item } of plan.charts) {
+      if (item === null) continue;
+      const slot = target.kind === 'main' ? target.slot : slots.addExtra();
+      if (!slot) {
+        dropped++;
+        continue;
+      }
+      run.previews.delete(item.image.preview);
+      slots.place(slot, item.image, item.read);
+      if (item.read?.kind === 'auth') auth = true;
+      placed.set(slot, item.file);
+    }
+    // 使わなかった画像（足に入れた・枠に入らなかった）のプレビューは閉じる
+    for (const p of run.previews) p.close();
+    run.previews.clear();
     bulk = { statement, slots: placed };
     set({ bulkSlots: [...placed.keys()], bulkDropped: dropped });
-    await Promise.all(jobs);
+    if (legItems.length > 0) {
+      legPlace = 'statement';
+      if (legItems.some((x) => x.leg?.kind === 'auth')) auth = true;
+      applyLegSheets(legItems.map((x) => x.leg ?? null));
+    }
+    const ready = state.statement;
+    if (ready?.phase === 'ready') {
+      const read = 1 + legItems.filter((x) => x.leg?.kind === 'ok').length;
+      const failed = rows
+        .slice(1)
+        .filter((r) => r.phase === 'failed' || r.phase === 'skipped').length;
+      set({
+        statement: {
+          ...ready,
+          summary: batchDoneText({
+            statements: read,
+            charts: placed.size,
+            legs: optionStatement(ready) ? state.draft.legs.length : null,
+            failed,
+          }),
+        },
+      });
+    }
+    if (auth) set({ error: AUTH_EXPIRED, errorKind: 'auth' });
+    pump();
+  };
+
+  /**
+   * まとめて読んだ明細を足に追加する（#299。選んだ順に、#260 の規則で。［元に戻す］ は 1 回で全部戻す）。null = 送らなかった
+   */
+  const applyLegSheets = (fetches: readonly (StatementFetch | null)[]) => {
+    const outcomes: LegSheetOutcome[] = [];
+    let legs = state.draft.legs;
+    let sheets = 0;
+    for (const f of fetches) {
+      if (f === null || f.kind !== 'ok') {
+        const message = f?.kind === 'failed' ? f.message : READ_MSG.failed;
+        outcomes.push({ kind: 'none', notice: failedText(message) });
+        continue;
+      }
+      if (legs.length >= MAX_LEGS) {
+        outcomes.push({ kind: 'none', notice: ADD_LEGS_MSG.full });
+        continue;
+      }
+      const plan = planAddLegs({
+        legs,
+        instrumentName: state.draft.instrumentName,
+        instruments: state.instruments,
+        rows: f.result.rows,
+        sheet: legSheets + sheets + 1,
+        zone: statementZone ?? rememberedZone(),
+      });
+      if (plan.kind !== 'added') {
+        outcomes.push({ kind: 'none', notice: plan.notice });
+        continue;
+      }
+      legs = plan.legs;
+      sheets++;
+      outcomes.push({ kind: 'added', added: plan.added, notice: plan.notice });
+    }
+    const notice = batchLegsNotice(outcomes);
+    if (sheets === 0) {
+      set({ legAdd: { phase: 'failed', notice, undo: false, ...legPlaceOf() } });
+      return;
+    }
+    legSheets += sheets;
+    commitAddedLegs(legs, notice, sheets);
+  };
+
+  /**
+   * ［明細から追加］・［明細を追加］ で 2 枚以上選んだ（#299）: 選んだ明細を同時に（BATCH_PARALLEL 本まで）読み、全部終わってから
+   * 選んだ順に足へ追加する（途中は足を変えない）
+   */
+  const addLegsBatch = async (files: readonly Blob[], place: LegAddPlace | null) => {
+    if (!deps.prepare || state.phase !== 'editing' || batchRun) return;
+    if (place === null ? !state.read.option : !optionStatement(state.statement)) return;
+    if (statementBusy() || state.legAdd?.phase === 'reading') return;
+    if (state.draft.legs.length >= MAX_LEGS) return;
+    endLegAdd(true);
+    legPlace = place;
+    const run = startBatch(
+      'legs',
+      files.map((): BatchRow => ({ kind: 'statement', phase: 'waiting', result: null })),
+    );
+    await chartIdle();
+    const results = await Promise.all(
+      files.map(async (file, i): Promise<StatementFetch | null> => {
+        const prepared = await safePrepare(file);
+        // プレビューは持たない（足の一覧に画像は出さない）
+        if (prepared.ok) prepared.image.preview.close();
+        if (batchRun !== run) return null;
+        if (!prepared.ok) {
+          batchRow(run, i, { phase: 'failed', result: BATCH_RESULT.notImage });
+          return { kind: 'failed', message: prepareFailText(prepared) };
+        }
+        const out = await sendStatement(run, i, prepared.image);
+        if (out === STOPPED) {
+          batchRow(run, i, { phase: 'skipped' });
+          return null;
+        }
+        const pos =
+          out.kind === 'ok'
+            ? positionUnderlying(state.draft.instrumentName, state.instruments, out.result.rows)
+            : null;
+        batchRow(run, i, statementRow(out, pos && 'key' in pos ? pos.key : ''));
+        return out;
+      }),
+    );
+    if (batchRun !== run || disposed) return;
+    endBatch(run);
+    if (state.phase !== 'editing') return;
+    applyLegSheets(results);
+    if (results.some((r) => r?.kind === 'auth')) set({ error: AUTH_EXPIRED, errorKind: 'auth' });
+    pump();
   };
 
   const swapBulk = async () => {
@@ -1387,13 +1813,11 @@ export function createRecordController(deps: {
     await Promise.all(jobs);
   };
 
-  const readImageInner = async (file: Blob) => {
-    if (state.phase === 'saved') next();
-    if (!deps.prepare) return;
-    if (state.phase !== 'editing') {
-      set({ readBlocked: state.phase === 'saving' ? READ_BLOCKED.saving : READ_BLOCKED.notReady });
-      return;
-    }
+  /**
+   * 明細を読み始める（前の明細の後始末・読み直しの戻り先・2 段目へ移って「読み取り中」）。読み取りの世代を返す。1 枚の読み取りと、
+   * まとめて読んだ結果を反映するとき（#299）が使う
+   */
+  const beginStatement = (): number => {
     // 次の明細を選んだら削除の ［元に戻す］ は終わる（#184 R4）
     dropUndo();
     // 足の読み取り・足した直後の ［元に戻す］ も終わる（足した明細の足は残す。#260）
@@ -1413,9 +1837,6 @@ export function createRecordController(deps: {
       dropRollback();
     }
     detachStatement();
-    const gen = readGen;
-    const ctl = new AbortController();
-    readAbort = ctl;
     set({
       error: null,
       readBlocked: null,
@@ -1434,6 +1855,82 @@ export function createRecordController(deps: {
         ...(rollback ? { rereading: true as const } : {}),
       },
     });
+    return readGen;
+  };
+
+  /** 読めた明細を下書きに流し込む（1 枚の読み取りと、まとめて読んだ結果の反映（#299）が使う） */
+  const fillStatement = (result: ReadResult) => {
+    const st = state.statement;
+    // オプションの行は同じ position のまとまりを 1 件に（#118・7.6 の 2）
+    const raw = result.rows;
+    const units = initialUnits(raw);
+    const rows = unitRows(raw, units);
+    const row = rows[0];
+    if (!st || !row || state.phase !== 'editing') {
+      // 明細が外れた・編集中でない: 戻り先の画像を持ち続けない
+      dropRollback();
+      return;
+    }
+    // 明細から口座を選ぶ（#66・R4）: 口座 2 つ以上・提案の口座が一覧にある・本人がまだ選んでいないときだけ。
+    // 損益・手数料は選んだ口座の通貨で流し込む（R6）
+    profile = result.profile;
+    const suggested = suggestedAccount(profile, state.accounts, accountTouched);
+    const base = suggested === undefined ? state.draft : { ...state.draft, accountId: suggested };
+    // 明細から替えた口座は、本人が触らなければ削除・読み直しで選ぶ前に戻す（#184 R1）
+    autoAccount =
+      suggested !== undefined && suggested !== state.draft.accountId
+        ? { from: state.draft.accountId, to: suggested }
+        : null;
+    const accountCurrency = accountCurrencyIn(state.accounts, base.accountId);
+    const priceCurrency = priceCurrencyOf(row.symbol);
+    const filled = withZone(fillUnit(base, row, { accountCurrency, priceCurrency }), row, raw);
+    // 印「自動で選択」は確かな提案のときだけ（提案の口座の通貨が明細の損益と合わなければ印を付けない。デザイン 4）
+    const sure =
+      suggested !== undefined &&
+      pnlFillOf(row.pnlCurrency, accountCurrency, '', priceCurrency).fills;
+    // 覚えの無い明細（鍵はあるが覚えが無い・覚えの口座が一覧に無い）で、本人がまだ選んでいない（デザイン 1）
+    const firstTime =
+      profile !== null &&
+      !accountTouched &&
+      state.accounts.length >= 2 &&
+      !state.accounts.some((a) => a.id === profile?.accountId);
+    const { accountId: _oldMark, ...prevMarks } = st.marks;
+    const { tz: _oldTz, rereading: _rr, ...stRest } = st;
+    set({
+      // 読み取りが銘柄・口座を入れ替えたときも為替の規則を当てる（#47 PR-2 の 3 回目の再レビュー 3）
+      draft: withFxRule(filled.draft, state.accounts),
+      statement: {
+        ...stRest,
+        ...(filled.tz ? { tz: filled.tz } : {}),
+        phase: 'ready',
+        rows,
+        raw,
+        units,
+        index: 0,
+        marks: {
+          ...prevMarks,
+          ...filled.marks,
+          ...(sure ? { accountId: 'auto' as const } : {}),
+        },
+        message: null,
+        notice: null,
+        firstTime,
+      },
+    });
+    // 読めた: 前の明細の戻り先を捨てる（画像を close）
+    dropRollback();
+  };
+
+  const readImageInner = async (file: Blob) => {
+    if (state.phase === 'saved') next();
+    if (!deps.prepare) return;
+    if (state.phase !== 'editing') {
+      set({ readBlocked: state.phase === 'saving' ? READ_BLOCKED.saving : READ_BLOCKED.notReady });
+      return;
+    }
+    const gen = beginStatement();
+    const ctl = new AbortController();
+    readAbort = ctl;
     let prepared: PrepareResult;
     try {
       prepared = await deps.prepare(file);
@@ -1492,65 +1989,7 @@ export function createRecordController(deps: {
         statementFailed(gen, READ_MSG.notStatement);
         return;
       }
-      const st = state.statement;
-      // オプションの行は同じ position のまとまりを 1 件に（#118・7.6 の 2）
-      const raw = result.rows;
-      const units = initialUnits(raw);
-      const rows = unitRows(raw, units);
-      const row = rows[0];
-      if (!st || !row || state.phase !== 'editing') {
-        // 明細が外れた・編集中でない: 戻り先の画像を持ち続けない
-        dropRollback();
-        return;
-      }
-      // 明細から口座を選ぶ（#66・R4）: 口座 2 つ以上・提案の口座が一覧にある・本人がまだ選んでいないときだけ。
-      // 損益・手数料は選んだ口座の通貨で流し込む（R6）
-      profile = result.profile;
-      const suggested = suggestedAccount(profile, state.accounts, accountTouched);
-      const base = suggested === undefined ? state.draft : { ...state.draft, accountId: suggested };
-      // 明細から替えた口座は、本人が触らなければ削除・読み直しで選ぶ前に戻す（#184 R1）
-      autoAccount =
-        suggested !== undefined && suggested !== state.draft.accountId
-          ? { from: state.draft.accountId, to: suggested }
-          : null;
-      const accountCurrency = accountCurrencyIn(state.accounts, base.accountId);
-      const priceCurrency = priceCurrencyOf(row.symbol);
-      const filled = withZone(fillUnit(base, row, { accountCurrency, priceCurrency }), row, raw);
-      // 印「自動で選択」は確かな提案のときだけ（提案の口座の通貨が明細の損益と合わなければ印を付けない。デザイン 4）
-      const sure =
-        suggested !== undefined &&
-        pnlFillOf(row.pnlCurrency, accountCurrency, '', priceCurrency).fills;
-      // 覚えの無い明細（鍵はあるが覚えが無い・覚えの口座が一覧に無い）で、本人がまだ選んでいない（デザイン 1）
-      const firstTime =
-        profile !== null &&
-        !accountTouched &&
-        state.accounts.length >= 2 &&
-        !state.accounts.some((a) => a.id === profile?.accountId);
-      const { accountId: _oldMark, ...prevMarks } = st.marks;
-      const { tz: _oldTz, rereading: _rr, ...stRest } = st;
-      set({
-        // 読み取りが銘柄・口座を入れ替えたときも為替の規則を当てる（#47 PR-2 の 3 回目の再レビュー 3）
-        draft: withFxRule(filled.draft, state.accounts),
-        statement: {
-          ...stRest,
-          ...(filled.tz ? { tz: filled.tz } : {}),
-          phase: 'ready',
-          rows,
-          raw,
-          units,
-          index: 0,
-          marks: {
-            ...prevMarks,
-            ...filled.marks,
-            ...(sure ? { accountId: 'auto' as const } : {}),
-          },
-          message: null,
-          notice: null,
-          firstTime,
-        },
-      });
-      // 読めた: 前の明細の戻り先を捨てる（画像を close）
-      dropRollback();
+      fillStatement(result);
     } catch (e) {
       if (gen !== readGen) return;
       if (kindOf(e) === 'auth') {
@@ -1592,6 +2031,40 @@ export function createRecordController(deps: {
     set({ legAdd: { phase: 'reading', notice: null, undo: false, ...legPlaceOf() }, error: null });
     await readAddedLegs(file, gen, ctl, deps.prepare);
     return true;
+  };
+
+  /**
+   * 足した足を下書きに写す（1 枚の ［明細から追加］ と、まとめて読んだ明細（#299）が使う）。決済の時点・注文の種類を合わせ、
+   * ［元に戻す］ の戻り先を持つ（sheets = 足した明細の枚数。戻すと通し番号もその分戻す）
+   */
+  const commitAddedLegs = (legs: Draft['legs'], planNotice: string, sheets: number) => {
+    const st = state.statement;
+    const marks = st ? st.marks : null;
+    const before = state.draft;
+    const point = pointAfterAdd({ ...before, legs }, marks, touchedNow());
+    // 損益の欄を本人が打った・直した（明細の値でない）: その値を正として追加した行の分を足さない（R5）
+    const typed = before.pnlYen.trim() !== '' && st?.marks.pnlYen !== 'read';
+    const notice = typed ? `${planNotice}。${ADD_LEGS_MSG.pnlTyped}` : planNotice;
+    const pick = pointFields;
+    if (pointBase === null) pointBase = { draft: pick(before), marks };
+    let undo = {
+      before: pick(before),
+      after: pick(point.draft),
+      marksBefore: marks,
+      marksAfter: point.marks,
+      sheets,
+    };
+    set({
+      draft: point.draft,
+      error: null,
+      legAdd: { phase: 'done', notice, undo: true, ...legPlaceOf() },
+      ...(st && point.marks ? { statement: { ...st, marks: point.marks } } : {}),
+    });
+    // set の syncExpiry（C54）が時刻を替えたら、戻すときの「足した直後」もその値
+    undo = { ...undo, after: pick(state.draft) };
+    const after = state.statement?.marks;
+    if (after) undo = { ...undo, marksAfter: after };
+    legUndo = undo;
   };
 
   /** addLegs の読み取りと追加（読み取りに入った後。結果は legAdd に出す） */
@@ -1666,31 +2139,7 @@ export function createRecordController(deps: {
         return;
       }
       legSheets++;
-      const st = state.statement;
-      const marks = st ? st.marks : null;
-      const before = state.draft;
-      const point = pointAfterAdd({ ...before, legs: plan.legs }, marks, touchedNow());
-      // 損益の欄を本人が打った・直した（明細の値でない）: その値を正として追加した行の分を足さない（R5）
-      const typed = before.pnlYen.trim() !== '' && st?.marks.pnlYen !== 'read';
-      const notice = typed ? `${plan.notice}。${ADD_LEGS_MSG.pnlTyped}` : plan.notice;
-      const pick = pointFields;
-      if (pointBase === null) pointBase = { draft: pick(before), marks };
-      legUndo = {
-        before: pick(before),
-        after: pick(point.draft),
-        marksBefore: marks,
-        marksAfter: point.marks,
-      };
-      set({
-        draft: point.draft,
-        error: null,
-        legAdd: { phase: 'done', notice, undo: true, ...legPlaceOf() },
-        ...(st && point.marks ? { statement: { ...st, marks: point.marks } } : {}),
-      });
-      // set の syncExpiry（C54）が時刻を替えたら、戻すときの「足した直後」もその値
-      legUndo = { ...legUndo, after: pick(state.draft) };
-      const after = state.statement?.marks;
-      if (after) legUndo = { ...legUndo, marksAfter: after };
+      commitAddedLegs(plan.legs, plan.notice, 1);
     } catch (e) {
       if (gen !== legGen) return;
       if (kindOf(e) === 'auth') {
@@ -1703,81 +2152,17 @@ export function createRecordController(deps: {
     } finally {
       if (legAbort === ctl) legAbort = null;
       pump();
-      // まとめて選んだ残りの「チャートでない」枠を続けて読む（1 つずつ。#288）
-      routeBulkLegs();
     }
   };
-  const addLegsFromStatement = async (file: Blob) => {
-    await addLegs(file, null);
+  /** 1 枚なら今のまま、2 枚以上ならまとめて読む（#299） */
+  const addLegsFrom = async (files: Blob | readonly Blob[], place: LegAddPlace | null) => {
+    const list: readonly Blob[] = files instanceof Blob ? [files] : files;
+    const [one] = list;
+    if (list.length >= 2) await addLegsBatch(list, place);
+    else if (one) await addLegs(one, place);
   };
-  const addStatementLegs = async (file: Blob) => {
-    await addLegs(file, 'statement');
-  };
-
-  /** 足に追加する枠が待っている（チャートを送らずに、足への追加を送り出す = 待ちが解けたときも止まらない） */
-  const bulkLegPending = () => {
-    if (bulkLegSlot() === null) return false;
-    routeBulkLegs();
-    return true;
-  };
-
-  /** まとめて選んだ 2 枚目からを明細として読む枠（#288。止めた・ログインが切れた・前の保存が届いたか分からない間は null） */
-  const bulkLegSlot = (): AnySlot | null => {
-    if (!bulk || bulkLegsStopped || disposed || state.phase !== 'editing') return null;
-    if (uncertain !== null || state.errorKind === 'auth') return null;
-    return legSheetSlot({
-      option: optionStatement(state.statement),
-      charts: state.charts,
-      slots: state.bulkSlots ?? [],
-    });
-  };
-
-  /**
-   * まとめて選んだ 2 枚目から（#288・C84）: 今の件がオプションのポジションの明細なら、まとめて選んだ枠のうち「チャートでない」と
-   * 読めた枠の画像をチャートの枠から外し、明細として読んで足に追加する（1 枚ずつ。足に追加できなくてもチャートの枠へ戻さない）。
-   * 明細・足の読み取り中は待つ（読み取りの終わり・チャートの読み取りの結果のたびに呼ぶ）。明細の読み取りをチャートより先に
-   * 送る順は、chart-slots の othersBusy が bulkLegSlot を見て守る（microtask の並びに寄りかからない。レビュー 1）。
-   * ［キャンセル］ の後（bulkLegsStopped）は読まずに枠から外すだけ（明細をチャートとして保存させない。レビュー 2）
-   */
-  const routeBulkLegs = () => {
-    queueMicrotask(() => {
-      if (statementBusy() || state.legAdd?.phase === 'reading') return;
-      const b = bulk;
-      if (b && bulkLegsStopped && state.phase === 'editing' && uncertain === null) {
-        const rest = (state.bulkSlots ?? []).filter(
-          (x) => chartCheckOf(state.charts?.[x]) === 'notChart',
-        );
-        if (optionStatement(state.statement) && rest.length > 0) {
-          for (const x of rest) {
-            unbulkSlot(x);
-            slots.remove(x);
-          }
-          pump();
-        }
-        return;
-      }
-      const slot = bulkLegSlot();
-      const img = slot && b ? b.slots.get(slot) : undefined;
-      if (!slot || !img) return;
-      // 根拠の足のチャートとして保存させない（足に追加できなくても枠へ戻さない = 例 #3・#4）
-      unbulkSlot(slot);
-      slots.remove(slot);
-      const notice = (n: string) =>
-        set({ legAdd: { phase: 'failed', notice: n, undo: false, place: 'statement' } });
-      if (state.draft.legs.length >= MAX_LEGS) {
-        notice(ADD_LEGS_MSG.full);
-        pump();
-        routeBulkLegs();
-        return;
-      }
-      void addLegs(img, 'statement').then((started) => {
-        // 読み取りに入らなかった（早い return）: 外した画像を黙って捨てない（レビュー 4）
-        if (started) return;
-        notice(failedText(READ_MSG.failed));
-        pump();
-      });
-    });
-  };
+  const addLegsFromStatement = (files: Blob | readonly Blob[]) => addLegsFrom(files, null);
+  const addStatementLegs = (files: Blob | readonly Blob[]) => addLegsFrom(files, 'statement');
 
   const undoAddLegs = () => {
     const u = legUndo;
@@ -1796,7 +2181,7 @@ export function createRecordController(deps: {
       }
       marks = m;
     }
-    legSheets = Math.max(0, legSheets - 1);
+    legSheets = Math.max(0, legSheets - u.sheets);
     if (!((back.legs as Draft['legs'] | undefined) ?? state.draft.legs).some(fromAddedStatement)) {
       pointBase = null;
     }
@@ -1820,6 +2205,7 @@ export function createRecordController(deps: {
       set({ chartBlocked: CHART_LOCKED });
       return;
     }
+    cancelBatch();
     // 差し替えたらその枠の時間足は選び直し（前のチャートの足が残って、誤って「時間足を変えた」にしない）
     unbulkSlot(slot);
     state = { ...state, error: null, readBlocked: null, chartBlocked: null };
@@ -2381,6 +2767,7 @@ export function createRecordController(deps: {
     },
     addLegsFromStatement,
     addStatementLegs,
+    cancelBatch,
     cancelLegRead() {
       if (state.legAdd?.phase !== 'reading') return;
       legGen++;
@@ -2389,10 +2776,7 @@ export function createRecordController(deps: {
       set({
         legAdd: { phase: 'failed', notice: ADD_LEGS_MSG.cancelled, undo: false, ...legPlaceOf() },
       });
-      // まとめて選んだ残りの足への追加も止める（残りの「チャートでない」画像は枠から外す。#288 のレビュー 2）
-      if (legPlace === 'statement') bulkLegsStopped = true;
       pump();
-      routeBulkLegs();
     },
     undoAddLegs,
     dismissLegAdd() {
@@ -2426,6 +2810,7 @@ export function createRecordController(deps: {
     },
     dispose() {
       disposed = true;
+      cancelBatch();
       dropUndo();
       endLegAdd();
       endStatement();

@@ -18,14 +18,7 @@
 // - エントリー時・決済時の時間足は呼ぶ側の下書き（判定のプレビューに使う）。付属の時間足・一言はここ（extras）が持つ
 // - 画像は記憶の中だけ（端末の保存先・URL・履歴に書かない）。プレビューは捨てるときに close する
 import type { Timeframe } from '../../../core/trade';
-import {
-  applyChartRead,
-  CHART_READ_MSG,
-  CHART_READ_PATH,
-  chartReadFailureMessage,
-  parseChartReadResponse,
-  tfName,
-} from './chart-read';
+import { applyChartRead, type ChartReadResult, tfName } from './chart-read';
 import {
   ALL_SLOTS,
   type AnySlot,
@@ -37,7 +30,8 @@ import {
   freeExtraSlot,
   isMainSlot,
 } from './charts';
-import { kindOf, type RequestFn } from './request';
+import { type ChartFetch, fetchChartRead, type Upload } from './read-fetch';
+import type { RequestFn } from './request';
 import type { PrepareResult, PreviewHandle } from './statement-image';
 
 export const CHART_MSG = {
@@ -73,7 +67,7 @@ export interface ChartState {
   readonly readNote?: string | null;
   /**
    * 読み取りの答えが「チャートでない」だった（#288。追加の枠は知らせを出さないので readNote では分からない。まとめて選んだ
-   * 2 枚目からを明細として読むかを決める = bulk-pick.ts の chartCheckOf）
+   * 2 枚目からの入れ替えの相手を選ぶ = bulk-pick.ts の chartCheckOf）
    */
   readonly notChart?: true;
   /** 時間足の欄を読み取りで埋めた（印「チャートから読み取り」。利用者が直すと消える） */
@@ -150,6 +144,15 @@ export interface ChartSlots {
   reading(): boolean;
   /** チャートを 1 枚、枠に入れる（描き直してプレビューを出し、読み取りに並べる。読み取りが終わるか止まると解決） */
   setChart(slot: AnySlot, file: Blob): Promise<void>;
+  /**
+   * まとめて読んだチャートを枠に置く（#299・C87。描き直しと時間足の読み取りは呼ぶ側が済ませた。read = 読み取りの結果、
+   * null = 送らなかった（知らせなし）。AI へ送らない。記録する画面だけ = 枠は空いている）
+   */
+  place(
+    slot: AnySlot,
+    image: Upload & { readonly preview: PreviewHandle },
+    read: ChartFetch | null,
+  ): void;
   /** [削除]: 枠の画像と時間足を消す（付属の枠は行ごと） */
   remove(slot: AnySlot): void;
   /** [＋ チャートを追加]: 空いた付属の枠を末尾に足す（5 枚なら null） */
@@ -357,84 +360,67 @@ export function createChartSlots(deps: ChartSlotsDeps): ChartSlots {
     });
   };
 
+  /**
+   * 知らせの出し方: 追加の枠は読めなくても黙る（判定に使わず、時間足の無い資料も入る。デザインの再レビュー 2）。
+   * 前に保存した時間足を残している 2 枠は「前のチャートの時間足のまま」
+   */
+  const quiet = (slot: AnySlot, note: string | null): string | null => {
+    if (!isMainSlot(slot)) return null;
+    const kept = deps.timeframeOf(slot);
+    if (inherited.has(slot) && kept !== null) return keptTimeframeText(kept);
+    return note;
+  };
+
+  /** 読めなかった・止めた: 読み取りを終えて知らせだけを出す */
+  const finishRead = (
+    slot: AnySlot,
+    note: string | null,
+    extra: Omit<ChartSlotsChange, 'view'> = {},
+  ) => {
+    const c = charts[slot];
+    if (!c) return;
+    patch(slot, { ...c, read: 'done', readNote: quiet(slot, note) });
+    commit(extra);
+  };
+
+  /** 読み取りの結果を枠に写す（時間足の欄を埋める・案・知らせ。#27） */
+  const applyResult = (slot: AnySlot, result: ChartReadResult) => {
+    // 前に保存した時間足を残している枠は、利用者の値ではないので読めた値で置き換える
+    const current = inherited.has(slot) ? null : timeframeOf(slot);
+    const applied = applyChartRead(result, current, touched.has(slot));
+    if (applied.value !== undefined) inherited.delete(slot);
+    const c0 = charts[slot];
+    if (!c0) return;
+    const { notChart: _was, ...c } = c0;
+    const { keptTf: _kept, ...base } = c;
+    patch(slot, {
+      ...(applied.value !== undefined ? base : c),
+      ...(result.kind === 'not_chart' ? { notChart: true as const } : {}),
+      read: 'done',
+      readNote: applied.value !== undefined ? null : quiet(slot, applied.note),
+      readMark: applied.marked,
+      readSuggest: applied.suggest ?? null,
+    });
+    if (applied.value !== undefined && !isMainSlot(slot)) {
+      setExtra(slot, { timeframe: applied.value });
+    }
+    commit(
+      applied.value !== undefined && isMainSlot(slot)
+        ? { timeframes: { [slot]: applied.value } }
+        : {},
+    );
+  };
+
   const readChart = async (slot: AnySlot, g: number, upload: ChartUpload) => {
     const ctl = new AbortController();
     readAbort[slot] = ctl;
     const live = () => g === readGen[slot] && charts[slot]?.phase === 'ready';
-    const finish = (p: Partial<ChartState>, extra: Omit<ChartSlotsChange, 'view'> = {}) => {
-      const c = charts[slot];
-      if (!live() || !c) return;
-      patch(slot, { ...c, read: 'done', ...p, readNote: quiet(p.readNote ?? null) });
-      commit(extra);
-    };
-    /**
-     * 知らせの出し方: 追加の枠は読めなくても黙る（判定に使わず、時間足の無い資料も入る。デザインの再レビュー 2）。
-     * 前に保存した時間足を残している 2 枠は「前のチャートの時間足のまま」
-     */
-    const quiet = (note: string | null): string | null => {
-      if (!isMainSlot(slot)) return null;
-      const kept = deps.timeframeOf(slot);
-      if (inherited.has(slot) && kept !== null) return keptTimeframeText(kept);
-      return note;
-    };
     try {
-      const res = await deps.request(
-        CHART_READ_PATH,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': upload.contentType },
-          body: upload.bytes as BodyInit,
-        },
-        { ms: deps.readTimeoutMs, ctl },
-      );
+      const out = await fetchChartRead(deps.request, upload, { ms: deps.readTimeoutMs, ctl });
       if (!live()) return;
-      if (res.status !== 200) {
-        finish({ readNote: chartReadFailureMessage(res.status) });
-        return;
-      }
-      let json: unknown;
-      try {
-        json = await res.json();
-      } catch {
-        json = null;
-      }
-      if (!live()) return;
-      const result = parseChartReadResponse(json);
-      if (result === null) {
-        finish({ readNote: CHART_READ_MSG.failed });
-        return;
-      }
-      // 前に保存した時間足を残している枠は、利用者の値ではないので読めた値で置き換える
-      const current = inherited.has(slot) ? null : timeframeOf(slot);
-      const applied = applyChartRead(result, current, touched.has(slot));
-      if (applied.value !== undefined) inherited.delete(slot);
-      const c0 = charts[slot];
-      if (!c0) return;
-      const { notChart: _was, ...c } = c0;
-      const { keptTf: _kept, ...base } = c;
-      patch(slot, {
-        ...(applied.value !== undefined ? base : c),
-        ...(result.kind === 'not_chart' ? { notChart: true as const } : {}),
-        read: 'done',
-        readNote: applied.value !== undefined ? null : quiet(applied.note),
-        readMark: applied.marked,
-        readSuggest: applied.suggest ?? null,
-      });
-      if (applied.value !== undefined && !isMainSlot(slot)) {
-        setExtra(slot, { timeframe: applied.value });
-      }
-      commit(
-        applied.value !== undefined && isMainSlot(slot)
-          ? { timeframes: { [slot]: applied.value } }
-          : {},
-      );
-    } catch (e) {
-      if (!live()) return;
-      if (kindOf(e) === 'auth') {
-        finish({ readNote: null }, { authExpired: true });
-        return;
-      }
-      finish({ readNote: CHART_READ_MSG.failed });
+      if (out.kind === 'auth') finishRead(slot, null, { authExpired: true });
+      else if (out.kind === 'failed') finishRead(slot, out.note);
+      else applyResult(slot, out.result);
     } finally {
       if (readAbort[slot] === ctl) delete readAbort[slot];
     }
@@ -583,6 +569,31 @@ export function createChartSlots(deps: ChartSlotsDeps): ChartSlots {
       enqueue(slot);
       pump();
       await wait;
+    },
+    place(slot, image, read) {
+      if (!isMainSlot(slot) && !extras.some((e) => e.slot === slot)) {
+        if (freeExtraSlot(extras) === null) {
+          image.preview.close();
+          return;
+        }
+        extras = [...extras, { slot, timeframe: null, note: '' }];
+      }
+      drop(slot);
+      removedByUser.delete(slot);
+      bytes[slot] = { bytes: image.bytes, contentType: image.contentType };
+      patch(slot, {
+        phase: 'ready',
+        preview: image.preview,
+        message: null,
+        read: 'done',
+        readNote: null,
+      });
+      // 時間足は空に戻してから読めた値を当てる（記録する画面で枠に入れたときと同じ = 選び直し）
+      commit(clearTimeframe(slot));
+      if (read === null) return;
+      if (read.kind === 'ok') applyResult(slot, read.result);
+      else if (read.kind === 'auth') finishRead(slot, null, { authExpired: true });
+      else finishRead(slot, read.note);
     },
     remove(slot) {
       drop(slot);

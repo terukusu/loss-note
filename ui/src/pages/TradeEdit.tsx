@@ -23,6 +23,7 @@ import type { Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
+import { BatchReadSheet } from '../components/BatchRead';
 import { Button, RowLink } from '../components/Button';
 import { addExtraId, ChartPanel, chartBoxId, restoreId } from '../components/ChartPanel';
 import { LegEditor } from '../components/LegEditor';
@@ -315,6 +316,7 @@ function TradeEditScreen({
           focusLater(controller.getState().legAdd?.undo ? LEG_ADD_UNDO_ID : LEG_ADD_FROM_ID);
         });
       }}
+      onCancelBatch={controller.cancelBatch}
       onCancelLegRead={() => {
         controller.cancelLegRead();
         focusLater(LEG_ADD_FROM_ID);
@@ -453,9 +455,11 @@ export interface TradeEditViewProps {
   readonly onExtraNote?: (slot: ExtraSlot, note: string) => void;
   readonly onAcceptChartTimeframe?: (slot: AnySlot) => void;
   /** ［明細から追加］（#263・C82）: 明細の画像を 1 枚選んだ。省けばボタンを出さない */
-  readonly onAddLegsFromStatement?: (file: File) => void;
+  readonly onAddLegsFromStatement?: (files: File[]) => void;
   readonly onCancelLegRead?: () => void;
   readonly onUndoAddLegs?: () => void;
+  /** 進み具合のシートの ［キャンセル］（［明細から追加］ で 2 枚以上をまとめて読むのをやめる。#299） */
+  readonly onCancelBatch?: () => void;
 }
 
 /** 描き直しの後にフォーカスを移す（消えたボタンの代わり） */
@@ -726,6 +730,13 @@ function TradeEditBody(p: TradeEditViewProps) {
         ) : null}
 
         <p class="edit__elsewhere">{EDIT_ELSEWHERE_NOTE}</p>
+
+        {/* ［明細から追加］ で 2 枚以上をまとめて読む間の進み具合（#299・C87） */}
+        <BatchReadSheet
+          id="edit-batch-sheet"
+          batch={state.batch}
+          onCancel={() => p.onCancelBatch?.()}
+        />
 
         {/* シート「取引」（要約の ［編集］・名指しの欄。段なし。足の一覧は画面の足のカード・#281。損益・手数料は決済の時刻の後・#282） */}
         <Sheet

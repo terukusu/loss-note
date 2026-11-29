@@ -28,6 +28,7 @@ import {
 } from '../components/AccountAdd';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
+import { BatchReadSheet } from '../components/BatchRead';
 import { Button, RowLink } from '../components/Button';
 import { addExtraId, chartBoxId as boxId, ChartPanel } from '../components/ChartPanel';
 import { useEmotionChoices } from '../components/EmotionChoices';
@@ -70,6 +71,7 @@ import {
   verdictAsideText,
 } from '../lib/accounts';
 import { backLayers } from '../lib/back-layers';
+import { BATCH_SHEET_ID } from '../lib/batch-read';
 import { BULK_SWAP_TEXT, bulkDroppedText, bulkSwapLabel, swapTargetOf } from '../lib/bulk-pick';
 import { CHART_READ_NOTICE, CHART_SEND_INFO, timeframeConflict } from '../lib/chart-read';
 import {
@@ -494,6 +496,22 @@ export function RecordScreen() {
     }
   }, [state.statement?.phase]);
 
+  // まとめて読み終えた（#299）: 進み具合のシートが閉じて明細が読めていれば、1 枚の読み取りが終わったときと同じく LC へ移り、
+  // 明細の行を 1 回明るくする（シートが開いたボタンへフォーカスを戻した後に移す）
+  const prevBatch = useRef(state.batch?.source);
+  const batchEnded = prevBatch.current === 'pick' && state.batch === undefined;
+  useEffect(() => {
+    prevBatch.current = state.batch?.source;
+    if (!batchEnded) return;
+    const st = state.statement?.phase;
+    if (st === 'ready') focusSoonId(LC_ID);
+    if (st === 'ready' || st === 'failed') {
+      setReadFlash(true);
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => setReadFlash(false), READ_FLASH_CLEAR_MS);
+    }
+  });
+
   // 完了の文の読み上げの数は、読めた最初の行が出た時点で 1 回だけ数える（同じ読み取りの間は替えない。#166 のコードレビュー 2）
   const spokenRef = useRef<{ readonly key: unknown; readonly named: number } | null>(null);
   {
@@ -767,6 +785,7 @@ export function RecordScreen() {
         controller.undoRemoveStatement();
         focusSoon(STATEMENT_REMOVE_ID);
       }}
+      onCancelBatch={controller.cancelBatch}
       onCancelRead={() => {
         controller.cancelRead();
         // 2 段目は LC へ、1 段目（読み取り中に ［スクショ］ で戻った）は明細を選ぶ欄へ（段は替わらない）
@@ -864,7 +883,7 @@ export interface RecordViewProps {
   /** ［元に戻す］（元の位置・ID・時刻ごと戻す） */
   readonly onLegUndo?: () => void;
   /** ［明細から追加］ で画像を選んだ（#260。省けばボタンを出さない） */
-  readonly onAddLegsFromStatement?: (file: File) => void;
+  readonly onAddLegsFromStatement?: (files: File[]) => void;
   /** 足の読み取りの ［キャンセル］ */
   readonly onCancelLegRead?: () => void;
   /** 追加した直後の ［元に戻す］ */
@@ -873,7 +892,7 @@ export interface RecordViewProps {
    * 1 段目の明細の枠の ［明細を追加］ で画像を選んだ（#288・C84。今の件がオプションのポジションの明細のときだけ出す。省けば
    * ボタンを出さない）
    */
-  readonly onAddStatementLegs?: (file: File) => void;
+  readonly onAddStatementLegs?: (files: File[]) => void;
   /** ［明細なしで手入力］・［手入力で続ける］ */
   readonly onManual?: () => void;
   /** 段を替える（［振り返りへ進む］・［スクショを選ぶ］。2026-11-21） */
@@ -905,6 +924,8 @@ export interface RecordViewProps {
   readonly onSwapBulk?: () => void;
   /** [やめて手で入れる] */
   readonly onCancelRead?: () => void;
+  /** 進み具合のシートの ［キャンセル］（まとめて読むのをやめる。#299） */
+  readonly onCancelBatch?: () => void;
   /** 1 段目の明細の枠の ［削除］（#184） */
   readonly onRemoveStatement?: () => void;
   /** 削除の後の ［元に戻す］（#184） */
@@ -1482,6 +1503,13 @@ function RecordForm(p: RecordViewProps) {
           )}
         </Sheet>
 
+        {/* まとめて読む間の進み具合（#299・C87。段によらず。終わったら閉じて一度に反映する） */}
+        <BatchReadSheet
+          id={BATCH_SHEET_ID}
+          batch={state.batch}
+          onCancel={() => p.onCancelBatch?.()}
+        />
+
         <Sheet
           id={SHEET_ID.tz}
           open={sheet?.kind === 'tz' && tzNeed !== null}
@@ -1844,7 +1872,7 @@ function StatementPick(p: {
   readonly small?: boolean;
   readonly text: string;
   /**
-   * まとめて選べる（明細が入る前の ［スクショを選ぶ］ だけ。#232・C67）。2 枚以上なら onPickFiles（選んだ順）、1 枚なら onPickFile
+   * まとめて選べる（［スクショを選ぶ］ と ［スクショを変更］。#232・C67・#299）。2 枚以上なら onPickFiles（選んだ順）、1 枚なら onPickFile
    */
   readonly multiple?: boolean;
   readonly onPickFile?: ((file: File) => void) | undefined;
@@ -2037,11 +2065,13 @@ function StatementLegsPick(p: RecordViewProps) {
         hidden
         tabIndex={-1}
         accept="image/png,image/jpeg,image/*"
+        multiple
         onChange={(ev) => {
           const input = ev.currentTarget;
-          const file = input.files?.[0];
+          // 選んだ順のまま。2 枚以上ならまとめて読む（#299）
+          const files = Array.from(input.files ?? []);
           input.value = '';
-          if (file) pick(file);
+          if (files.length > 0) pick(files);
         }}
       />
     </>
@@ -2137,7 +2167,7 @@ function StageInput(p: RecordViewProps) {
                 primary={!filled}
                 small={filled}
                 text={filled ? 'スクショを変更' : 'スクショを選ぶ'}
-                multiple={!filled}
+                multiple
                 onPickFile={p.onPickFile}
                 onPickFiles={p.onPickFiles}
               />

@@ -1,0 +1,81 @@
+/* まとめて読む間の進み具合のシート「読み取り中」（#299・C87。部品 components/BatchRead.tsx）。色は付けない（判定の段の色を使わない）。
+   1 枚ずつの行は「何枚目 · 種類 · 結果」の 3 つを 1 行に並べ、狭ければ結果を次の行へ折る */
+.batch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.batch__lead {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--ink);
+}
+
+.batch__bar {
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--s3);
+  overflow: hidden;
+}
+
+.batch__bar::-webkit-progress-bar {
+  background: var(--s3);
+}
+
+.batch__bar::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.batch__bar::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.batch__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.batch__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  padding-block: var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+
+.batch__no {
+  min-width: 4em;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch__kind {
+  min-width: 4em;
+  font-weight: var(--fw-bold);
+  color: var(--ink);
+}
+
+.batch__result {
+  flex: 1 1 8em;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.batch__row--done .batch__result {
+  color: var(--ink);
+}
+
+.batch__actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--sp-2);
+}

@@ -680,6 +680,8 @@ export function statementStatus(
         readonly reverted?: { readonly kind: 'failed' | 'cancelled' } | undefined;
         /** 別の明細の読み直しの途中（#184） */
         readonly rereading?: true | undefined;
+        /** まとめて読んだ後の完了の 1 行（#299・C87。あれば読み取りの文の代わり） */
+        readonly summary?: string | undefined;
       })
     | undefined,
   named: number,
@@ -697,9 +699,10 @@ export function statementStatus(
   if (st.index !== 0) return null;
   const s1 = stage1Statement(st);
   if (s1.kind !== 'filled') return null;
+  const text = st.summary ?? s1.text;
   return {
     kind: 'done',
-    text: named > 0 ? `${s1.text} · 入力が必要な欄 ${named}` : s1.text,
+    text: named > 0 ? `${text} · 入力が必要な欄 ${named}` : text,
     need: named,
   };
 }

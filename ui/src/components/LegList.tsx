@@ -64,7 +64,8 @@ export interface LegAddView {
   readonly notice: string | null;
   /** ［元に戻す］ を出す（追加した直後だけ） */
   readonly undo: boolean;
-  readonly onPick: (file: File) => void;
+  /** 選んだ明細（選んだ順。2 枚以上ならまとめて読む = 進み具合のシート。#299） */
+  readonly onPick: (files: File[]) => void;
   readonly onCancel: () => void;
   readonly onUndo: () => void;
 }
@@ -235,11 +236,13 @@ function FromStatement(p: { readonly view: LegAddView; readonly add: ComponentCh
           hidden
           tabIndex={-1}
           accept="image/png,image/jpeg,image/*"
+          multiple
           onChange={(ev) => {
             const input = ev.currentTarget;
-            const file = input.files?.[0];
+            // 選んだ順のまま（空に戻す前に写す）。2 枚以上ならまとめて読む（#299）
+            const files = Array.from(input.files ?? []);
             input.value = '';
-            if (file) v.onPick(file);
+            if (files.length > 0) v.onPick(files);
           }}
         />
       </div>

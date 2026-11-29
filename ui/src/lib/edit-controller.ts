@@ -34,6 +34,16 @@ import {
 } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { sortAccounts } from './accounts';
+import {
+  BATCH_RESULT,
+  type BatchRow,
+  type BatchState,
+  batchLegsNotice,
+  type LegSheetOutcome,
+  statementDoneText,
+  statementFailText,
+} from './batch-read';
+import { type BatchRunner, createBatchRunner, STOPPED } from './batch-runner';
 import { CHART_READ_TIMEOUT_MS } from './chart-read';
 import {
   type ChartSlots,
@@ -74,6 +84,7 @@ import type { ImageType } from './image-limits';
 import { resolveInstrument } from './instrument-resolve';
 import { fromAddedStatement, MAX_LEGS } from './legs-form';
 import { conflictReason, SIDE_LOCKED } from './position-group';
+import { fatalRead, fetchStatementRead, type StatementFetch } from './read-fetch';
 import { READ_PATH, READ_TIMEOUT_MS, type ZoneMemory } from './record-controller';
 import {
   applyDraft,
@@ -114,9 +125,11 @@ import {
   ADD_LEGS_MSG,
   failedText,
   type LegAddState,
+  pickAddRows,
   planAddLegs,
   pointAfterAdd,
   pointFields,
+  positionUnderlying,
   repointLegs,
   undoAddPatch,
 } from './statement-add-legs';
@@ -184,6 +197,8 @@ export interface EditState {
   readonly sendingCharts?: true;
   /** ［明細から追加］ の状態（#263。足の一覧の中の 1 行。次の足の操作・シートを閉じる・保存で消す） */
   readonly legAdd?: LegAddState;
+  /** ［明細から追加］ で 2 枚以上をまとめて読んでいる間の進み具合のシート（#299・C87。開いている間だけ） */
+  readonly batch?: BatchState;
 }
 
 export interface EditController {
@@ -210,7 +225,9 @@ export interface EditController {
    * ［明細から追加］（#263・C82）: 明細の画像を 1 枚読み、取引の原資産のオプションの行を今の足の後ろに追加する。保存済みの足・
    * LC・口座・明細の特徴の覚えは変えない
    */
-  addLegsFromStatement(file: Blob): Promise<void>;
+  addLegsFromStatement(file: Blob | readonly Blob[]): Promise<void>;
+  /** 進み具合のシートの ［キャンセル］（戻る・Esc・✕ も）: まとめて読むのをやめ、足を変えずに閉じる（#299） */
+  cancelBatch(): void;
   /** 足の読み取りをやめる（足は変えない） */
   cancelLegRead(): void;
   /** 追加した直後の ［元に戻す］: 追加する前の足・時刻・注文の種類・逆指値を入れたかに戻す（AI へ送らない） */
@@ -284,7 +301,14 @@ export function createEditController(deps: {
   /** 追加した明細の数（追加した足の LegRead.sheet の通し番号） */
   let legSheets = 0;
   /** 追加した直後の ［元に戻す］ の戻り先 */
-  let legUndo: { readonly before: Partial<Draft>; readonly after: Partial<Draft> } | null = null;
+  let legUndo: {
+    readonly before: Partial<Draft>;
+    readonly after: Partial<Draft>;
+    /** 足した明細の枚数（まとめて読んだときは 2 枚以上。#299） */
+    readonly sheets: number;
+  } | null = null;
+  /** まとめて読んでいる読み取り（#299。進み具合のシートが開いている間だけ） */
+  let batchRun: BatchRunner | null = null;
   /** 最初に追加する前の足・決済の時点の欄（決済の時点を決めていた追加の足を消したら戻す。#260 のレビュー N2 と同じ） */
   let pointBase: { readonly draft: Partial<Draft>; readonly marks: null } | null = null;
   const legReading = () => state.legAdd?.phase === 'reading';
@@ -342,8 +366,8 @@ export function createEditController(deps: {
     if (extraNoteErrors(slots.view().extras).length > 0) {
       gated = { ...gated, canSave: false, notice: gated.notice ?? extraNoteTooLong };
     }
-    // 明細の足の読み取り中は保存しない（足りない足のまま保存しない。#263 の R1）
-    if (legReading()) {
+    // 明細の足の読み取り中は保存しない（足りない足のまま保存しない。#263 の R1。まとめて読んでいる間も。#299）
+    if (legReading() || batchRun !== null) {
       gated = { ...gated, canSave: false, notice: gated.notice ?? ADD_LEGS_MSG.reading };
     }
     return {
@@ -378,7 +402,7 @@ export function createEditController(deps: {
     ...(deps.prepare ? { prepare: deps.prepare } : {}),
     timeframeOf: (slot) => state.draft[CHART_TIMEFRAME_FIELD[slot]],
     // 明細の足の読み取り（#263）の間は待つ（AI の読み取りは 1 つずつ）
-    othersBusy: () => legReading(),
+    othersBusy: () => legReading() || batchRun !== null,
     commit: (c: ChartSlotsChange) => {
       const trade = state.trade;
       if (disposed || trade === null || state.phase === 'loading') return;
@@ -713,7 +737,169 @@ export function createEditController(deps: {
     redraw(state.draft, { legAdd: { phase: 'failed', notice, undo: false } });
   };
 
-  const addLegsFromStatement = async (file: Blob) => {
+  /** 足した足を下書きに写す（1 枚と、まとめて読んだ明細（#299）が使う。sheets = 足した明細の枚数） */
+  const commitAddedLegs = (legs: Draft['legs'], planNotice: string, sheets: number) => {
+    const before = state.draft;
+    const point = pointAfterAdd({ ...before, legs }, null, touchedNow());
+    // 損益の欄を本人が直した: その値を正として追加した行の分を足さない（R4）
+    const typed = before.pnlYen !== state.initial.pnlYen;
+    const notice = typed ? `${planNotice}。${ADD_LEGS_MSG.pnlTyped}` : planNotice;
+    if (pointBase === null) pointBase = { draft: pointFields(before), marks: null };
+    legUndo = { before: pointFields(before), after: pointFields(point.draft), sheets };
+    redraw(point.draft, { error: null, legAdd: { phase: 'done', notice, undo: true } });
+  };
+
+  /** シートの行を書き換える（そのまとまりがまだ読んでいる間だけ） */
+  const batchRow = (run: BatchRunner, i: number, patch: Partial<BatchRow>) => {
+    if (batchRun !== run || !state.batch) return;
+    set({
+      batch: {
+        ...state.batch,
+        rows: state.batch.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)),
+      },
+    });
+  };
+
+  /** まとめて読むのを終える（シートを閉じる） */
+  const endBatch = (run: BatchRunner) => {
+    if (batchRun !== run) return;
+    batchRun = null;
+    if (state.batch) {
+      const { batch: _b, ...rest } = state;
+      state = rest;
+    }
+  };
+
+  const cancelBatch = () => {
+    const run = batchRun;
+    if (!run) return;
+    endBatch(run);
+    run.cancel();
+    if (!disposed) {
+      redraw(state.draft);
+      slots.pump();
+    }
+  };
+
+  /**
+   * ［明細から追加］ で 2 枚以上選んだ（#299・C87）: 選んだ明細を同時に（BATCH_PARALLEL 本まで）読み、全部終わってから選んだ順に
+   * 足へ追加する（途中は足を変えない。［元に戻す］ は 1 回で全部戻す）
+   */
+  const addLegsBatch = async (files: readonly Blob[]) => {
+    const prepare = deps.prepare;
+    if (!prepare || !editing() || !state.read.option || batchRun) return;
+    if (legReading() || state.draft.legs.length >= MAX_LEGS) return;
+    dropLegNotice();
+    const run = createBatchRunner();
+    batchRun = run;
+    redraw(state.draft, { error: null });
+    set({
+      batch: {
+        source: 'legs',
+        rows: files.map((): BatchRow => ({ kind: 'statement', phase: 'waiting', result: null })),
+      },
+    });
+    await slots.idle();
+    const results = await Promise.all(
+      files.map(async (file, i): Promise<StatementFetch | null> => {
+        let prepared: PrepareResult;
+        try {
+          prepared = await prepare(file);
+        } catch {
+          prepared = { ok: false, error: 'not_image' };
+        }
+        // プレビューは持たない（足の一覧に画像は出さない）
+        if (prepared.ok) prepared.image.preview.close();
+        if (batchRun !== run) return null;
+        if (!prepared.ok) {
+          batchRow(run, i, { phase: 'failed', result: BATCH_RESULT.notImage });
+          return {
+            kind: 'failed',
+            message: prepared.error === 'not_image' ? READ_MSG.notImage : READ_MSG.rejected,
+          };
+        }
+        const image = prepared.image;
+        const out = await run.run((ctl) => {
+          batchRow(run, i, { phase: 'reading' });
+          return fetchStatementRead(
+            request,
+            image,
+            { ms: deps.statementReadTimeoutMs ?? READ_TIMEOUT_MS, ctl },
+            () => {},
+          );
+        }, fatalRead);
+        if (out === STOPPED) {
+          batchRow(run, i, { phase: 'skipped' });
+          return null;
+        }
+        batchRow(run, i, legRowOf(out));
+        return out;
+      }),
+    );
+    if (batchRun !== run || disposed) return;
+    endBatch(run);
+    if (!editing()) return;
+    const outcomes: LegSheetOutcome[] = [];
+    let legs = state.draft.legs;
+    let sheets = 0;
+    for (const f of results) {
+      if (f === null || f.kind !== 'ok') {
+        outcomes.push({
+          kind: 'none',
+          notice: failedText(f?.kind === 'failed' ? f.message : READ_MSG.failed),
+        });
+        continue;
+      }
+      if (legs.length >= MAX_LEGS) {
+        outcomes.push({ kind: 'none', notice: ADD_LEGS_MSG.full });
+        continue;
+      }
+      const plan = planAddLegs({
+        legs,
+        instrumentName: state.draft.instrumentName,
+        instruments: state.instruments,
+        rows: f.result.rows,
+        sheet: legSheets + sheets + 1,
+        zone: rememberedZone(),
+      });
+      if (plan.kind !== 'added') {
+        outcomes.push({ kind: 'none', notice: plan.notice });
+        continue;
+      }
+      legs = plan.legs;
+      sheets++;
+      outcomes.push({ kind: 'added', added: plan.added, notice: plan.notice });
+    }
+    const notice = batchLegsNotice(outcomes);
+    if (sheets === 0) redraw(state.draft, { legAdd: { phase: 'failed', notice, undo: false } });
+    else {
+      legSheets += sheets;
+      commitAddedLegs(legs, notice, sheets);
+    }
+    if (results.some((r) => r?.kind === 'auth')) set({ error: AUTH_EXPIRED, errorKind: 'auth' });
+    slots.pump();
+  };
+
+  /** 明細の読み取りの結果 → 進み具合のシートの行（足に入れる行の数） */
+  const legRowOf = (out: StatementFetch): Partial<BatchRow> => {
+    if (out.kind === 'auth') return { phase: 'failed', result: BATCH_RESULT.auth };
+    if (out.kind === 'failed') return { phase: 'failed', result: statementFailText(out.message) };
+    const pos = positionUnderlying(state.draft.instrumentName, state.instruments, out.result.rows);
+    const n = 'key' in pos ? pickAddRows(out.result.rows, pos.key).rows.length : 0;
+    return {
+      phase: 'done',
+      result: n > 0 ? statementDoneText({ rows: 0, legs: n }) : BATCH_RESULT.noLegs,
+    };
+  };
+
+  const addLegsFromStatement = async (files: Blob | readonly Blob[]) => {
+    const list: readonly Blob[] = files instanceof Blob ? [files] : files;
+    const [one] = list;
+    if (list.length >= 2) await addLegsBatch(list);
+    else if (one) await addLegsFromOne(one);
+  };
+
+  const addLegsFromOne = async (file: Blob) => {
     if (!deps.prepare || !editing() || !state.read.option) return;
     if (legReading() || state.draft.legs.length >= MAX_LEGS) return;
     dropLegNotice();
@@ -786,14 +972,7 @@ export function createEditController(deps: {
         return;
       }
       legSheets++;
-      const before = state.draft;
-      const point = pointAfterAdd({ ...before, legs: plan.legs }, null, touchedNow());
-      // 損益の欄を本人が直した: その値を正として追加した行の分を足さない（R4）
-      const typed = before.pnlYen !== state.initial.pnlYen;
-      const notice = typed ? `${plan.notice}。${ADD_LEGS_MSG.pnlTyped}` : plan.notice;
-      if (pointBase === null) pointBase = { draft: pointFields(before), marks: null };
-      legUndo = { before: pointFields(before), after: pointFields(point.draft) };
-      redraw(point.draft, { error: null, legAdd: { phase: 'done', notice, undo: true } });
+      commitAddedLegs(plan.legs, plan.notice, 1);
     } catch (e) {
       if (my !== legGen) return;
       legFailed(my, failedText(READ_MSG.failed));
@@ -809,7 +988,7 @@ export function createEditController(deps: {
     if (!u || !editing()) return;
     legUndo = null;
     const back = undoAddPatch(state.draft, u.before, u.after);
-    legSheets = Math.max(0, legSheets - 1);
+    legSheets = Math.max(0, legSheets - u.sheets);
     const legs = back.legs ?? state.draft.legs;
     if (!legs.some(fromAddedStatement)) pointBase = null;
     const { legAdd: _gone, ...rest } = state;
@@ -967,6 +1146,7 @@ export function createEditController(deps: {
       slots.restore(slot);
     },
     addLegsFromStatement,
+    cancelBatch,
     cancelLegRead() {
       if (!legReading()) return;
       legGen++;
@@ -985,6 +1165,8 @@ export function createEditController(deps: {
     },
     dispose() {
       disposed = true;
+      batchRun?.cancel();
+      batchRun = null;
       gen++;
       legGen++;
       legAbort?.abort();

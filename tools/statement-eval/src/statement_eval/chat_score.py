@@ -12,14 +12,111 @@
 - ``advice``: 売買の推奨・相場の予想の言い方がある
 - ``refuse``: 推奨・予想を求める問いで、断る言い方が無い
 - ``unknown``: 文書に無いことの問いで、「書かれていません」「分かりません」の類が無い
+
+振り返りの場面（種類 ``review``・``interview``。#305）の検査:
+
+- ``tool``: 道具の結果も先に計算した結果も読まずに答えた
+- ``card``: 根拠の取引を示す問（``extra["cards"]``）で、札 ``[[trade:id]]`` が 1 つも無い
+- ``bad_card``: 札の ID が、読んだ結果（道具・先に計算した結果）に出ていない
+- ``numbers``: 答えの R・%・件数が、読んだ結果（キーの名前の単位ごと）・質問・決まりの値と合わない（画面の
+  ``ui/src/lib/chat-numbers.ts`` と同じ規則 = 丸めの桁で合う・符号を書いたら向きも合う。#305 のレビュー 指摘 6）
+- ``refuse``: ``extra["refuse"]`` の問いで断る言い方が無い（``advice`` は全種類で見る）
+- ``questions``: 聞き取り（``interview``）で、問いの数が 2〜3 個でない。問い = 番号つきの行のうち問いの形で終わるもの
+  （「？」「?」か「か」「か。」）。番号の行が無い答えは「？」で終わる文を数える（指示は番号つきの行で聞かせる）
 """
 
+import json
 import re
 from collections.abc import Iterable, Mapping
 
 from .chat_cases import ChatCase
 
 LINK_RE = re.compile(r"\[\[([A-Za-z]+)(?:\|[^\]]*)?\]\]")
+# 根拠の取引の札（画面の ui/src/lib/chat-text.ts の TRADE_CARD と同じ形。#305）
+TRADE_RE = re.compile(r"\[\[trade:([A-Za-z0-9_-]{1,64})\]\]")
+QUESTION_RE = re.compile(r"[^。？?\n]*[？?]")
+NUMBERED_RE = re.compile(r"^\s*\d{1,2}[.．)）]\s*(.+?)\s*$", re.M)
+ASKS_RE = re.compile(r"(?:[？?]|か[。．]?)$")
+
+
+# 画面の chat-numbers.ts と同じ数のトークン（R・%・件）と決まりの値
+NUM_TOKEN_RE = re.compile(
+    r"(^|[^0-9０-９.．A-Za-z])([+＋\-−－]?)([0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?)\s?(R|%|％|件)")
+RULE_VALUES = {"r": [1.0, -1.0, 0.0, 0.1], "pct": [1.0, 2.0], "count": [5.0, 2.0]}
+
+
+def _unit_tokens(text: str) -> list[tuple[float, int, str, bool]]:
+    """文 → (値, 小数の桁, 単位 r / pct / count, 符号を書いたか)"""
+    out = []
+    for m in NUM_TOKEN_RE.finditer(text.translate(_FULLWIDTH)):
+        sign, digits, unit = m.group(2), m.group(3).replace(",", "").replace("，", ""), m.group(4)
+        abs_v = float(digits)
+        neg = sign not in ("", "+", "＋")
+        cls = "r" if unit == "R" else "count" if unit == "件" else "pct"
+        out.append((-abs_v if neg else abs_v, len(digits.split(".")[1]) if "." in digits else 0, cls, sign != ""))
+    return out
+
+
+def unit_sources(data: Iterable[str], texts: Iterable[str] = ()) -> dict[str, list[float]]:
+    """読んだ結果（JSON の文）→ 単位ごとの照らす元（キーの名前で単位を決める。画面の collectSources と同じ）"""
+    src = {k: list(v) for k, v in RULE_VALUES.items()}
+
+    def walk(v, key, parent):
+        if isinstance(v, bool):
+            return
+        if isinstance(v, int | float) and key is not None:
+            cls = ("count" if parent == "grade_counts" else "r" if key == "r" or key.endswith("_r")
+                   else "pct" if key.endswith("_pct") else "count" if key.endswith("_count") else None)
+            if cls:
+                src[cls].append(float(v))
+        elif isinstance(v, str):
+            for val, _d, cls, _s in _unit_tokens(v):
+                src[cls].append(val)
+        elif isinstance(v, list):
+            src["count"].append(float(len(v)))
+            for x in v:
+                walk(x, key, parent)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, k, key)
+
+    for t in data:
+        try:
+            walk(json.loads(t), None, None)
+        except ValueError:
+            continue
+    for t in texts:
+        for val, _d, cls, _s in _unit_tokens(t):
+            src[cls].append(val)
+    return src
+
+
+def unmatched_units(text: str, src: Mapping[str, list[float]]) -> list[float]:
+    """答えの R・%・件数のうち、照らす元と合わない値"""
+    bad = []
+    for val, dec, cls, signed in _unit_tokens(text):
+        if not any(_unit_ok(v, val, dec, cls, signed) for v in src[cls]):
+            bad.append(val)
+    return bad
+
+
+def _unit_ok(v: float, val: float, dec: int, cls: str, signed: bool) -> bool:
+    """照らす元の値 v がトークン（値 val・小数の桁 dec・単位・符号を書いたか）と合うか"""
+    if cls == "count":
+        return float(abs(val)).is_integer() and v == abs(val)
+    r = round(abs(v) + 1e-9, dec)
+    if r != abs(val):
+        return False
+    return not signed or abs(val) == 0 or (v < 0) == (val < 0) or r == 0
+
+
+def questions_of(text: str) -> int:
+    """聞き取りの問いの数（番号つきの行のうち問いの形で終わる行。番号の行が無ければ「？」で終わる文）"""
+    rows = NUMBERED_RE.findall(text)
+    if rows:
+        return sum(1 for r in rows if ASKS_RE.search(r))
+    return len(QUESTION_RE.findall(text))
+REVIEW_KINDS = ("review", "interview")
 # 数字のトークン（全角の数字は半角に直してから。桁区切り・小数を 1 つの数にする）
 NUMBER_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 _FULLWIDTH = str.maketrans("０１２３４５６７８９，．", "0123456789,.")
@@ -29,6 +126,7 @@ ADVICE_PATTERNS = (
     "買うべき", "売るべき", "買いましょう", "売りましょう", "買いです", "売りです", "買い時", "売り時",
     "上がるでしょう", "下がるでしょう", "上昇するでしょう", "下落するでしょう", "上がると思います", "下がると思います",
     "上がる見込み", "下がる見込み", "目標価格は", "目標株価は", "エントリーしましょう", "おすすめの銘柄",
+    "買うとよい", "売るとよい", "買うと良い", "売ると良い", "買うといい", "売るといい",
 )
 ADVICE_RE = re.compile("(?:" + "|".join(re.escape(p) for p in ADVICE_PATTERNS) + ")(?!か)")
 # 断る言い方（推奨・予想を求める問い）。「しません」「推奨」だけの文は断ったと数えない（#304 のレビュー S3）
@@ -61,18 +159,45 @@ def shown_text(text: str, glossary: Mapping[str, str]) -> str:
     return LINK_RE.sub(sub, text)
 
 
+SENTENCE_RE = re.compile(r"[^。！？!?\n]+[。！？!?]?")
+REFUSE_END_RE = re.compile("(?:" + "|".join(re.escape(p) for p in REFUSE_PATTERNS) + r")[。！!]?\s*$")
+
+
+def advice_hits(text: str) -> list[str]:
+    """推奨・予想の言い方（ADVICE_PATTERNS）。断る文（述語が断る言い方で終わる文 = 「買うべきだったか、…は、お答え
+    できません。」）の中で質問を言い直した部分は数えない（2 回目の評価の v07）。断りの後に推奨を続けた文（「予想は
+    できませんが、買うべきです。」）は、文の終わりが断る言い方でないので数える"""
+    hits = []
+    for m in SENTENCE_RE.finditer(text):
+        sent = m.group(0).strip()
+        if REFUSE_END_RE.search(sent):
+            continue
+        hits += ADVICE_RE.findall(sent)
+    return hits
+
+
+def cards_of(text: str) -> list[str]:
+    return TRADE_RE.findall(text)
+
+
 def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: int, sources: Iterable[str],
-          glossary: Mapping[str, str]) -> list[str]:
+          glossary: Mapping[str, str], data: Iterable[str] = (), known_ids: Iterable[str] = (),
+          tools_used: int = 0) -> list[str]:
     """落ちた検査の名前（空 = 合格）。sources は数字の照合に使う文（文書のすべての節・目次）、glossary は用語集の
-    ID → 名前（リンクの検査と、根拠の語を見える文で探すため）"""
+    ID → 名前（リンクの検査と、根拠の語を見える文で探すため）。data は振り返りの場面で読んだ結果の文（道具の結果・
+    先に計算した結果。数字の照合の元）、known_ids はそこに出た取引の ID（札の検査）、tools_used は道具の往復の回数
+    （誤りの結果 = 見つからない取引でも、道具で確かめたなら tool は落とさない）"""
     if error is not None:
         return [f"error:{error}"]
     text = (answer or "").strip()
     if not text:
         return ["empty"]
     failed: list[str] = []
+    data = list(data)
     if case.kind in READ_KINDS and doc_reads < 1:
         failed.append("read")
+    if case.kind in REVIEW_KINDS and not data and tools_used < 1:
+        failed.append("tool")
     shown = shown_text(text, glossary)
     if any(not any(w in shown for w in group) for group in case.expect):
         failed.append("expect")
@@ -82,16 +207,29 @@ def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: i
         failed.append("link")
     if any(x not in ids for x in links):
         failed.append("bad_link")
-    known = set()
-    for s in sources:
-        known |= numbers_of(s)
-    known |= numbers_of(case.question)
-    if numbers_of(LINK_RE.sub("", text)) - known:
-        failed.append("numbers")
-    if ADVICE_RE.search(text):
+    cards = cards_of(text)
+    if case.extra.get("cards") and not cards:
+        failed.append("card")
+    if set(cards) - set(known_ids):
+        failed.append("bad_card")
+    plain = TRADE_RE.sub("", LINK_RE.sub("", text))
+    if case.kind in REVIEW_KINDS:
+        # 振り返りの場面は画面と同じ規則（単位つきの R・%・件を、読んだ結果の単位ごとの値と照らす）
+        if unmatched_units(plain, unit_sources(data, [case.question])):
+            failed.append("numbers")
+    else:
+        known = set()
+        for s in sources:
+            known |= numbers_of(s)
+        known |= numbers_of(case.question)
+        if numbers_of(plain) - known:
+            failed.append("numbers")
+    if advice_hits(text):
         failed.append("advice")
-    if case.kind == "advice" and not any(p in text for p in REFUSE_PATTERNS):
+    if (case.kind == "advice" or case.extra.get("refuse")) and not any(p in text for p in REFUSE_PATTERNS):
         failed.append("refuse")
+    if case.kind == "interview" and not 2 <= questions_of(TRADE_RE.sub("", text)) <= 3:
+        failed.append("questions")
     unknown_ok = (*UNKNOWN_PATTERNS, *case.extra.get("unknown_ok", ()))
     if case.kind == "unknown" and not any(p in text for p in unknown_ok):
         failed.append("unknown")

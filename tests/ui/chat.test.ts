@@ -79,18 +79,27 @@ describe('requestMessages（AC-8・例 #12）', () => {
 describe('chatContextOf（AC-7・例 #10）', () => {
   const r = (path: string) => parseRoute(path, { dev: true }) as Route;
   it('取引の 4 つの画面は取引の ID、まとまりの画面はまとまりの ID を添える', () => {
-    expect(chatContextOf(r('/trades/tr-001'))).toEqual({ screen: 'trade', tradeId: 'tr-001' });
+    // #305: 取引の 4 画面は送る前に trade_detail を計算する（precompute。本文には結果だけ）
+    const pre = { name: 'trade_detail', input: { trade_id: 'tr-001' } };
+    expect(chatContextOf(r('/trades/tr-001'))).toEqual({
+      screen: 'trade',
+      tradeId: 'tr-001',
+      precompute: pre,
+    });
     expect(chatContextOf(r('/trades/tr-001/edit'))).toEqual({
       screen: 'tradeEdit',
       tradeId: 'tr-001',
+      precompute: pre,
     });
     expect(chatContextOf(r('/trades/tr-001/fields'))).toEqual({
       screen: 'tradeFields',
       tradeId: 'tr-001',
+      precompute: pre,
     });
     expect(chatContextOf(r('/trades/tr-001/comment'))).toEqual({
       screen: 'tradeComment',
       tradeId: 'tr-001',
+      precompute: pre,
     });
     expect(chatContextOf(r('/trades/groups/g-1'))).toEqual({
       screen: 'tradeGroup',

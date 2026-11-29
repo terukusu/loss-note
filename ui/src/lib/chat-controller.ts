@@ -9,16 +9,23 @@
 // - 読み上げ（announce）は答えが終わったとき・失敗のときだけ替える（流れの途中は替えない）
 // - 利用状況（GET /api/ai-usage）は開いたとき・答えの後に読み直す（会話の残りの回数・金額の 1 行）
 // - 応答の本文・例外の文字列は持ち出さない（失敗は種類だけ）
+// - 読むだけの道具（#305）: done が道具を待つ終わり方（stop_reason tool_use）なら、画面が道具を実行し（chat-tool-runner.ts。
+//   GET だけ）、結果を付けて続きの要求を送る（本人の文の後 4 回まで。4 回目は実行せず tool_limit）。取引・振り返りの画面では
+//   送る前に道具を 1 つ計算して文脈に入れる（precompute）。道具の往復の発言は履歴に hidden で残し（次の要求に載せる）、見える
+//   のは本人の文と答えだけ。答えの entry に、この発言で読んだ値（facts = 数字の照らす元）と取引（refs = 札）を持つ
+// - ［この取引を振り返る］（ask。8.1 の聞き取り）: 同意がまだなら同意の後に送る
 import { type AiUsageBody, parseAiUsage } from './ai-usage';
 import { AI_USAGE_PATH } from './ai-usage-controller';
 import { NotSignedIn } from './api';
 import {
+  type AssistantMessage,
   answerText,
   bodyBytes,
   CHAT_CONSENT_PATH,
   CHAT_CONSENT_VERSION,
   CHAT_PATH,
   CHAT_TIMEOUT_MS,
+  type ChatBody,
   type ChatContext,
   type ChatFailure,
   type ChatIssue,
@@ -28,14 +35,21 @@ import {
   FAILURE_TEXT,
   failureOfCode,
   failureOfStatus,
+  MAX_BODY_BYTES,
+  MAX_MESSAGES,
+  type PrecomputedItem,
   requestBody,
   type SendBlock,
   sendBlock,
+  type ToolResultMessage,
   type TurnPhase,
   userMessage,
 } from './chat';
 import { type AssistantBlock, isAbort, readChatStream } from './chat-stream';
 import { chatPlainText } from './chat-text';
+import { createToolRunner, type ToolOutcome, type ToolRunner } from './chat-tool-runner';
+import { errorText, MAX_TOOL_ROUNDS, type TradeRef } from './chat-tools';
+import { ymdOf, ymdText } from './period';
 import { type ApiFn, JSON_HEADERS } from './request';
 
 export type ConsentState = 'unknown' | 'checking' | 'needed' | 'saving' | 'granted' | 'failed';
@@ -46,6 +60,23 @@ export interface ChatEntry {
   readonly message: ChatMessage;
   /** 見える文（本人の文・AI の答えの文） */
   readonly text: string;
+  /** 道具の往復の発言（次の要求に載せるが、画面に出さない。#305） */
+  readonly hidden?: true;
+  /** この答えの発言で読んだ道具の結果・計算した結果（数字の照らす元。#305） */
+  readonly facts?: readonly unknown[];
+  /** この答えの発言の道具の結果に出た取引（札。#305） */
+  readonly refs?: readonly TradeRef[];
+}
+
+/** 会話の札の中身（entries と流れの途中の発言に出た取引。ID → 要約） */
+export function refsMap(
+  entries: readonly ChatEntry[],
+  more: readonly TradeRef[] = [],
+): ReadonlyMap<string, TradeRef> {
+  const out = new Map<string, TradeRef>();
+  for (const e of entries) for (const r of e.refs ?? []) out.set(r.id, r);
+  for (const r of more) out.set(r.id, r);
+  return out;
 }
 
 export interface ChatTurn {
@@ -55,12 +86,17 @@ export interface ChatTurn {
   readonly partial: string;
   /** 押した時刻（ms。経過秒の表示） */
   readonly startedAt: number;
+  /** この発言で読んだ取引（流れの途中の札。無い = まだ読んでいない） */
+  readonly refs?: readonly TradeRef[];
 }
 
 export interface ChatFailed {
   readonly text: string;
   readonly partial: string;
   readonly failure: ChatFailure;
+  /** 聞き取りの発言（［もう一度］ で同じ印で送り直す。印はその取引の詳細にいるときだけ付け直す） */
+  readonly mode?: ChatContext['mode'];
+  readonly tradeId?: string;
 }
 
 export interface ChatState {
@@ -93,6 +129,10 @@ export const INITIAL_CHAT: ChatState = {
 
 export interface ChatDeps {
   readonly api: ApiFn;
+  /** 読むだけの道具の実行（テストは差し替える。無ければ api で作る） */
+  readonly runner?: ToolRunner;
+  /** 消した印の取引（道具の集計から外す） */
+  readonly hidden?: () => ReadonlySet<string>;
   /** 今の時刻（ms） */
   readonly now?: () => number;
   /** 時間の上限の時計（テストは差し替える） */
@@ -117,6 +157,10 @@ export interface ChatController {
   stop(): void;
   /** 失敗した発言をもう一度送る */
   retry(ctx: ChatContext | null): void;
+  /**
+   * 決まった発言を送る（［この取引を振り返る］。#305）。同意がまだ・読み込み中なら同意の後に送る。送っている間は何もしない
+   */
+  ask(text: string, ctx: ChatContext | null): void;
   newConversation(): void;
   undoNew(): void;
   /** ログアウト: すべて捨てる（同意の状態も読み直す） */
@@ -124,7 +168,11 @@ export interface ChatController {
 }
 
 type Outcome =
-  | { readonly kind: 'done'; readonly content: readonly AssistantBlock[] }
+  | {
+      readonly kind: 'done';
+      readonly content: readonly AssistantBlock[];
+      readonly stopReason: string | null;
+    }
   | { readonly kind: 'fail'; readonly failure: ChatFailure };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -150,6 +198,11 @@ export function createChatController(deps: ChatDeps): ChatController {
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
   let state: ChatState = INITIAL_CHAT;
+  const runner =
+    deps.runner ??
+    createToolRunner({ api: deps.api, now, ...(deps.hidden ? { hidden: deps.hidden } : {}) });
+  /** 同意の後に送る決まった発言（ask） */
+  let pending: { text: string; ctx: ChatContext | null } | null = null;
   const subs = new Set<(s: ChatState) => void>();
   let seq = 0;
   let entryId = 0;
@@ -236,39 +289,38 @@ export function createChatController(deps: ChatDeps): ChatController {
       limitReached: chatLimitReached(state.usage),
     });
 
-  const fail = (text: string, partial: string, failure: ChatFailure) => {
+  const fail = (text: string, partial: string, failure: ChatFailure, ctx: ChatContext | null) => {
     set({
       turn: null,
-      failed: { text, partial, failure },
+      failed: {
+        text,
+        partial,
+        failure,
+        ...(ctx?.mode ? { mode: ctx.mode, ...(ctx.tradeId ? { tradeId: ctx.tradeId } : {}) } : {}),
+      },
       ...(failure === 'consent' ? { consent: 'needed' as const } : {}),
     });
     announce(FAILURE_TEXT[failure]);
   };
 
-  const run = async (text: string, ctx: ChatContext | null) => {
-    const g = gen;
-    const ctl = new AbortController();
-    const me = { ctl, why: null as ChatFailure | null };
-    running = me;
-    const history = state.entries.map((e) => e.message);
-    const body = requestBody([...history, userMessage(text)], ctx);
-    set({
-      turn: { text, phase: 'sending', partial: '', startedAt: now() },
-      failed: null,
-      undo: null,
-    });
+  /** 1 本の要求を送り、SSE を読む（止める・時間の上限は要求ごと）。partial は届いた文を足していく */
+  const post = async (
+    body: ChatBody,
+    g: number,
+    me: { ctl: AbortController; why: ChatFailure | null },
+    onText: (piece: string) => void,
+  ): Promise<Outcome> => {
     const timer = setTimer(() => {
       me.why = 'timeout';
-      ctl.abort();
+      me.ctl.abort();
     }, CHAT_TIMEOUT_MS);
-    let partial = '';
     let outcome = { kind: 'fail', failure: 'incomplete' } as Outcome;
     try {
       const res = await call(CHAT_PATH, {
         method: 'POST',
         headers: JSON_HEADERS,
         body: JSON.stringify(body),
-        signal: ctl.signal,
+        signal: me.ctl.signal,
       });
       if (res.status !== 200) {
         const { error, issue } = await errorOf(res);
@@ -287,24 +339,19 @@ export function createChatController(deps: ChatDeps): ChatController {
             if (!t) return;
             switch (ev.type) {
               case 'accepted':
-                set({ turn: { ...t, phase: 'accepted' } });
+                set({ turn: { ...t, phase: t.phase === 'tool' ? 'tool' : 'accepted' } });
                 break;
               case 'progress':
                 set({ turn: { ...t, phase: ev.phase } });
                 break;
               case 'text':
-                partial += ev.text;
-                set({ turn: { ...t, phase: 'writing', partial } });
+                onText(ev.text);
                 break;
               case 'tool_use':
                 break;
               case 'done':
-                // 道具はまだ 0 本（#304・#305 で足す）。道具を待つ終わり方は受け取れなかったと同じ
-                outcome =
-                  ev.stopReason === 'tool_use'
-                    ? { kind: 'fail', failure: 'other' }
-                    : { kind: 'done', content: ev.content };
-                // 見える文の無い答え（refusal・空の content・空白だけの文）は履歴に足さない（下の doneContent）
+                // 道具を待つ終わり方（#305）は画面が道具を実行して続きを送る。見える文の無い答えは履歴に足さない（doneContent）
+                outcome = { kind: 'done', content: ev.content, stopReason: ev.stopReason };
                 break;
               case 'error':
                 outcome = { kind: 'fail', failure: failureOfCode(ev.code) };
@@ -314,7 +361,7 @@ export function createChatController(deps: ChatDeps): ChatController {
                 break;
             }
           },
-          ctl.signal,
+          me.ctl.signal,
         );
       }
     } catch (e) {
@@ -325,20 +372,147 @@ export function createChatController(deps: ChatDeps): ChatController {
     } finally {
       clearTimer(timer);
     }
-    if (g !== gen || running !== me) return;
-    running = null;
     if (me.why) outcome = { kind: 'fail', failure: me.why };
+    return outcome;
+  };
+
+  const run = async (text: string, given: ChatContext | null) => {
+    // 今日の日付は送るときに入れ直す（日をまたいで同じ画面にいても、道具の期間と同じ日にする。#305 のレビュー指摘 7）
+    const ctx: ChatContext | null =
+      given && given.today !== undefined ? { ...given, today: ymdText(ymdOf(now())) } : given;
+    const g = gen;
+    const ctl = new AbortController();
+    const me = { ctl, why: null as ChatFailure | null };
+    running = me;
+    runner.begin();
+    const history = state.entries.map((e) => e.message);
+    set({
+      turn: { text, phase: 'sending', partial: '', startedAt: now(), refs: [] },
+      failed: null,
+      undo: null,
+    });
+    let partial = '';
+    const onText = (piece: string) => {
+      partial += piece;
+      const t = state.turn;
+      if (t) set({ turn: { ...t, phase: 'writing', partial } });
+    };
+    // この発言で読んだ値（数字の照らす元）と取引（札）
+    const facts: unknown[] = [];
+    const refs: TradeRef[] = [];
+    const note = (o: ToolOutcome) => {
+      if (o.isError) return;
+      try {
+        facts.push(JSON.parse(o.content) as unknown);
+      } catch {
+        // 結果は runner が JSON にしている（読めなければ照らさない）
+      }
+      refs.push(...o.refs);
+      const t = state.turn;
+      if (t) set({ turn: { ...t, refs: [...refs] } });
+    };
+
+    // 送る前に計算する道具（#305。取引の画面の trade_detail・振り返りの今の期間の review_period）
+    let pre: PrecomputedItem[] = [];
+    if (ctx?.precompute) {
+      const o = await runner.run(ctx.precompute.name, ctx.precompute.input);
+      if (g !== gen || running !== me) return;
+      if (me.ctl.signal.aborted) {
+        running = null;
+        fail(text, '', 'stopped', ctx);
+        return;
+      }
+      if (!o.isError) {
+        pre = [{ name: ctx.precompute.name, input: ctx.precompute.input, result: o.content }];
+        note(o);
+      }
+    }
+
+    const msgs: ChatMessage[] = [...history, userMessage(text)];
+    const turnMsgs: ChatMessage[] = [userMessage(text)];
+    const shownParts: string[] = [];
+    let rounds = 0;
+    let outcome: Outcome = { kind: 'fail', failure: 'incomplete' };
+    for (;;) {
+      // 計算した結果は続きの要求にも同じものを送る（API は文脈を最後の本人の文に毎回足す = 続きでも上流から消えない。
+      // レビュー B2。#305）。入れると大きすぎるときは、その要求から結果なしで送る（AI が道具で読む）
+      let body = requestBody(msgs, ctx, pre);
+      if (pre.length > 0 && bodyBytes(body) > MAX_BODY_BYTES) {
+        pre = [];
+        body = requestBody(msgs, ctx);
+      }
+      if (bodyBytes(body) > MAX_BODY_BYTES || msgs.length > MAX_MESSAGES) {
+        outcome = { kind: 'fail', failure: 'tooLarge' };
+        break;
+      }
+      outcome = await post(body, g, me, onText);
+      if (g !== gen || running !== me) return;
+      if (outcome.kind !== 'done' || outcome.stopReason !== 'tool_use') break;
+      // 道具の往復（#305）: 画面で実行して結果を続きの要求で返す。4 回目は実行せず tool_limit（ここまでで答えさせる）
+      const content = outcome.content.filter((b) => b.type !== 'text' || b.text.trim() !== '');
+      const uses = content.filter(
+        (b): b is Extract<AssistantBlock, { type: 'tool_use' }> => b.type === 'tool_use',
+      );
+      if (uses.length === 0) {
+        outcome = { kind: 'fail', failure: 'other' };
+        break;
+      }
+      // tool_limit を返した後もまだ道具を呼んだ: 5 回目の続きは API が断るので送らない（指摘 4）
+      if (rounds >= MAX_TOOL_ROUNDS) {
+        outcome = { kind: 'fail', failure: 'noAnswer' };
+        break;
+      }
+      const said = answerText(content);
+      if (said !== '') shownParts.push(said);
+      rounds += 1;
+      const t = state.turn;
+      if (t) set({ turn: { ...t, phase: 'tool' } });
+      const results: ToolOutcome[] =
+        rounds >= MAX_TOOL_ROUNDS
+          ? uses.map(() => ({ content: errorText('tool_limit'), isError: true, refs: [] }))
+          : await Promise.all(uses.map((u) => runner.run(u.name, u.input)));
+      if (g !== gen || running !== me) return;
+      if (me.ctl.signal.aborted) {
+        outcome = { kind: 'fail', failure: me.why ?? 'stopped' };
+        break;
+      }
+      for (const r of results) note(r);
+      const assistant: AssistantMessage = { role: 'assistant', content };
+      const reply: ToolResultMessage = {
+        role: 'user',
+        content: uses.map((u, i) => {
+          const r = results[i] as ToolOutcome;
+          return r.isError
+            ? { type: 'tool_result', tool_use_id: u.id, content: r.content, is_error: true }
+            : { type: 'tool_result', tool_use_id: u.id, content: r.content };
+        }),
+      };
+      msgs.push(assistant, reply);
+      turnMsgs.push(assistant, reply);
+      partial = partial === '' ? '' : `${partial}\n\n`;
+    }
+    running = null;
     const content = outcome.kind === 'done' ? doneContent(outcome.content) : null;
-    if (content !== null) {
-      const shown = answerText(content);
+    if (content !== null && outcome.kind === 'done' && outcome.stopReason !== 'tool_use') {
+      const shown = [...shownParts, answerText(content)].join('\n\n');
+      const added: ChatEntry[] = turnMsgs.map((message, i) => {
+        entryId += 1;
+        if (i === 0) return { id: entryId, message, text };
+        return { id: entryId, message, text: '', hidden: true as const };
+      });
       entryId += 1;
-      const user: ChatEntry = { id: entryId, message: userMessage(text), text };
-      entryId += 1;
-      const ai: ChatEntry = { id: entryId, message: { role: 'assistant', content }, text: shown };
-      set({ entries: [...state.entries, user, ai], turn: null, failed: null });
-      announce(`AI の答え: ${chatPlainText(shown)}`);
+      const ai: ChatEntry = {
+        id: entryId,
+        message: { role: 'assistant', content },
+        text: shown,
+        ...(facts.length > 0 ? { facts } : {}),
+        ...(refs.length > 0 ? { refs } : {}),
+      };
+      set({ entries: [...state.entries, ...added, ai], turn: null, failed: null });
+      const all = refsMap([...state.entries]);
+      announce(`AI の答え: ${chatPlainText(shown, { refs: all })}`);
     } else {
-      fail(text, partial, outcome.kind === 'fail' ? outcome.failure : 'noAnswer');
+      fail(text, partial, outcome.kind === 'fail' ? outcome.failure : 'noAnswer', ctx);
     }
     loadUsage();
   };
@@ -371,6 +545,10 @@ export function createChatController(deps: ChatDeps): ChatController {
         if (res.status !== 200) throw new Error('status');
         // 同意を求めて止まった発言は、同意の後の欄に残す（failed のまま。［もう一度］ で送り直せる）
         set({ consent: 'granted' });
+        // 同意の前に押した決まった発言（［この取引を振り返る］）は、同意の後に送る
+        const p = pending;
+        pending = null;
+        if (p && !state.turn && !blockOf(p.text, p.ctx)) void run(p.text, p.ctx);
       } catch (e) {
         if (g !== gen) return;
         set({
@@ -400,8 +578,20 @@ export function createChatController(deps: ChatDeps): ChatController {
     retry(ctx) {
       const f = state.failed;
       if (!f || state.turn || state.consent !== 'granted') return;
-      if (blockOf(f.text, ctx)) return;
-      void run(f.text, ctx);
+      // 聞き取りの発言は同じ印で送り直す（今の画面が取引の詳細のときだけ印が効く = wireContext）
+      const c = f.mode && ctx && ctx.tradeId === f.tradeId ? { ...ctx, mode: f.mode } : ctx;
+      if (blockOf(f.text, c)) return;
+      void run(f.text, c);
+    },
+    ask(text, ctx) {
+      if (state.turn) return;
+      if (state.consent !== 'granted') {
+        pending = { text, ctx };
+        if (state.consent === 'unknown' || state.consent === 'failed') void loadConsent();
+        return;
+      }
+      if (blockOf(text, ctx)) return;
+      void run(text, ctx);
     },
     newConversation() {
       if (state.turn) return;
@@ -417,6 +607,8 @@ export function createChatController(deps: ChatDeps): ChatController {
       gen += 1;
       running?.ctl.abort();
       running = null;
+      pending = null;
+      runner.begin();
       consentLoading = null;
       usageLoading = false;
       usageAgain = false;

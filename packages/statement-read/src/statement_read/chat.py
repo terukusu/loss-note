@@ -79,12 +79,15 @@ _DONE = object()
 
 @dataclass(frozen=True)
 class ChatTool:
-    """画面で実行する道具。check はモデルの入力 → 検査済みの dict（外れたら ValueError。値を持たない）"""
+    """画面で実行する道具。check はモデルの入力 → 検査済みの dict（外れたら ValueError。値を持たない）。
+    result は画面が返した結果（tool_result の content と is_error）の検査（外れたら ValueError。無ければ形を見ない。
+    #305）"""
 
     name: str
     description: str
     input_schema: dict[str, Any]
     check: Callable[[Any], dict]
+    result: Callable[[str, bool], Any] | None = None
 
     def definition(self) -> dict:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}

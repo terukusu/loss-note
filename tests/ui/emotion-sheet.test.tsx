@@ -12,6 +12,7 @@ import {
 import type { StoredTrade } from '../../core/record';
 import { EmotionChoicesView } from '../../ui/src/components/EmotionChoices';
 import { EmotionSheetBody, type EmotionShort } from '../../ui/src/components/Emotions';
+import { INTERVIEW_BUTTON } from '../../ui/src/lib/chat';
 import { DETAIL_SHEET_ID } from '../../ui/src/lib/detail-view';
 import type { EmotionState } from '../../ui/src/lib/emotion-controller';
 import {
@@ -35,7 +36,7 @@ import type { DetailState } from '../../ui/src/lib/trade-detail-controller';
 import { RecordView } from '../../ui/src/pages/Record';
 import { notFoundState, TradeDetailView } from '../../ui/src/pages/TradeDetail';
 import { closedInfoTip } from './helpers/info-tip';
-import { E1, INSTRUMENTS, L1, L2, L3 } from './helpers/trade-examples';
+import { D1, E1, INSTRUMENTS, L1, L2, L3 } from './helpers/trade-examples';
 
 interface El {
   readonly type: string;
@@ -767,5 +768,23 @@ describe('保存の後の短い形（#230 の AC-1〜AC-3・KEEP-4）', () => {
     const tree = shortSheet(null);
     expect(all(tree, (e) => /reflection/.test(cls(e)))).toEqual([]);
     expect(text(tree)).not.toMatch(/Good|More/);
+  });
+});
+
+describe('［この取引を振り返る］（#305 の AC-7・例 #7・#8）', () => {
+  const buttons = (tree: Node[]) =>
+    all(tree, (e) => e.type === 'button').filter((b) => text(b).includes(INTERVIEW_BUTTON));
+  it('判定が B の取引の「なぜ」のカードに出て、押すと頼む', () => {
+    let asked = 0;
+    const tree = detailTree(D1, { onInterview: () => asked++ });
+    const [b] = buttons(tree);
+    expect(b).toBeDefined();
+    ((b as El).props.onClick as () => void)();
+    expect(asked).toBe(1);
+  });
+  it('判定が A・勝ちの取引・入口の無い描画には出さない', () => {
+    expect(buttons(detailTree(L1, { onInterview: noop }))).toHaveLength(0);
+    expect(buttons(detailTree(L2, { onInterview: noop }))).toHaveLength(0);
+    expect(buttons(detailTree(D1))).toHaveLength(0);
   });
 });

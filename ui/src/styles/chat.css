@@ -197,6 +197,38 @@
   font-weight: var(--fw-bold);
 }
 
+/* 根拠の取引の札（#305）: 文の中の押せる札（取引の詳細へ）。文と一緒に折れる */
+.chat__trade {
+  display: inline;
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--s2);
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  white-space: normal;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.chat__trade:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* 読んだ値と合わない数字（#305）: 点線の下線（色に頼らない） */
+.chat__unverified {
+  text-decoration: underline dotted;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.chat__note {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
 /* 進み具合（読み上げの領域にしない。経過秒は読み上げから隠す） */
 .chat__progress {
   display: inline-flex;

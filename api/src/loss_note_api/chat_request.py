@@ -1,12 +1,16 @@
 """会話（AI チャット）の本文の検査と、上流へ送る会話の組み立ての純関数（Issue #302・ADR-0029）。I/O・時刻を持たない。
 
-本文 ``{"messages": [...], "context": {"screen": 画面の名前, "tradeId"?, "groupId"?}}``（``context`` は任意。ID は #303:
-取引の 4 つの画面だけ ``tradeId``・両建てのまとまりの画面だけ ``groupId``。形は画面の経路の ID と同じ）:
+本文 ``{"messages": [...], "context": {"screen": 画面の名前, "tradeId"?, "groupId"?, "today"?, "mode"?,
+"precomputed"?}}``（``context`` は任意。ID は #303: 取引の 4 つの画面だけ ``tradeId``・両建てのまとまりの画面だけ
+``groupId``。形は画面の経路の ID と同じ。#305: ``today`` = 端末の今日 YYYY-MM-DD・``mode`` = ``interview``（取引の
+詳細で tradeId があるときだけ。8.1 の聞き取り）・``precomputed`` = 画面が送る前に計算した読むだけの道具の結果
+``[{name, input, result}]`` 1 つまで。名前・入力・結果は道具の呼び出しと同じ検査 = 結果は許可リスト ``chat_tools``）:
 
 - ``messages`` は 1〜``MAX_MESSAGES`` 件。本人（user）から始まり、AI（assistant）と交互で、最後は本人
 - 本人の発言は、本人の文 1 つ（``{"type": "text", "text"}``。空白だけは不可・``MAX_USER_TEXT`` 字まで）か、直前の
   AI の発言の道具の呼び出し（tool_use）すべてに 1 つずつ答える道具の結果（``{"type": "tool_result", "tool_use_id",
-  "content": 文字, "is_error"?: 真偽}``。``MAX_TOOL_RESULT_TEXT`` 字まで）。直前の AI が道具を呼んでいなければ本人の文
+  "content": 文字, "is_error"?: 真偽}``。``MAX_TOOL_RESULT_TEXT`` 字まで。結果の検査のある道具は許可リストの形・
+  UTF-8 で 6 KiB まで = ``toolResult``。#305）。直前の AI が道具を呼んでいなければ本人の文
 - AI の発言は 1〜``MAX_ASSISTANT_BLOCKS`` 個の block（文 ``{"type": "text", "text"}`` = ``MAX_ASSISTANT_TEXT`` 字まで、
   道具の呼び出し ``{"type": "tool_use", "id", "name", "input"}`` = 登録の道具の名前・入力は道具の検査を通るもの、
   考える過程 ``{"type": "thinking", "thinking", "signature"}`` / ``{"type": "redacted_thinking", "data"}`` = 送り口が
@@ -15,9 +19,11 @@
   外せないように絞る）
 - 知らない鍵・知らない型は誤り。誤りは場所と種類だけ返す（値を返さない）
 
-上流の会話（``upstream_messages``）は検査済みの値から決まった形で組み立て直す。新しい発言（最後が本人の文）のときだけ、
-最後の本人の発言の先頭に文脈の block（``<context>`` で包んだ JSON。列挙の値だけ・``<`` ``>`` は \\u003c・\\u003e に）を
-足す。続きの要求には足さない（文脈は発言のときの画面のまま）。
+上流の会話（``upstream_messages``）は検査済みの値から決まった形で組み立て直す。最後の本人の **文** の発言の先頭に文脈の
+block（``<context>`` で包んだ JSON。``<`` ``>`` は \\u003c・\\u003e に）を足す（新しい発言でも
+道具の往復の続きでも同じ位置。
+続きの要求でも先に計算した結果・聞き取りの印が上流に残る。画面は続きにも同じ文脈を送る。#305 のレビュー B2。組み立ては
+共有の ``chat_prompt.with_context`` = 評価の道具と同じ）。
 """
 
 import json
@@ -26,9 +32,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from statement_read import chat_docs
+from statement_read import chat_docs, chat_tools
 from statement_read.chat import ChatTool, tools_bytes
-from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_block  # noqa: F401
+from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_block, with_context  # noqa: F401
 
 # 会話の指示（system）はサーバーの定数で、画面からは受けない。指示と文脈の包みは共有のパッケージ
 # statement_read.chat_prompt に置く（評価の道具と同じものを使う。#304）。文書が読める起動の指示（目次つき）は
@@ -37,11 +43,12 @@ from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_bloc
 # 本文の上限（UTF-8 のバイト数）。文書の読み（#304）の分を含めた予約額が天井（0.5 USD）の内側に収まる値（#302 の
 # 48 KiB から下げた。ADR-0029 の追記。上限いっぱいの本文の予約額は test_chat_request.py で固定）。画面の
 # ui/src/lib/chat.ts の MAX_BODY_BYTES と同じ値
-MAX_BODY_BYTES = 28 * 1024
+MAX_BODY_BYTES = 24 * 1024
 MAX_MESSAGES = 40
 MAX_USER_TEXT = 2_000
 MAX_ASSISTANT_TEXT = 16_000
-MAX_TOOL_RESULT_TEXT = 8_000
+# 道具の結果の文字数の上限（大きさは道具ごとの結果の検査が UTF-8 で 6 KiB まで = chat_tools.MAX_RESULT_BYTES。#305）
+MAX_TOOL_RESULT_TEXT = chat_tools.MAX_RESULT_BYTES
 MAX_ASSISTANT_BLOCKS = 8
 # 考える過程の block（送り口が返したまま戻す）の文字数の上限。個別には絞らず本文の上限で抑える（AI が返したままの
 # 会話が次の要求で 400 にならないように。#302 のレビューの指摘 4）
@@ -56,6 +63,10 @@ TRADE_SCREENS = frozenset({"trade", "tradeEdit", "tradeFields", "tradeComment"})
 GROUP_SCREENS = frozenset({"tradeGroup"})
 # 取引・まとまりの ID の形（画面の経路 ui/src/lib/routes.ts の TRADE_ID と同じ）
 SCREEN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# 文脈の今日の日付（端末の時間帯の暦日。#305）・聞き取りの印（取引の詳細だけ。#305・設計書 8.1）
+TODAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+MODES = frozenset({"interview"})
+MODE_SCREENS = frozenset({"trade"})
 
 class Bad(Exception):
     """本文の誤り（場所と種類だけ。値を持たない）"""
@@ -79,6 +90,10 @@ class ChatRequest:
     user_chars: int
     # 画面に添える ID（#303。tradeId / groupId のどちらか 1 つまで）
     ids: tuple[tuple[str, str], ...] = ()
+    # 今日の日付・聞き取りの印・先に計算した道具の結果 {name, input, result}（#305）
+    today: str | None = None
+    mode: str | None = None
+    precomputed: tuple[dict, ...] = ()
 
     @property
     def continuation(self) -> bool:
@@ -107,8 +122,18 @@ def _text(value: Any, path: str, limit: int, *, allow_blank: bool = False) -> st
     return value
 
 
-def _user(content: list, path: str, expect_ids: list[str] | None) -> tuple[dict, int, bool]:
-    """本人の発言 → (正規化した発言, 本人の文の字数, 道具の結果か)。expect_ids は直前の AI の tool_use の ID"""
+def _tool_result(tool: ChatTool | None, content: str, is_error: bool, path: str) -> None:
+    """道具の結果の検査（道具に結果の検査があるときだけ。許可リスト・大きさ。#305）。値は返さない"""
+    if tool is None or tool.result is None:
+        return
+    try:
+        tool.result(content, is_error)
+    except (ValueError, TypeError, KeyError):
+        raise Bad(path, "toolResult") from None
+
+
+def _user(content: list, path: str, expect_ids: Mapping[str, ChatTool | None] | None) -> tuple[dict, int, bool]:
+    """本人の発言 → (正規化した発言, 本人の文の字数, 道具の結果か)。expect_ids は直前の AI の tool_use の ID → 道具"""
     if expect_ids:
         if len(content) != len(expect_ids):
             raise Bad(path, "toolPairing")
@@ -128,6 +153,7 @@ def _user(content: list, path: str, expect_ids: list[str] | None) -> tuple[dict,
                 if not isinstance(b["is_error"], bool):
                     raise Bad(f"{p}.is_error", "type")
                 block["is_error"] = b["is_error"]
+            _tool_result(expect_ids[tid], block["content"], block.get("is_error", False), f"{p}.content")
             out.append(block)
         return {"role": "user", "content": out}, 0, True
     if len(content) != 1:
@@ -139,10 +165,11 @@ def _user(content: list, path: str, expect_ids: list[str] | None) -> tuple[dict,
     return {"role": "user", "content": [{"type": "text", "text": text}]}, len(text), False
 
 
-def _assistant(content: list, path: str, tools: Mapping[str, ChatTool]) -> tuple[dict, list[str]]:
+def _assistant(content: list, path: str, tools: Mapping[str, ChatTool]) -> tuple[dict, dict[str, ChatTool]]:
     if len(content) > MAX_ASSISTANT_BLOCKS:
         raise Bad(path, "count")
-    out, ids = [], []
+    out: list[dict] = []
+    ids: dict[str, ChatTool] = {}
     for j, b in enumerate(content):
         p = f"{path}[{j}]"
         if not isinstance(b, dict):
@@ -172,11 +199,32 @@ def _assistant(content: list, path: str, tools: Mapping[str, ChatTool]) -> tuple
                 checked = tool.check(b["input"])
             except (ValueError, TypeError, KeyError):
                 raise Bad(f"{p}.input", "toolInput") from None
-            ids.append(tid)
+            ids[tid] = tool
             out.append({"type": "tool_use", "id": tid, "name": tool.name, "input": checked})
         else:
             raise Bad(f"{p}.type", "type")
     return {"role": "assistant", "content": out}, ids
+
+
+def _precomputed(value: Any, tools: Mapping[str, ChatTool]) -> tuple[dict, ...]:
+    """先に計算した道具の結果（#305）: 1 つまで。名前・入力・結果は道具の呼び出しと同じ検査（結果は読んだ値で持つ）"""
+    if not isinstance(value, list) or not 1 <= len(value) <= chat_tools.MAX_PRECOMPUTED:
+        raise Bad("context.precomputed", "count" if isinstance(value, list) else "type")
+    out = []
+    for j, item in enumerate(value):
+        p = f"context.precomputed[{j}]"
+        _keys(item, p, ("name", "input", "result"))
+        tool = tools.get(item["name"]) if isinstance(item["name"], str) else None
+        if tool is None or tool.result is None:
+            raise Bad(f"{p}.name", "unknownTool")
+        try:
+            checked = tool.check(item["input"])
+        except (ValueError, TypeError, KeyError):
+            raise Bad(f"{p}.input", "toolInput") from None
+        text = _text(item["result"], f"{p}.result", MAX_TOOL_RESULT_TEXT)
+        _tool_result(tool, text, False, f"{p}.result")
+        out.append({"name": tool.name, "input": checked, "result": json.loads(text)})
+    return tuple(out)
 
 
 def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
@@ -184,8 +232,10 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
     _keys(body, "", ("messages",), ("context",))
     screen = None
     ids: list[tuple[str, str]] = []
+    today = mode = None
+    pre: tuple[dict, ...] = ()
     if "context" in body:
-        ctx = _keys(body["context"], "context", ("screen",), ("tradeId", "groupId"))
+        ctx = _keys(body["context"], "context", ("screen",), ("tradeId", "groupId", "today", "mode", "precomputed"))
         if not isinstance(ctx["screen"], str) or ctx["screen"] not in SCREENS:
             raise Bad("context.screen", "invalid")
         screen = ctx["screen"]
@@ -196,13 +246,23 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
             if screen not in allowed or not isinstance(value, str) or not SCREEN_ID.fullmatch(value):
                 raise Bad(f"context.{key}", "invalid")
             ids.append((key, value))
+        if "today" in ctx:
+            if not isinstance(ctx["today"], str) or not TODAY.fullmatch(ctx["today"]):
+                raise Bad("context.today", "invalid")
+            today = ctx["today"]
+        if "mode" in ctx:
+            if ctx["mode"] not in MODES or screen not in MODE_SCREENS or "tradeId" not in ctx:
+                raise Bad("context.mode", "invalid")
+            mode = ctx["mode"]
+        if "precomputed" in ctx:
+            pre = _precomputed(ctx["precomputed"], tools)
     msgs = body["messages"]
     if not isinstance(msgs, list):
         raise Bad("messages", "type")
     if not 1 <= len(msgs) <= MAX_MESSAGES:
         raise Bad("messages", "count")
     out: list[dict] = []
-    expect: list[str] = []
+    expect: dict[str, ChatTool] = {}
     chars = 0
     rounds = 0
     for i, m in enumerate(msgs):
@@ -225,7 +285,8 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
         out.append(msg)
     if out[-1]["role"] != "user":
         raise Bad("messages", "order")
-    return ChatRequest(messages=tuple(out), screen=screen, rounds=rounds, user_chars=chars, ids=tuple(ids))
+    return ChatRequest(messages=tuple(out), screen=screen, rounds=rounds, user_chars=chars, ids=tuple(ids),
+                       today=today, mode=mode, precomputed=pre)
 
 
 THINKING_TYPES = ("thinking", "redacted_thinking")
@@ -241,7 +302,7 @@ def _last_user_text(messages) -> int:
 
 
 def upstream_messages(req: ChatRequest) -> list[dict]:
-    """上流へ送る会話（検査済みの値から組み立て直す）。新しい発言のときだけ最後の本人の発言の先頭に文脈を足す。
+    """上流へ送る会話（検査済みの値から組み立て直す）。最後の本人の文の発言の先頭に文脈を足す（続きでも。B2）。
 
     考える過程の block は、最後の本人の文より後の AI の発言（今の発言の道具の往復の途中。上流が変えずに戻すことを
     求める）にだけ残し、それより前の AI の発言からは落とす（上流は前の発言の考える過程を省くことを許す。変えるのは
@@ -254,10 +315,8 @@ def upstream_messages(req: ChatRequest) -> list[dict]:
             kept = [b for b in content if b["type"] not in THINKING_TYPES]
             content = kept or content
         out.append({"role": m["role"], "content": content})
-    ctx = context_block(req.screen, req.ids)
-    if ctx is not None and not req.continuation:
-        out[-1]["content"] = [ctx, *out[-1]["content"]]
-    return out
+    ctx = context_block(req.screen, req.ids, today=req.today, mode=req.mode, precomputed=req.precomputed)
+    return with_context(out, ctx)
 
 
 def canonical(value: Any) -> str:
@@ -276,8 +335,9 @@ def user_turn_count(req: ChatRequest) -> int:
     return 0 if req.continuation else 1
 
 
-# 画面で実行する道具の登録（#302 では 0 本。#304・#305 で足す。テストは試しの道具を差し込む）
-CHAT_TOOLS: tuple[ChatTool, ...] = ()
+# 画面で実行する道具の登録（#305 の読むだけの 3 本。書く道具は 0 本 = EPIC #307 の終了条件 6。テストは試しの道具を
+# 差し込める）
+CHAT_TOOLS: tuple[ChatTool, ...] = chat_tools.TOOLS
 
 
 def tool_map(tools: tuple[ChatTool, ...]) -> dict[str, ChatTool]:

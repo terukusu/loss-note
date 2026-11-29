@@ -74,3 +74,39 @@ describe('chatBlocks', () => {
     expect(chatPlainText('**LC** は [[tp]] と違う\n\n- 一つ目')).toBe('LC は TP と違う 一つ目');
   });
 });
+
+// ── 根拠の取引の札と数字の印（Issue #305 の AC-5・AC-6・例 #5・#6）──
+describe('札と数字の印（#305）', () => {
+  const ref = {
+    id: 't1',
+    date: '2026-11-15',
+    instrument: '架空指数',
+    side: 'L',
+    gradeName: 'B 悪い損失',
+    grade: 'B' as const,
+  };
+  const refs = new Map([['t1', ref]]);
+  it('知っている ID だけ札・知らない ID は記法を外した文字（例 #5）', () => {
+    const [b] = chatBlocks('広げた取引は [[trade:t1]] と [[trade:zz]]', { refs });
+    const line = b?.kind === 'p' ? b.lines[0] : [];
+    expect(line?.map((x) => x.kind)).toEqual(['text', 'trade', 'text', 'text']);
+    expect(line?.[1]).toMatchObject({ kind: 'trade', text: '11/15 架空指数 L · B 悪い損失' });
+    expect(line?.slice(2).map((x) => x.text)).toEqual([' と ', 'zz']);
+  });
+  it('札の材料が無ければ札にしない', () => {
+    const [b] = chatBlocks('[[trade:t1]]');
+    expect(b?.kind === 'p' ? b.lines[0]?.map((x) => x.kind) : null).toEqual(['text']);
+  });
+  it('照らす元と合わない数字に印（例 #6）', () => {
+    const numbers = { r: [-2.4], pct: [], count: [] };
+    const [b] = chatBlocks('**−2.4R** と 75%', { refs, numbers });
+    const line = b?.kind === 'p' ? (b.lines[0] ?? []) : [];
+    expect(line.filter((x) => x.kind === 'text' && x.unverified).map((x) => x.text)).toEqual([
+      '75%',
+    ]);
+    expect(line[0]).toMatchObject({ text: '−2.4R', bold: true });
+  });
+  it('読み上げは札の文字', () => {
+    expect(chatPlainText('取引 [[trade:t1]]', { refs })).toBe('取引 11/15 架空指数 L · B 悪い損失');
+  });
+});

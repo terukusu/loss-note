@@ -7,6 +7,9 @@
 // - ChatBody・ChatAnswer・ChatButtonView は hook を持たない（テストは関数として呼ぶ）
 // - 答えの文はテキストのノードと部品だけで組む（HTML として入れない。P11）。会話の枠は読み上げの領域にせず、答えが終わった
 //   とき・失敗のときだけ読み上げの領域の文を替える
+// - 答えの [[trade:ID]] は、この会話の道具の結果に出た取引だけ押せる札（取引の詳細へ。会話のシートを閉じる。#305）。道具の
+//   結果を読んだ答えは、R・%・件数を読んだ値と照らし、合わない数に点線の印と答えの下の 1 行（chat-numbers.ts）。道具の往復の
+//   発言（hidden）は描かない
 import { type ComponentChildren, Fragment } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signOutActive } from '../auth/session';
@@ -26,6 +29,8 @@ import {
   chatPresets,
   chatUsageLine,
   FAILURE_TEXT,
+  INTERVIEW_TEXT,
+  interviewContext,
   isSendKey,
   MAX_USER_TEXT,
   NEW_CONVERSATION,
@@ -34,8 +39,17 @@ import {
   type SendBlock,
 } from '../lib/chat';
 import { ChatContext } from '../lib/chat-context';
-import type { ChatController, ChatState } from '../lib/chat-controller';
-import { chatBlocks, type Inline } from '../lib/chat-text';
+import type { ChatController, ChatEntry, ChatState } from '../lib/chat-controller';
+import { refsMap } from '../lib/chat-controller';
+import {
+  collectSources,
+  type NumSources,
+  UNVERIFIED_NOTE,
+  UNVERIFIED_SR,
+  unmatchedTokens,
+} from '../lib/chat-numbers';
+import { type AnswerMarks, chatBlocks, type Inline, withoutCards } from '../lib/chat-text';
+import type { TradeRef } from '../lib/chat-tools';
 import { glossaryHref } from '../lib/glossary-text';
 import { Link } from '../lib/router';
 import '../styles/chat.css';
@@ -92,6 +106,21 @@ function InlineText({
             <Link key={i} class="glink" href={glossaryHref(x.id, from)} onClick={() => onTerm?.()}>
               {x.text}
             </Link>
+          ) : x.kind === 'trade' ? (
+            <Link
+              key={i}
+              class="chat__trade"
+              href={`/trades/${encodeURIComponent(x.ref.id)}`}
+              aria-label={`取引の詳細: ${x.text}`}
+              onClick={() => onTerm?.()}
+            >
+              {x.text}
+            </Link>
+          ) : x.unverified ? (
+            <span key={i} class="chat__unverified">
+              {x.text}
+              <span class="sr-only">{UNVERIFIED_SR}</span>
+            </span>
           ) : (
             x.text
           );
@@ -103,6 +132,8 @@ function InlineText({
 
 export interface ChatAnswerProps {
   readonly text: string;
+  /** 札（この会話の道具の結果に出た取引）と数字の照らす元（#305） */
+  readonly marks?: AnswerMarks | undefined;
   /** 用語のリンクの ?from=（今の画面のパス） */
   readonly from?: string | undefined;
   /** 用語のリンクを押した（会話のシートを閉じる） */
@@ -111,9 +142,13 @@ export interface ChatAnswerProps {
 
 /** AI の答えの文（段落・箇条書き・強調・用語のリンク。hook なし） */
 export function ChatAnswer(p: ChatAnswerProps) {
+  const marks = p.marks ?? {};
+  const unverified = marks.numbers
+    ? unmatchedTokens(withoutCards(p.text), marks.numbers).length > 0
+    : false;
   return (
     <div class="chat__answer">
-      {chatBlocks(p.text).map((b, i) =>
+      {chatBlocks(p.text, marks).map((b, i) =>
         b.kind === 'p' ? (
           <p key={i}>
             {b.lines.map((l, j) => (
@@ -141,9 +176,29 @@ export function ChatAnswer(p: ChatAnswerProps) {
           </ol>
         ),
       )}
+      {unverified ? <p class="chat__note">{UNVERIFIED_NOTE}</p> : null}
     </div>
   );
 }
+
+/** 会話の札と数字の照らす元（entries の道具の結果・本人の文。#305）。流れの途中の発言の札も足す */
+export function conversationMarks(s: ChatState): {
+  readonly refs: ReadonlyMap<string, TradeRef>;
+  readonly numbers: NumSources | null;
+} {
+  const facts = s.entries.flatMap((e) => e.facts ?? []);
+  const said = s.entries.filter((e) => e.message.role === 'user' && !e.hidden).map((e) => e.text);
+  return {
+    refs: refsMap(s.entries, s.turn?.refs ?? []),
+    numbers: facts.length > 0 ? collectSources(facts, said) : null,
+  };
+}
+
+/** 答えの entry の印（道具の結果を読んだ答えだけ数字を照らす） */
+const entryMarks = (e: ChatEntry, m: ReturnType<typeof conversationMarks>): AnswerMarks => ({
+  refs: m.refs,
+  numbers: e.facts && e.facts.length > 0 ? m.numbers : null,
+});
 
 // ── 中身 ──
 
@@ -184,12 +239,13 @@ function AiMessage(p: {
   readonly text: string;
   readonly from?: string | undefined;
   readonly onTerm?: (() => void) | undefined;
+  readonly marks?: AnswerMarks | undefined;
   readonly children?: ComponentChildren;
 }) {
   return (
     <div class="chat__msg chat__msg--ai">
       <span class="sr-only">AI: </span>
-      {p.text ? <ChatAnswer text={p.text} from={p.from} onTerm={p.onTerm} /> : null}
+      {p.text ? <ChatAnswer text={p.text} from={p.from} onTerm={p.onTerm} marks={p.marks} /> : null}
       {p.children ?? null}
     </div>
   );
@@ -308,6 +364,7 @@ export function ChatBody(p: ChatBodyProps) {
     );
   }
   const empty = s.entries.length === 0 && !s.turn && !s.failed;
+  const marks = conversationMarks(s);
   const t = s.turn;
   const f = s.failed;
   return (
@@ -337,16 +394,27 @@ export function ChatBody(p: ChatBodyProps) {
           </div>
         ) : null}
         {s.entries.map((e) =>
-          e.message.role === 'user' ? (
+          e.hidden ? null : e.message.role === 'user' ? (
             <UserBubble key={e.id} text={e.text} />
           ) : (
-            <AiMessage key={e.id} text={e.text} from={p.from} onTerm={p.onTerm} />
+            <AiMessage
+              key={e.id}
+              text={e.text}
+              from={p.from}
+              onTerm={p.onTerm}
+              marks={entryMarks(e, marks)}
+            />
           ),
         )}
         {t ? (
           <>
             <UserBubble text={t.text} id="chat-turn" />
-            <AiMessage text={t.partial} from={p.from} onTerm={p.onTerm}>
+            <AiMessage
+              text={t.partial}
+              from={p.from}
+              onTerm={p.onTerm}
+              marks={{ refs: marks.refs }}
+            >
               <p class="chat__progress">
                 <span class="chat__dots" aria-hidden="true" />
                 {PHASE_TEXT[t.phase]}
@@ -358,7 +426,12 @@ export function ChatBody(p: ChatBodyProps) {
         {f ? (
           <>
             <UserBubble text={f.text} id="chat-turn" />
-            <AiMessage text={f.partial} from={p.from} onTerm={p.onTerm}>
+            <AiMessage
+              text={f.partial}
+              from={p.from}
+              onTerm={p.onTerm}
+              marks={{ refs: marks.refs }}
+            >
               <div class="chat__failed">
                 <p class="chat__error">{FAILURE_TEXT[f.failure]}</p>
                 {canRetry(f.failure) ? (
@@ -437,8 +510,14 @@ export function ChatHost(p: ChatHostProps) {
         controller.open();
         setOpen(true);
       },
+      interview: () => {
+        controller.open();
+        setOpen(true);
+        const ctx = interviewContext(p.context);
+        if (ctx) controller.ask(INTERVIEW_TEXT, ctx);
+      },
     }),
-    [open, controller],
+    [open, controller, p.context],
   );
 
   // 画面が替わったら閉じる（用語のリンクで用語集へ移った。router が先に層の記録を捨てている）

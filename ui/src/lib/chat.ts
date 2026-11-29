@@ -2,24 +2,28 @@
 // - 会話は画面が持ち、毎回全部送る（API は状態を持たない）。AI の発言は done の content のまま持ち、次の要求では最後の
 //   本人の文より前の AI の発言から考える過程の block を落とす（requestMessages。ADR-0029 の決定 4 が許す形。落とすと空に
 //   なる発言は落とさない）
-// - 文脈は今いる画面の名前の列挙と、取引の 4 画面なら取引の ID・まとまりの画面ならまとまりの ID だけ（chatContextOf）
+// - 文脈は今いる画面の名前の列挙と、取引の 4 画面なら取引の ID・まとまりの画面ならまとまりの ID だけ（chatContextOf）。
+//   （#305）端末の今日の日付と、送る前に画面が計算する読むだけの道具（precompute = 取引の 4 画面は trade_detail・振り返りの
+//   3 画面は今の期間の review_period。送る本文では計算した結果 precomputed に替える）・聞き取りの印 mode
 // - 送れない理由（sendBlock）・失敗の種類と文（failureOfStatus・failureOfCode・FAILURE_TEXT）・決定キー（isSendKey）・
 //   質問の例（chatPresets）・同意の文・利用状況の 1 行（chatUsageLine）
 import type { AiUsageBody } from './ai-usage';
 import type { AssistantBlock, ChatPhase } from './chat-stream';
+import { periodInputOf, type ToolName } from './chat-tools';
 import { isEnterCommit } from './keyboard';
+import { parsePeriod, ymdOf, ymdText } from './period';
 import type { Route, RouteName } from './routes';
 
 export const CHAT_PATH = '/api/chat';
 export const CHAT_CONSENT_PATH = '/api/chat/consent';
-/** 同意の版（API の chat.CONSENT_VERSION と同じ。同意の文を変えたら両方を上げる） */
-export const CHAT_CONSENT_VERSION = 1;
+/** 同意の版（API の chat.CONSENT_VERSION と同じ。同意の文を変えたら両方を上げる。#305 で 2） */
+export const CHAT_CONSENT_VERSION = 2;
 /** 本人の文の字数の上限（API の chat_request.MAX_USER_TEXT） */
 export const MAX_USER_TEXT = 2_000;
 /** 発言の数の上限（API の chat_request.MAX_MESSAGES） */
 export const MAX_MESSAGES = 40;
-/** 本文のバイト数の上限（API の chat_request.MAX_BODY_BYTES）。送る前に見るのは余裕を引いた値 */
-export const MAX_BODY_BYTES = 28 * 1024;
+/** 本文のバイト数の上限（API の chat_request.MAX_BODY_BYTES。#305 で道具の定義の分だけ 28 → 24 KiB）。送る前に見るのは余裕を引いた値 */
+export const MAX_BODY_BYTES = 24 * 1024;
 const BODY_MARGIN = 1024;
 /** 画面の側の時間の上限（ms）。API の締め切り 40 秒 + 後始末 8 秒 + 精算の余裕 */
 export const CHAT_TIMEOUT_MS = 75_000;
@@ -40,7 +44,20 @@ export interface AssistantMessage {
   readonly role: 'assistant';
   readonly content: readonly AssistantBlock[];
 }
-export type ChatMessage = UserMessage | AssistantMessage;
+/** 道具の結果の発言（直前の AI の tool_use すべてに 1 つずつ答える。#305） */
+export interface ToolResultBlock {
+  readonly type: 'tool_result';
+  readonly tool_use_id: string;
+  readonly content: string;
+  readonly is_error?: boolean;
+}
+export interface ToolResultMessage {
+  readonly role: 'user';
+  readonly content: readonly ToolResultBlock[];
+}
+export type ChatMessage = UserMessage | ToolResultMessage | AssistantMessage;
+
+const isUserText = (m: ChatMessage): boolean => m.role === 'user' && m.content[0]?.type === 'text';
 
 export const userMessage = (text: string): UserMessage => ({
   role: 'user',
@@ -57,9 +74,12 @@ export function answerText(content: readonly AssistantBlock[]): string {
 
 const isThinking = (b: AssistantBlock) => b.type === 'thinking' || b.type === 'redacted_thinking';
 
-/** 最後の本人の文の位置（道具の結果でない本人の発言。#303 では本人の発言はすべて文） */
+/** 最後の本人の文の位置（道具の結果でない本人の発言） */
 function lastUserText(messages: readonly ChatMessage[]): number {
-  for (let i = messages.length - 1; i >= 0; i--) if (messages[i]?.role === 'user') return i;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && isUserText(m)) return i;
+  }
   return -1;
 }
 
@@ -80,14 +100,51 @@ export function requestMessages(messages: readonly ChatMessage[]): ChatMessage[]
 
 export type ChatScreen = Exclude<RouteName, 'login' | 'parts'>;
 
+/** 送る前に画面が計算する読むだけの道具（#305。名前と入力） */
+export interface PrecomputeCall {
+  readonly name: ToolName;
+  readonly input: object;
+}
+
+/** 計算した結果（本文の context.precomputed の 1 つ。result は tool_result と同じ JSON の文字） */
+export interface PrecomputedItem {
+  readonly name: ToolName;
+  readonly input: object;
+  readonly result: string;
+}
+
+/** 聞き取りの印（取引の詳細の ［この取引を振り返る］。8.1） */
+export type ChatMode = 'interview';
+
 export interface ChatContext {
   readonly screen: ChatScreen;
   readonly tradeId?: string;
   readonly groupId?: string;
+  /** 端末の今日（YYYY-MM-DD。#305） */
+  readonly today?: string;
+  readonly mode?: ChatMode;
+  /** 送る前に計算する道具（画面の中だけ。本文には計算した結果 precomputed を入れる） */
+  readonly precompute?: PrecomputeCall;
 }
 
-/** 今いる画面 → 要求の文脈（ログイン・開発の見本は null = 添えない） */
-export function chatContextOf(route: Route): ChatContext | null {
+/** 本文の文脈（API の chat_request の context の形） */
+export interface WireContext {
+  readonly screen: ChatScreen;
+  readonly tradeId?: string;
+  readonly groupId?: string;
+  readonly today?: string;
+  readonly mode?: ChatMode;
+  readonly precomputed?: readonly PrecomputedItem[];
+}
+
+const REVIEW_SCREENS: ReadonlySet<ChatScreen> = new Set(['review', 'reviewTable', 'reviewTrades']);
+
+/**
+ * 今いる画面 → 要求の文脈（ログイン・開発の見本は null = 添えない）。search は URL の検索部分（振り返りの期間）、now は今日の日付。
+ * 取引の 4 画面は trade_detail、振り返りの 3 画面は今の期間の review_period を送る前に計算する（#305）
+ */
+export function chatContextOf(route: Route, search = '', now?: number): ChatContext | null {
+  const today = now === undefined ? {} : { today: ymdText(ymdOf(now)) };
   switch (route.name) {
     case 'login':
     case 'parts':
@@ -96,23 +153,60 @@ export function chatContextOf(route: Route): ChatContext | null {
     case 'tradeEdit':
     case 'tradeFields':
     case 'tradeComment':
-      return { screen: route.name, tradeId: route.id };
+      return {
+        screen: route.name,
+        tradeId: route.id,
+        ...today,
+        precompute: { name: 'trade_detail', input: { trade_id: route.id } },
+      };
     case 'tradeGroup':
-      return { screen: route.name, groupId: route.id };
+      return { screen: route.name, groupId: route.id, ...today };
     default:
-      return { screen: route.name };
+      return REVIEW_SCREENS.has(route.name)
+        ? {
+            screen: route.name,
+            ...today,
+            precompute: { name: 'review_period', input: periodInputOf(parsePeriod(search)) },
+          }
+        : { screen: route.name, ...today };
   }
+}
+
+/** 聞き取りの文脈（取引の詳細の文脈に印を足す。取引の画面でなければ null） */
+export function interviewContext(ctx: ChatContext | null): ChatContext | null {
+  return ctx && ctx.screen === 'trade' && ctx.tradeId !== undefined
+    ? { ...ctx, mode: 'interview' }
+    : null;
 }
 
 export interface ChatBody {
   readonly messages: readonly ChatMessage[];
-  readonly context?: ChatContext;
+  readonly context?: WireContext;
 }
 
-/** 要求の本文 */
-export function requestBody(messages: readonly ChatMessage[], ctx: ChatContext | null): ChatBody {
+/** 文脈 → 本文の文脈（計算する道具の印を外し、計算した結果を入れる。mode は取引の詳細だけ） */
+export function wireContext(
+  ctx: ChatContext,
+  precomputed: readonly PrecomputedItem[] = [],
+): WireContext {
+  const out: { -readonly [K in keyof WireContext]: WireContext[K] } = { screen: ctx.screen };
+  if (ctx.tradeId !== undefined) out.tradeId = ctx.tradeId;
+  if (ctx.groupId !== undefined) out.groupId = ctx.groupId;
+  if (ctx.today !== undefined) out.today = ctx.today;
+  if (ctx.mode !== undefined && ctx.screen === 'trade' && ctx.tradeId !== undefined)
+    out.mode = ctx.mode;
+  if (precomputed.length > 0) out.precomputed = precomputed;
+  return out;
+}
+
+/** 要求の本文（precomputed は新しい発言のときだけ渡す） */
+export function requestBody(
+  messages: readonly ChatMessage[],
+  ctx: ChatContext | null,
+  precomputed: readonly PrecomputedItem[] = [],
+): ChatBody {
   const m = requestMessages(messages);
-  return ctx ? { messages: m, context: ctx } : { messages: m };
+  return ctx ? { messages: m, context: wireContext(ctx, precomputed) } : { messages: m };
 }
 
 /** 本文の UTF-8 のバイト数 */
@@ -282,7 +376,8 @@ export const PHASE_TEXT: Readonly<Record<TurnPhase, string>> = {
 
 export const CONSENT_LEAD = 'AI に聞く前に、送るものを確認してください。';
 export const CONSENT_ITEMS: readonly string[] = [
-  'AI の提供元（Anthropic）へ送るのは、あなたが書いた質問と、この会話の前の発言、今いる画面の名前（取引の画面では取引の ID、両建てのまとまりの画面ではまとまりの ID）です。',
+  'AI の提供元（Anthropic）へ送るのは、あなたが書いた質問と、この会話の前の発言、今いる画面の名前（取引の画面では取引の ID、両建てのまとまりの画面ではまとまりの ID）と今日の日付です。',
+  '自分の取引を聞いたときは、答えに要る取引の判定・判定の理由・R・リスク（%）・LC の物差しの R・決済までの行動の答え・向き・決済の日・銘柄の名前・心理・Good / More・総評の先頭の 1 行も送ります。Good / More の自分で書いた行と総評の先頭は、書いたまま送ります。資金・損益・価格の金額、口座の名前、チャートの画像、決済明細は送りません。',
   '会話はこのアプリに保存しません。シートを閉じても、アプリを開いている間は残ります。再読み込み・ログアウトで消えます。',
   '会話の回数と金額（目安）には 1 日の上限があります。金額は決済明細の読み取りと合わせて数えます。',
 ];
@@ -299,15 +394,16 @@ type PresetGroup =
   | 'edit'
   | 'trades'
   | 'trade'
+  | 'group'
   | 'review'
   | 'settings'
   | 'glossary';
 
-// 使い方・用語・判定の決まりの質問だけ（答えの根拠の節が使い方の文書・判定の決まり・用語集にある。#304。
-// 例ごとの根拠の節は tests/ui/user-guide.test.ts が文書の目次と突き合わせる）
+// 使い方・用語・判定の決まりの質問（答えの根拠の節が使い方の文書・判定の決まり・用語集にある。#304）と、自分の取引を聞く質問
+// （読むだけの道具か、送る前に計算する結果で答える。#305）。例ごとの根拠は tests/ui/user-guide.test.ts が突き合わせる
 const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
   home: [
-    'このアプリの使い方を教えてください',
+    '最近の取引の振り返りをしてください',
     '計画どおりの勝ちと危ない勝ちの違いは何ですか',
     'R とは何ですか',
   ],
@@ -322,19 +418,24 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
     '「LC を入る前に決めていたか」とは何ですか',
   ],
   trades: [
+    '最近の崩れの取引を挙げてください',
     '一覧の判定の印の意味を教えてください',
     '危ない勝ちとは何ですか',
-    'R が「—」になるのはなぜですか',
   ],
   trade: [
+    'この取引の判定の理由を教えてください',
+    'この取引で計画から外れた所はどこですか',
+    'LC の物差しの見方を教えてください',
+  ],
+  group: [
     'この画面の見方を教えてください',
     'B 悪い損失になるのはどんなときですか',
     'LC の物差しの見方を教えてください',
   ],
   review: [
-    '振り返りの画面の見方を教えてください',
+    'この期間の振り返りをしてください',
+    'いちばん多い崩れ方と、その取引を教えてください',
     '規律コストとは何ですか',
-    '計画どおり率とは何ですか',
   ],
   settings: [
     '許容リスクとは何ですか',
@@ -359,7 +460,7 @@ const PRESET_GROUP: Readonly<Record<ChatScreen, PresetGroup>> = {
   tradeEdit: 'edit',
   tradeFields: 'trade',
   tradeComment: 'trade',
-  tradeGroup: 'trade',
+  tradeGroup: 'group',
   settings: 'settings',
   settingsAccounts: 'settings',
   settingsInstruments: 'settings',
@@ -374,7 +475,17 @@ export function chatPresets(screen: ChatScreen | null): readonly string[] {
   return PRESETS[screen ? PRESET_GROUP[screen] : 'home'];
 }
 
-export const PRESETS_LEAD = '使い方・言葉の意味・判定の決まりを聞けます。';
+export const PRESETS_LEAD = '自分の取引の振り返りと、使い方・言葉の意味・判定の決まりを聞けます。';
+
+// ── 聞き取り（#305。設計書 8.1）──
+
+/** 取引の詳細の「なぜ」のカードのボタン（判定が B・C の取引だけ） */
+export const INTERVIEW_BUTTON = 'この取引を振り返る';
+/** 押したときに送る決まった発言 */
+export const INTERVIEW_TEXT = 'この取引を振り返ります。';
+/** ボタンを出す判定（悪い損失・極悪な損失。8.1 の負けの直後の聞き取り） */
+export const interviewGrade = (grade: string | null | undefined): boolean =>
+  grade === 'B' || grade === 'C';
 
 // ── 利用状況 ──
 

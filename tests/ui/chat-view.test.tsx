@@ -298,3 +298,67 @@ describe('答えの文（AC-9・例 #11）', () => {
     expect(onTerm).toHaveBeenCalled();
   });
 });
+
+describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
+  const ref = {
+    id: 'c3',
+    date: '2026-11-15',
+    instrument: '架空指数',
+    side: 'L',
+    gradeName: 'B 悪い損失',
+    grade: 'B' as const,
+  };
+  it('札は取引の詳細へのリンク・押すとシートを閉じる。合わない数字に印と下の 1 行', () => {
+    let closed = 0;
+    const tree = expand(
+      <ChatAnswer
+        text="[[trade:c3]] は −2.4R、率は 75%"
+        marks={{ refs: new Map([['c3', ref]]), numbers: { r: [-2.4], pct: [], count: [] } }}
+        onTerm={() => closed++}
+      />,
+    );
+    const link = all(tree, (e) => e.type === 'a')[0];
+    expect(link?.props.href).toBe('/trades/c3');
+    expect(text(link as El)).toBe('11/15 架空指数 L · B 悪い損失');
+    ((link as El).props.onClick as () => void)();
+    expect(closed).toBe(1);
+    const marks = all(tree, (e) => String(e.props.class) === 'chat__unverified');
+    expect(marks.map((m) => text(m))).toEqual(['75%（読んだ値と合わない数字）']);
+    expect(all(tree, (e) => String(e.props.class) === 'chat__note')).toHaveLength(1);
+  });
+  it('道具の往復の発言（hidden）は描かない・道具を読んでいない答えは照らさない', () => {
+    const state: ChatState = {
+      ...INITIAL_CHAT,
+      consent: 'granted',
+      entries: [
+        { id: 1, message: userMessage('問い'), text: '問い' },
+        {
+          id: 2,
+          message: {
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 't', name: 'x', input: {} }],
+          },
+          text: '',
+          hidden: true,
+        },
+        {
+          id: 3,
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 't', content: '{}' }],
+          },
+          text: '',
+          hidden: true,
+        },
+        {
+          id: 4,
+          message: { role: 'assistant', content: [{ type: 'text', text: '75%' }] },
+          text: '75%',
+        },
+      ],
+    };
+    const tree = expand(<ChatBody {...props(state)} />);
+    expect(all(tree, (e) => String(e.props.class).includes('chat__msg')).length).toBe(2);
+    expect(all(tree, (e) => String(e.props.class) === 'chat__unverified')).toHaveLength(0);
+  });
+});

@@ -39,7 +39,7 @@
 // - 明細の特徴の覚え（#66）: PUT /api/statement-profiles/<鍵> 本文 { accountId } = 204。鍵が 16 進 32 文字でなければ 404、
 //   口座が無ければ 400 notFound。覚えは profiles（鍵 → 口座の ID）に残す
 // - GET / PUT /api/settings/emotion-tags（#163）: 選択肢に出さないタグ { hidden }。本物と同じ検査の要点で 400
-// - AI に聞く（#303）: GET / PUT /api/chat/consent（版 1）・POST /api/chat（同意が無ければ 403 consent_required。本文は本物の
+// - AI に聞く（#303）: GET / PUT /api/chat/consent（版 2。#305）・POST /api/chat（同意が無ければ 403 consent_required。本文は本物の
 //   chat_request.parse_chat の要点で検査して 400。応答は opts.chats の台本を順に SSE で返す = 事象の並びを塊に分けて流す・
 //   hang なら流した後に止めるまで待つ）。送った本文は chatBodies に残す。GET /api/ai-usage は opts.aiUsage（無ければ架空の既定）
 // 本物との形のずれは api/tests/test_manual_entry_fixture.py・test_statement_entry_fixture.py（画面が作った本文を本物に通す）で塞ぐ
@@ -235,6 +235,20 @@ export function chatBodyOk(b: unknown): boolean {
       if (k === 'screen') continue;
       if (k === 'tradeId' && CHAT_TRADE_SCREENS.has(c.screen as string)) continue;
       if (k === 'groupId' && c.screen === 'tradeGroup') continue;
+      // #305: 今日・聞き取りの印（取引の詳細だけ）・先に計算した道具の結果（1 つ。結果は JSON の文字）
+      if (k === 'today' && /^\d{4}-\d{2}-\d{2}$/.test(String(c.today))) continue;
+      if (k === 'mode' && c.mode === 'interview' && c.screen === 'trade' && 'tradeId' in c)
+        continue;
+      if (k === 'precomputed' && Array.isArray(c.precomputed) && c.precomputed.length === 1) {
+        const p = c.precomputed[0] as Record<string, unknown>;
+        if (
+          Object.keys(p).sort().join() === 'input,name,result' &&
+          ['review_period', 'find_trades', 'trade_detail'].includes(String(p.name)) &&
+          typeof p.result === 'string' &&
+          new TextEncoder().encode(p.result).length <= 6 * 1024
+        )
+          continue;
+      }
       return false;
     }
     if ('tradeId' in c && !CHAT_ID.test(String(c.tradeId))) return false;
@@ -242,11 +256,35 @@ export function chatBodyOk(b: unknown): boolean {
   }
   const msgs = body.messages;
   if (!Array.isArray(msgs) || msgs.length < 1 || msgs.length > 40) return false;
+  let toolIds: string[] = [];
   return (
     msgs.every((m, i) => {
       const r = m as { role?: unknown; content?: unknown };
       if (r.role !== (i % 2 === 0 ? 'user' : 'assistant')) return false;
       if (!Array.isArray(r.content) || r.content.length === 0) return false;
+      if (r.role === 'assistant') {
+        toolIds = (r.content as { type?: unknown; id?: unknown }[])
+          .filter((b) => b.type === 'tool_use')
+          .map((b) => String(b.id));
+        return (r.content as { type?: unknown; text?: unknown }[]).every(
+          (b) => b.type !== 'text' || (typeof b.text === 'string' && b.text.trim() !== ''),
+        );
+      }
+      if (toolIds.length > 0) {
+        // 道具の結果（#305）: 直前の AI の tool_use すべてに 1 つずつ・6 KiB まで
+        const ids = (
+          r.content as { type?: unknown; tool_use_id?: unknown; content?: unknown }[]
+        ).map((b) =>
+          b.type === 'tool_result' &&
+          typeof b.content === 'string' &&
+          new TextEncoder().encode(b.content).length <= 6 * 1024
+            ? String(b.tool_use_id)
+            : '',
+        );
+        const ok = ids.length === toolIds.length && ids.every((x) => toolIds.includes(x));
+        toolIds = [];
+        return ok;
+      }
       if (r.role === 'user') {
         const t = r.content[0] as { type?: unknown; text?: unknown };
         return (
@@ -406,12 +444,12 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     const method = (init.method ?? 'GET').toUpperCase();
     const key = `${method} ${path}`;
     if (key === 'GET /api/ai-usage') return json(200, opts.aiUsage ?? FAKE_USAGE);
-    if (key === 'GET /api/chat/consent') return json(200, { version: 1, consented: chatConsent });
+    if (key === 'GET /api/chat/consent') return json(200, { version: 2, consented: chatConsent });
     if (key === 'PUT /api/chat/consent') {
       const b = JSON.parse(String(init.body)) as unknown;
-      if (JSON.stringify(b) !== '{"version":1}') return json(400, { error: 'invalid' });
+      if (JSON.stringify(b) !== '{"version":2}') return json(400, { error: 'invalid' });
       chatConsent = true;
-      return json(200, { version: 1, consented: true });
+      return json(200, { version: 2, consented: true });
     }
     if (key === 'POST /api/chat') {
       const b = JSON.parse(String(init.body)) as unknown;

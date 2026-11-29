@@ -13,7 +13,8 @@
 | `app_settings.py` | アプリの読み取りのモデル・effort・締め切り |
 | `chat.py` | 会話（AI チャット）の送り口 `ChatSender`（履歴・ストリーミング・画面で実行する道具・文書の道具。守りは `agent_reader` と共有。#302・#304） |
 | `chat_docs.py` | 会話で AI が読む文書（`docs/user-guide/` の使い方・判定の決まり・用語集の写し）の索引と、文書を読む道具 `read_doc`（#304） |
-| `chat_prompt.py` | 会話の指示（system。文書が読めれば目次つき）と文脈の包み。API と評価の道具 `eval-chat` が共有する（#304） |
+| `chat_prompt.py` | 会話の指示（system。文書が読めれば目次つき・読むだけの道具の使い方・数字の規則・札・聞き取り）と文脈の包み（今日の日付・聞き取りの印・先に計算した結果も）。API と評価の道具 `eval-chat` が共有する（#304・#305） |
+| `chat_tools.py` | 会話の画面で実行する読むだけの道具 3 本（`review_period`・`find_trades`・`trade_detail`）の定義・入力の検査・結果の許可リスト（6 KiB まで。#305）。結果は画面が作る |
 
 ```sh
 cd packages/statement-read

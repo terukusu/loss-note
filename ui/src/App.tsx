@@ -214,7 +214,11 @@ export function App(props: AppProps) {
     [],
   );
   // AI に聞く（#303）: アプリの殻に 1 つ。会話は記憶の中だけで、閉じても画面を移っても残し、ログアウトで捨てる
-  const chat = useMemo(() => createChatController({ api }), []);
+  // 読むだけの道具（#305）は消した印の取引を集計から外す（一覧・振り返りと同じ）
+  const chat = useMemo(
+    () => createChatController({ api, hidden: () => deletions.getState().hidden }),
+    [deletions],
+  );
   const [unlinkState, setUnlinkState] = useState<UnlinksState>(unlinks.getState());
   useEffect(() => unlinks.subscribe(setUnlinkState), [unlinks]);
   // 下のシート（#129。9.3）: 1 つでも開いている間は、トーストの取り消しの時間（削除の [元に戻す]・書きかけの知らせ）を止める
@@ -309,6 +313,8 @@ export function App(props: AppProps) {
   // （ホームは /api を読まないので、403 をすぐ受けて「このアカウントでは使えません」を出す。forbidden.ts）
   useEffect(() => onAuthKind(auth.kind, forbiddenFlag, () => api('/api/settings')), [auth.kind]);
 
+  // 会話の文脈（#303。#305 で今日の日付と、振り返りの画面の今の期間 = URL の検索部分を足した）
+  const chatContext = useMemo(() => chatContextOf(route, search, Date.now()), [route, search]);
   const g = gate(auth, route, hrefOf(route), search, { dev }, forbidden);
   useEffect(() => {
     if (g.replace !== undefined) nav.replace(g.replace);
@@ -505,11 +511,7 @@ export function App(props: AppProps) {
                   {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
                   <InfoHost pathKey={hrefOf(route)}>
                     {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
-                    <ChatHost
-                      controller={chat}
-                      context={chatContextOf(route)}
-                      pathKey={hrefOf(route)}
-                    >
+                    <ChatHost controller={chat} context={chatContext} pathKey={hrefOf(route)}>
                       {body}
                     </ChatHost>
                   </InfoHost>

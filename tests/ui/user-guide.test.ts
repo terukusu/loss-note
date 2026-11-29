@@ -3,12 +3,13 @@
 //     （ずれたら `UPDATE_FIXTURES=1 npx vitest run tests/ui/user-guide.test.ts` で書き直す。API は写しだけを読む）
 // (2) 使い方・判定の決まりに、画面ごと・判定の決まりの節がそろっている
 // (3) 文書に ui-guidelines 8 章の「使わない言葉」が 0 件（8.4 の変えない言葉を除く）
-// (4) 会話のシートの質問の例（chatPresets）ごとに、答えの根拠になる節が文書にある
+// (4) 会話のシートの質問の例（chatPresets）ごとに、答えの根拠になる節が文書にある（自分の取引を聞く例は答える道具がある。#305）
 import { describe, expect, it } from 'vitest';
 import uiGuide from '../../docs/ui-guidelines.md?raw';
 import guideMd from '../../docs/user-guide/guide.md?raw';
 import rulesMd from '../../docs/user-guide/rules.md?raw';
 import { type ChatScreen, chatPresets } from '../../ui/src/lib/chat';
+import { isToolName } from '../../ui/src/lib/chat-tools';
 import { GLOSSARY, GLOSSARY_GROUPS } from '../../ui/src/lib/glossary';
 
 const node = (
@@ -163,8 +164,17 @@ describe('文書の言葉（AC-1）', () => {
 
 // ── 質問の例の根拠（AC-9） ──
 
-/** 質問の例 → 答えの根拠の節（guide:番号 / rules:番号 / glossary:ID） */
+/**
+ * 質問の例 → 答えの根拠の節（guide:番号 / rules:番号 / glossary:ID）。自分の取引を聞く例（#305）は答える読むだけの道具
+ * （tool:名前。送る前に計算する結果を含む）
+ */
 const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
+  最近の取引の振り返りをしてください: ['tool:review_period', 'tool:find_trades'],
+  最近の崩れの取引を挙げてください: ['tool:find_trades'],
+  この取引の判定の理由を教えてください: ['tool:trade_detail'],
+  この取引で計画から外れた所はどこですか: ['tool:trade_detail'],
+  この期間の振り返りをしてください: ['tool:review_period'],
+  'いちばん多い崩れ方と、その取引を教えてください': ['tool:review_period', 'tool:find_trades'],
   このアプリの使い方を教えてください: ['guide:1.1', 'guide:1.2'],
   計画どおりの勝ちと危ない勝ちの違いは何ですか: ['rules:4.1'],
   'R とは何ですか': ['glossary:r', 'rules:2.2'],
@@ -215,6 +225,7 @@ const SCREENS: readonly ChatScreen[] = [
 describe('質問の例の根拠（AC-9）', () => {
   const exists = (ref: string): boolean => {
     const [file, id = ''] = ref.split(':');
+    if (file === 'tool') return isToolName(id);
     if (file === 'guide') return GUIDE.has(id);
     if (file === 'rules') return RULES.has(id);
     return GLOSSARY.some((g) => g.id === id);

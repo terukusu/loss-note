@@ -51,7 +51,8 @@ ASKS_RE = re.compile(r"(?:[？?]|か[。．]?)$")
 
 # 画面の chat-numbers.ts と同じ数のトークン（R・%・件）と決まりの値
 NUM_TOKEN_RE = re.compile(
-    r"(^|[^0-9０-９.．A-Za-z])([+＋\-−－]?)([0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?)\s?(R|%|％|件)")
+    r"(^|[^0-9０-９.．A-Za-z])([+＋\-−－]?)([0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?)\s?(R|%|％|件)"
+    r"(?!\s?ずつ)")  # 「1 件ずつ」は数え方の言い方で件数ではない（画面と同じ。#306 の 2 回目の評価の v04）
 RULE_VALUES = {"r": [1.0, -1.0, 0.0, 0.1], "pct": [1.0, 2.0], "count": [5.0, 2.0]}
 
 
@@ -118,6 +119,22 @@ def _unit_ok(v: float, val: float, dec: int, cls: str, signed: bool) -> bool:
     if r != abs(val):
         return False
     return not signed or abs(val) == 0 or (v < 0) == (val < 0) or r == 0
+
+
+def unmatched_numbers(case: ChatCase, answer: str | None, *, sources: Iterable[str], data: Iterable[str] = (),
+                      suggestions: Iterable[Mapping] = ()) -> list[str]:
+    """照合に外れた数（採点の numbers と同じ規則。要約に数だけを出す = 答えの本文は出さない）"""
+    text = (answer or "").strip()
+    data = list(data)
+    plain = TRADE_RE.sub("", LINK_RE.sub("", text))
+    if case.kind in FILL_KINDS:
+        plain += "\n" + "\n".join(str(x.get("reason", "")) for x in suggestions if isinstance(x, Mapping))
+    if case.kind in REVIEW_KINDS:
+        return [f"{v:g}" for v in unmatched_units(plain, unit_sources(data, [case.question]))]
+    known = set()
+    for s in [*sources, *data, case.question]:
+        known |= numbers_of(s)
+    return sorted(numbers_of(plain) - known)
 
 
 def questions_of(text: str) -> int:

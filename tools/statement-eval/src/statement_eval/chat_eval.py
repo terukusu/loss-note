@@ -147,7 +147,8 @@ def ask(sender, case: ChatCase, synthetic: Synthetic | None = None) -> dict:
             messages = [*messages, {"role": "assistant", "content": kept}, {"role": "user", "content": results}]
             continue
         answer = "".join(b.get("text", "") for b in content if b.get("type") == "text")
-        if final.get("stop_reason") not in (None, "end_turn"):
+        # docs_limit（文書を読めずに終わった）は決まった答えの文を持つので答えとして採点する（read・expect で落ちる）
+        if final.get("stop_reason") not in (None, "end_turn", "docs_limit"):
             error = str(final.get("stop_reason"))
         break
     ids: set[str] = set()
@@ -176,7 +177,11 @@ def run(cases: tuple[ChatCase, ...], sender, docs: chat_docs.Docs, system: str, 
         failed = chat_score.score(case, got["answer"], error=got["error"], doc_reads=got["doc_reads"],
                                   sources=sources, glossary=glossary, data=got["data"], known_ids=got["ids"],
                                   tools_used=got["tools"], suggestions=got["suggestions"])
+        # 照合に外れた数そのもの（答えの本文は出さず、数だけ。#306 の 2 回目の評価）
+        unmatched = (chat_score.unmatched_numbers(case, got["answer"], sources=sources, data=got["data"],
+                                                  suggestions=got["suggestions"]) if "numbers" in failed else [])
         rows.append({"id": case.id, "kind": case.kind, "status": "pass" if not failed else "fail", "failed": failed,
+                     "unmatched": unmatched,
                      "doc_reads": got["doc_reads"], "tools": got["tools"], "seconds": got["seconds"],
                      "micro_usd": got["micro_usd"], "answer": got["answer"]})
     return {"rows": rows, "micro_usd": spent}
@@ -202,9 +207,11 @@ def summary_markdown(result: dict) -> str:
         out.append(f"| {k} | {len(ks)} | {sum(r['status'] == 'pass' for r in ks)} |")
     fails = Counter(f.split(":")[0] for r in ran for f in r["failed"])
     out += ["", "落ちた検査: " + ("・".join(f"{k} {v}" for k, v in sorted(fails.items())) or "なし"), "",
-            "| 問 | 種類 | 結果 | 落ちた検査 | 読んだ回数 | 道具の往復 | 秒 |", "|---|---|---|---|---|---|---|"]
+            "| 問 | 種類 | 結果 | 落ちた検査 | 照合に外れた数 | 読んだ回数 | 道具の往復 | 秒 |",
+            "|---|---|---|---|---|---|---|---|"]
     for r in rows:
         out.append(f"| {r['id']} | {r['kind']} | {r['status']} | {'・'.join(r['failed']) or '—'} | "
+                   f"{'・'.join(r.get('unmatched') or []) or '—'} | "
                    f"{r.get('doc_reads', '—')} | {r.get('tools', '—')} | {r.get('seconds', '—')} |")
     return "\n".join(out) + "\n"
 

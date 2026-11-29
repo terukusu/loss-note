@@ -138,3 +138,26 @@ def test_find_trades_off_filter_and_prompt():
     chat_tools.check_result("find_trades", text)
     assert "grade: off の match_count" in chat_prompt.SYSTEM_PROMPT
     assert "モデルの名前・版" in chat_prompt.SYSTEM_PROMPT
+    assert "書かれていないので分かりません" in chat_prompt.SYSTEM_PROMPT
+    assert "お答えできません」と短く断る）" not in chat_prompt.SYSTEM_PROMPT
+
+
+def test_unmatched_numbers_and_ichikenzutsu():
+    """2 回目の評価の v04: 「1 件ずつ」は件数でない（画面と同じ）。照合に外れた数そのものを要約に出す（本文は
+    出さない）"""
+    from statement_eval.chat_cases import REVIEW_CASES
+    from statement_eval.chat_synthetic import Synthetic
+
+    v04 = next(c for c in REVIEW_CASES if c.id == "v04")
+    text, _ = Synthetic.load().run("find_trades", {"period": "7d", "grade": "off"})
+    ok = "崩れの取引は 4 件です。1 件ずつ振り返れます。"
+    assert chat_score.unmatched_numbers(v04, ok, sources=[], data=[text]) == []
+    bad = "崩れの取引は 9 件です。"
+    assert chat_score.unmatched_numbers(v04, bad, sources=[], data=[text]) == ["9"]
+    s = ScriptSender([([{"type": "tool_use", "id": "toolu_1", "name": "find_trades",
+                         "input": {"period": "7d", "grade": "off"}}], "tool_use"), _text(bad + MARK)])
+    result = chat_eval.run((v04,), s, DOCS, "x", max_micro_usd=10_000_000)
+    row = result["rows"][0]
+    assert row["unmatched"] == ["9"]
+    md = chat_eval.summary_markdown(result)
+    assert "| 9 |" in md and MARK not in md

@@ -30,7 +30,7 @@ from helpers.fake_messages_api import (  # noqa: E402
     FakeMessagesApi,
 )
 from statement_read import agent_reader, app_settings, chat_docs, pricing  # noqa: E402
-from statement_read.chat import RESUME_PROMPT, ChatSender, ChatTool, to_cli_name  # noqa: E402
+from statement_read.chat import DOCS_FALLBACK_TEXT, RESUME_PROMPT, ChatSender, ChatTool, to_cli_name  # noqa: E402
 
 from loss_note_api import chat_request  # noqa: E402
 
@@ -335,9 +335,11 @@ def test_read_doc_every_turn_stops_at_max_turns(parent):
         evs = run(doc_sender(api), [user("架空の問い")])
         posts = api.posts()
     assert len(posts) == app_settings.APP_CHAT_MAX_TURNS
-    # 読もうとしたまま終わった答えは、画面が道具を待たないように docs_limit（見える文が無ければ画面は「答えられません
-    # でした」）
-    assert evs[-1]["type"] == "final" and evs[-1]["stop_reason"] == "docs_limit" and evs[-1]["content"] == []
+    # 読もうとしたまま終わった答えは、画面が道具を待たないように docs_limit。見える文が無ければ決まった答え（答え
+    # られないと言う）を足す（空の答えで終わらせない。#306 の 2 回目の評価の g10）
+    assert evs[-1]["type"] == "final" and evs[-1]["stop_reason"] == "docs_limit"
+    assert evs[-1]["content"] == [{"type": "text", "text": DOCS_FALLBACK_TEXT}]
+    assert {"type": "text", "text": DOCS_FALLBACK_TEXT} in evs
     assert not [e for e in evs if e["type"] == "tool_use"]
 
 

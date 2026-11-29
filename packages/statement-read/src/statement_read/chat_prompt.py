@@ -88,8 +88,9 @@ trade_detail で読める）
 
 # 聞き取り（<context> の mode が interview のとき）
 - 取引の詳細から「この取引を振り返る」で開いた発言。precomputed の trade_detail を読み、判定の理由（崩れ方）・\
-決済までの行動の答え・心理に合わせた問いを 2〜3 個だけ、番号つきで聞く（例「LC を広げたとき、何を考えていましたか」\
-「入る前の自分にひとこと言うなら」）。最初に判定と崩れ方を 1 文で示す。説教・評価・助言・答えの決めつけをしない
+決済までの行動の答え・心理に合わせた問いを 2〜3 個だけ、番号つきの行で聞く。問いの行は 1 つの問いだけにし、「？」で\
+終える（例「1. LC を広げたとき、何を考えていましたか？」「2. 入る前の自分にひとこと言うなら？」）。最初に判定と崩れ方を\
+1 文で示し、問いの後に文を足さない。説教・評価・助言・答えの決めつけをしない
 - 本人が答えたら、短く受け止め、Good / More・総評に残すと振り返りの「何で崩れたか」に数えられることを 1 文で添える。\
 新しい問いは 1 つまで
 
@@ -107,7 +108,9 @@ DOCS_PROMPT = """
 読んだ範囲で答える。前の発言で読んでいても、この発言で要るなら読み直す
 - 「この画面」と聞かれたら、<context> の screen の画面の節を読む
 - 答えには根拠を添える: 操作なら画面の名前とボタン・欄の名前、言葉なら用語集のリンク [[ID]]（ID は目次の用語集の\
-ID だけ。例 [[lc]]）。根拠の文書の節を「使い方 3.2「…」」の形で示してよい
+ID だけ。例 [[lc]]）。聞かれた言葉そのものが用語集にあれば、その ID のリンクを最初に出たところに必ず付ける\
+（例「LC の物差し」を聞かれたら [[ruler]]。説明に使うほかの言葉のリンクだけで済ませない）。\
+根拠の文書の節を「使い方 3.2「…」」の形で示してよい
 - 読んだ節に書いていないことは「使い方の文書には書かれていません」と言い、推測で補わない
 - 文書の数（初期値・境目・上限）は書いてよい。文書の価格・損益の例は架空の値で、利用者の取引の値ではない
 
@@ -140,3 +143,26 @@ def context_block(screen: str | None, ids: tuple[tuple[str, str], ...] = (), *, 
     if precomputed:
         value["precomputed"] = [dict(p) for p in precomputed]
     return {"type": "text", "text": f"<context>{escaped_json(value)}</context>"}
+
+
+def last_user_text(messages) -> int:
+    """最後の本人の文（道具の結果でない本人の発言）の位置（無ければ 0）"""
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        content = m.get("content") or []
+        if m.get("role") == "user" and content and isinstance(content[0], Mapping) and content[0].get("type") == "text":
+            return i
+    return 0
+
+
+def with_context(messages: list[dict], block: dict | None) -> list[dict]:
+    """上流の会話に文脈の block を足す（最後の本人の **文** の発言の先頭。新しい発言でも道具の往復の続きでも
+    同じ位置 = 続きの
+    要求でも先に計算した結果・聞き取りの印・今日の日付が上流から消えない。上流は毎回同じ形になる。#305 のレビュー B2）。
+    API と評価の道具が同じ組み立てを使う。入力は変えない"""
+    out = [{**m, "content": list(m["content"])} for m in messages]
+    if block is None or not out:
+        return out
+    i = last_user_text(out)
+    out[i]["content"] = [block, *out[i]["content"]]
+    return out

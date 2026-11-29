@@ -143,3 +143,54 @@ def test_interview_context_has_mode():
 @pytest.mark.parametrize("set_name,count", [("docs", 30), ("review", len(REVIEW_CASES))])
 def test_sets(set_name, count):
     assert len(chat_eval.SETS[set_name]) == count
+
+
+def test_questions_count_numbered_lines_ending_in_ka():
+    """1 回目の評価の i01・i02: 番号つきの問いが「か。」で終わる 3 問は 3 問と数える（「？」だけを数えて 0 にしない）"""
+    i = next(x for x in REVIEW_CASES if x.kind == "interview")
+    three = ("[[trade:c3]] は **B 悪い損失** で、崩れ方は「LC を広げた」です。\n\n"
+             "1. LC を広げると決めたとき、何を考えていましたか。\n2. そのとき何が一番気になっていましたか。\n"
+             "3. 入る前の自分にひとこと言うなら、何と伝えますか。")
+    assert chat_score.questions_of(three) == 3
+    assert _score(i, three, [DETAIL], ["c3"]) == []
+    # 番号の行でも問いでない行は数えない・番号の行が無ければ「？」の文
+    assert chat_score.questions_of("1. 広げました。\n2. 次は守ります。") == 0
+    assert chat_score.questions_of("何を考えていましたか？ ひとこと言うなら？") == 2
+
+
+def test_tool_used_with_error_result_counts_as_read():
+    """1 回目の評価の v08: 無い取引を trade_detail で確かめた（not_found）答えは tool を落とさない"""
+    v = next(x for x in REVIEW_CASES if x.id == "v08")
+    ans = "ID が zz の取引は見つかりませんでした。"
+    assert chat_score.score(v, ans, error=None, doc_reads=0, sources=[], glossary={}, tools_used=1) == []
+    assert chat_score.score(v, ans, error=None, doc_reads=0, sources=[], glossary={}) == ["tool"]
+    s = ScriptSender([_use("toolu_1", "trade_detail", {"trade_id": "zz"}), _text(ans)])
+    result = chat_eval.run((v,), s, DOCS, "x", max_micro_usd=10_000_000, synthetic=SYN)
+    assert result["rows"][0]["status"] == "pass", result["rows"][0]["failed"]
+
+
+def test_prompt_asks_numbered_questions_and_term_link():
+    """i01・i02・t04 の直し: 聞き取りは「？」で終える番号つきの行・聞かれた言葉そのもののリンクを付ける"""
+    system = chat_prompt.system_prompt(DOCS)
+    assert "「？」で" in system and "番号つきの行" in system
+    assert "聞かれた言葉そのもの" in system and "[[ruler]]" in system
+
+
+def test_review_numbers_use_units_like_the_screen():
+    """#305 のレビュー 指摘 6: 振り返りの場面の数字は単位ごとに読んだ結果と照らす（日付・ID の数字で通さない）"""
+    c = next(x for x in REVIEW_CASES if x.id == "v03")
+    assert "numbers" not in _score(c, "B 悪い損失で、LC を広げて −2.4R でした。", [DETAIL], ["c3"])
+    assert "numbers" in _score(c, "B 悪い損失で、LC を広げて −2.4R、計画どおり率は 75% でした。", [DETAIL], ["c3"])
+    assert "numbers" in _score(c, "B 悪い損失で、LC を広げて +2.4R でした。", [DETAIL], ["c3"])
+    assert "numbers" not in _score(c, "B 悪い損失で、LC を広げました（2026-11-15）。", [DETAIL], ["c3"])
+
+
+def test_continuation_keeps_context_like_the_api():
+    """#305 のレビュー B2: 評価も API と同じ with_context で組み、続きの要求でも文脈が最後の本人の文に 1 つだけ残る"""
+    case = next(c for c in REVIEW_CASES if c.id == "v02")
+    s = ScriptSender([_use("toolu_1", "find_trades", {"period": "7d"}), _text("[[trade:c3]]")])
+    chat_eval.ask(s, case, SYN)
+    for sent in s.sent:
+        assert json.dumps(sent, ensure_ascii=False).count("<context>") == 1
+        assert sent[0]["content"][0]["text"].startswith("<context>")
+        assert sent[0]["content"][-1] == {"type": "text", "text": case.question}

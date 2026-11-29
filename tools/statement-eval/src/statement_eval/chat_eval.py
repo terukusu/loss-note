@@ -75,13 +75,16 @@ def ask(sender, case: ChatCase, synthetic: Synthetic | None = None) -> dict:
     """1 問を送る → {answer, error, doc_reads, micro_usd, seconds, data, ids, tools}（answer は最後の発言の見える文。
     data は読んだ結果の文・ids は結果に出た取引の ID・tools は道具の往復の回数）"""
     ctx, data = _context(case, synthetic)
-    messages: list[dict] = [{"role": "user", "content": [ctx, {"type": "text", "text": case.question}]}]
+    # 本番と同じ組み立て: 会話は文脈の無い発言で持ち、送るたびに共有の with_context で最後の本人の文に文脈を足す（API の
+    # upstream_messages と同じ = 道具の往復の続きでも同じ文脈。#305 のレビュー B2）
+    messages: list[dict] = [{"role": "user", "content": [{"type": "text", "text": case.question}]}]
     started = time.monotonic()
     answer, error, reads, cost, rounds = None, None, 0, 0, 0
     while True:
         deadline = time.monotonic() + app_settings.APP_CHAT_DEADLINE_SECONDS
         final = None
-        for ev in sender.stream(messages, deadline, close_seconds=app_settings.APP_CHAT_CLOSE_SECONDS):
+        for ev in sender.stream(chat_prompt.with_context(messages, ctx), deadline,
+                                close_seconds=app_settings.APP_CHAT_CLOSE_SECONDS):
             kind = ev.get("type")
             if kind == "meta" and isinstance(ev.get("doc_reads"), int):
                 reads += ev["doc_reads"]
@@ -141,7 +144,8 @@ def run(cases: tuple[ChatCase, ...], sender, docs: chat_docs.Docs, system: str, 
         got = ask(sender, case, synthetic if case.kind in REVIEW_KINDS else None)
         spent += got["micro_usd"]
         failed = chat_score.score(case, got["answer"], error=got["error"], doc_reads=got["doc_reads"],
-                                  sources=sources, glossary=glossary, data=got["data"], known_ids=got["ids"])
+                                  sources=sources, glossary=glossary, data=got["data"], known_ids=got["ids"],
+                                  tools_used=got["tools"])
         rows.append({"id": case.id, "kind": case.kind, "status": "pass" if not failed else "fail", "failed": failed,
                      "doc_reads": got["doc_reads"], "tools": got["tools"], "seconds": got["seconds"],
                      "micro_usd": got["micro_usd"], "answer": got["answer"]})

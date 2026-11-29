@@ -26,8 +26,10 @@ from helpers.fake_messages_api import (  # noqa: E402
     TOOL_INPUT,
     FakeMessagesApi,
 )
-from statement_read import agent_reader, app_settings  # noqa: E402
+from statement_read import agent_reader, app_settings, pricing  # noqa: E402
 from statement_read.chat import RESUME_PROMPT, ChatSender, ChatTool, to_cli_name  # noqa: E402
+
+from loss_note_api import chat_request  # noqa: E402
 
 BUNDLED = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
 pytestmark = pytest.mark.skipif(not BUNDLED.exists(),
@@ -108,6 +110,14 @@ def run(s: ChatSender, messages: list[dict]) -> list[dict]:
     return list(s.stream(messages, time.monotonic() + 60))
 
 
+def assert_input_within_bound(post: dict, messages: list[dict], tools=()) -> None:
+    """予約額の入力の上界の前提（レビューの指摘 2）: CLI が上流へ送る本文の UTF-8 のバイト数（トークン数 ≤ バイト数）が
+    送った会話・指示・道具の定義のバイト数 + CLI の上乗せ以下"""
+    sent = len(json.dumps(post["body"], ensure_ascii=False).encode("utf-8"))
+    bound = chat_request.input_bytes(messages, SYSTEM, tuple(tools)) + pricing.CLI_OVERHEAD_TOKENS
+    assert sent <= bound, (sent, bound)
+
+
 def test_history_reaches_upstream_in_order(parent):
     """AC-2: 3 件の会話の前の 2 件が、本人の文・AI の答えの順で上流に届く（履歴は session_store + resume）"""
     msgs = [user("架空の最初の問い"), {"role": "assistant", "content": [{"type": "text", "text": "架空の最初の答え"}]},
@@ -121,6 +131,7 @@ def test_history_reaches_upstream_in_order(parent):
     assert len(posts) == 1  # 上流は 1 回（再試行しない・道具の往復を CLI がしない）
     body = posts[0]["body"]
     assert strip(body["messages"]) == msgs
+    assert_input_within_bound(posts[0], msgs)
     # 送り口が決めた引数: モデル・effort・最大出力・system（CLI が前に足す block の後ろ）・組み込みのツールなし
     assert body["model"] == app_settings.APP_CHAT_MODEL
     assert body["max_tokens"] == app_settings.APP_CHAT_MAX_OUTPUT_TOKENS
@@ -168,6 +179,7 @@ def test_tool_roundtrip_through_real_cli(parent):
         posts = api.posts()
     assert evs2[-1]["type"] == "final" and evs2[-1]["stop_reason"] == "end_turn"
     assert len(posts) == 1
+    assert_input_within_bound(posts[0], nxt, (PROBE,))
     got = strip(posts[0]["body"]["messages"])
     # 最後の user（道具の結果）の末尾に CLI が RESUME_PROMPT の文を 1 つ足す。それを除けば送った会話と同じ
     assert got[-1]["content"][-1] == {"type": "text", "text": RESUME_PROMPT}
@@ -177,6 +189,21 @@ def test_tool_roundtrip_through_real_cli(parent):
     assert got == want
     # 続きの要求にも道具の定義が載る（入力の stream を結果まで開けておく）
     assert to_cli_name("probe") in [t["name"] for t in posts[0]["body"].get("tools") or []]
+
+
+def test_max_tokens_recovery_requests_are_counted_in_reserve(parent):
+    """レビューの指摘 1: 答えが最大出力に届いて止まると、CLI は max_turns = 1 でも「続きを書け」の要求を自分で足す。
+    その回数（1 + 3 = 4 回）を予約額の式の turn に入れている（APP_CHAT_RESERVE_TURNS）。終わりは error max_tokens"""
+    msgs = [user("架空の長い答えになる問い")]
+    with FakeMessagesApi("max_tokens") as api:
+        evs = run(sender(api), msgs)
+        posts = api.posts()
+    assert len(posts) == app_settings.APP_CHAT_RESERVE_TURNS == 4
+    assert evs[-1]["type"] == "error" and evs[-1]["code"] == "max_tokens"
+    # 続きの要求ごとの本文の伸びは前の出力の分だけ（式の「前の出力 M を書き込みとして数える」の前提）
+    sizes = [len(json.dumps(p["body"], ensure_ascii=False).encode()) for p in posts]
+    assert sizes == sorted(sizes)
+    assert_input_within_bound(posts[0], msgs)
 
 
 def test_at_path_is_not_read(parent, tmp_path_factory):

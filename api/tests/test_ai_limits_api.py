@@ -19,15 +19,7 @@ from statement_read import app_settings, pricing
 
 from loss_note_api.allowlist import ALLOWED_EMAILS_VAR
 from loss_note_api.app import create_app
-from loss_note_api.read_limits import (
-    BYPASS_EMAILS_VAR,
-    DAILY_MICRO_USD_DEFAULT,
-    DAILY_USD_VAR,
-    PER_USER_MICRO_USD_DEFAULT,
-    USER_COUNT_VAR,
-    USER_USD_VAR,
-    ReadLimits,
-)
+from loss_note_api.read_limits import BYPASS_EMAILS_VAR, DAILY_USD_VAR, USER_COUNT_VAR, USER_USD_VAR, ReadLimits
 from loss_note_api.runtime import AUTH_EMULATOR, FIRESTORE_EMULATOR
 from loss_note_api.store import READ_DAYS, READ_SPEND, FirestoreStore
 
@@ -39,13 +31,11 @@ IMAGE = png(800, 600, size=2_000)
 BYPASS = "fictional.bypass@example.com"
 OTHER = "fictional.normal@example.com"
 P = ReadLimits().reserve_micro_usd
-# 例の表の境界（P の式。#66 で予約額が変わっても表の意味を保つ）: 計上額 + P がちょうど利用者の上限（既定。#302 で
-# 3.00 USD）/ 1 µUSD 越える / 全体の上限（既定。#302 で 5.00 USD）を 1 µUSD 越える
-U = PER_USER_MICRO_USD_DEFAULT
-W = DAILY_MICRO_USD_DEFAULT
-AT_USER = U - P
+# 例の表の境界（P の式。#66 で予約額が変わっても表の意味を保つ）: 計上額 + P がちょうど利用者の上限 3.00 USD /
+# 1 µUSD 越える / 全体の上限 5.00 USD を 1 µUSD 越える（#302 で既定を 1.00 / 2.00 USD から上げた）
+AT_USER = 3_000_000 - P
 OVER_USER = AT_USER + 1
-OVER_DAILY = W - P + 1
+OVER_DAILY = 5_000_000 - P + 1
 SETTLED = 10_000  # 偽の SDK の既定の精算の額
 NOON_1118 = 1_794_970_800_000  # 2026-11-18 03:00 UTC = 日本時間 11-18 の 12:00
 D1118 = "2026-11-18"
@@ -53,10 +43,9 @@ D1118 = "2026-11-18"
 
 def test_reserve_is_the_issue_value():
     # 例の表の前提: 予約額は pricing の式から（値を固定するのは packages の test_pricing.py の 1 か所。#66 AC-9）。
-    # 例の表の境界は P の式で書く。既定（#302 で利用者 3.00 USD・全体 5.00 USD）に明細の予約額が 10 回分・17 回分入る
+    # 例の表の境界は P の式で書く。既定（#302 から利用者 3.00 USD・全体 5.00 USD）に 10 回分・17 回分が入る
     assert P == pricing.reserve_micro_usd(app_settings.APP_MODEL, app_settings.APP_MAX_OUTPUT_TOKENS)
-    assert (U, W) == (3_000_000, 5_000_000)
-    assert (U // P, W // P) == (10, 17)
+    assert 10 * P <= 3_000_000 < 11 * P and 17 * P <= 5_000_000 < 18 * P
 
 
 class Ledger:
@@ -207,9 +196,9 @@ def test_user_ledger_without_micro(make, sdk):
 
 
 def test_user_ledger_without_micro_closes_when_estimate_exceeds(make, sdk, capfd):
-    # 回数 × P + P が利用者の上限を越える回数 → 利用者の費用で 429（0 として扱わない）。バイパスは通る
+    # 11 回 → 11P = 3,142,788 > 3,000,000 → 利用者の費用で 429（0 として扱わない）。バイパスは通る
     c = make()
-    c.ledger.seed(A, {"count": U // P}, None)
+    c.ledger.seed(A, {"count": 11}, None)
     capfd.readouterr()
     res = c.post()
     _out, err = capfd.readouterr()
@@ -224,8 +213,8 @@ def test_user_ledger_negative_micro_is_not_zero(make, sdk):
     c.ledger.seed(A, {"count": 1, "microUsd": -200_000}, None)
     assert c.post().status_code == 200
     assert c.ledger.user(A) == {"count": 2, "microUsd": P + SETTLED}
-    c.ledger.seed(A, {"count": U // P, "microUsd": -1}, None)
-    assert c.post().status_code == 429  # (U // P)·P + P > 上限（0 として扱えば送れてしまう）
+    c.ledger.seed(A, {"count": 10, "microUsd": -1}, None)
+    assert c.post().status_code == 429  # 10P + P > 3,000,000（0 として扱えば送れてしまう）
 
 
 def test_settle_failure_keeps_reserve_in_both(store_kind, make, sdk):
@@ -239,10 +228,9 @@ def test_settle_failure_keeps_reserve_in_both(store_kind, make, sdk):
 
 
 def test_concurrent_user_spend(make, sdk, store_kind):
-    # 利用者の計上 = 上限 − 予約額 − 1,000 µUSD → 予約額 1 回分だけ入る（2 回分は上限を越える）。同時に 4 つ
-    seeded = U - P - 1_000
+    # 利用者の計上 2.50 USD → 予約額 1 回分だけ入る（2 回分 = 3,071,416 > 3,000,000）。同時に 4 つ
     c = make()
-    c.ledger.seed(A, {"count": 1, "microUsd": seeded}, None)
+    c.ledger.seed(A, {"count": 1, "microUsd": 2_500_000}, None)
     sdk.result_usage, sdk.result_cost = None, None  # 精算しない（予約額のまま）
     start = threading.Event()
     codes: list[int] = []
@@ -262,7 +250,7 @@ def test_concurrent_user_spend(make, sdk, store_kind):
         t.join(timeout=60)
     sent = codes.count(200)
     assert len(sdk.calls) == sent <= 1
-    assert c.ledger.user(A)["microUsd"] == seeded + sent * P
+    assert c.ledger.user(A)["microUsd"] == 2_500_000 + sent * P
     assert set(codes) <= {200, 429, 503}
     if store_kind == "memory":
         assert sent == 1 and codes.count(429) == 3
@@ -321,7 +309,7 @@ def test_prepare_is_503_on_bad_limit_env(make, sdk, capfd):
 def test_limit_env_values_apply(make, sdk):
     # 全体の上限を 6 USD に上げると、既定（5 USD）なら止まる計上でも送れる
     c = make(**{DAILY_USD_VAR: "6"})
-    c.ledger.seed(A, None, {"count": 9, "microUsd": W - 100_000})
+    c.ledger.seed(A, None, {"count": 9, "microUsd": 4_900_000})
     assert c.post().status_code == 200
     # 回数 0 = バイパスの利用者だけ送れる
     c = make(**{USER_COUNT_VAR: "0"})

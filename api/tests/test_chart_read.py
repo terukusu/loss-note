@@ -348,7 +348,7 @@ def test_bypass_still_hits_daily_limit(make_client, sdk):
     store = MemoryStore()
     c = make_client(env=base_env(ANTHROPIC_API_KEY=CRED_MARKER, **{BYPASS_EMAILS_VAR: BYPASS}), store=store,
                     limits=None)
-    store.spend[D1118] = {"count": 9, "microUsd": read_limits.DAILY_MICRO_USD_DEFAULT}
+    store.spend[D1118] = {"count": 9, "microUsd": 5_000_000}
     res = c.post(IMAGE, email=BYPASS, email_verified=True)
     assert res.status_code == 429 and sdk.calls == []
 
@@ -383,14 +383,11 @@ _S = ReadLimits().reserve_micro_usd  # 明細の予約額（pricing から。#66
 _C = ReadLimits().chart_reserve_micro_usd
 
 
-_U = read_limits.PER_USER_MICRO_USD_DEFAULT
-
-
-@pytest.mark.parametrize("p,ok", [(0, 3), (150_000, 3), (_U - _S - 2 * _C, 3), (_U - _S - 2 * _C + 1, 2),
-                                  (_U - _S, 1)])
+@pytest.mark.parametrize("p,ok", [(0, 3), (150_000, 3), (3_000_000 - _S - 2 * _C, 3),
+                                  (3_000_000 - _S - 2 * _C + 1, 2), (3_000_000 - _S, 1)])
 def test_statement_and_two_charts_at_once(p, ok):
     # B1 の例（ADR-0015 の結果の節）: その日の利用者の計上額 P のとき、明細 1 + チャート 2 の予約が重なって何件通るか
-    # （既定の上限: #302 から利用者 3.00 USD・全体 5.00 USD。全体は他の利用者 0 とする）。予約額は 明細 285,708
+    # （既定の上限: 利用者 3.00 USD・全体 5.00 USD（#302 から）。全体は他の利用者 0 とする）。予約額は 明細 285,708
     # （#118 から）・チャート 130,164
     limits = ReadLimits()
     reserves = [(limits, limits.reserve_micro_usd), (limits.for_chart(), limits.chart_reserve_micro_usd),

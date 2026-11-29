@@ -415,7 +415,7 @@ class MemoryStore:
             return True
 
     # ── 明細の読み取りの計上（#44）──
-    def reserve_read(self, uid, day, decide, reserve_micro, count=1):
+    def reserve_read(self, uid, day, decide, reserve_micro, count=1, counter="count"):
         step = 1 if count else 0
         with self._lock:
             if self.fail_limits:
@@ -427,14 +427,15 @@ class MemoryStore:
             days = self.read_days.setdefault(uid, {})
             user = days.get(day, {})
             spend = self.spend.get(day, {})
-            count = int(user.get("count", 0))
-            # 本物と同じ: 欠け・負は「数えられない」として回数 × 予約額に見積もる（#51。多めに数える側）
-            user_spent = effective_user_micro(count, user.get("microUsd"), reserve_micro)
+            n = int(user.get(counter, 0))
+            # 本物と同じ: 欠け・負は「数えられない」として読み取りの回数 × 予約額に見積もる（#51。多めに数える側）
+            user_spent = effective_user_micro(int(user.get("count", 0)), user.get("microUsd"), reserve_micro)
             spent = int(spend.get("microUsd", 0))
-            decision = decide(count, user_spent, spent)
+            decision = decide(n, user_spent, spent)
             if decision == "ok":
-                days[day] = {"count": count + step, "microUsd": user_spent + reserve_micro}
-                self.spend[day] = {"count": int(spend.get("count", 0)) + step, "microUsd": spent + reserve_micro}
+                days[day] = {**user, counter: n + step, "microUsd": user_spent + reserve_micro}
+                self.spend[day] = {**spend, counter: int(spend.get(counter, 0)) + step,
+                                   "microUsd": spent + reserve_micro}
             return decision
 
     def settle_read(self, uid, day, delta_micro):

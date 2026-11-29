@@ -5,7 +5,8 @@ option-simulator（MIT・同じオーナー）の ``api/tests/fake_messages_api.
 届いた要求を記録し（Authorization・x-api-key は scheme と長さだけ。値は持たない）、決まった SSE を返す。
 script: ``"text"``（文だけ）/ ``"thinking"``（考える過程の block（署名つき）の後に文）/ ``"tool"``（最後の user が
 本人の文なら文 + 名前が ``probe`` で終わる道具の呼び出し 1 本、
-道具の結果の後は文だけ）/ ``"err429"`` / ``"err401"``。federation の交換（``/v1/oauth/token``）は決まったトークンを
+道具の結果の後は文だけ）/ ``"max_tokens"``（毎回 文の途中で最大出力に届いて止まる = CLI の続きの要求を数える）/
+``"err429"`` / ``"err401"``。federation の交換（``/v1/oauth/token``）は決まったトークンを
 返す（値は持たない。キーと grant_type・assertion の長さだけ記録）。usage は要求ごとに input 1,234・output 321・
 cache の作成 100・読み出し 50。値はすべて架空。
 """
@@ -132,7 +133,7 @@ class FakeMessagesApi:
                 for part in TEXT_PARTS:
                     self.ev({"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": part}})
                 self.ev({"type": "content_block_stop", "index": i})
-                stop = "end_turn"
+                stop = "max_tokens" if api.script == "max_tokens" else "end_turn"
                 if api.script == "tool" and tname and not after_tool:
                     i += 1
                     self.ev({"type": "content_block_start", "index": i, "content_block": {

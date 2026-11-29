@@ -344,3 +344,19 @@ def test_tools_bytes_counts_definitions():
     assert chat.tools_bytes(()) == 0
     assert chat.tools_bytes((PROBE,)) == len(
         '{"name": "probe", "description": "架空の道具", "input_schema": {"type": "object"}}'.encode())
+
+
+def test_max_tokens_is_its_own_error(parent, tmp_path):
+    evs = text_turn(stop="max_tokens")
+    q = FakeQuery("is_error", evs=evs)
+    out = list(sender(q, tmp=str(tmp_path)).stream([user()]))
+    assert out[-1]["type"] == "error" and out[-1]["code"] == "max_tokens"
+
+
+def test_close_budget_is_shared(parent, tmp_path):
+    # 終わりの事象の後の後始末の待ちは読み捨てと join を合わせて close_seconds まで
+    q = FakeQuery("hang")
+    t0 = time.monotonic()
+    out = list(sender(q, tmp=str(tmp_path)).stream([user()], time.monotonic() + 0.1, close_seconds=1.0))
+    assert out[-1]["code"] == "timeout"
+    assert time.monotonic() - t0 < 0.1 + 1.0 + 0.5

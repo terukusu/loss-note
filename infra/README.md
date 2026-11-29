@@ -388,7 +388,7 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 
 `per_read_within_reserve` は、その日の 1 回あたりの実額が予約額（278,736 µUSD。`packages/statement-read` の `pricing.reserve_micro_usd`）以下か。false なら CLI が最大出力の上限を守っていない・続きの要求（最大出力で止まった後の回復。ADR-0010）が出たなどで、予約額が上界になっていない
 
-会話（#302・ADR-0029）も同じ日の文書に数えます。会話は道具の結果の続きを回数に数えず（金額だけ）、1 要求の予約額も本文の大きさで変わる（最大 0.5 USD）ので、会話を使った日は `per_read_within_reserve` が false になりえます。そのときは会話のログ（`jsonPayload.event="chat"` の `reason`・`settled`）で、精算できなかった要求があるかを見ます。
+会話（#302・ADR-0029）も同じ日の文書に数えます。会話の回数は別の鍵 `chatCount` で、上の式の `count` には入りません（金額だけが入る）。1 要求の予約額も本文の大きさで変わる（最大 0.5 USD）ので、会話を使った日は `per_read_within_reserve` が false になりえます。そのときは会話のログ（`jsonPayload.event="chat"` の `reason`・`settled`）で、精算できなかった要求があるかを見ます。
 
 止める・戻す:
 
@@ -398,19 +398,20 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 | キー・トークンが漏れた疑い | Anthropic Console でキーを無効にする（OAuth トークンは claude.ai の設定で取り消す）→ 方式の variable を消して deploy → `gcloud secrets versions disable <版> --secret=<入れ物> --project="$P"`（参照を外した後に。先に無効にするとインスタンスが起動しない）→ 新しい値で 2〜4 をやり直す |
 | `federation` の交換が通らない | 読み取りは 502 `read_failed`（ログの理由が `identity_token` なら ID トークンの取得、`failed` なら交換・送り先）。Anthropic Console の Workload identity の認証の履歴で拒否の理由を見る。急ぐときは別の方式へ切り替える |
 | 上限の不具合 | 修正の PR。急ぐときは方式の variable を消して deploy し、読み取りを止める（記録は手で続けられる） |
-| 429 が続くのに読み取りの回数が少ない日 | 精算の失敗で予約額（約 0.28 USD）が実額に直らずに残っている。`gcloud logging read 'resource.type="cloud_run_revision" AND jsonPayload.event="statement_read_settle"' --project="$P" --freshness=1d --format='value(timestamp)' \| wc -l` で件数を見る（閉じる側の設計どおり。翌日の 0:00 に戻る） |
+| 429 が続くのに読み取りの回数が少ない日 | 精算の失敗で予約額（明細は約 0.29 USD・会話は約 0.24〜0.46 USD）が実額に直らずに残っている。`gcloud logging read 'resource.type="cloud_run_revision" AND jsonPayload.event="statement_read_settle"' --project="$P" --freshness=1d --format='value(timestamp)' \| wc -l` で件数を見る（閉じる側の設計どおり。翌日の 0:00 に戻る） |
 
 ## AI の上限とバイパス（#51・ADR-0014）
 
-AI（明細・チャートの読み取りと会話。#302）の 1 日の上限は 3 つです。判定の順は 回数（利用者）→ 費用（利用者）→ 費用（全体）で、どれかを越える要求は AI を呼ばずに 429 `read_limited`（どれで止まったかはログの理由 `limited_user` / `limited_user_spend` / `limited_spend` だけ）。
+AI（明細・チャートの読み取りと会話。#302）の 1 日の上限は 3 つです。判定の順は 回数（利用者）→ 費用（利用者）→ 費用（全体）で、どれかを越える要求は AI を呼ばずに 429（明細・チャートの読み取りは `read_limited`、会話は `chat_limited`。どれで止まったかはログの理由 `limited_user` / `limited_user_spend` / `limited_spend` だけ。会話の同時の本数の上限は別の 429 `chat_busy`）。回数は種類ごとで、明細・チャートの読み取りは 30 回を共有し、会話は別に 50 回です（#302。日の文書の `count` と `chatCount`）。費用の 2 つは種類によらず共有します。
 
 | 上限 | 既定 | Cloud Run の環境変数 | repository variable |
 |---|---|---|---|
-| 利用者ごとの回数 | 30 回 | `LOSS_NOTE_AI_USER_DAILY_COUNT`（0〜999999 の整数） | `AI_USER_DAILY_COUNT` |
+| 利用者ごとの回数（明細・チャートの読み取り） | 30 回 | `LOSS_NOTE_AI_USER_DAILY_COUNT`（0〜999999 の整数） | `AI_USER_DAILY_COUNT` |
+| 利用者ごとの回数（会話。#302） | 50 回 | `LOSS_NOTE_AI_USER_DAILY_CHAT_COUNT`（同上） | なし（Terraform の変数はまだ無い。変えるときは `infra/prod` に変数を足す） |
 | 利用者ごとの費用 | 3.00 USD | `LOSS_NOTE_AI_USER_DAILY_USD`（整数部 6 桁・小数 6 桁まで） | `AI_USER_DAILY_USD` |
 | 全利用者の合計の費用（ブレーカー） | 5.00 USD | `LOSS_NOTE_AI_DAILY_USD`（同上） | `AI_DAILY_USD` |
 
-- 値を変える: `gh variable set AI_DAILY_USD -R "$REPO" -b 3.00` → deploy を承認（未設定・空なら既定）。形の誤りは plan で止まり、API に届いても読み取りは 503 `read_unavailable`（既定値に戻さない = 閉じる側。ログの理由 `limit_config` と変数の名前 `var`）。空白だけの値も形の誤りです。上の天井はコードで設けません（最後の歯止めは提供元の Console の月の上限）。予約額（約 0.28 USD）より小さい費用の上限では 1 回も送れません
+- 値を変える: `gh variable set AI_DAILY_USD -R "$REPO" -b 3.00` → deploy を承認（未設定・空なら既定）。形の誤りは plan で止まり、API に届いても読み取りは 503 `read_unavailable`（既定値に戻さない = 閉じる側。ログの理由 `limit_config` と変数の名前 `var`）。空白だけの値も形の誤りです。上の天井はコードで設けません（最後の歯止めは提供元の Console の月の上限）。予約額（明細は約 0.29 USD・チャートは約 0.13 USD・会話は本文の大きさで約 0.24〜0.46 USD）より小さい費用の上限では 1 回も送れません
 - **バイパス**: リストの利用者（確かめ済みのメール。照らし方は許可リストと同じ）は、利用者ごとの回数と費用の上限を受けません。全体の上限は受けます（足りなければ全体の上限を上げる。最後の歯止めは提供元の Console の月の上限）。バイパスの利用者の回数・金額も計上には残ります。バイパスは使えるかどうか（許可リスト）には影響しません
 - 切り戻し（`rollback.yml`）で #51 より前のリビジョンに戻した日は、前のコードが利用者の日の文書を `{count}` で置き換えるので、利用者の金額が消える・負になることがあります。新しいコードに戻った後は欠け・負を「回数 × 予約額」に見積もる（多めに数える側。その日のうちに利用者の費用の上限で 429 になりうる）ので、少なめに数えるのは置き換えの後に書かれた分だけです。全体の上限はその日も効きます
 - バイパスのリストは Secret Manager の `loss-note-ai-bypass-emails`（入れ物と実行用 SA の読み取りの付与は `infra/bootstrap/secrets.tf`）。値は Terraform・GitHub・ログに置きません。入れ方は許可リストと同じ（`read -rs` で受けて標準入力から `gcloud secrets versions add loss-note-ai-bypass-emails --data-file=-`）。**版を入れた後に** `gh variable set AI_LIMIT_BYPASS -R "$REPO" -b true` → deploy（版の無い参照ではインスタンスが起動しない）。外すときは `gh variable delete AI_LIMIT_BYPASS -R "$REPO"` → deploy（版を無効にするのは参照を外した後）

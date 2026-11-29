@@ -33,9 +33,10 @@ MAX_USER_TEXT = 2_000
 MAX_ASSISTANT_TEXT = 16_000
 MAX_TOOL_RESULT_TEXT = 8_000
 MAX_ASSISTANT_BLOCKS = 8
-# 考える過程の block（送り口が返したまま戻す）の文字数の上限。全体は本文の上限で抑える
-MAX_THINKING_TEXT = 32_000
-MAX_SIGNATURE = 16_000
+# 考える過程の block（送り口が返したまま戻す）の文字数の上限。個別には絞らず本文の上限で抑える（AI が返したままの
+# 会話が次の要求で 400 にならないように。#302 のレビューの指摘 4）
+MAX_THINKING_TEXT = MAX_BODY_BYTES
+MAX_SIGNATURE = MAX_BODY_BYTES
 MAX_TOOL_ROUNDS = 4
 TOOL_USE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # 今いる画面の名前（画面の経路 ui/src/lib/routes.ts の Route の name。ログイン・開発の見本は除く）
@@ -235,9 +236,32 @@ def context_block(screen: str | None) -> dict | None:
     return {"type": "text", "text": f"<context>{_escaped_json({'screen': screen})}</context>"}
 
 
+THINKING_TYPES = ("thinking", "redacted_thinking")
+
+
+def _last_user_text(messages) -> int:
+    """最後の本人の文（道具の結果でない本人の発言）の位置"""
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if m["role"] == "user" and m["content"][0]["type"] == "text":
+            return i
+    return 0
+
+
 def upstream_messages(req: ChatRequest) -> list[dict]:
-    """上流へ送る会話（検査済みの値から組み立て直す）。新しい発言のときだけ最後の本人の発言の先頭に文脈を足す"""
-    out = [{"role": m["role"], "content": [dict(b) for b in m["content"]]} for m in req.messages]
+    """上流へ送る会話（検査済みの値から組み立て直す）。新しい発言のときだけ最後の本人の発言の先頭に文脈を足す。
+
+    考える過程の block は、最後の本人の文より後の AI の発言（今の発言の道具の往復の途中。上流が変えずに戻すことを
+    求める）にだけ残し、それより前の AI の発言からは落とす（上流は前の発言の考える過程を省くことを許す。変えるのは
+    断る。本文と予約額を数往復で使い切らないため。#302 のレビューの指摘 4）。落とすと空になる発言は落とさない"""
+    keep_from = _last_user_text(req.messages)
+    out = []
+    for i, m in enumerate(req.messages):
+        content = [dict(b) for b in m["content"]]
+        if m["role"] == "assistant" and i < keep_from:
+            kept = [b for b in content if b["type"] not in THINKING_TYPES]
+            content = kept or content
+        out.append({"role": m["role"], "content": content})
     ctx = context_block(req.screen)
     if ctx is not None and not req.continuation:
         out[-1]["content"] = [ctx, *out[-1]["content"]]

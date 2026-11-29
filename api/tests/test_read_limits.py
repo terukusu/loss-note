@@ -331,3 +331,27 @@ def test_is_bypass_matches_allowlist_property():
         assert is_bypass(c, limits) is allowlist.is_allowed(c, limits.bypass)
     # 空のリストは誰も当たらない（許可リストの「制限しない」とは逆）
     assert is_bypass(_verified(BYPASS), ReadLimits()) is False
+
+
+# ---- #302: 会話の回数は種類ごと（読み取りの 30 回とは別に 50 回）・続きは回数を見ない ----
+
+
+def test_chat_count_default_and_env():
+    from loss_note_api.read_limits import USER_CHAT_COUNT_VAR
+
+    assert ReadLimits().per_user_chat == 50
+    assert limits_from_env({USER_CHAT_COUNT_VAR: "80"}).per_user_chat == 80
+    assert limits_from_env({USER_CHAT_COUNT_VAR: "x"}).config_error == USER_CHAT_COUNT_VAR
+
+
+def test_decide_count_limit_and_count_turn():
+    lim = ReadLimits(per_user=30, per_user_chat=50, daily_micro_usd=5_000_000, per_user_micro_usd=3_000_000,
+                     reserve_micro_usd=100_000)
+    # 会話の上限（50）で見る: 読み取りの 30 回を越えていても会話は送れる
+    assert decide(30, 0, lim, count_limit=50) == "ok"
+    assert decide(50, 0, lim, count_limit=50) == "user"
+    # 続きの要求は回数を見ない（費用は見る）
+    assert decide(50, 0, lim, count_limit=50, count_turn=False) == "ok"
+    assert decide(50, 0, lim, user_spent_micro=2_900_001, count_limit=50, count_turn=False) == "user_spend"
+    # 既定（count_limit なし）は読み取りの 30 回
+    assert decide(30, 0, lim) == "user"

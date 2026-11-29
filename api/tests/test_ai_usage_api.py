@@ -20,9 +20,7 @@ from loss_note_api.allowlist import ALLOWED_EMAILS_VAR
 from loss_note_api.app import create_app
 from loss_note_api.read_limits import (
     BYPASS_EMAILS_VAR,
-    DAILY_MICRO_USD_DEFAULT,
     JST,
-    PER_USER_MICRO_USD_DEFAULT,
     USER_COUNT_VAR,
     USER_USD_VAR,
     ReadLimits,
@@ -38,13 +36,11 @@ PATH = "/api/ai-usage"
 BYPASS = "fictional.usage.bypass@example.com"
 OTHER = "fictional.usage.normal@example.com"
 P = ReadLimits().reserve_micro_usd
-# 例の表の境界（P の式。#66 で予約額が変わっても表の意味を保つ）: 計上額 + P がちょうど利用者の上限（既定。#302 で
-# 3.00 USD）/ 1 µUSD 越える / 全体の上限（既定。#302 で 5.00 USD）を 1 µUSD 越える
-U = PER_USER_MICRO_USD_DEFAULT
-W = DAILY_MICRO_USD_DEFAULT
-AT_USER = U - P
+# 例の表の境界（P の式。#66 で予約額が変わっても表の意味を保つ）: 計上額 + P がちょうど利用者の上限 3.00 USD /
+# 1 µUSD 越える / 全体の上限 5.00 USD を 1 µUSD 越える（#302 で既定を 1.00 / 2.00 USD から上げた）
+AT_USER = 3_000_000 - P
 OVER_USER = AT_USER + 1
-OVER_DAILY = W - P + 1
+OVER_DAILY = 5_000_000 - P + 1
 
 
 def _ms(y: int, mo: int, d: int, h: int, mi: int = 0) -> int:
@@ -60,10 +56,9 @@ KEYS = {"today", "month", "limits", "bypass", "blocked"}
 
 def test_reserve_is_the_issue_value():
     # 例の表の前提: 予約額は pricing の式から（値を固定するのは packages の test_pricing.py の 1 か所。#66 AC-9）。
-    # 例の表の境界は P の式で書く。既定（#302 で利用者 3.00 USD・全体 5.00 USD）に明細の予約額が 10 回分・17 回分入る
+    # 例の表の境界は P の式で書く。既定（#302 から利用者 3.00 USD・全体 5.00 USD）に 10 回分・17 回分が入る
     assert P == pricing.reserve_micro_usd(app_settings.APP_MODEL, app_settings.APP_MAX_OUTPUT_TOKENS)
-    assert (U, W) == (3_000_000, 5_000_000)
-    assert (U // P, W // P) == (10, 17)
+    assert 10 * P <= 3_000_000 < 11 * P and 17 * P <= 5_000_000 < 18 * P
 
 
 class Ledger:
@@ -190,7 +185,7 @@ def test_issue62_example_table(make, sdk, capfd, row, email, today_doc, others, 
     assert body["bypass"] is bypass, row
     assert body["blocked"] == {"count": blocked[0], "microUsd": blocked[1]}, row
     if bypass:
-        assert body["limits"] == {"count": None, "userMicroUsd": None, "dailyMicroUsd": W}
+        assert body["limits"] == {"count": None, "userMicroUsd": None, "dailyMicroUsd": 5_000_000}
     elif extra:
         assert body["limits"] == {**DEFAULT_LIMITS, "count": 0}
     else:

@@ -25,7 +25,8 @@
   考える過程（thinking）は CLI の既定（同梱の CLI 2.1.316 は ``--thinking disabled`` を渡しても Sonnet 5.5 に
   adaptive を送る = #302 で確かめた）。考える過程の block（署名つき）と redacted_thinking は final の content に
   そのまま入れ、画面は次の要求の履歴にそのまま返す（前の発言の考える過程の block を変えると上流が断るため。
-  option-simulator の観測）。事象には中身を出さず、``thinking`` の印（進み具合）だけ返す
+  option-simulator の観測）。途中の事象には中身を出さず ``thinking`` の印（進み具合）だけ返す。final（API の done）の
+  content には履歴に戻すために中身ごと入る（画面は表示しない）
 - 道具（``ChatTool``）は画面で実行する: SDK MCP のツールとして CLI に見せ、モデルが呼んだら PreToolUse のフックが
   deny + ``continue_=False`` を返し、CLI は実行せずに turn を終える（関数は呼ばれない前提。呼ばれたら数えてエラーを
   返す）。tool_use は事象と final に出し、画面が結果を付けて次の要求を送る
@@ -61,7 +62,8 @@ RESUME_TURN_ENV = "CLAUDE_CODE_RESUME_INTERRUPTED_TURN"
 RESUME_PROMPT_ENV = "CLAUDE_CODE_RESUME_PROMPT"
 DENY_REASON = "The app runs this tool and returns tool_result in the next request."
 CANCEL_POLL_SECONDS = 0.05
-# 取り消した後、子の後始末（stdin を閉じ → 待って SIGTERM → SIGKILL）と一時ディレクトリの削除を待つ上限（秒）
+# 終わりの事象の後、子の後始末（stdin を閉じ → 待って SIGTERM → SIGKILL）と一時ディレクトリの削除を待つ上限の既定（秒。
+# 読み捨てと join の合計。API は app_settings.APP_CHAT_CLOSE_SECONDS を渡す）
 CLOSE_GRACE_SECONDS = 10.0
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 _DONE = object()
@@ -401,9 +403,11 @@ class ChatSender:
         return f"ChatSender(model={self.model!r}, credential={self._credential!r})"
 
     # ---- 送る ----
-    def stream(self, messages: Sequence[Mapping], deadline: float | None = None) -> Iterator[dict]:
+    def stream(self, messages: Sequence[Mapping], deadline: float | None = None,
+               close_seconds: float = CLOSE_GRACE_SECONDS) -> Iterator[dict]:
         """messages は検査済みの会話（最後は user）。deadline は締め切りの時刻（monotonic の値。None = 無し）。
-        締め切りを過ぎたら error timeout を返し、子を止めて後始末を待ってから終わる"""
+        締め切りを過ぎたら error timeout を返し、子を止めて後始末を待ってから終わる。終わりの事象（final・error・
+        timeout）の後に後始末を待つのは、読み捨てと join を合わせて close_seconds まで（終わりの時刻を 1 つにする）"""
         started = self._monotonic()
         q: queue.Queue = queue.Queue()
         stop = threading.Event()
@@ -412,6 +416,7 @@ class ChatSender:
         self.thread = thread
         thread.start()
         finished = False
+        end: float | None = None
         try:
             while True:
                 timeout = None if deadline is None else max(0.0, deadline - self._monotonic())
@@ -427,8 +432,8 @@ class ChatSender:
                 yield item
                 if item["type"] in ("final", "error"):
                     break
-            # 終わりの事象の後: 子が終わって一時ディレクトリを消すまで読み捨てる（後始末の上限まで）
-            end = time.monotonic() + CLOSE_GRACE_SECONDS
+            # 終わりの事象の後: 子が終わって一時ディレクトリを消すまで読み捨てる（終わりの時刻まで）
+            end = time.monotonic() + close_seconds
             while not finished:
                 try:
                     if q.get(timeout=max(0.0, end - time.monotonic())) is _DONE:
@@ -438,7 +443,8 @@ class ChatSender:
         finally:
             stop.set()  # 受け手が止めた（締め切り・切断）: 子を止めて一時ディレクトリを消す
             if not finished:
-                thread.join(CLOSE_GRACE_SECONDS)
+                limit = close_seconds if end is None else max(0.0, end - time.monotonic())
+                thread.join(limit)
 
     def _thread(self, messages, stop, q, started) -> None:
         if self._tmp_parent is not None:
@@ -586,7 +592,12 @@ class ChatSender:
                     cost = float(cost) if isinstance(cost, int | float) and not isinstance(cost, bool) else None
                     status = getattr(m, "api_error_status", None)
                     status = status if isinstance(status, int) and not isinstance(status, bool) else None
-                    if getattr(m, "is_error", False) and not (content is not None and asm.stop_reason == "tool_use"):
+                    if content is not None and asm.stop_reason == "max_tokens":
+                        # 最大出力に届いて止まった（CLI の続きの要求も使い切った。CLI は is_error を立てる）。途中までの
+                        # 答えは事象で届いている
+                        report({**error_event("max_tokens", f"result:{getattr(m, 'subtype', '')}"), "usage": usage,
+                                "sdk_cost_usd": cost})
+                    elif getattr(m, "is_error", False) and not (content is not None and asm.stop_reason == "tool_use"):
                         ev = error_event(code_for(status, assistant_error), f"result:{getattr(m, 'subtype', '')}",
                                          status)
                         report({**ev, "usage": usage, "sdk_cost_usd": cost})

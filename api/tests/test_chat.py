@@ -87,7 +87,7 @@ def reserve_of(b: dict) -> int:
     up = chat_request.upstream_messages(req)
     return pricing.chat_reserve_micro_usd(
         app_settings.APP_CHAT_MODEL, chat_request.input_bytes(up, chat_request.SYSTEM_PROMPT, (PROBE,)),
-        app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_MAX_TURNS)
+        app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
 
 
 class Ledger:
@@ -268,7 +268,7 @@ def test_tool_use_then_continuation(client, sdk):
     # フックは deny + continue_=False（API は道具を実行しない）
     hr = sdk.hook_results[0]
     assert hr["continue_"] is False and hr["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert client.ledger.user(A)["count"] == 1
+    assert client.ledger.user(A)["chatCount"] == 1
     # 続き: done の content と道具の結果を足して送る → 回数に数えない・AI に道具の結果が届く
     sdk.script = "text"
     nxt = [user("架空の問い（道具）"), {"role": "assistant", "content": done["content"]},
@@ -283,7 +283,7 @@ def test_tool_use_then_continuation(client, sdk):
     assert call["options"].env[RESUME_TURN_ENV] == "1" and call["options"].env[RESUME_PROMPT_ENV] == RESUME_PROMPT
     # 続きの文脈は足さない（発言のときの画面のまま）
     assert "<context>" not in json.dumps(call["history"], ensure_ascii=False)
-    assert client.ledger.user(A)["count"] == 1  # 続きは +0
+    assert client.ledger.user(A)["chatCount"] == 1  # 続きは +0
 
 
 @pytest.mark.parametrize("script", ["tool_named", "bad_json"])
@@ -311,7 +311,24 @@ def test_thinking_block_is_returned_and_accepted_back(client, sdk):
     sdk.script = "text"
     status, _ = client.chat(body([user(), {"role": "assistant", "content": content}, user("次")]))
     assert status == 200
-    assert sdk.calls[1]["history"][1]["message"]["content"][0]["signature"] == fake_chat_sdk.SIG
+    # 前の発言の考える過程は上流へ送らない（本文と予約額を数往復で使い切らない。レビューの指摘 4）
+    assert sdk.calls[1]["history"][1]["message"]["content"] == [
+        {"type": "text", "text": "".join(fake_chat_sdk.TEXT_PARTS)}]
+
+
+def test_thinking_kept_in_tool_loop(client, sdk):
+    # 今の発言の道具の往復の途中の AI の発言は、考える過程を変えずに上流へ戻す
+    think = {"type": "thinking", "thinking": "架空の考え", "signature": "U0lHLTE="}
+    old = {"role": "assistant", "content": [{"type": "thinking", "thinking": "古い", "signature": "T0xE"},
+                                            {"type": "text", "text": "前の答え"}]}
+    turn = [{"role": "assistant", "content": [think, {"type": "tool_use", "id": "toolu_1", "name": "probe",
+                                                       "input": {"q": "x"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "{}"}]}]
+    status, _ = client.chat(body([user("前"), old, user("今"), *turn]))
+    assert status == 200
+    hist = sdk.calls[0]["history"]
+    assert hist[1]["message"]["content"] == [{"type": "text", "text": "前の答え"}]
+    assert hist[3]["message"]["content"][0] == think
 
 
 # ---- AC-4・AC-15: 同意 ----
@@ -364,46 +381,55 @@ def test_consent_needs_auth(make, sdk):
 def test_new_message_counts_one_and_settles(client, sdk):
     status, _ = client.chat()
     assert status == 200
-    assert client.ledger.user(A) == {"count": 1, "microUsd": SETTLED}
-    assert client.ledger.spend() == {"count": 1, "microUsd": SETTLED}
+    assert client.ledger.user(A) == {"chatCount": 1, "microUsd": SETTLED}
+    assert client.ledger.spend() == {"chatCount": 1, "microUsd": SETTLED}
 
 
 def test_continuation_counts_zero_but_money(client, sdk):
     b = body([user(), *tool_turn()])
     status, evs = client.chat(b)
     assert status == 200 and evs[0][1] == {"counted": False}
-    assert client.ledger.user(A) == {"count": 0, "microUsd": SETTLED}
-    assert client.ledger.spend() == {"count": 0, "microUsd": SETTLED}
+    assert client.ledger.user(A) == {"chatCount": 0, "microUsd": SETTLED}
+    assert client.ledger.spend() == {"chatCount": 0, "microUsd": SETTLED}
 
 
 def test_count_limit_blocks_new_but_not_continuation(client, sdk):
-    client.ledger.seed(A, {"count": 30, "microUsd": 100_000})
+    client.ledger.seed(A, {"count": 3, "chatCount": 50, "microUsd": 100_000})
     res = client.post()
     assert res.status_code == 429 and res.get_json() == {"error": "chat_limited"} and sdk.calls == []
     status, evs = client.chat(body([user(), *tool_turn()]))
     assert status == 200 and evs[-1][0] == "done"
-    assert client.ledger.user(A)["count"] == 30
+    assert client.ledger.user(A)["chatCount"] == 50 and client.ledger.user(A)["count"] == 3
+
+
+def test_chat_count_is_separate_from_reads(client, sdk):
+    # #302 の決定: 回数は種類ごと。読み取りの 30 回を使い切っていても会話は送れ、会話は読み取りの回数を増やさない
+    client.ledger.seed(A, {"count": 30, "microUsd": 100_000})
+    status, evs = client.chat()
+    assert status == 200 and evs[-1][0] == "done"
+    assert client.ledger.user(A) == {"count": 30, "chatCount": 1, "microUsd": 100_000 + SETTLED}
 
 
 def test_user_spend_limit_blocks_continuation(client, sdk):
     b = body([user(), *tool_turn()])
-    client.ledger.seed(A, {"count": 1, "microUsd": PER_USER_MICRO_USD_DEFAULT - reserve_of(b) + 1})
+    client.ledger.seed(A, {"chatCount": 1, "microUsd": PER_USER_MICRO_USD_DEFAULT - reserve_of(b) + 1})
     res = client.post(b)
     assert res.status_code == 429 and sdk.calls == []
 
 
 def test_ai_usage_includes_chat(client, sdk):
-    # KEEP-2: AI の利用状況は同じ日の文書から（会話の回数と金額も入る）
+    # KEEP-2: AI の利用状況は同じ日の文書から。金額には会話の分が入り、回数は読み取りの回数のまま（会話の回数は別の鍵。
+    # #302 の決定）
     client.chat()
     got = client.app.test_client().get("/api/ai-usage", headers=client.h(A)).get_json()
-    assert got["today"] == {"date": D1118, "count": 1, "microUsd": SETTLED}
+    assert got["today"] == {"date": D1118, "count": 0, "microUsd": SETTLED}
 
 
 def test_upstream_failure_after_send_settles(client, sdk):
     sdk.script = "is_error"
     status, evs = client.chat()
     assert status == 200 and evs[-1] == ("error", {"code": "upstream_rate_limited"})
-    assert client.ledger.user(A) == {"count": 1, "microUsd": SETTLED}
+    assert client.ledger.user(A) == {"chatCount": 1, "microUsd": SETTLED}
 
 
 def test_raise_keeps_reserve_and_hides_text(client, sdk, capfd):
@@ -413,7 +439,7 @@ def test_raise_keeps_reserve_and_hides_text(client, sdk, capfd):
     status, evs = client.chat()
     out, err = capfd.readouterr()
     assert evs[-1] == ("error", {"code": "upstream_unavailable"})
-    assert client.ledger.user(A) == {"count": 1, "microUsd": reserve_of(body())}
+    assert client.ledger.user(A) == {"chatCount": 1, "microUsd": reserve_of(body())}
     assert "SECRET" not in out + err
 
 
@@ -509,7 +535,7 @@ def test_concurrency_limit(make, sdk):
     assert results == [200, 200] and len(sdk.calls) == 2
     # 終われば戻る
     assert c.post().status_code == 200
-    assert c.ledger.user(A)["count"] == 3  # 断った 1 本は数えない
+    assert c.ledger.user(A)["chatCount"] == 3  # 断った 1 本は数えない
 
 
 def test_unauthenticated_is_401(make, sdk):
@@ -558,7 +584,7 @@ def test_concurrent_requests_do_not_exceed_user_spend(make_any, sdk):
     assert c.consent().status_code == 200
     r = reserve_of(body())
     seeded = PER_USER_MICRO_USD_DEFAULT - r - 1_000  # 予約額 1 回分だけ入る
-    c.ledger.seed(A, {"count": 1, "microUsd": seeded})
+    c.ledger.seed(A, {"chatCount": 1, "microUsd": seeded})
     sdk.result_usage, sdk.result_cost = None, None  # 精算しない（予約額のまま）
     start = threading.Event()
     codes: list[int] = []
@@ -594,7 +620,7 @@ def test_deadline_is_timeout_and_keeps_reserve(make, sdk):
     sdk.script = "hang"
     status, evs = c.chat()
     assert status == 200 and evs[-1] == ("error", {"code": "timeout"})
-    assert c.ledger.user(A) == {"count": 1, "microUsd": reserve_of(body())}
+    assert c.ledger.user(A) == {"chatCount": 1, "microUsd": reserve_of(body())}
     deadline = time.monotonic() + 5
     while sdk.cleaned == 0 and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -691,7 +717,7 @@ def test_reserve_is_counted_from_body(client, sdk):
     b = body([user(_long(2000))])
     status, _ = client.chat(b)
     assert status == 200
-    assert client.ledger.user(A) == {"count": 1, "microUsd": reserve_of(b)}
+    assert client.ledger.user(A) == {"chatCount": 1, "microUsd": reserve_of(b)}
     assert reserve_of(b) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD
 
 
@@ -700,6 +726,6 @@ def test_bypass_skips_user_limits(make, sdk):
 
     c = make(env={BYPASS_EMAILS_VAR: "fictional.chat.bypass@example.com"})
     assert c.consent().status_code == 200
-    c.ledger.seed(A, {"count": 30, "microUsd": PER_USER_MICRO_USD_DEFAULT})
+    c.ledger.seed(A, {"chatCount": 50, "microUsd": PER_USER_MICRO_USD_DEFAULT})
     res = c.post(email="fictional.chat.bypass@example.com", email_verified=True)
     assert res.status_code == 200

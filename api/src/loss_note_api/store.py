@@ -220,7 +220,10 @@ class Store(Protocol):
     # 1 つのトランザクションで読み、decide が "ok" のときだけ利用者の回数 + count・利用者の金額 + reserve_micro・
     # 全体の回数 + count・全体の金額 + reserve_micro を書く。count は 1（既定）か 0（会話の続きの要求。#302）。
     # decide の結果を返す（同時の要求でも上限を越えて "ok" を返さない）
-    def reserve_read(self, uid: str, day: str, decide: DecideRead, reserve_micro: int, count: int = 1) -> str: ...
+    # counter は回数の鍵（"count" = 明細・チャートの読み取り / "chatCount" = 会話。#302）。decide にはその鍵の回数を
+    # 渡す。ほかの鍵（もう一方の回数）は保つ
+    def reserve_read(self, uid: str, day: str, decide: DecideRead, reserve_micro: int, count: int = 1,
+                     counter: str = "count") -> str: ...
     # 送った後に利用者と全体の金額を delta_micro だけ直す（実額 − 予約額。負もある。2 つを 1 回の書き込みで）
     def settle_read(self, uid: str, day: str, delta_micro: int) -> None: ...
     # 使った量（#62）: 利用者の日の文書のうち、日付（文書の ID）が first〜last（両端を含む）のものを日付の順に
@@ -776,7 +779,7 @@ class FirestoreStore:
 
     # ── 明細の読み取りの計上（#44）──
     @_guard
-    def reserve_read(self, uid, day, decide, reserve_micro, count=1):
+    def reserve_read(self, uid, day, decide, reserve_micro, count=1, counter="count"):
         step = 1 if count else 0
         user_ref = self._user(uid).collection(READ_DAYS).document(day)
         spend_ref = self._db().collection(READ_SPEND).document(day)
@@ -786,14 +789,15 @@ class FirestoreStore:
             spend_snap = spend_ref.get(transaction=tx)
             user = user_snap.to_dict() if user_snap.exists else {}
             spend = spend_snap.to_dict() if spend_snap.exists else {}
-            n = int(user.get("count", 0))
-            # 欠け・負は「数えられない」として回数 × 予約額に見積もる（#51。多めに数える側）
-            user_spent = effective_user_micro(n, user.get("microUsd"), reserve_micro)
+            n = int(user.get(counter, 0))
+            # 欠け・負は「数えられない」として読み取りの回数 × 予約額に見積もる（#51。多めに数える側）
+            user_spent = effective_user_micro(int(user.get("count", 0)), user.get("microUsd"), reserve_micro)
             spent = int(spend.get("microUsd", 0))
             decision = decide(n, user_spent, spent)
             if decision == "ok":
-                tx.set(user_ref, {"count": n + step, "microUsd": user_spent + reserve_micro})
-                tx.set(spend_ref, {"count": int(spend.get("count", 0)) + step, "microUsd": spent + reserve_micro})
+                tx.set(user_ref, {**user, counter: n + step, "microUsd": user_spent + reserve_micro})
+                tx.set(spend_ref, {**spend, counter: int(spend.get(counter, 0)) + step,
+                                   "microUsd": spent + reserve_micro})
             return decision
 
         return self._transaction(body)

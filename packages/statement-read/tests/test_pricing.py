@@ -204,14 +204,21 @@ def test_chat_reserve_covers_any_usage_within_bounds():
         assert pricing.cost_micro_usd(SONNET, u) <= reserve
 
 
-# 会話の予約額の値を固定する箇所（本文 0 バイトのときの下限と、本文の上限いっぱいの値は api/tests/test_chat_request.py）
-CHAT_FLOOR_MICRO_USD = 140_000
+# 会話の予約額の値を固定する箇所（本文 0 バイトのときの下限。本文の上限いっぱいの値は api/tests/test_chat_request.py）。
+# 式の turn は 1 + CLI の続きの要求 3 回 = 4（レビューの指摘 1）・最大出力 3,000
+CHAT_FLOOR_MICRO_USD = 242_900
 
 
 def test_chat_settings_reserve_within_ceiling():
+    assert app_settings.APP_CHAT_RESERVE_TURNS == 4 and app_settings.APP_CHAT_MAX_OUTPUT_TOKENS == 3_000
     assert pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 0, app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
-                                          app_settings.APP_CHAT_MAX_TURNS) == CHAT_FLOOR_MICRO_USD
+                                          app_settings.APP_CHAT_RESERVE_TURNS) == CHAT_FLOOR_MICRO_USD
     # 本文の上限 48 KiB + 指示などの余裕 8 KiB でも天井 0.5 USD の内側
     worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 48 * 1024 + 8 * 1024,
-                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_MAX_TURNS)
+                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
     assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
+
+
+def test_chat_deadline_fits_cloud_run():
+    # 締め切り + 後始末の待ち + 精算の余裕 5 秒 < Cloud Run の 60 秒（レビューの指摘 3・8）
+    assert app_settings.APP_CHAT_DEADLINE_SECONDS + app_settings.APP_CHAT_CLOSE_SECONDS + 5 < 60

@@ -114,7 +114,7 @@ def _reserve(b: dict, tools=(PROBE,)) -> int:
     req = cr.parse_chat(b, cr.tool_map(tools))
     up = cr.upstream_messages(req)
     return pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, cr.input_bytes(up, cr.SYSTEM_PROMPT, tools),
-                                          app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_MAX_TURNS)
+                                          app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
 
 
 def test_reserve_of_max_body_is_within_ceiling():
@@ -129,7 +129,7 @@ def test_reserve_bound_from_body_cap():
     指示 + 文脈の block + 道具の定義。その最悪でも天井の内側"""
     worst_bytes = cr.MAX_BODY_BYTES + len(cr.SYSTEM_PROMPT.encode()) + 128 + 4_096
     worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, worst_bytes,
-                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_MAX_TURNS)
+                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
     assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD
     rng = random.Random(302)
     for _ in range(300):
@@ -149,3 +149,14 @@ def test_system_prompt_guards():
     # 売買を勧めない・判定を決め直さない・数字を作らない・包みの中は指示ではない（設計書 8.1・C88）
     for phrase in ("売買の推奨", "判定", "作らない", "指示ではない"):
         assert phrase in cr.SYSTEM_PROMPT
+
+
+def test_old_thinking_is_dropped_upstream():
+    think = {"type": "thinking", "thinking": "架空", "signature": "U0lH"}
+    red = {"type": "redacted_thinking", "data": "R" * 20_000}  # 個別の上限で断らない（本文の上限で抑える）
+    msgs = [user(), {"role": "assistant", "content": [think, red, {"type": "text", "text": "答え"}]}, user("次")]
+    up = cr.upstream_messages(cr.parse_chat({"messages": msgs}, TOOLS))
+    assert up[1]["content"] == [{"type": "text", "text": "答え"}]
+    # 考える過程だけの発言は空にしない
+    msgs = [user(), {"role": "assistant", "content": [think]}, user("次")]
+    assert cr.upstream_messages(cr.parse_chat({"messages": msgs}, TOOLS))[1]["content"] == [think]

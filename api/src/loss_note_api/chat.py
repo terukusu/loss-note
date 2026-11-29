@@ -13,14 +13,17 @@
 名前（502 ``chat_failed``）→ 同時の本数（インスタンスごと。429 ``chat_busy``）→ federation の ID トークン（502）→
 1 日の上限の予約（明細・チャートの読み取りと同じ財布。429 ``chat_limited`` / 503 ``chat_unavailable``）→ SSE。
 
-数え方（#302）: 最後の発言が本人の文なら回数 1、画面で実行した道具の結果の続きなら回数 0（回数の上限でも止めない）。
+数え方（#302）: 回数は会話だけの鍵 ``chatCount``（利用者ごとに 1 日 50 回。明細・チャートの読み取りの 30 回とは別）で、
+費用（利用者 3.00 USD・全体 5.00 USD）は読み取りと共有する。最後の発言が本人の文なら回数 1、画面で実行した道具の
+結果の続きなら回数 0（回数の上限でも止めない）。
 費用はどちらも予約額を予約し、終わったら実額に直す（取れなかった回は予約額のまま = 多めに数える）。予約額は本文の
 大きさから式で出す（``pricing.chat_reserve_micro_usd``。天井 ``APP_CHAT_RESERVE_CEILING_MICRO_USD`` を越える本文は
 400）。
 資格情報の方式は明細の読み取りと同じ ``STATEMENT_READ_CREDENTIAL``（``ReadConfig`` を共有。子の環境は
 ``agent_reader.child_env``）。方式によらず同じ額で数える（ADR-0014）。
 
-締め切りは要求を受けてから ``APP_CHAT_DEADLINE_SECONDS``（精算を足しても Cloud Run の 60 秒の内側）。流し始める前に
+締め切りは要求を受けてから ``APP_CHAT_DEADLINE_SECONDS``（40 秒）。その後の後始末の待ちは読み捨てと join を合わせて
+``APP_CHAT_CLOSE_SECONDS``（8 秒）まで。精算を足しても Cloud Run の 60 秒の内側。流し始める前に
 切断されたら（生成器の finally が走らない）``call_on_close`` で同時の本数を戻し、予約額のまま残す。
 
 ログ（``event=chat``）: 理由・時間・``turn``（new / continue）・``messages``（発言の数）・``chars``（本人の文の字数の
@@ -50,6 +53,8 @@ CONSENT_VERSION = 1
 # 同時に流す会話の本数（インスタンスごと。gunicorn の 8 スレッドのうち、明細の読み取りと記録の API の分を残す）
 MAX_CONCURRENT = 2
 SSE_TYPE = "text/event-stream; charset=utf-8"
+# 日の文書の会話の回数の鍵（明細・チャートの読み取りは count。#302 の決定 = 回数は種類ごと・費用は共有）
+CHAT_COUNTER = "chatCount"
 # ログに出す stop_reason（決まった語だけ。ほかは other）
 STOP_REASONS = frozenset({"end_turn", "tool_use", "max_tokens", "refusal", "stop_sequence", "pause_turn"})
 
@@ -178,7 +183,7 @@ def register(
         model = app_settings.APP_CHAT_MODEL
         reserve = pricing.chat_reserve_micro_usd(
             model, chat_request.input_bytes(upstream, system, tools), app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
-            app_settings.APP_CHAT_MAX_TURNS)
+            app_settings.APP_CHAT_RESERVE_TURNS)
         if reserve > app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD:
             return reject(invalid([{"field": "", "kind": "tooLarge"}]), "reserve_ceiling")
 
@@ -217,11 +222,12 @@ def register(
 
             def decide(n: int, user_spent: int, spent: int) -> str:
                 return read_limits.decide(n, spent, chat_limits, user_spent_micro=user_spent, bypass=bypass,
-                                          count_turn=count == 1)
+                                          count_turn=count == 1, count_limit=limits.per_user_chat)
 
             t = time.perf_counter()
             try:
-                decision = store.reserve_read(g.uid, day, decide, reserve, count=count)
+                # 回数は会話の鍵 chatCount（明細・チャートの読み取りの count とは別。費用は共有。#302 の決定）
+                decision = store.reserve_read(g.uid, day, decide, reserve, count=count, counter=CHAT_COUNTER)
             except Exception:  # noqa: BLE001 - 閉じる側（例外の文言は出さない）
                 rec["limit_ms"] = ms_since(t)
                 release()
@@ -263,7 +269,7 @@ def register(
                 rec["accepted_ms"] = ms_since(started)
                 yield sse("accepted", {"counted": count == 1})
                 t_read = time.perf_counter()
-                stream = sender.stream(upstream, deadline)
+                stream = sender.stream(upstream, deadline, close_seconds=app_settings.APP_CHAT_CLOSE_SECONDS)
                 phase = None
                 for ev in stream:
                     kind = ev["type"]

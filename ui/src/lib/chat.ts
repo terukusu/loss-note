@@ -12,7 +12,7 @@ import type { WireDraft } from './chat-fill';
 import type { AssistantBlock, ChatPhase } from './chat-stream';
 import { periodInputOf, type ToolName } from './chat-tools';
 import { isEnterCommit } from './keyboard';
-import { parsePeriod, ymdOf, ymdText } from './period';
+import { fixedSelection, parsePeriod, ymdOf, ymdText } from './period';
 import type { Route, RouteName } from './routes';
 
 export const CHAT_PATH = '/api/chat';
@@ -172,7 +172,11 @@ export function chatContextOf(route: Route, search = '', now?: number): ChatCont
         ? {
             screen: route.name,
             ...today,
-            precompute: { name: 'review_period', input: periodInputOf(parsePeriod(search)) },
+            precompute: {
+              name: 'review_period',
+              // 今月は 1 日〜今日の指定に写す（道具の期間の列挙に今月は無い。#142）
+              input: periodInputOf(fixedSelection(parsePeriod(search), now ?? Date.now())),
+            },
           }
         : { screen: route.name, ...today };
   }

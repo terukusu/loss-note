@@ -51,6 +51,16 @@ export interface SegmentProps<V extends string> {
   readonly error?: string | undefined;
   /** radiogroup の要素の id（押した後に最初に直す欄としてフォーカスを移す行き先。#290） */
   readonly groupId?: string;
+  /**
+   * 選ばれている項目をもう一度押した（radio は change を出さない。振り返りの期間の帯の 5 つ目 = もう一度押しても期間のシートを開く =
+   * Issue 142）。クリック（Space を含む）のときだけ
+   */
+  readonly onReselect?: (value: V) => void;
+  /**
+   * 項目を位置で描き分ける（値が替わっても同じ radio の要素を使い続ける。振り返りの期間の帯の 5 つ目は今月 / 指定で値が替わるが、
+   * 開いたシートを閉じた後のフォーカスを同じ要素に残す = Issue 142 のレビュー 1）
+   */
+  readonly keyByIndex?: boolean;
 }
 
 export function Segment<V extends string>(p: SegmentProps<V>) {
@@ -99,7 +109,7 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
       >
         {p.options.map((o, i) => (
           <label
-            key={o.value}
+            key={p.keyByIndex ? i : o.value}
             class={[
               'seg__item',
               fit && i === p.grow ? 'seg__item--grow' : '',
@@ -117,6 +127,13 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
               checked={o.value === p.value}
               disabled={o.disabled === true}
               onChange={() => p.onChange(o.value)}
+              {...(p.onReselect
+                ? {
+                    onClick: () => {
+                      if (o.value === p.value) p.onReselect?.(o.value);
+                    },
+                  }
+                : {})}
             />
             {o.value === p.value ? (
               <Icon name="check" class="seg__check" />

@@ -2,24 +2,25 @@
 // 取引の詳細の心理のチップの行き先の期間（決済の日を含む 3 か月 `periodAround`。#188。設計書 9.4）。
 // DOM・通信なし。「今」は引数で受ける。
 // - 日の境目は端末の時間帯の暦日（new Date(年, 月, 日) のローカルの 0 時）。決済の時刻で数える
-// - 1 日 = 今日。7 日 = 今日を含む 7 暦日。1 か月 / 3 か月 = 1 / 3 か月前の同じ日の翌日から（その日が無ければ末日の翌日から）。
+// - 1 日 = 今日。7 日 = 今日を含む 7 暦日。今月 = 今月 1 日から（#142）。1 か月 / 3 か月 = 1 / 3 か月前の同じ日の翌日から（その日が無ければ末日の翌日から）。
 //   任意 = 開始日の 0 時から終了日の翌日の 0 時まで（開始日 ≦ 終了日、長さ 366 日まで）。終了は含まない
-// - 選んだ期間は URL の検索部分（?period=1d|7d|1m|3m、任意は &from=YYYY-MM-DD&to=YYYY-MM-DD、取り込みを含めるは &imports=1、振り返りの「何で崩れたか」の切り替えは &why=reason|more|good。#228・#239）。
+// - 選んだ期間は URL の検索部分（?period=1d|7d|month|1m|3m、任意は &from=YYYY-MM-DD&to=YYYY-MM-DD、取り込みを含めるは &imports=1、振り返りの「何で崩れたか」の切り替えは &why=reason|more|good。#228・#239）。
 //   無い・読めないときは 7 日。端末には保存しない（P6）
 
 import { formatDayRange } from './format';
 
-export type PeriodKey = '1d' | '7d' | '1m' | '3m' | 'custom';
-export const PERIOD_KEYS: readonly PeriodKey[] = ['1d', '7d', '1m', '3m', 'custom'];
+export type PeriodKey = '1d' | '7d' | 'month' | '1m' | '3m' | 'custom';
+/** 期間の選択肢の並び（期間のシートの 6 つ。#142） */
+export const PERIOD_KEYS: readonly PeriodKey[] = ['1d', '7d', 'month', '1m', '3m', 'custom'];
 export const DEFAULT_PERIOD: PeriodKey = '7d';
 
-/** 期間の選択肢の文字（360px で 5 つが 1 行に入る短さ） */
+/** 期間の帯の文字（360px で 5 つが 1 行に入る短さ。5 つ目は今月なら「今月」・ほかは「指定」で、押すと期間のシート。#142） */
 export const PERIOD_LABEL: Readonly<Record<PeriodKey, string>> = {
   '1d': '1日',
   '7d': '7日',
+  month: '今月',
   '1m': '1か月',
   '3m': '3か月',
-  // 設計書 9.2・モックの言葉（#128。押すと期間を指定する。U3（#129） で期間のシートにする）
   custom: '指定',
 };
 
@@ -135,6 +136,9 @@ export function periodRange(sel: PeriodSelection, now: number): PeriodRange {
     case '7d':
       from = startOf(today.y, today.m, today.d - 6);
       break;
+    case 'month':
+      from = startOf(today.y, today.m, 1);
+      break;
     case '1m':
       from = monthsBackNextDay(today, 1);
       break;
@@ -203,15 +207,22 @@ export function inRange(time: number, range: { readonly from: number; readonly t
   return time >= range.from && time < range.to;
 }
 
-/** 期間の操作（押した・日付を変えた・取り込みを切り替えた）→ 次の選択を go に渡す。go は URL を置き換える（履歴を積まない） */
+/** 2 つの選択が同じ期間・同じ取り込みか（URL の検索部分で比べる） */
+export function samePeriod(a: PeriodSelection, b: PeriodSelection): boolean {
+  return periodSearch(a) === periodSearch(b);
+}
+
+/**
+ * 期間の操作（帯の 1日・7日・1か月・3か月を押した・期間のシートの ［適用］。#142）→ 次の選択を go に渡す。go は URL を置き換える
+ * （履歴を積まない）。今と同じ選択なら go を呼ばない
+ */
 export function periodActions(
   selection: PeriodSelection,
   now: () => number,
   go: (next: PeriodSelection) => void,
 ): {
   readonly onKey: (key: PeriodKey) => void;
-  readonly onDates: (from: string, to: string) => void;
-  readonly onImports: (include: boolean) => void;
+  readonly onApply: (next: PeriodSelection) => void;
 } {
   return {
     onKey: (key) => {
@@ -222,14 +233,9 @@ export function periodActions(
           : { key, imports: selection.imports },
       );
     },
-    onDates: (a, b) =>
-      go({
-        key: 'custom',
-        ...(a ? { from: a } : {}),
-        ...(b ? { to: b } : {}),
-        imports: selection.imports,
-      }),
-    onImports: (include) => go({ ...selection, imports: include }),
+    onApply: (next) => {
+      if (!samePeriod(next, selection)) go(next);
+    },
   };
 }
 
@@ -277,12 +283,27 @@ export function reviewTableHref(sel: PeriodSelection): string {
 }
 
 /**
- * 今月（今月 1 日〜今日。取り込みを外す）の期間（#128。ホームの今月の規律。設計書 9.2・ui-guidelines 9.4）。期間の選択肢に
- * 「今月」は無いので、振り返りのタブでは指定の期間として開く（`/review?period=custom&from=<1 日>&to=<今日>`）
+ * 今月（今月 1 日〜今日。取り込みを外す）の期間（#128。ホームの今月の規律。設計書 9.2・ui-guidelines 9.4）。振り返りのタブも
+ * 同じ「今月」で開く（`/review?period=month`。#142。前の行き先 `?period=custom&from=<1 日>&to=<今日>` は指定の期間のまま開く）。
+ * 範囲は periodRange が今日から決める
  */
-export function monthSelection(now: number): PeriodSelection {
+export function monthSelection(): PeriodSelection {
+  return { key: 'month', imports: false };
+}
+
+/**
+ * 今日で決まる期間を日付に写す（今月 → 1 日〜今日の指定。ほかはそのまま）。AI に聞く会話の振り返りの文脈（道具の期間の列挙に
+ * 今月は無い。#142）
+ */
+export function fixedSelection(sel: PeriodSelection, now: number): PeriodSelection {
+  if (sel.key !== 'month') return sel;
   const t = ymdOf(now);
-  return { key: 'custom', from: ymdText({ y: t.y, m: t.m, d: 1 }), to: ymdText(t), imports: false };
+  return {
+    key: 'custom',
+    from: ymdText({ y: t.y, m: t.m, d: 1 }),
+    to: ymdText(t),
+    imports: sel.imports,
+  };
 }
 
 /**

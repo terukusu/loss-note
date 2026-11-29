@@ -116,8 +116,7 @@ function slot(
     tableHref: reviewTableHref(sel),
     trailHref: (f: TrailFilter) => reviewTradesHref(sel, f),
     onKey: noop,
-    onDates: noop,
-    onImports: noop,
+    period: { draft: null, options: [], onOpen: noop, onEdit: noop, onApply: noop, onClose: noop },
     onReload: noop,
     onRelogin: noop,
   };

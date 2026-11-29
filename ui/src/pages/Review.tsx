@@ -14,9 +14,11 @@ import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { EmptyState } from '../components/EmptyState';
 import { PageHeader } from '../components/PageHeader';
+import type { PeriodSheetSlot } from '../components/PeriodPicker';
 import { ReviewSection, type ReviewSlot, ReviewTable } from '../components/ReviewSummary';
 import { type InsightModel, insightModelFor } from '../lib/insight-view';
 import {
+  type PeriodRange,
   type PeriodSelection,
   parsePeriod,
   parseWhy,
@@ -26,6 +28,14 @@ import {
   reviewTableHref,
   type WhyKey,
 } from '../lib/period';
+import {
+  applyDraft,
+  CHANGE_CLASS,
+  editDraft,
+  openDraft,
+  type PeriodDraft,
+  sheetOptions,
+} from '../lib/period-sheet';
 import { createReviewController, type ReviewState } from '../lib/review-controller';
 import { reviewNavActions } from '../lib/review-nav';
 import { NO_CURVE, type ReviewModel, reviewModelFor } from '../lib/review-view';
@@ -134,6 +144,7 @@ export function useReview(
   );
   const lastInsight = useRef<InsightModel | null>(null);
   if (insight) lastInsight.current = insight;
+  const period = usePeriodSheet(selection, actions.onApply, state, range);
   return {
     selection,
     range,
@@ -147,14 +158,89 @@ export function useReview(
     tableHref: actions.tableHref,
     trailHref: actions.trailHref,
     onKey: actions.onKey,
-    onDates: actions.onDates,
-    onImports: actions.onImports,
+    period,
     onReload: () => {
       void controller.reload();
     },
     onRelogin: () => {
       void signOutActive();
     },
+  };
+}
+
+/**
+ * 期間のシートの下書き（#142）。開いた時点の今日で範囲の文字と日付の最初の値を決める。［適用］ は誤りならシートの中に出して閉じず、
+ * 正しければ閉じて URL を置き換える（今と同じなら置き換えない = periodActions）。期間（URL）が替わったら閉じる
+ */
+function usePeriodSheet(
+  selection: PeriodSelection,
+  apply: (next: PeriodSelection) => void,
+  state: ReviewState,
+  range: PeriodRange,
+): PeriodSheetSlot {
+  const [sheet, setSheet] = useState<{
+    readonly draft: PeriodDraft;
+    readonly now: number;
+    readonly via: 'slot' | 'change';
+    readonly key: string;
+  } | null>(null);
+  const key = periodSearch(selection);
+  // 期間（URL）が替わったら閉じる: 開いたときの期間の検索部分を持ち、今と違えば閉じた扱い（effect で消すと、URL の置き換えの
+  // 直後に開いたシートを遅れて届いた effect が消してしまう）
+  const open = sheet !== null && sheet.key === key ? sheet : null;
+  // ［適用］ の後のフォーカス（#142 のレビュー 1）: シートは閉じたときに開いたボタンへ戻すが、新しい期間を読む間に ［変更］ の行が
+  // 外れる（読み込み中は表示の形が無い）。描くたびに、フォーカスが body に落ちていれば帯の選ばれた期間へ置き、読み終えて ［変更］ が
+  // また出たら（［変更］ から開いたときだけ）そちらへ戻す。新しい範囲を読み終えたら見るのをやめる
+  const refocus = useRef<{
+    readonly via: 'slot' | 'change';
+    readonly key: string;
+    fell: boolean;
+  } | null>(null);
+  useEffect(() => {
+    const want = refocus.current;
+    if (!want) return;
+    const loaded =
+      want.key === key &&
+      state.phase !== 'loading' &&
+      state.phase !== 'idle' &&
+      (!range.ok ||
+        state.phase === 'failed' ||
+        (state.range.from === range.from && state.range.to === range.to));
+    const a = document.activeElement;
+    const change = document.querySelector<HTMLElement>(`.${CHANGE_CLASS} button`);
+    if (!a || a === document.body) {
+      const radio = document.querySelector<HTMLElement>(
+        '.review__period-bar input[name="review-period"]:checked',
+      );
+      const to = want.via === 'change' && change ? change : radio;
+      to?.focus({ preventScroll: true });
+      if (to === radio) want.fell = true;
+    } else if (loaded && want.fell && want.via === 'change' && change && a.matches('input')) {
+      change.focus({ preventScroll: true });
+    }
+    if (loaded) refocus.current = null;
+  });
+  const options = useMemo(() => (open ? sheetOptions(open.now) : []), [open?.now]);
+  return {
+    draft: open?.draft ?? null,
+    options,
+    onOpen: (via) => {
+      const now = Date.now();
+      setSheet({ draft: openDraft(selection, now, via), now, via, key });
+    },
+    onEdit: (patch) => setSheet((s) => (s ? { ...s, draft: editDraft(s.draft, patch) } : s)),
+    onApply: () => {
+      if (!open) return;
+      const r = applyDraft(open.draft, Date.now());
+      if (!r.ok) {
+        setSheet({ ...open, draft: r.draft });
+        return;
+      }
+      setSheet(null);
+      refocus.current = { via: open.via, key: periodSearch(r.selection), fell: false };
+      apply(r.selection);
+    },
+    onClose: () => setSheet(null),
   };
 }
 

@@ -233,7 +233,7 @@ export async function flows(kit) {
   });
 
   // HM2（#128 AC-6）: ホームの押せるカード。直近の流れ（点の上を押す）→ 取引のタブ、今月の規律（数字の上を押す）→ 振り返りの
-  // タブを今月で（`/review?period=custom&from=<1 日>&to=<今日>`。タブは振り返り・戻るとホーム）、直近の行 → 詳細。
+  // タブを今月で（`/review?period=month`。#142。タブは振り返り・戻るとホーム）、直近の行 → 詳細。
   // 見出しの行のリンクの当たりは 44px 以上
   await check('HM2', async () => {
     const { c, p, errors } = await recordContext({ trades: [...homeMonthTrades(), ...TX_H1] });
@@ -271,14 +271,11 @@ export async function flows(kit) {
       const num = await p.locator('.homemonth .num--title').first().boundingBox();
       await p.mouse.click(num.x + num.width / 2, num.y + num.height / 2);
       await waitReady(p, '振り返り');
-      const now = new Date();
-      const ymd = (d) =>
-        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const first = new Date(now.getFullYear(), now.getMonth(), 1);
+      expectEq(new URL(p.url()).search, '?period=month', '今月の規律 → 振り返りの期間');
       expectEq(
-        new URL(p.url()).search,
-        `?period=custom&from=${ymd(first)}&to=${ymd(now)}`,
-        '今月の規律 → 振り返りの期間',
+        await p.locator('input[name="review-period"]:checked').getAttribute('value'),
+        'month',
+        '振り返りの帯の 5 つ目「今月」',
       );
       expectEq(
         await p.locator('#appnav-review').getAttribute('aria-current'),

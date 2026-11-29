@@ -7,7 +7,7 @@ import { type CurvePoint, MIN_JUDGED_FOR_RATE } from '../../../core/review';
 import type { Tier, TierSymbol } from './badge';
 import { splitNumUnit } from './num-tier';
 import type { PeriodRange, PeriodSelection } from './period';
-import { reviewHref } from './period';
+import { monthSelection, reviewHref, ymdOf, ymdText } from './period';
 import type { ReviewState } from './review-controller';
 import { NO_CURVE, type ReviewModel } from './review-view';
 import { quietR } from './risky-win';
@@ -47,7 +47,7 @@ export interface MonthCard {
   /** meta の範囲（「11/1〜11/19」）と件数（「7 件」。0 件なら null）。狭いカードでは範囲を外す（今月と分かるため） */
   readonly range: string;
   readonly count: string | null;
-  /** 押すと振り返りのタブを今月で（`/review?period=custom&from=<1 日>&to=<今日>`） */
+  /** 押すと振り返りのタブを今月で（`/review?period=month`。#142） */
   readonly href: string;
   /** 今月の取引が無い（取り込みだけを含む）ときの文。あれば数を出さない */
   readonly empty: string | null;
@@ -74,6 +74,22 @@ export interface MonthCard {
 }
 
 /** 振り返りの表示の形（今月の範囲・取り込みを外す）→ ホームの今月の規律のカード */
+/**
+ * 今月の規律のカードを押した先（押した時点で決める。#142 のレビュー 3）。カードを描いた日と押した日が同じなら今月
+ * （`/review?period=month`）。日をまたいでいれば（月末の夜に開いたまま翌月に押したなど）、カードと同じ範囲の指定の期間
+ * （描いた日の月の 1 日〜描いた日）で開き、ホームで見た数字と同じ期間を見せる
+ */
+export function monthHrefAt(shownAt: number, clickAt: number): string {
+  const shown = ymdOf(shownAt);
+  if (ymdText(shown) === ymdText(ymdOf(clickAt))) return reviewHref(monthSelection());
+  return reviewHref({
+    key: 'custom',
+    from: ymdText({ y: shown.y, m: shown.m, d: 1 }),
+    to: ymdText(shown),
+    imports: false,
+  });
+}
+
 export function monthCard(model: ReviewModel, range: PeriodRange, sel: PeriodSelection): MonthCard {
   const v = model.review;
   const label = range.ok ? range.label : '';

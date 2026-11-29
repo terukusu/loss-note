@@ -2,7 +2,7 @@
 // hook はこの関数が返す操作をそのまま画面に渡し、前の URL の置き換え（redirect）だけを effect から呼ぶ。テストは本物の
 // createNavigator と組み合わせて、hook と同じつなぎ方を通す（つなぎ方をテストの中で書き直さない）
 // - 「何で崩れたか」の切り替え（onWhy）は同じ期間のまま `&why=` を置き換える
-// - 期間の操作は今の切り替えを保った URL（hrefOf(次の期間, 今の切り替え)）へ置き換える
+// - 期間の操作（帯の 4 つ・期間のシートの ［適用］。#142）は今の切り替えを保った URL（hrefOf(次の期間, 今の切り替え)）へ置き換える
 // - canonical = 前の気づきのセグメントの URL（#162 の `&view=insight`）を同じ期間・同じ切り替えの今の URL に置き換える（振り返りの
 //   タブだけ）。どれも置き換えで、履歴を積まない
 import {
@@ -30,8 +30,8 @@ export interface ReviewNavActions {
   readonly redirect: () => void;
   readonly onWhy: (next: WhyKey) => void;
   readonly onKey: (key: PeriodKey) => void;
-  readonly onDates: (from: string, to: string) => void;
-  readonly onImports: (include: boolean) => void;
+  /** 期間のシートの ［適用］（今と同じなら置き換えない。#142） */
+  readonly onApply: (next: PeriodSelection) => void;
   readonly tableHref: string;
   readonly trailHref: (filter: TrailFilter) => string;
 }

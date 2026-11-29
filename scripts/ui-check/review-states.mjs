@@ -34,9 +34,11 @@ export function reviewStates(recApi) {
     [
       `/review?period=custom&from=${ymd(today)}&to=${ymd(back5)}`,
       REVIEW_S1,
-      '#review-to-error',
+      '#review-period-error',
       'review-custom-error',
     ],
+    // 今月（#142）: 帯の 5 つ目が「今月」で選ばれている
+    ['/review?period=month', REVIEW_S1, '.curve', 'review-month'],
     [
       `/review?period=custom&from=${ymd(back5)}&to=${ymd(today)}`,
       REVIEW_S1,
@@ -97,12 +99,48 @@ export function reviewStates(recApi) {
     [
       '/review?period=7d',
       [...REVIEW_S1, ...REVIEW_IMPORTS],
-      '.review__toggle',
-      'review-focus-toggle',
+      '.review__change',
+      'review-focus-change',
       async (pg) => {
+        // 期間の選択から Tab で取り込みの 1 行の ［変更］ へ（切り替えは期間のシートの中。#142）
         await pg.locator('input[name="review-period"]:checked').focus();
         await pg.keyboard.press('Tab');
-        await pg.waitForFunction(() => document.activeElement?.classList.contains('review__check'));
+        await pg.waitForFunction(() => document.activeElement?.closest('.review__change') !== null);
+      },
+    ],
+    // 期間のシート（#142）: 7 日から 5 つ目「指定」で開く（日付を指定・日付の欄）・取り込みのある期間を ［変更］ で開く（切り替え）・
+    // 日付の誤りを ［適用］（終了日の下の誤り。閉じない）
+    [
+      '/review?period=7d',
+      REVIEW_S1,
+      '.curve',
+      'review-period-sheet',
+      async (pg) => {
+        await seg(pg, '期間', '指定').click();
+        await pg.locator('dialog#period-sheet[open] #period-to').waitFor();
+      },
+    ],
+    [
+      '/review?period=7d',
+      [...REVIEW_S1, ...REVIEW_IMPORTS],
+      '.review__change',
+      'review-period-sheet-imports',
+      async (pg) => {
+        await pg.locator('.review__change button').click();
+        await pg.locator('dialog#period-sheet[open] .review__check').waitFor({ state: 'attached' });
+      },
+    ],
+    [
+      '/review?period=7d',
+      REVIEW_S1,
+      '.curve',
+      'review-period-sheet-error',
+      async (pg) => {
+        await seg(pg, '期間', '指定').click();
+        await pg.locator('dialog#period-sheet[open] #period-to').fill(ymd(back5));
+        await pg.locator('dialog#period-sheet[open] #period-from').fill(ymd(today));
+        await pg.locator('dialog#period-sheet[open] button[type="submit"]').click();
+        await pg.locator('dialog#period-sheet[open] #period-to-error').waitFor();
       },
     ],
     // 「数で見る」は次の画面（#128。その場で開く折りたたみをやめた）: 見出しから Tab で横に送る表の箱へ
@@ -146,16 +184,16 @@ export function reviewStates(recApi) {
     [
       '/review?period=7d',
       [...REVIEW_S1, ...REVIEW_IMPORTS],
-      '.review__toggle',
+      '.review__change',
       'review-imports-off',
     ],
     [
       '/review?period=7d&imports=1',
       [...REVIEW_S1, ...REVIEW_IMPORTS],
-      '.review__toggle',
+      '.review__change',
       'review-imports-on',
     ],
-    ['/review?period=7d', REVIEW_IMPORTS, '.review__toggle', 'review-imports-only'],
+    ['/review?period=7d', REVIEW_IMPORTS, '.review__change', 'review-imports-only'],
     // なぜ（#228。前は気づきのセグメント #162・#185・#221）: 心理の順位図（件数が十分な行・件数が少ない行・平常心）と、心理の付いた
     // 取引が無い期間・名前の長い心理・連勝の後・Good / More の切り口。前の URL `&view=insight` は置き換えて受ける（review-insight-legacy）
     ['/review?period=7d', REVIEW_INSIGHT, '.why .insight__row', 'review-insight'],

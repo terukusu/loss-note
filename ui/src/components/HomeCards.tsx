@@ -77,7 +77,9 @@ export function MiniCurve({ curve }: { readonly curve: readonly CurvePoint[] }) 
 
 const MONTH_ID = 'home-month-title';
 
-export function MonthCard(p: MonthSlot & { readonly href: string }) {
+export function MonthCard(
+  p: MonthSlot & { readonly href: string; readonly hrefAtClick?: () => string },
+) {
   const c = p.card;
   const s = p.state;
   return (
@@ -92,7 +94,11 @@ export function MonthCard(p: MonthSlot & { readonly href: string }) {
             </span>
           ) : null}
         </h2>
-        <Link href={p.href} class="homecard__link">
+        <Link
+          href={p.href}
+          class="homecard__link"
+          {...(p.hrefAtClick ? { hrefAtClick: p.hrefAtClick } : {})}
+        >
           <span>振り返り</span>
           <span class="sr-only">で今月の規律を見る</span>
           <Icon name="chevron" class="homecard__chev" />

@@ -67,6 +67,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 範囲の行の下の今の状態の 1 行（取り込み・URL の誤りの期間）と ［変更］（期間のシートを開く。#142） */
+.review__change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding-inline: var(--sp-1);
+}
+
+.review__change > p {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+
+/* 期間のシート（#142）: 6 つの期間の縦の行（.tzopts と同じ形）・日付・取り込みの切り替え・下に貼り付く ［適用］（帯の面は components.css の .psheet__actions） */
+.psheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.psheet__range {
+  color: var(--ink-2);
+}
+
 .review__toggle {
   position: relative;
   display: flex;
@@ -74,14 +99,13 @@
   align-self: flex-start;
   gap: var(--sp-2);
   min-height: var(--tap);
-  margin-block: calc(var(--sp-2) * -1);
   padding-right: var(--sp-2);
   color: var(--ink);
   font-size: var(--fs-sm);
   cursor: pointer;
 }
 
-/* checkbox は行の全面に透明で重ねる（当たり = 行。見た目は .review__box） */
+/* checkbox は行の全面に透明で重ねる（当たり = 行。見た目は .review__box。期間のシートの中。#142） */
 .review__check {
   position: absolute;
   inset: 0;

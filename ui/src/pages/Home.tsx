@@ -17,8 +17,8 @@ import { DraftRow, HomeHead, HomeRecent, MonthCard } from '../components/HomeCar
 import { StreakSection } from '../components/StreakStrip';
 import { recordKey } from '../lib/drafts';
 import { DraftsKeptContext } from '../lib/drafts-context';
-import { HOME_RECENT, homeDate, type MonthSlot, monthCard } from '../lib/home-view';
-import { monthSelection, periodRange, reviewHref } from '../lib/period';
+import { HOME_RECENT, homeDate, type MonthSlot, monthCard, monthHrefAt } from '../lib/home-view';
+import { monthSelection, periodRange, reviewHref, ymdOf, ymdText } from '../lib/period';
 import { groupRowInfo } from '../lib/position-group';
 import { createReviewController, type ExitRange, type ReviewState } from '../lib/review-controller';
 import { type GroupSource, positionGroupIdOf } from '../lib/review-units';
@@ -50,7 +50,7 @@ const NO_INSTRUMENTS: readonly InstrumentRecord[] = [];
 function useMonth(instruments: readonly InstrumentRecord[], hidden: ReadonlySet<string>) {
   const nav = useContext(NavigatorContext);
   const [now, setNow] = useState(() => Date.now());
-  const sel = useMemo(() => monthSelection(now), [now]);
+  const sel = useMemo(() => monthSelection(), []);
   const range = useMemo(() => periodRange(sel, now), [sel, now]);
   const controller = useMemo(() => createReviewController({ api }), []);
   const [state, setState] = useState<ReviewState>(controller.getState());
@@ -72,10 +72,10 @@ function useMonth(instruments: readonly InstrumentRecord[], hidden: ReadonlySet<
       nav?.subscribe(() => {
         if (nav.current.via !== 'retap') return;
         const t = Date.now();
-        if (monthSelection(t).to !== sel.to) setNow(t);
+        if (ymdText(ymdOf(t)) !== ymdText(ymdOf(now))) setNow(t);
         else void controller.reload();
       }),
-    [nav, controller, sel.to],
+    [nav, controller, now],
   );
   const model = useMemo(
     () => reviewModelFor(state, range, { hidden, includeImports: false, instruments, now }),
@@ -91,7 +91,7 @@ function useMonth(instruments: readonly InstrumentRecord[], hidden: ReadonlySet<
       void signOutActive();
     },
   };
-  return { slot, now, href: reviewHref(sel) };
+  return { slot, now, href: reviewHref(sel), hrefAtClick: () => monthHrefAt(now, Date.now()) };
 }
 
 /** 範囲の入口の長さの上限（API の 367 日より 1 日短く。端の丸めの余裕） */
@@ -150,6 +150,7 @@ function HomeScreen({ empty }: { readonly empty: JSX.Element }) {
       now={month.now}
       month={month.slot}
       monthHref={month.href}
+      monthHrefAtClick={month.hrefAtClick}
       draft={kept.has(recordKey())}
       {...(streakGroups === undefined ? {} : { streakGroups })}
       onReload={() => {
@@ -176,6 +177,8 @@ export interface HomeViewProps {
   readonly month?: MonthSlot;
   /** 今月の規律のカードを押した先（無ければ month.card.href） */
   readonly monthHref?: string;
+  /** 押した時点の行き先（描いた日と日をまたいでいれば、カードと同じ範囲の指定の期間。#142 のレビュー 3） */
+  readonly monthHrefAtClick?: () => string;
   /** 記録する画面の書きかけを残している（「記録の書きかけがあります ›」） */
   readonly draft?: boolean;
   /** 直近の流れのまとまり（#268。無ければまとまりを組まない） */
@@ -216,7 +219,13 @@ export function HomeView(p: HomeViewProps) {
       {head}
       {draft}
       {streak ? <StreakSection model={streak} id="home-streak" /> : null}
-      {p.month ? <MonthCard {...p.month} href={href} /> : null}
+      {p.month ? (
+        <MonthCard
+          {...p.month}
+          href={href}
+          {...(p.monthHrefAtClick ? { hrefAtClick: p.monthHrefAtClick } : {})}
+        />
+      ) : null}
       <HomeRecent rows={rows} now={p.now ?? Date.now()} />
     </div>
   );

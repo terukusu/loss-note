@@ -115,6 +115,22 @@ describe('chatContextOf（AC-7・例 #10）', () => {
     expect(chatContextOf(r('/dev/parts'))).toBeNull();
   });
 
+  it('振り返りの今月（#142）は 1 日〜今日の指定にして review_period を計算する（道具の期間の列挙は変えない）', () => {
+    const now = new Date(2026, 10, 19, 12).getTime();
+    expect(chatContextOf(r('/review'), '?period=month&imports=1', now)).toEqual({
+      screen: 'review',
+      today: '2026-11-19',
+      precompute: {
+        name: 'review_period',
+        input: { period: 'custom', from: '2026-11-01', to: '2026-11-19', include_imports: true },
+      },
+    });
+    expect(chatContextOf(r('/review/table'), '?period=7d', now)?.precompute).toEqual({
+      name: 'review_period',
+      input: { period: '7d' },
+    });
+  });
+
   it('本文は文脈つき・文脈が無ければ鍵ごと無い', () => {
     const m = [userMessage('a')];
     expect(requestBody(m, { screen: 'home' })).toEqual({

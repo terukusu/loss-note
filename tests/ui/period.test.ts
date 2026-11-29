@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   customDefaults,
+  fixedSelection,
   inRange,
   monthSelection,
   PERIOD_ERROR,
@@ -209,36 +210,93 @@ describe('periodRange: 性質', () => {
 });
 
 describe('振り返りのタブとホームの今月（#128。設計書 9.2・ui-guidelines 9.4）', () => {
-  it('期間の選択肢は 1日・7日・1か月・3か月・指定（モックと設計書 9.2 の言葉）', () => {
+  it('期間の文字は 1日・7日・今月・1か月・3か月・指定（モックと設計書 9.2 の言葉。#142）', () => {
     expect(PERIOD_KEYS.map((k) => PERIOD_LABEL[k])).toEqual([
       '1日',
       '7日',
+      '今月',
       '1か月',
       '3か月',
       '指定',
     ]);
   });
 
-  it('今月 = 今月 1 日 0:00〜明日 0:00 の指定の期間（取り込みを外す）。1 日なら 1 日だけ', () => {
-    const sel = monthSelection(NOW);
-    expect(sel).toEqual({ key: 'custom', from: '2026-11-01', to: '2026-11-19', imports: false });
+  it('ホームの今月 = 今月の期間（取り込みを外す）。範囲は今月 1 日 0:00〜明日 0:00（KEEP-5: 前の指定の期間と同じ範囲）', () => {
+    const sel = monthSelection();
+    expect(sel).toEqual({ key: 'month', imports: false });
     const r = ok(sel);
     expect(r.from).toBe(at(2026, 11, 1));
     expect(r.to).toBe(at(2026, 11, 20));
     expect(r.days).toBe(19);
-    expect(monthSelection(at(2027, 1, 1, 9))).toEqual({
-      key: 'custom',
-      from: '2027-01-01',
-      to: '2027-01-01',
-      imports: false,
-    });
+    const before = ok({ key: 'custom', from: '2026-11-01', to: '2026-11-19', imports: false });
+    expect(r).toEqual(before);
   });
 
-  it('振り返りのタブと「数で見る」の URL は同じ検索部分（往復で同じ期間）', () => {
-    const sel = monthSelection(NOW);
-    expect(reviewHref(sel)).toBe('/review?period=custom&from=2026-11-01&to=2026-11-19');
-    expect(reviewTableHref(sel)).toBe('/review/table?period=custom&from=2026-11-01&to=2026-11-19');
+  it('AC-8・KEEP-4: 振り返りのタブと「数で見る」の URL は同じ検索部分 `?period=month`（往復で同じ期間）', () => {
+    const sel = monthSelection();
+    expect(reviewHref(sel)).toBe('/review?period=month');
+    expect(reviewTableHref(sel)).toBe('/review/table?period=month');
     expect(parsePeriod(reviewTableHref(sel).slice('/review/table'.length))).toEqual(sel);
+  });
+});
+
+describe('今月（#142 の R1・AC-1・AC-2）', () => {
+  it('AC-1: 今日 11/19 → 11/1 0 時〜11/20 0 時・「11/1〜11/19」', () => {
+    const r = ok({ key: 'month', imports: false });
+    expect([r.from, r.to, r.label, r.days]).toEqual([
+      at(2026, 11, 1),
+      at(2026, 11, 20),
+      '11/1〜11/19',
+      19,
+    ]);
+  });
+
+  it('AC-1: 今日 11/1 → 11/1 の 1 日だけ・「11/1」', () => {
+    const r = periodRange({ key: 'month', imports: false }, at(2026, 11, 1, 9));
+    expect(r.ok && [r.from, r.to, r.label, r.days]).toEqual([
+      at(2026, 11, 1),
+      at(2026, 11, 2),
+      '11/1',
+      1,
+    ]);
+  });
+
+  it('AC-1: 今日 2027/1/1 → 2027/1/1 の 1 日だけ（年をまたいで前の月に戻らない）', () => {
+    const r = periodRange({ key: 'month', imports: false }, at(2027, 1, 1, 9));
+    expect(r.ok && [r.from, r.to, r.days]).toEqual([at(2027, 1, 1), at(2027, 1, 2), 1]);
+  });
+
+  it('AC-1: 月の最後の日（11/30）も 1 日から（30 日）', () => {
+    const r = periodRange({ key: 'month', imports: false }, at(2026, 11, 30, 23));
+    expect(r.ok && [r.from, r.to, r.days]).toEqual([at(2026, 11, 1), at(2026, 12, 1), 30]);
+  });
+
+  it('AC-2: `?period=month` は往復で同じ検索部分・取り込みも。知らない値（week）は 7 日', () => {
+    for (const q of ['?period=month', '?period=month&imports=1']) {
+      expect(periodSearch(parsePeriod(q))).toBe(q);
+    }
+    expect(parsePeriod('?period=month&from=2026-11-01&to=2026-11-03')).toEqual({
+      key: 'month',
+      imports: false,
+    });
+    expect(parsePeriod('?period=week')).toEqual({ key: '7d', imports: false });
+  });
+
+  it('KEEP-2: 前のホームの行き先 `?period=custom&from=…&to=…` は指定の期間のまま', () => {
+    const sel = parsePeriod('?period=custom&from=2026-11-01&to=2026-11-19');
+    expect(sel).toEqual({ key: 'custom', from: '2026-11-01', to: '2026-11-19', imports: false });
+    expect(ok(sel).label).toBe('11/1〜11/19');
+  });
+
+  it('fixedSelection: 今月は 1 日〜今日の指定（AI に聞く会話の文脈）・ほかはそのまま', () => {
+    expect(fixedSelection({ key: 'month', imports: true }, NOW)).toEqual({
+      key: 'custom',
+      from: '2026-11-01',
+      to: '2026-11-19',
+      imports: true,
+    });
+    const seven = { key: '7d', imports: false } as const;
+    expect(fixedSelection(seven, NOW)).toBe(seven);
   });
 });
 

@@ -136,6 +136,23 @@ describe('readChatStream', () => {
     expect(c).toEqual([{ type: 'incomplete' }]);
   });
 
+  it('末尾に CR だけが残る終わり方（N6）: done の後なら incomplete を足さず、区切りの来ていない事象は捨てる', async () => {
+    const done = ev('done', { stop_reason: 'end_turn', content: [] });
+    const a = await readAll(streamOf([`${done}\r`]));
+    expect(a.map((e) => e.type)).toEqual(['done']);
+    const b = await readAll(
+      streamOf([ev('text', { text: 'あ' }), 'event: done\r\ndata: {"content":[]}\r']),
+    );
+    expect(b.map((e) => e.type)).toEqual(['text', 'incomplete']);
+  });
+
+  it('done の content の境界: 空・知らない block だけは空の content', async () => {
+    const r = await readAll(
+      streamOf([ev('done', { stop_reason: 'refusal', content: [{ type: 'image' }, 'x', null] })]),
+    );
+    expect(r).toEqual([{ type: 'done', stopReason: 'refusal', content: [] }]);
+  });
+
   it('error の後の事象は渡さない', async () => {
     const r = await readAll(
       streamOf([ev('error', { code: 'timeout' }) + ev('text', { text: 'x' })]),

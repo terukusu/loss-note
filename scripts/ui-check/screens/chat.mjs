@@ -14,7 +14,7 @@ import { installFakeApi } from '../fixtures.mjs';
 
 /**
  * 画面の検査の単位「AI に聞く」（#303・設計書 C88）: 会話のシートの同意の段・答えの出た会話の段を幅 × テーマで測る状態と、
- * 入口 AI1・同意 AI2・答えと読み上げ AI3・戻る AI4・文脈 AI5・同意なしの 403 AI6・広い形 AI7・入口と帯の操作の重なり AI8。
+ * 入口 AI1・同意 AI2・答えと読み上げ AI3・戻る AI4・文脈 AI5・同意なしの 403 AI6・広い形 AI7・入口と帯の操作の重なり AI8・発言の欄の打鍵と変換 AI9。
  * 実際の AI は呼ばない（偽の API が SSE を返す）
  */
 export const id = 'chat';
@@ -95,7 +95,7 @@ export async function states(vp) {
   }
 }
 
-/** 手順（AI1〜AI8） */
+/** 手順（AI1〜AI9） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, path } = kit;
   const open = async (o = {}, size = [390, 844]) => {
@@ -307,6 +307,45 @@ export async function flows(kit) {
       await c.close();
     }
     return '入口は上の帯の中・右のパネル（幅 420 以下）・横スクロール 0';
+  });
+
+  // AI9（N1）: 押した後の理由が出ている状態で打ち始めても、打った文字が戻らず、IME の変換（CDP の imeSetComposition）が
+  // 切れない。打った直後の Enter で、打った文字のまま送り、欄が空になる
+  await check('AI9', async () => {
+    const { c, p, fake } = await open({}, [360, 780]);
+    try {
+      await p.goto(`${base}/`);
+      await waitReady(p, 'ホーム');
+      await openChat(p);
+      const input = p.locator('#chat-input');
+      await p.getByRole('button', { name: '送る' }).click();
+      await p.locator('#chat-reason').waitFor();
+      await input.focus();
+      await p.keyboard.type('LC to', { delay: 0 });
+      const cdp = await c.newCDPSession(p);
+      await cdp.send('Input.imeSetComposition', { text: 'は', selectionStart: 1, selectionEnd: 1 });
+      await p.waitForTimeout(50);
+      await cdp.send('Input.imeSetComposition', {
+        text: 'はな',
+        selectionStart: 2,
+        selectionEnd: 2,
+      });
+      await p.waitForTimeout(50);
+      const mid = await input.inputValue();
+      if (!mid.startsWith('LC to')) throw new Error(`変換中の値 ${mid}`);
+      await cdp.send('Input.insertText', { text: '話' });
+      await p.waitForTimeout(50);
+      expectEq(await input.inputValue(), 'LC to話', '確定した値');
+      expectEq(await p.locator('#chat-reason').count(), 0, '打った後の理由');
+      await p.keyboard.type('X', { delay: 0 });
+      await p.keyboard.press('Enter');
+      await p.locator(`${SHEET} .chat__msg--ai .chat__answer`).first().waitFor();
+      expectEq(fake.chatBodies.at(-1).messages[0].content[0].text, 'LC to話X', '送った文');
+      expectEq(await input.inputValue(), '', '送った後の欄');
+    } finally {
+      await c.close();
+    }
+    return '理由の後に打っても戻らない・IME の変換が続く・打った直後の Enter で打った文のまま送る';
   });
 
   // AI8（KEEP-5）: 幅 360 / 390 / 768 / 1440 で、固定の入口が画面ごとの上の帯の操作・題・ホームの日付・殻の行き先と重ならない

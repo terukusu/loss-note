@@ -251,6 +251,31 @@ describe('会話の段', () => {
   });
 });
 
+describe('読み上げの領域（N7）', () => {
+  it('同意の段と会話の段で、読み上げの領域は同じ位置（.chat の先頭）の 1 つ', () => {
+    for (const consent of ['needed', 'granted'] as const) {
+      const [root] = expand(ChatBody(props({ consent }))) as El[];
+      const first = root?.children[0] as El;
+      expect(first.props.role).toBe('status');
+      expect(all([root as El], (e) => e.props.role === 'status')).toHaveLength(1);
+    }
+  });
+
+  it('［送る］・Enter は呼ぶ側の今の書きかけを送る（onSubmit。N1）', () => {
+    const onSubmit = vi.fn();
+    const onSend = vi.fn();
+    const tree = expand(ChatBody(props({ draft: '古い' }, { onSubmit, onSend })));
+    const form = all(tree, (e) => e.type === 'form')[0] as El;
+    (form.props.onSubmit as (e: unknown) => void)({ preventDefault: noop });
+    const onKey = all(tree, (e) => e.type === 'textarea')[0]?.props.onKeyDown as (
+      e: unknown,
+    ) => void;
+    onKey({ key: 'Enter', preventDefault: noop });
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
 describe('答えの文（AC-9・例 #11）', () => {
   it('強調・箇条書き・用語のリンクだけを組み、タグの文字は文字のまま', () => {
     const onTerm = vi.fn();

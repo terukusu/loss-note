@@ -158,6 +158,8 @@ export interface ChatBodyProps {
   readonly from?: string | undefined;
   readonly onDraft: (text: string) => void;
   readonly onSend: (text: string) => void;
+  /** 欄の書きかけを送る（今の書きかけは呼ぶ側が読む = 描いた値が 1 フレーム古くても打った文字を落とさない） */
+  readonly onSubmit?: (() => void) | undefined;
   readonly onStop: () => void;
   readonly onRetry: () => void;
   readonly onAgree: () => void;
@@ -241,7 +243,7 @@ function Composer(p: ChatBodyProps) {
       class="chat__composer"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!sending) p.onSend(s.draft);
+        if (!sending) (p.onSubmit ?? (() => p.onSend(s.draft)))();
       }}
     >
       <label class="sr-only" for={CHAT_INPUT_ID}>
@@ -260,7 +262,7 @@ function Composer(p: ChatBodyProps) {
         onKeyDown={(e) => {
           if (!isSendKey(e)) return;
           e.preventDefault();
-          if (!sending) p.onSend(s.draft);
+          if (!sending) (p.onSubmit ?? (() => p.onSend(s.draft)))();
         }}
       />
       {sending ? (
@@ -291,16 +293,17 @@ function Composer(p: ChatBodyProps) {
 /** 会話のシートの中身（同意の段・会話の段。hook なし） */
 export function ChatBody(p: ChatBodyProps) {
   const s = p.state;
+  // 読み上げの領域は段（同意 / 会話）の外の同じ位置に 1 つ（段が替わっても作り直さない）
   const announce = (
-    <p class="sr-only" role="status" aria-live="polite">
+    <p key="announce" class="sr-only" role="status" aria-live="polite">
       {s.announce?.text ?? ''}
     </p>
   );
   if (s.consent !== 'granted') {
     return (
       <div class="chat">
-        <Consent {...p} />
         {announce}
+        <Consent {...p} />
       </div>
     );
   }
@@ -309,6 +312,7 @@ export function ChatBody(p: ChatBodyProps) {
   const f = s.failed;
   return (
     <div class="chat">
+      {announce}
       <div class="chat__log" role="log" aria-live="off" aria-label="会話">
         {empty ? (
           <div class="chat__start">
@@ -372,7 +376,6 @@ export function ChatBody(p: ChatBodyProps) {
         ) : null}
       </div>
       <Composer {...p} />
-      {announce}
     </div>
   );
 }
@@ -393,8 +396,17 @@ function useChatState(controller: ChatController): ChatState {
   const [state, setState] = useState<ChatState>(controller.getState());
   useEffect(() => {
     let frame = 0;
+    let shown = controller.getState().draft;
     const off = controller.subscribe((s) => {
       if (typeof requestAnimationFrame === 'undefined') {
+        setState(s);
+        return;
+      }
+      // 発言の欄の書きかけが替わったときはすぐ描く（古い値で描き直して打った文字・IME の変換を戻さない）
+      if (s.draft !== shown) {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        shown = s.draft;
         setState(s);
         return;
       }
@@ -503,6 +515,7 @@ export function ChatHost(p: ChatHostProps) {
             if (attempted && attempted.kind !== 'limit') setAttempted(null);
           }}
           onSend={send}
+          onSubmit={() => send(controller.getState().draft)}
           onStop={() => controller.stop()}
           onRetry={() => controller.retry(p.context)}
           onAgree={() => void controller.agree()}

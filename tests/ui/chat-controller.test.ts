@@ -343,6 +343,76 @@ describe('失敗（AC-4・例 #4・#5・#7）', () => {
   });
 });
 
+describe('見える文の無い答え（B1）', () => {
+  const doneOf = (content: unknown[], stop = 'end_turn'): ChatScript => ({
+    events: [
+      ['accepted', { counted: true }],
+      ['done', { stop_reason: stop, content }],
+    ],
+  });
+  it.each([
+    ['content が空', doneOf([])],
+    ['文の block が空', doneOf([{ type: 'text', text: '' }])],
+    ['文の block が空白だけ', doneOf([{ type: 'text', text: ' \n' }])],
+    ['考える過程だけ', doneOf([{ type: 'thinking', thinking: 'x', signature: 's' }])],
+    ['refusal で空', doneOf([], 'refusal')],
+    ['知らない block だけ', doneOf([{ type: 'image', x: 1 }])],
+  ])(
+    '%s: 履歴に足さず「答えられませんでした」。次の送信は API の本文の検査に通る',
+    async (_n, script) => {
+      const { fake, c } = setup({ chats: [script] });
+      await opened(c);
+      c.send('一', SCREEN);
+      await flush();
+      expect(c.getState().entries).toEqual([]);
+      expect(c.getState().failed?.failure).toBe('noAnswer');
+      expect(c.getState().announce?.text).toBe(FAILURE_TEXT.noAnswer);
+      c.send('二', SCREEN);
+      await flush();
+      expect(c.getState().entries.map((e) => e.text)).toEqual(['二', 'テストの答え']);
+      expect(fake.chatBodies.at(-1)).toEqual({
+        messages: [{ role: 'user', content: [{ type: 'text', text: '二' }] }],
+        context: { screen: 'home' },
+      });
+    },
+  );
+
+  it('空白だけの文の block は落として履歴に足す（次の要求の AI の発言は見える文だけ）', async () => {
+    const { fake, c } = setup({
+      chats: [
+        doneOf([
+          { type: 'text', text: '' },
+          { type: 'text', text: '答え' },
+        ]),
+      ],
+    });
+    await opened(c);
+    c.send('一', SCREEN);
+    await flush();
+    c.send('二', SCREEN);
+    await flush();
+    expect((fake.chatBodies.at(-1) as { messages: unknown[] }).messages[1]).toEqual({
+      role: 'assistant',
+      content: [{ type: 'text', text: '答え' }],
+    });
+  });
+});
+
+describe('400 の言い方（N5）', () => {
+  it.each([
+    [{ error: 'invalid', issues: [{ field: '', kind: 'tooLarge' }] }, 'tooLarge'],
+    [{ error: 'invalid', issues: [{ field: 'context.tradeId', kind: 'invalid' }] }, 'badContext'],
+    [{ error: 'invalid', issues: [{ field: 'messages[1].content', kind: 'type' }] }, 'invalid'],
+    [{ error: 'invalid' }, 'invalid'],
+  ])('%j → %s', async (body, want) => {
+    const { c } = setup({ chats: [{ status: 400, body }] });
+    await opened(c);
+    c.send('一', SCREEN);
+    await flush();
+    expect(c.getState().failed?.failure).toBe(want);
+  });
+});
+
 describe('同意なしの 403（AC-5・例 #6）', () => {
   it('会話の要求が 403 consent_required なら同意の段へ戻る', async () => {
     const fake = createFakeApi({ chatConsented: true });
@@ -429,6 +499,60 @@ describe('履歴は記憶の中だけ（AC-6・例 #8・#9）', () => {
       expect(src, f).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie/);
       expect(src, f).not.toMatch(/dangerouslySetInnerHTML|innerHTML/);
     }
+  });
+});
+
+describe('読み込みの印（N4）', () => {
+  it('読み込み中に読み直しを頼まれたら、終わった後にもう 1 回読む', async () => {
+    const fake = createFakeApi({ chatConsented: true });
+    let reads = 0;
+    let release: (() => void) | null = null;
+    const c = createChatController({
+      api: async (p, i) => {
+        if (p === '/api/ai-usage') {
+          reads += 1;
+          if (reads === 1) await new Promise<void>((ok) => (release = ok));
+        }
+        return fake.api(p, i);
+      },
+    });
+    c.open(); // 1 回目（止めてある）
+    await flush();
+    c.send('一', SCREEN);
+    await flush(); // 答えの後の読み直しは読み込み中なので印だけ
+    expect(reads).toBe(1);
+    (release as unknown as () => void)();
+    await flush();
+    expect(reads).toBe(2);
+  });
+
+  it('ログアウトの前の読み込みの終わりは、新しい読み込みの印を下ろさない', async () => {
+    const fake = createFakeApi({ chatConsented: true });
+    let consentReads = 0;
+    const gates: (() => void)[] = [];
+    const c = createChatController({
+      api: async (p, i) => {
+        if (p === '/api/chat/consent' && (i?.method ?? 'GET') === 'GET') {
+          consentReads += 1;
+          await new Promise<void>((ok) => gates.push(ok));
+        }
+        return fake.api(p, i);
+      },
+    });
+    c.open();
+    await flush();
+    c.reset();
+    c.open();
+    await flush();
+    expect(consentReads).toBe(2);
+    gates[0]?.(); // 前の世代の読み込みが終わる
+    await flush();
+    void c.reloadConsent(); // 新しい読み込みの途中なので同じ Promise（重ねて送らない）
+    await flush();
+    expect(consentReads).toBe(2);
+    gates[1]?.();
+    await flush();
+    expect(c.getState().consent).toBe('granted');
   });
 });
 

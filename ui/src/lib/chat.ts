@@ -186,7 +186,14 @@ export type ChatFailure =
   | 'consent'
   | 'auth'
   | 'unavailable'
+  /** 400: 本文が大きい（予約額の天井・本文の上限） */
+  | 'tooLarge'
+  /** 400: 文脈（画面の名前・ID）の誤り */
+  | 'badContext'
+  /** 400: ほかの形の誤り */
   | 'invalid'
+  /** done の答えが空（refusal など。履歴に足さない） */
+  | 'noAnswer'
   | 'network'
   | 'timeout'
   | 'maxTokens'
@@ -201,7 +208,10 @@ export const FAILURE_TEXT: Readonly<Record<ChatFailure, string>> = {
   consent: '同意が済んでいなかったため、送りませんでした。同意の後に、もう一度送ってください。',
   auth: 'ログインが切れました。もう一度ログインしてください。',
   unavailable: 'AI チャットはいま使えません。時間をおいてもう一度試してください。',
-  invalid: CONVERSATION_LONG_TEXT,
+  tooLarge: CONVERSATION_LONG_TEXT,
+  badContext: '今の画面の情報を送れませんでした。再読み込みしてから、もう一度送ってください。',
+  invalid: `送れませんでした。［${NEW_CONVERSATION}］ で始めてください。`,
+  noAnswer: 'この質問には答えられませんでした。聞き方を変えて、もう一度送ってください。',
   network: '通信できませんでした。電波の良い所でもう一度送ってください。',
   timeout: '時間内に答えが返りませんでした。もう一度送ってください。',
   maxTokens: '答えが長くなり、途中で止まりました。質問を分けて、もう一度送ってください。',
@@ -211,14 +221,38 @@ export const FAILURE_TEXT: Readonly<Record<ChatFailure, string>> = {
   other: '答えを受け取れませんでした。もう一度送ってください。',
 };
 
-/** 応答の状態（SSE でない応答）と本文の error → 失敗の種類 */
-export function failureOfStatus(status: number, error: unknown): ChatFailure {
+/** 400 の本文の最初の issue（場所と種類。API の chat_request.Bad.issue） */
+export interface ChatIssue {
+  readonly field: string;
+  readonly kind: string;
+}
+
+/** 応答の状態（SSE でない応答）と本文の error・最初の issue → 失敗の種類 */
+export function failureOfStatus(
+  status: number,
+  error: unknown,
+  issue: ChatIssue | null = null,
+): ChatFailure {
   if (status === 401) return 'auth';
   if (status === 403) return error === 'consent_required' ? 'consent' : 'other';
   if (status === 429) return error === 'chat_busy' ? 'busy' : 'limited';
   if (status === 503) return 'unavailable';
-  if (status === 400) return 'invalid';
+  if (status === 400) {
+    if (issue?.kind === 'tooLarge' || (issue?.kind === 'count' && issue.field === 'messages'))
+      return 'tooLarge';
+    if (issue?.field.startsWith('context')) return 'badContext';
+    return 'invalid';
+  }
   return 'other';
+}
+
+/**
+ * done の content → 履歴に足す AI の発言の content。空白だけの文の block を落とし、見える文が残らなければ null（履歴に
+ * 足さない = 次の要求が API の本文の検査（AI の発言は 1 block 以上・文は空白だけ不可）で 400 にならない）
+ */
+export function doneContent(content: readonly AssistantBlock[]): AssistantBlock[] | null {
+  const kept = content.filter((b) => b.type !== 'text' || b.text.trim() !== '');
+  return answerText(kept) === '' ? null : kept;
 }
 
 /** SSE の error の符号 → 失敗の種類 */
@@ -248,8 +282,8 @@ export const PHASE_TEXT: Readonly<Record<TurnPhase, string>> = {
 
 export const CONSENT_LEAD = 'AI に聞く前に、送るものを確認してください。';
 export const CONSENT_ITEMS: readonly string[] = [
-  'AI の提供元（Anthropic）へ送るのは、あなたが書いた質問と、この会話の前の発言、今いる画面の名前（取引の画面では取引の ID）です。',
-  '会話はこのアプリに保存しません。画面を閉じても同じタブの間は残り、ログアウトすると消えます。',
+  'AI の提供元（Anthropic）へ送るのは、あなたが書いた質問と、この会話の前の発言、今いる画面の名前（取引の画面では取引の ID、両建てのまとまりの画面ではまとまりの ID）です。',
+  '会話はこのアプリに保存しません。シートを閉じても、アプリを開いている間は残ります。再読み込み・ログアウトで消えます。',
   '会話の回数と金額（目安）には 1 日の上限があります。金額は決済明細の読み取りと合わせて数えます。',
 ];
 export const CONSENT_AGREE = '同意して始める';

@@ -21,8 +21,10 @@ import {
   CHAT_TIMEOUT_MS,
   type ChatContext,
   type ChatFailure,
+  type ChatIssue,
   type ChatMessage,
   chatLimitReached,
+  doneContent,
   FAILURE_TEXT,
   failureOfCode,
   failureOfStatus,
@@ -127,12 +129,19 @@ type Outcome =
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-async function errorOf(res: Response): Promise<unknown> {
+/** 失敗の応答の本文 → error と最初の issue（場所と種類だけ。ほかの中身は持ち出さない） */
+async function errorOf(res: Response): Promise<{ error: unknown; issue: ChatIssue | null }> {
   try {
     const b = (await res.json()) as unknown;
-    return isObj(b) ? b.error : undefined;
+    if (!isObj(b)) return { error: undefined, issue: null };
+    const first = Array.isArray(b.issues) ? (b.issues[0] as unknown) : undefined;
+    const issue =
+      isObj(first) && typeof first.field === 'string' && typeof first.kind === 'string'
+        ? { field: first.field, kind: first.kind }
+        : null;
+    return { error: b.error, issue };
   } catch {
-    return undefined;
+    return { error: undefined, issue: null };
   }
 }
 
@@ -150,6 +159,8 @@ export function createChatController(deps: ChatDeps): ChatController {
   let gen = 0;
   let consentLoading: Promise<void> | null = null;
   let usageLoading = false;
+  /** 読み込み中に読み直しを頼まれた（終わったらもう 1 回読む。答えの後の残りの回数を古いまま残さない） */
+  let usageAgain = false;
 
   const set = (patch: Partial<ChatState>) => {
     state = { ...state, ...patch };
@@ -163,8 +174,12 @@ export function createChatController(deps: ChatDeps): ChatController {
   const call = async (path: string, init?: RequestInit): Promise<Response> => deps.api(path, init);
 
   const loadUsage = () => {
-    if (usageLoading) return;
+    if (usageLoading) {
+      usageAgain = true;
+      return;
+    }
     usageLoading = true;
+    usageAgain = false;
     const g = gen;
     void call(AI_USAGE_PATH)
       .then(async (res) => {
@@ -174,7 +189,10 @@ export function createChatController(deps: ChatDeps): ChatController {
       })
       .catch(() => {})
       .finally(() => {
+        // 前の世代（ログアウトの前）の読み込みは、新しい世代の印を下ろさない
+        if (g !== gen) return;
         usageLoading = false;
+        if (usageAgain) loadUsage();
       });
   };
 
@@ -182,7 +200,7 @@ export function createChatController(deps: ChatDeps): ChatController {
     if (consentLoading) return consentLoading;
     const g = gen;
     set({ consent: 'checking', consentError: null });
-    consentLoading = (async () => {
+    const mine = (async () => {
       try {
         const res = await call(CHAT_CONSENT_PATH);
         if (g !== gen) return;
@@ -200,9 +218,11 @@ export function createChatController(deps: ChatDeps): ChatController {
         });
       }
     })().finally(() => {
-      consentLoading = null;
+      // 前の世代の読み込みは、新しい世代の読み込みの印を下ろさない
+      if (consentLoading === mine) consentLoading = null;
     });
-    return consentLoading;
+    consentLoading = mine;
+    return mine;
   };
 
   const contentBytes = (text: string, ctx: ChatContext | null) =>
@@ -251,7 +271,8 @@ export function createChatController(deps: ChatDeps): ChatController {
         signal: ctl.signal,
       });
       if (res.status !== 200) {
-        outcome = { kind: 'fail', failure: failureOfStatus(res.status, await errorOf(res)) };
+        const { error, issue } = await errorOf(res);
+        outcome = { kind: 'fail', failure: failureOfStatus(res.status, error, issue) };
       } else if (
         !(res.headers.get('Content-Type') ?? '').startsWith('text/event-stream') ||
         !res.body
@@ -283,6 +304,7 @@ export function createChatController(deps: ChatDeps): ChatController {
                   ev.stopReason === 'tool_use'
                     ? { kind: 'fail', failure: 'other' }
                     : { kind: 'done', content: ev.content };
+                // 見える文の無い答え（refusal・空の content・空白だけの文）は履歴に足さない（下の doneContent）
                 break;
               case 'error':
                 outcome = { kind: 'fail', failure: failureOfCode(ev.code) };
@@ -306,9 +328,9 @@ export function createChatController(deps: ChatDeps): ChatController {
     if (g !== gen || running !== me) return;
     running = null;
     if (me.why) outcome = { kind: 'fail', failure: me.why };
-    if (outcome.kind === 'done') {
-      const content = outcome.content;
-      const shown = answerText(content) || partial.trim();
+    const content = outcome.kind === 'done' ? doneContent(outcome.content) : null;
+    if (content !== null) {
+      const shown = answerText(content);
       entryId += 1;
       const user: ChatEntry = { id: entryId, message: userMessage(text), text };
       entryId += 1;
@@ -316,7 +338,7 @@ export function createChatController(deps: ChatDeps): ChatController {
       set({ entries: [...state.entries, user, ai], turn: null, failed: null });
       announce(`AI の答え: ${chatPlainText(shown)}`);
     } else {
-      fail(text, partial, outcome.failure);
+      fail(text, partial, outcome.kind === 'fail' ? outcome.failure : 'noAnswer');
     }
     loadUsage();
   };
@@ -397,6 +419,7 @@ export function createChatController(deps: ChatDeps): ChatController {
       running = null;
       consentLoading = null;
       usageLoading = false;
+      usageAgain = false;
       state = INITIAL_CHAT;
       for (const fn of subs) fn(state);
     },

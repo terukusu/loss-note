@@ -11,6 +11,7 @@ import {
   chatLimitReached,
   chatPresets,
   chatUsageLine,
+  doneContent,
   failureOfCode,
   failureOfStatus,
   isSendKey,
@@ -58,6 +59,16 @@ describe('requestMessages（AC-8・例 #12）', () => {
     const tail = ai(THINK, { type: 'tool_use', id: 't1', name: 'x', input: {} });
     const got = requestMessages([userMessage('a'), tail]);
     expect(got[1]).toBe(tail);
+  });
+
+  it('doneContent（B1）: 空白だけの文の block を落とし、見える文が無ければ null', () => {
+    expect(doneContent([])).toBeNull();
+    expect(doneContent([TEXT('')])).toBeNull();
+    expect(doneContent([TEXT(' \n　')])).toBeNull();
+    expect(doneContent([THINK])).toBeNull();
+    expect(doneContent([THINK, TEXT('')])).toBeNull();
+    expect(doneContent([THINK, TEXT(''), TEXT('答え')])).toEqual([THINK, TEXT('答え')]);
+    expect(doneContent([TEXT('あ')])).toEqual([TEXT('あ')]);
   });
 
   it('答えの見える文は文の block だけ', () => {
@@ -153,6 +164,18 @@ describe('失敗の種類', () => {
     expect(failureOfStatus(429, 'chat_busy')).toBe('busy');
     expect(failureOfStatus(503, 'chat_unavailable')).toBe('unavailable');
     expect(failureOfStatus(400, 'invalid')).toBe('invalid');
+    // 400 は API の issue の場所と種類で分ける
+    expect(failureOfStatus(400, 'invalid', { field: '', kind: 'tooLarge' })).toBe('tooLarge');
+    expect(failureOfStatus(400, 'invalid', { field: 'messages', kind: 'count' })).toBe('tooLarge');
+    expect(failureOfStatus(400, 'invalid', { field: 'context.tradeId', kind: 'invalid' })).toBe(
+      'badContext',
+    );
+    expect(failureOfStatus(400, 'invalid', { field: 'context.screen', kind: 'invalid' })).toBe(
+      'badContext',
+    );
+    expect(
+      failureOfStatus(400, 'invalid', { field: 'messages[1].content[0].text', kind: 'empty' }),
+    ).toBe('invalid');
     expect(failureOfStatus(502, 'chat_failed')).toBe('other');
   });
 

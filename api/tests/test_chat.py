@@ -764,7 +764,7 @@ def test_read_doc_runs_in_api_and_is_hidden(client, sdk, capfd):
 
 def test_read_doc_bad_input_is_fixed_error(client, sdk):
     sdk.script = "doc"
-    sdk.doc_input = {"file": "guide", "section": "../../etc/passwd"}
+    sdk.doc_input = {"reads": [{"file": "guide", "section": "../../etc/passwd"}]}
     status, evs = client.chat(body())
     assert status == 200 and evs[-1][0] == "done"
     assert sdk.doc_results[0] == {"content": [{"type": "text", "text": chat_docs.ERR_SECTION}], "is_error": True}

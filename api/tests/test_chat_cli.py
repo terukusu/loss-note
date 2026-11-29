@@ -304,7 +304,7 @@ def test_read_doc_through_real_cli(parent):
     assert len(results) == 1
     content = results[0]["content"]
     text = content if isinstance(content, str) else "".join(c.get("text", "") for c in content)
-    assert text.startswith("[用語集 lc「LC」]")
+    assert text.startswith("[用語集 lc「LC」]"), text[:200]
     assert {"type": "doc"} in evs and not [e for e in evs if e["type"] == "tool_use"]
     final = evs[-1]
     assert final["type"] == "final" and final["content"] == [{"type": "text", "text": "".join(TEXT_PARTS)}]
@@ -337,3 +337,19 @@ def test_read_doc_every_turn_stops_at_max_turns(parent):
     # でした」）
     assert evs[-1]["type"] == "final" and evs[-1]["stop_reason"] == "docs_limit" and evs[-1]["content"] == []
     assert not [e for e in evs if e["type"] == "tool_use"]
+
+
+def test_max_tokens_before_read_stays_within_reserve_turns(parent):
+    """#304 のレビュー S1: 読みの前の turn が最大出力で止まり、CLI の続きの要求で read_doc を呼び、答えがまた最大出力に
+    届く筋。同梱の CLI 2.1.316 は続きの 3 回を turn ごとに数える（止めなければ 1 + 1 + 1 + 3 = 6 回を手元で観測）ので、
+    フックは最初の上流の message の read_doc だけを通し、続きの後の read_doc は要求を終える。上流は 2 回で、
+    予約額の turn（5）の内側"""
+    with FakeMessagesApi("mt_then_doc") as api:
+        evs = run(doc_sender(api), [user("架空の長い答えになる問い")])
+        posts = api.posts()
+    assert len(posts) <= app_settings.APP_CHAT_RESERVE_TURNS
+    # 続きの要求（2 つ目の message）の read_doc はフックが止める = 読みも答えの turn も無い
+    assert len(posts) == 2 and not any(
+        b.get("type") == "tool_result" for p in posts for m in p["body"]["messages"] if isinstance(m["content"], list)
+        for b in m["content"])
+    assert {"type": "doc"} in evs and evs[-1]["type"] in ("final", "error")

@@ -55,10 +55,33 @@ def test_parse_markdown_sections_and_children():
     secs = {s.id: s for s in chat_docs.parse_markdown("guide", MD)}
     assert list(secs) == ["1", "1.1", "1.2", "2"]
     assert secs["1"].title == "はじめに" and secs["1"].level == 2
-    assert secs["1"].body == "章の頭の文。\n\n小節:\n- 1.1 一つ目\n- 1.2 二つ目\n"
+    # 子の本文ごとで 1 回の読みに収まる章は、子の本文も返す（2 回目の読みを要らなくする）
+    assert secs["1"].body.startswith("章の頭の文。\n\n### 1.1 一つ目\n一つ目の本文。")
+    assert "### 1.2 二つ目\n二つ目の本文。" in secs["1"].body
     assert "コードの中の見出し" in secs["1.1"].body  # コードブロックの中は本文のまま（節にしない）
     assert secs["1.2"].body == "二つ目の本文。\n"  # 番号の無い見出しで切る
     assert "前書き" not in "".join(s.body for s in secs.values())
+
+
+def test_big_chapter_lists_children(monkeypatch):
+    monkeypatch.setattr(chat_docs, "INLINE_MAX_BYTES", 40)
+    secs = {s.id: s for s in chat_docs.parse_markdown("guide", MD)}
+    assert secs["1"].body == "章の頭の文。\n\n小節:\n- 1.1 一つ目\n- 1.2 二つ目\n"
+
+
+def test_reader_reads_many_in_one_call():
+    """#304 のレビュー: 1 回の呼び出しで文書をまたいで複数の節を読む。誤りの節は決まった文で、
+    全部が誤りのときだけ誤り"""
+    r = chat_docs.Reader(small_docs())
+    text, err = r({"reads": [{"file": "guide", "section": "1.1"}, {"file": "glossary", "section": "lc"},
+                             {"file": "guide", "section": "9.9"}]})
+    assert not err and r.calls == 1 and r.reads == 2
+    assert text.startswith("[使い方 1.1「一つ目」]") and "[用語集 lc「LC」]" in text and chat_docs.ERR_MISSING in text
+    text, err = r({"reads": [{"file": "x", "section": "1"}]})
+    assert err and text == chat_docs.ERR_FILE
+    for bad in ({"reads": []}, {"reads": [{"file": "guide", "section": "1"}] * 7}, {"reads": "x"},
+                {"reads": [], "file": "guide"}):
+        assert chat_docs.Reader(small_docs())(bad) == (chat_docs.ERR_SHAPE, True)
 
 
 def test_parse_glossary_and_bad_shape():
@@ -66,7 +89,7 @@ def test_parse_glossary_and_bad_shape():
     assert [s.id for s in secs] == ["lc", "judgment"]
     assert secs[0].body == "区切り: 計画の言葉\n架空の要約。\n架空の続き [[tp]]。\n例（架空の値）: 100\n"
     assert "- A いい損失: 架空の文。" in secs[1].body
-    for bad in ([], {"terms": "x"}, {"terms": [{"id": "../x"}]}):
+    for bad in ([], {"terms": "x"}, {"terms": [{"id": "../x"}]}, {"terms": [{"id": "lc", "items": ["x"]}]}):
         with pytest.raises(ValueError):
             chat_docs.parse_glossary(bad)
 
@@ -174,7 +197,9 @@ def test_system_prompt_has_toc_not_bodies(repo_docs):
 def test_tool_definition_and_bounds():
     d = chat_docs.TOOL_DEFINITION
     assert d["name"] == chat_docs.TOOL_NAME and chat_docs.CLI_TOOL_NAME == "mcp__docs__read_doc"
-    assert d["input_schema"]["properties"]["file"]["enum"] == ["guide", "rules", "glossary"]
+    item = d["input_schema"]["properties"]["reads"]["items"]
+    assert item["properties"]["file"]["enum"] == ["guide", "rules", "glossary"]
+    assert d["input_schema"]["properties"]["reads"]["maxItems"] == chat_docs.DOC_MAX_ITEMS
     assert chat_docs.definition_bytes() > 300
     assert chat_docs.request_tokens_bound() == chat_docs.DOC_REQUEST_MAX_BYTES + chat_docs.DOC_OVERHEAD_TOKENS
 

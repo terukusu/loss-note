@@ -36,6 +36,10 @@ CLI_TOOL_NAME = f"mcp__{SERVER}__{TOOL_NAME}"
 DOC_READ_MAX_BYTES = 6 * 1024
 DOC_REQUEST_MAX_BYTES = 12 * 1024
 DOC_MAX_READS = 4
+# 1 回の呼び出しでまとめて読める節の数（#304 のレビュー: 読みを 1 回の応答で済ませ、turn の上限に当たらないように）
+DOC_MAX_ITEMS = 6
+# 子のある節（章）は、頭と子の本文を合わせてこの大きさに収まれば子の本文ごと返す（収まらなければ子の一覧）
+INLINE_MAX_BYTES = DOC_READ_MAX_BYTES - 512
 # 予約額の上界に足す枠（read_doc の tool_use の block・tool_result の枠・誤りの文・上限を越えた呼び出しの deny の文。
 # 1 要求に 1 回足す。option-simulator の AI_DOC_OVERHEAD_TOKENS と同じ値）
 DOC_OVERHEAD_TOKENS = 3_000
@@ -62,25 +66,32 @@ _NUM_RE = re.compile(r"^([0-9]{1,2}(?:\.[0-9]{1,2}){0,2})\.? +(.+)$")
 
 TOOL_DESCRIPTION = (
     "損失ノートの使い方（file=\"guide\"）・判定の決まり（file=\"rules\"）の節、用語集（file=\"glossary\"）の"
-    "項目を読む。section は system の「目次」の番号（例 \"3.2\"）か、用語集の ID（例 \"lc\"）。"
-    "読む節は 1 回の応答でまとめて呼ぶ。1 回の発言で読める量・回数には上限がある"
+    "項目を読む。reads に読む節を {file, section} で並べ、要る節を 1 回の呼び出しでまとめて読む（6 つまで。"
+    "文書をまたいでよい）。section は system の「目次」の番号（例 \"3.2\"）か、用語集の ID（例 \"lc\"）。"
+    "読めるのは 1 回の発言の最初の応答だけで、読める量にも上限がある"
 )
+_ITEM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "file": {"type": "string", "enum": list(FILE_KEYS)},
+        "section": {"type": "string", "maxLength": 32, "description": "目次の節の番号か用語集の ID"},
+    },
+    "required": ["file", "section"],
+    "additionalProperties": False,
+}
 TOOL_DEFINITION = {
     "name": TOOL_NAME,
     "description": TOOL_DESCRIPTION,
     "input_schema": {
         "type": "object",
-        "properties": {
-            "file": {"type": "string", "enum": list(FILE_KEYS)},
-            "section": {"type": "string", "maxLength": 32, "description": "目次の節の番号か用語集の ID"},
-        },
-        "required": ["file", "section"],
+        "properties": {"reads": {"type": "array", "items": _ITEM_SCHEMA, "minItems": 1, "maxItems": DOC_MAX_ITEMS}},
+        "required": ["reads"],
         "additionalProperties": False,
     },
 }
 
 # 誤りの文（決まった文だけ。入力の値・本文・パスを入れない）
-ERR_SHAPE = "入力の形が違う（file と section だけ）。"
+ERR_SHAPE = "入力の形が違う（reads に {file, section} を 1〜6 個）。"
 ERR_FILE = "file は guide / rules / glossary のどれか。"
 ERR_SECTION = "section は目次の節の番号（例 3.2）か用語集の ID（例 lc）。"
 ERR_MISSING = "目次にその節は無い。目次の番号・ID を使う。"
@@ -134,13 +145,30 @@ def parse_markdown(file: str, text: str) -> list[Section]:
         n = _NUM_RE.match(m.group(2)) if m else None
         if m and n and n.group(1).count(".") == len(m.group(1)) - 2:
             heads.append((i, len(m.group(1)), n.group(1), n.group(2).strip()))
-    out: list[Section] = []
-    for j, (i, level, sid, title) in enumerate(heads):
+    own: dict[str, str] = {}  # 節の番号 → 見出しの次から次の見出しの前まで
+    kids: dict[str, list[tuple[str, str]]] = {}
+    for j, (i, _level, sid, _title) in enumerate(heads):
         end = next((k for k in any_heads if k > i), len(lines))
-        body = "\n".join(lines[i + 1:end]).strip("\n")
-        children = [h for h in heads[j + 1:] if h[2].startswith(sid + ".") and h[2].count(".") == sid.count(".") + 1]
-        if children:
-            body = (body + "\n\n" if body else "") + "小節:\n" + "\n".join(f"- {c[2]} {c[3]}" for c in children)
+        own[sid] = "\n".join(lines[i + 1:end]).strip("\n")
+        kids[sid] = [(h[2], h[3]) for h in heads[j + 1:]
+                     if h[2].startswith(sid + ".") and h[2].count(".") == sid.count(".") + 1]
+
+    def leaf(sid: str) -> str:
+        """子の一覧を付けた節の本文（子の本文は含めない）"""
+        body = own[sid]
+        if kids[sid]:
+            body = (body + "\n\n" if body else "") + "小節:\n" + "\n".join(f"- {c} {t}" for c, t in kids[sid])
+        return body
+
+    out: list[Section] = []
+    for _i, level, sid, title in heads:
+        body = leaf(sid)
+        if kids[sid]:
+            # 子の本文ごとで 1 回の読みに収まれば子の本文も返す（2 回目の読みを要らなくする）
+            whole = (own[sid] + "\n\n" if own[sid] else "") + "\n\n".join(
+                f"{'#' * (c.count('.') + 2)} {c} {t}\n{leaf(c)}" for c, t in kids[sid])
+            if nbytes(whole) <= INLINE_MAX_BYTES:
+                body = whole
         out.append(Section(file, sid, level, title, body + "\n"))
     return out
 
@@ -153,6 +181,8 @@ def parse_glossary(data) -> list[Section]:
     out: list[Section] = []
     for t in data["terms"]:
         if not isinstance(t, dict) or not isinstance(t.get("id"), str) or not TERM_RE.match(t["id"]):
+            raise ValueError("glossary")
+        if not all(isinstance(it, dict) for it in t.get("items") or []):
             raise ValueError("glossary")
         lines = [f"区切り: {groups.get(t.get('group'), '')}", str(t.get("summary") or "")]
         lines += [str(b) for b in t.get("body") or []]
@@ -199,7 +229,7 @@ def load(base: str | Path) -> Docs | None:
     try:
         texts = {f.name: (Path(base) / f.name).read_text(encoding="utf-8") for f in FILES}
         return build(texts)
-    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError):
+    except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -236,26 +266,43 @@ class Reader:
             return self.permits <= DOC_MAX_READS
 
     def __call__(self, args) -> tuple[str, bool]:
-        """入力 → (返す文, 誤りか)。誤りの文は決まった文だけ"""
+        """入力（``{"reads": [{file, section}, ...]}``。1 つだけの ``{file, section}`` も受ける）→ (返す文, 誤りか)。
+        節ごとの本文か決まった誤りの文を空行でつなぐ。すべての節が誤りのときだけ誤り"""
         with self._lock:
             self.calls += 1
             if self.calls > DOC_MAX_READS:
                 return ERR_TOO_MANY, True
-            if not isinstance(args, dict) or set(args) - {"file", "section"}:
+            if isinstance(args, dict) and set(args) == {"reads"}:
+                items = args["reads"]
+                if not isinstance(items, list) or not 1 <= len(items) <= DOC_MAX_ITEMS:
+                    return ERR_SHAPE, True
+            elif isinstance(args, dict) and set(args) == {"file", "section"}:
+                items = [args]
+            else:
                 return ERR_SHAPE, True
-            file, section = args.get("file"), args.get("section")
-            if file not in FILE_KEYS:
-                return ERR_FILE, True
-            pattern = TERM_RE if file == "glossary" else SECTION_RE
-            if not isinstance(section, str) or not pattern.match(section):
-                return ERR_SECTION, True
-            sec = self._docs.get(file, section)
-            if sec is None:
-                return ERR_MISSING, True
-            text = sec.framed(label_of(file))
-            n = nbytes(text)
-            if n > DOC_READ_MAX_BYTES or self.used_bytes + n > DOC_REQUEST_MAX_BYTES:
-                return ERR_TOO_MUCH, True
-            self.used_bytes += n
-            self.reads += 1
-            return text, False
+            parts, ok = [], False
+            for item in items:
+                text, err = self._one(item)
+                parts.append(text)
+                ok = ok or not err
+            return "\n\n".join(parts), not ok
+
+    def _one(self, item) -> tuple[str, bool]:
+        if not isinstance(item, dict) or set(item) != {"file", "section"}:
+            return ERR_SHAPE, True
+        file, section = item.get("file"), item.get("section")
+        if file not in FILE_KEYS:
+            return ERR_FILE, True
+        pattern = TERM_RE if file == "glossary" else SECTION_RE
+        if not isinstance(section, str) or not pattern.match(section):
+            return ERR_SECTION, True
+        sec = self._docs.get(file, section)
+        if sec is None:
+            return ERR_MISSING, True
+        text = sec.framed(label_of(file))
+        n = nbytes(text)
+        if n > DOC_READ_MAX_BYTES or self.used_bytes + n > DOC_REQUEST_MAX_BYTES:
+            return ERR_TOO_MUCH, True
+        self.used_bytes += n
+        self.reads += 1
+        return text, False

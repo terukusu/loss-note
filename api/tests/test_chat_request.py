@@ -156,7 +156,7 @@ def _reserve(b: dict, tools=(PROBE,)) -> int:
 
 # 本文の上限いっぱいの会話の予約額（µUSD。文書の読みの分を含む。#304 の AC-7。文書・指示を変えると動くので、
 # 天井との差 = 文書を足せる余裕を見えるようにする）
-MAX_BODY_RESERVE_MICRO_USD = 483_200
+MAX_BODY_RESERVE_MICRO_USD = 487_700
 
 
 def test_reserve_of_max_body_is_within_ceiling():

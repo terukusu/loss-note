@@ -8,7 +8,8 @@ script: ``"text"``（文だけ）/ ``"thinking"``（考える過程の block（�
 道具の結果の後は文だけ）/ ``"max_tokens"``（毎回 文の途中で最大出力に届いて止まる = CLI の続きの要求を数える）/
 ``"err429"`` / ``"err401"`` / ``"doc"``（文書の道具 ``mcp__docs__read_doc`` が載っていて、会話に道具の結果がまだ
 無ければ read_doc の呼び出し 1 本（``DOC_INPUT``）、あれば文だけ。#304）/ ``"doc_max_tokens"``（``"doc"`` の答えが毎回
-最大出力に届いて止まる）/ ``"doc_again"``（毎回 read_doc を呼ぶ）。
+最大出力に届いて止まる）/ ``"doc_again"``（毎回 read_doc を呼ぶ）/ ``"mt_then_doc"``（1 回目は文の途中で最大出力、
+CLI の続きの要求で read_doc、読みの後は毎回最大出力）。
 federation の交換（``/v1/oauth/token``）は決まったトークンを
 返す（値は持たない。キーと grant_type・assertion の長さだけ記録）。usage は要求ごとに input 1,234・output 321・
 cache の作成 100・読み出し 50。値はすべて架空。
@@ -22,7 +23,7 @@ TEXT_PARTS = ("損失ノートの", "答えの", "架空の文。")
 THINKING_TEXT = "架空の考える過程"
 SIG = "c2lnLWZha2UtMDAx"  # 偽の署名（base64）
 TOOL_INPUT = {"q": "架空の問い"}
-DOC_INPUT = {"file": "glossary", "section": "lc"}
+DOC_INPUT = {"reads": [{"file": "glossary", "section": "lc"}]}
 DOC_TOOL = "mcp__docs__read_doc"
 EXCHANGED = "exchanged-access-value-for-tests-00000000"
 USAGE_START = {"input_tokens": 1234, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 50,
@@ -120,8 +121,13 @@ class FakeMessagesApi:
                 any_result = any(isinstance(m.get("content"), list) and any(
                     isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"])
                     for m in messages if m.get("role") == "user")
+                # mt_then_doc: 1 回目の要求は文の途中で最大出力（読みの前の turn が max_tokens）→ CLI の続きの要求で
+                # read_doc → 読みの後は毎回最大出力（#304 のレビュー S1）
+                first = len([r for r in api.requests if isinstance(r.get("body"), dict)
+                             and r["body"].get("stream")]) <= 1
                 doc_call = has_doc and (api.script == "doc_again" or (
-                    api.script in ("doc", "doc_max_tokens") and not any_result))
+                    api.script in ("doc", "doc_max_tokens") and not any_result) or (
+                    api.script == "mt_then_doc" and not any_result and not first))
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
                 self.send_header("cache-control", "no-cache")
@@ -155,7 +161,7 @@ class FakeMessagesApi:
                 for part in TEXT_PARTS:
                     self.ev({"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": part}})
                 self.ev({"type": "content_block_stop", "index": i})
-                stop = "max_tokens" if api.script in ("max_tokens", "doc_max_tokens") else "end_turn"
+                stop = "max_tokens" if api.script in ("max_tokens", "doc_max_tokens", "mt_then_doc") else "end_turn"
                 if api.script == "tool" and tname and not after_tool:
                     i += 1
                     self.ev({"type": "content_block_start", "index": i, "content_block": {

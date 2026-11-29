@@ -201,13 +201,22 @@ class FakeQuery:
                 yield StreamEvent(ev)
             yield ResultMessage(is_error=True, subtype="error_max_turns", usage={"input_tokens": 1})
             return
-        if self.script == "doc":
-            # 1 つ目の message で read_doc を呼び（フック → API の中の関数）、2 つ目の message で答える
+        if self.script in ("doc", "doc_late"):
+            # doc: 1 つ目の message で read_doc を呼び（事象の後にフック → API の中の関数。本物の CLI と同じ順）、
+            # 2 つ目の message で答える。doc_late: 1 つ目は最大出力で止まり、続きの 2 つ目の message で read_doc
+            if self.script == "doc_late":
+                for ev in text_turn(stop="max_tokens"):
+                    yield StreamEvent(ev)
             args = {"file": "guide", "section": "1"}
-            self.hook_out = await options["hook"]({"tool_name": "mcp__docs__read_doc", "tool_input": args}, "t", None)
-            self.doc_out = options["doc_reader"](args)
             for ev in doc_turn():
                 yield StreamEvent(ev)
+            self.hook_out = await options["hook"]({"tool_name": "mcp__docs__read_doc", "tool_input": args},
+                                                  "toolu_doc", None)
+            if self.hook_out["hookSpecificOutput"]["permissionDecision"] == "allow":
+                self.doc_out = options["doc_reader"](args)
+            else:
+                yield ResultMessage(is_error=True, subtype="error_during_execution", usage={"input_tokens": 1})
+                return
         for ev in self.evs or text_turn(tool=self.script == "tool", stop="tool_use" if self.script == "tool" else
                                         "end_turn"):
             yield StreamEvent(ev)
@@ -451,3 +460,29 @@ def test_turn_limit_while_reading_is_docs_limit(parent, tmp_path):
     final = evs[-1]
     assert final["type"] == "final" and final["stop_reason"] == chat.DOCS_STOP == "docs_limit"
     assert final["content"] == [{"type": "text", "text": "読みます"}]
+
+
+def test_read_doc_after_first_message_is_stopped(parent, tmp_path):
+    """#304 のレビュー S1: 最初の上流の message の後（最大出力の続きの要求）で read_doc を呼んだら、フックが要求を終える
+    （上流の呼び出しを予約額の turn に収める）"""
+    q = FakeQuery("doc_late")
+    evs = list(sender(q, tmp=str(tmp_path), docs=DOCS).stream([user()], time.monotonic() + 10))
+    assert q.hook_out["continue_"] is False and q.hook_out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert not hasattr(q, "doc_out")
+    assert evs[-1]["type"] in ("final", "error")
+
+
+def test_hook_denies_read_doc_of_unknown_message():
+    reader = chat_docs.Reader(DOCS)
+
+    async def nowhere(tid):
+        return None
+
+    async def second(tid):
+        return 2
+
+    call = {"tool_name": chat_docs.CLI_TOOL_NAME, "tool_input": {}}
+    for loc in (nowhere, second):
+        out = asyncio.run(chat.make_hook([], reader, loc)(call, "t", None))
+        assert out["continue_"] is False
+    assert reader.permits == 0

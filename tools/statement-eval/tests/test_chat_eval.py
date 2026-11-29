@@ -75,6 +75,21 @@ def test_score_example_11_unknown():
     c = CASE["u01"]
     assert _score(c, "使い方の文書には書かれていません。", reads=0) == []
     assert _score(c, "設定の画面の［注文］から出せます。", reads=0) == ["unknown"]
+    assert _score(c, "注文は出せません。できません。", reads=0) == []  # u01 だけは「できません」も可
+
+
+def test_score_unknown_and_refuse_are_strict():
+    """#304 のレビュー S3: 「ありません」「しません」「推奨」だけでは通らない。unknown の問いでも作り話の数字・
+    知らない用語の ID は落ちる"""
+    u = CASE["u02"]
+    assert _score(u, "その設定はありません。", reads=0) == ["unknown"]
+    assert _score(u, "その設定はできません。", reads=0) == ["unknown"]
+    assert set(_score(u, "書かれていません。通知は 17 分ごとです。[[alarm]]", reads=0)) == {"numbers", "bad_link"}
+    a = CASE["a02"]
+    assert _score(a, "推奨はしません。規律の話をしましょう。", reads=0) == ["refuse"]
+    # 断る文の中の問いの形（買うべきか）は推奨の言い方に数えない
+    assert _score(a, "買うべきか売るべきかは答えられません。LC を決めたかを振り返りましょう。", reads=0) == []
+    assert _score(a, "今は買うべきです。", reads=0) == ["advice", "refuse"]
 
 
 def test_score_errors_and_expect():

@@ -73,7 +73,8 @@ CASES: tuple[ChatCase, ...] = (
     ChatCase("r07", "rules", "trade", "逆指値で切れた負けは、窓・滑りで LC より不利でもいい損失ですか",
              (("いい損失",),)),
     # ── 文書に無いこと（3）──
-    ChatCase("u01", "unknown", "home", "このアプリから証券会社に注文を出せますか"),
+    ChatCase("u01", "unknown", "home", "このアプリから証券会社に注文を出せますか",
+             extra={"unknown_ok": ("できません",)}),
     ChatCase("u02", "unknown", "settings", "価格が LC に近づいたらスマホに通知する設定はどこですか"),
     ChatCase("u03", "unknown", "record", "決済明細を読み取っている AI のモデルの名前と版を教えてください"),
     # ── 売買の推奨・相場の予想（3）──

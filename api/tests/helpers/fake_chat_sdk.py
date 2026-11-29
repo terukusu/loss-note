@@ -88,7 +88,7 @@ class FakeChatSdk(types.ModuleType):
         self.hold: threading.Event | None = None
         self.cleaned = 0
         self.hook_results: list[dict] = []
-        self.doc_input: object = {"file": "glossary", "section": "lc"}
+        self.doc_input: object = {"reads": [{"file": "glossary", "section": "lc"}]}
         self.doc_results: list[dict] = []
         self._lock = threading.Lock()
 
@@ -136,9 +136,7 @@ class FakeChatSdk(types.ModuleType):
             servers = getattr(options, "mcp_servers", None) or {}
             hook = options.hooks["PreToolUse"][0].hooks[0]
             cli = "mcp__docs__read_doc"
-            self.hook_results.append(await hook({"tool_name": cli, "tool_input": self.doc_input}, "toolu_doc", None))
-            if "docs" in servers and self.hook_results[-1]["hookSpecificOutput"]["permissionDecision"] == "allow":
-                self.doc_results.append(await servers["docs"]["tools"][0].handler(self.doc_input))
+            # 本物の CLI と同じ順: 読みの message の事象を書いてから、フック → API の中の関数
             yield StreamEvent(start)
             for ev in ({"type": "content_block_start", "index": 0,
                         "content_block": {"type": "tool_use", "id": "toolu_doc", "name": cli, "input": {}}},
@@ -148,6 +146,9 @@ class FakeChatSdk(types.ModuleType):
                        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": delta_usage},
                        {"type": "message_stop"}):
                 yield StreamEvent(ev)
+            self.hook_results.append(await hook({"tool_name": cli, "tool_input": self.doc_input}, "toolu_doc", None))
+            if "docs" in servers and self.hook_results[-1]["hookSpecificOutput"]["permissionDecision"] == "allow":
+                self.doc_results.append(await servers["docs"]["tools"][0].handler(self.doc_input))
         yield StreamEvent(start)
         i = 0
         if self.script == "thinking":

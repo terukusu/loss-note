@@ -67,6 +67,9 @@ DOC_LIMIT_REASON = "read_doc limit reached."
 # 文書を読もうとしたまま turn の上限・読みの上限で終わった final の stop_reason（API の done にそのまま出る）
 DOCS_STOP = "docs_limit"
 CANCEL_POLL_SECONDS = 0.05
+# read_doc のフックが、その呼び出しの載った message を事象から探して待つ間隔と回数（合わせて 3 秒まで）
+LOCATE_POLL_SECONDS = 0.01
+LOCATE_POLLS = 300
 # 終わりの事象の後、子の後始末（stdin を閉じ → 待って SIGTERM → SIGKILL）と一時ディレクトリの削除を待つ上限の既定（秒。
 # 読み捨てと join の合計。API は app_settings.APP_CHAT_CLOSE_SECONDS を渡す）
 CLOSE_GRACE_SECONDS = 10.0
@@ -211,6 +214,7 @@ class Assembler:
         self.order: list[int] = []
         self.partial: dict[int, list[str]] = {}
         self.hidden: set[int] = set()  # 事象・content に出さない tool_use（read_doc）
+        self.tool_message: dict[str, int] = {}  # tool_use の id → その tool_use が載った上流の message の番号（1 から）
         self.stop_reason: str | None = None
         self.usage: dict = {}
         self.current_usage: dict = {}
@@ -248,6 +252,8 @@ class Assembler:
                 self.order.append(i)
                 out.append({"type": "thinking"})
             elif cb.get("type") == "tool_use":
+                if isinstance(cb.get("id"), str):
+                    self.tool_message[cb["id"]] = self.messages
                 if cb.get("name") == chat_docs.CLI_TOOL_NAME:
                     self.hidden.add(i)
                     out.append({"type": "doc"})
@@ -350,17 +356,23 @@ def option_kwargs(*, model: str, effort: str, system: str, credential: str, valu
     }
 
 
-def make_hook(seen: list, reader: chat_docs.Reader | None = None):
-    """PreToolUse: 文書の read_doc（``mcp__docs__read_doc`` ちょうど。reader があるときだけ）は 1 要求で
-    ``DOC_MAX_READS`` 回目まで allow（API の中の関数が節を返す。入力の検査は関数の側）、超えたら deny +
-    continue_=False（要求を終える。予約額の上界の前提）。それ以外のツールは deny + continue_=False（画面が実行する。
-    組み込みのツールは無い）。呼ばれた名前だけ seen に残す（入力は持たない）"""
+def make_hook(seen: list, reader: chat_docs.Reader | None = None, locate=None):
+    """PreToolUse: 文書の read_doc（``mcp__docs__read_doc`` ちょうど。reader があるときだけ）は、1 要求の **最初の上流の
+    message** の呼び出しで、``DOC_MAX_READS`` 回目までだけ allow（API の中の関数が節を返す。入力の検査は関数の側）。
+    それ以外（2 つ目以降の message の呼び出し・回数の超え・message が分からない）は deny + continue_=False（要求を
+    終える）。同梱の CLI は最大出力に届いた続きの要求を turn ごとに 3 回まで足すので、最初の message でだけ読ませると
+    上流の呼び出しは 読み 1 + 答え 1 + 続き 3 = 5 回（予約額の turn）に収まる（#304 のレビュー S1。続きの要求の後に
+    読むと 1 + 3 + 1 + 3 = 8 回になりうる）。locate は tool_use の id → 上流の message の番号（1 から）を返す awaitable
+    （送り口の Assembler が事象から数える）。それ以外のツールは deny + continue_=False（画面が実行する。組み込みの
+    ツールは無い）。呼ばれた名前だけ seen に残す（入力は持たない）"""
 
     async def pre_tool_use(input_data, tool_use_id, context):
         name = str(input_data.get("tool_name"))
         seen.append(name)
         if name == chat_docs.CLI_TOOL_NAME and reader is not None:
-            if reader.permit():
+            tid = tool_use_id or input_data.get("tool_use_id")
+            first = True if locate is None else (await locate(tid)) == 1
+            if first and reader.permit():
                 return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                                "permissionDecisionReason": DOC_ALLOW_REASON}}
             return {"continue_": False,
@@ -579,7 +591,19 @@ class ChatSender:
                                values=values, base=base, max_output_tokens=self.max_output_tokens,
                                max_turns=self.max_turns, resume_turn=prompt is None, extra_env=self._extra_env)
         reader = chat_docs.Reader(self.docs) if self.docs is not None else None
-        hook = make_hook(self.hooked, reader)
+        asm = Assembler()
+
+        async def locate(tid) -> int | None:
+            """tool_use の id が載った上流の message の番号。フックは CLI がその message の事象を書いた後に呼ばれるが、
+            事象を読む側（下の async for）がまだ追いついていないことがあるので、
+            少し待つ（見つからなければ None = 断る）"""
+            for _ in range(LOCATE_POLLS):
+                if tid in asm.tool_message:
+                    return asm.tool_message[tid]
+                await asyncio.sleep(LOCATE_POLL_SECONDS)
+            return None
+
+        hook = make_hook(self.hooked, reader, locate)
         reported = False
 
         def report(item: dict) -> None:
@@ -611,7 +635,6 @@ class ChatSender:
             report(error_event("credential_env"))
             return
 
-        asm = Assembler()
         assistant_error = None
         spawned = False
         # 途中で抜けない: 公開の query() は内側の generator を aclose しないので、抜けると子の後始末が走らない。報告の

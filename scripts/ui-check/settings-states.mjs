@@ -294,6 +294,7 @@ export const SETTINGS_STATES = [
           month: { month: '2026-11', count: 212, microUsd: 6400000 },
           bypass: true,
           limits: { count: null, userMicroUsd: null, dailyMicroUsd: 2000000 },
+          chat: { today: 5, month: 30, limit: null, blocked: false },
         }),
       };
     },

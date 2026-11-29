@@ -29,6 +29,7 @@ export const UNITS = [
   { id: 'record-account', weight: 200 },
   { id: 'record-fx', weight: 200 },
   { id: 'option', weight: 120 },
+  { id: 'chat', weight: 150 },
 ];
 export const UNIT_IDS = UNITS.map((u) => u.id);
 
@@ -301,6 +302,11 @@ export const CHANGE_RULES = [
     () => ['settings', 'settings-accounts'],
   ],
   [/Glossary|glossary|InfoSheet|InfoTip|info-(tip|context)|drafts|draft-status/, () => ['sheets']],
+  // AI に聞く（#303）: 会話のシート・入口・SSE の読み取り・403 の同意
+  [
+    /Chat\.tsx$|lib\/chat(-[a-z]+)?\.ts$|chat\.css$|^ui\/src\/lib\/api\.ts$/,
+    () => ['chat', 'shell'],
+  ],
   [/statement-(tz|positions|remove)|zone-memory/, () => ['record-rows', 'record-read']],
   // 2 枚目の明細から足を追加する（#260）: 足の段の ［明細から追加］
   [/statement-add-legs/, () => ['option', 'record-rows', 'edit']],

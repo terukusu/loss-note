@@ -720,6 +720,14 @@ describe('2 段目の戻るの層（#327・規則 B3）', () => {
     expect(stageLayerNext(false, null, 'input')).toBe(false);
     expect(stageLayerNext(false, null, null)).toBe(false);
   });
+  it('選ぶ画面の予約: 1 段目のまま保つ間（hold）だけ残し、終われば外す。2 段目へ進めばそのまま', () => {
+    expect(stageLayerNext(true, 'input', 'input', true)).toBe(true);
+    expect(stageLayerNext(true, 'input', 'input', false)).toBe(false);
+    expect(stageLayerNext(true, 'input', 'review', false)).toBe(true);
+    // 予約していなければ hold だけでは積まない・入力中でなければ外す
+    expect(stageLayerNext(false, 'input', 'input', true)).toBe(false);
+    expect(stageLayerNext(true, 'input', null, true)).toBe(false);
+  });
   it('入力中の段は editing のときだけ', () => {
     expect(editingStageOf({ phase: 'editing', stage: 'input' })).toBe('input');
     expect(editingStageOf({ phase: 'editing' })).toBe('review');

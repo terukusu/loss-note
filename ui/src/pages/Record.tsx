@@ -659,18 +659,22 @@ export function RecordScreen() {
   // 同じ。入力は保つ）。開いたときに 2 段目（書きかけを借り直した）なら積まない。controller の購読の中で開け閉めする = 段を進めた
   // 操作の中で積む（利用者の操作の外で開いた層は履歴に積まない）。［明細なしで手入力］ は取引の欄のシートと同時に開くので、
   // 描画の後に開くシートより先に積み、戻るはシート → 1 段目の順になる
+  // 明細のスクショを選ぶ画面は、選ぶ（change）が操作の外になりうる（スマホで選ぶのに 5 秒以上かかる）ので、画面を開く押した操作の
+  // 中で先に積む（予約 = reserve）。選ばずに閉じた（cancel）・選んでも 1 段目のまま（まとめて読み終えて・やめて 1 段目）なら外す
   const [stageLayered, setStageLayered] = useState(false);
+  const stagePick = useRef<{ reserve(): void; release(): void }>({
+    reserve() {},
+    release() {},
+  });
   useEffect(() => {
-    const at = { layered: false, stage: editingStageOf(controller.getState()) };
+    const at = { layered: false, picking: false, stage: editingStageOf(controller.getState()) };
     const toInput = () => {
       at.layered = false;
+      at.picking = false;
       setStageLayered(false);
       controller.setStage('input');
     };
-    const off = controller.subscribe((s) => {
-      const after = editingStageOf(s);
-      const next = stageLayerNext(at.layered, at.stage, after);
-      at.stage = after;
+    const apply = (next: boolean) => {
       if (next === at.layered) return;
       at.layered = next;
       // 印は履歴に積む層（利用者の操作の中で開いた = back-layers と同じ見方）のときだけ
@@ -678,9 +682,29 @@ export function RecordScreen() {
       const layers = backLayers();
       if (next) layers?.open(STAGE_LAYER, toInput);
       else layers?.close(STAGE_LAYER);
-    });
+    };
+    const sync = (s: RecordState) => {
+      const after = editingStageOf(s);
+      const next = stageLayerNext(at.layered, at.stage, after, at.picking || s.batch !== undefined);
+      at.stage = after;
+      apply(next);
+    };
+    stagePick.current = {
+      reserve() {
+        if (editingStageOf(controller.getState()) !== 'input') return;
+        at.picking = true;
+        apply(true);
+      },
+      release() {
+        if (!at.picking) return;
+        at.picking = false;
+        sync(controller.getState());
+      },
+    };
+    const off = controller.subscribe(sync);
     return () => {
       off();
+      stagePick.current = { reserve() {}, release() {} };
       // 画面を離れた（戻る・タブ・✕）: router が層の記録を捨てた後なので、閉じても履歴は動かない
       if (at.layered) backLayers()?.close(STAGE_LAYER);
     };
@@ -850,6 +874,8 @@ export function RecordScreen() {
         // ログアウトすると門がログイン画面へ置き換える（戻り先はこの画面）
         void signOutActive();
       }}
+      onPickStart={() => stagePick.current.reserve()}
+      onPickEnd={() => stagePick.current.release()}
       onPickFile={(file) => {
         void controller.readImage(file);
       }}
@@ -992,6 +1018,10 @@ export interface RecordViewProps {
   readonly onManual?: () => void;
   /** 段を替える（［振り返りへ進む］・［スクショを選ぶ］。2026-11-21） */
   readonly onStage?: (stage: RecordStage) => void;
+  /** 明細のスクショを選ぶ画面を開いた（押した操作の中。2 段目の戻るの層を先に積む。#327） */
+  readonly onPickStart?: () => void;
+  /** 選ぶ画面が閉じた（選んだ後・選ばずに閉じた cancel。1 段目のままなら先に積んだ層を外す。#327） */
+  readonly onPickEnd?: () => void;
   /** 2 段目の戻るの層を履歴に積んでいる（#327。印 data-stage-layer を付けるだけ。画面の検査が層の段の数を待つのに使う） */
   readonly stageLayer?: boolean;
   readonly onUpdate: (action: DraftAction) => void;
@@ -1986,6 +2016,8 @@ function StatementPick(p: {
   readonly multiple?: boolean;
   readonly onPickFile?: ((file: File) => void) | undefined;
   readonly onPickFiles?: ((files: File[]) => void) | undefined;
+  readonly onPickStart?: (() => void) | undefined;
+  readonly onPickEnd?: (() => void) | undefined;
 }) {
   return (
     <label
@@ -2008,7 +2040,11 @@ function StatementPick(p: {
           input.value = '';
           if (files.length >= 2 && p.multiple && p.onPickFiles) p.onPickFiles(files);
           else if (files[0]) p.onPickFile?.(files[0]);
+          p.onPickEnd?.();
         }}
+        // 選ぶ画面を開く押した操作の中（label を押すと input の click が同じ操作で届く）
+        onClick={() => p.onPickStart?.()}
+        onCancel={() => p.onPickEnd?.()}
       />
     </label>
   );
@@ -2279,6 +2315,8 @@ function StageInput(p: RecordViewProps) {
                 multiple
                 onPickFile={p.onPickFile}
                 onPickFiles={p.onPickFiles}
+                onPickStart={p.onPickStart}
+                onPickEnd={p.onPickEnd}
               />
               {/* 読めた明細だけを削除できる（読み取り中は ［読み取りをキャンセル］。#184 例 #11） */}
               {ready ? (

@@ -26,3 +26,21 @@ APP_WARM_STARTUP_SECONDS = 20
 # CLI は立ち上がった後も止めていた起動の仕事を続ける（手元で立ち上がりから約 1.5 秒の間に CPU 約 0.14 秒。本番は
 # 手元の約 4〜9 倍遅い）。応答の後は CPU がほぼ止まるので、準備の要求の中で済ませて読み取りに持ち越さない
 APP_WARM_SETTLE_SECONDS = 5
+
+# ── 会話（AI チャット。Issue #302・ADR-0029）──
+# モデルと effort。会話は 1 回の答えが短い（数百〜数千字）ので、明細と同じ Sonnet 5.5 にして予約額を 1 要求 0.5 USD の
+# 内側に収める（EPIC #307 のオーナーの決定）。考える過程（adaptive。CLI の既定）も最大出力に入るので、effort は low に
+# して考える量を抑え、答えの文に出力を残す
+APP_CHAT_MODEL = "claude-sonnet-5-5"
+APP_CHAT_EFFORT = "low"
+# 最大出力（トークン）。子の CLI に CLAUDE_CODE_MAX_OUTPUT_TOKENS で渡す（上流の max_tokens）。考える過程・答えの文・
+# 道具の呼び出しの合計。日本語の答えの数千字と考える過程が入る量
+APP_CHAT_MAX_OUTPUT_TOKENS = 6_000
+# 1 要求で上流を呼ぶ回数の上限（turn）。画面で実行する道具はフックが止める（deny + continue_=False）ので 1 回で
+# 足りる。API の中で実行する道具（#304 の文書を読む道具）を足すときに上げ、予約額の式の turns も合わせる
+APP_CHAT_MAX_TURNS = 1
+# 締め切り（秒。要求を受けてから）。精算（Firestore の書き込み数秒）を足しても Cloud Run の 60 秒の内側
+APP_CHAT_DEADLINE_SECONDS = 45
+# 1 要求の予約額の天井（µUSD。EPIC #307 のオーナーの決定「0.5 USD 以内」）。本文の上限で届かないことをテストで固定し、
+# 万一越える本文は AI を呼ばずに断る
+APP_CHAT_RESERVE_CEILING_MICRO_USD = 500_000

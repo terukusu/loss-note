@@ -9,6 +9,9 @@ API の 1 日の費用の上限（``loss_note_api.read_limits``）と評価の�
   ツールの定義の UTF-8 のバイト数（トークン数 ≤ バイト数）+ CLI が足す分（上乗せ）」、入力の最高単価は 1 時間の
   cache 作成（入力の 2 倍）。出力の上限はアプリが CLI に渡す最大出力（``app_settings.APP_MAX_OUTPUT_TOKENS``）と
   モデルの最大出力の小さい方
+- 会話（#302・ADR-0029）の予約額は ``chat_reserve_micro_usd``。入力の上界は送る本文（system・道具の定義・会話・
+  文脈の UTF-8 のバイト数）+ CLI の上乗せで、要求ごとに変わる。1 要求で上流を複数回呼ぶ形（turn）の式は
+  option-simulator（MIT・同じオーナー）の ``api/src/simulator_api/ai/budget.py`` の ``reserve_micro_usd`` から移した
 - I/O・時刻・乱数を持たない
 """
 
@@ -104,3 +107,26 @@ def usd_to_micro(usd: float) -> int | None:
     if not d.is_finite() or d < 0:
         return None
     return _ceil_int(d * MICRO)
+
+
+def chat_input_tokens_bound(input_bytes: int) -> int:
+    """会話の 1 要求の入力のトークン数の上界（送る本文の UTF-8 のバイト数 + CLI の上乗せ。トークン数 ≤ バイト数）"""
+    return max(input_bytes, 0) + CLI_OVERHEAD_TOKENS
+
+
+def chat_reserve_micro_usd(model: str, input_bytes: int, max_output_tokens: int, turns: int = 1) -> int:
+    """会話の 1 要求の費用の上界（整数の µUSD。切り上げ）。表に無いモデルは KeyError。
+
+    E = 入力の上界（chat_input_tokens_bound）、M = 1 turn の出力の上限、t = turns（1 以上）。turn i ≥ 1 の要求は前の
+    turn の要求（キャッシュの読み出し）+ 前の出力 M を書き込みとして数える（option-simulator の式で S = D = 0）:
+      書き込み = E + (t−1)·M、読み出し = (t−1)·E + M·(t−1)(t−2)/2、出力 = t·M
+    書き込みの単価は 1 時間の cache 作成（入力の 2 倍。最も高い入力の単価）。t = 1 なら E × 入力 × 2 + M × 出力
+    （明細の予約額と同じ形）"""
+    inp, out, cache_read = PRICES_PER_MTOK[model]
+    e = Decimal(chat_input_tokens_bound(input_bytes))
+    m = Decimal(output_tokens_bound(model, max_output_tokens))
+    t = max(turns, 1)
+    written = e + (t - 1) * m
+    read = (t - 1) * e + m * Decimal((t - 1) * (t - 2) // 2)
+    total = written * inp * CACHE_WRITE_1H_FACTOR + read * cache_read + t * m * out
+    return _ceil_int(total)

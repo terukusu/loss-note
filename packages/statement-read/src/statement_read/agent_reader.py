@@ -459,19 +459,7 @@ class Reader:
         return out
 
     def _values(self, base: str) -> dict[str, str] | None:
-        """子に渡す方式の変数。federation は ID トークンを base の中のファイル（0600）に書き、その場所を足す
-        （ファイルは base ごと消える）。ID トークンが無ければ None（AI を呼ばない）"""
-        values = {CREDENTIAL_ENV[self._credential]: self._secret} if isinstance(self._secret, str) else dict(
-            self._secret)
-        if self._credential != FEDERATION:
-            return values
-        if not self._identity_token:
-            return None
-        path = f"{base}/{IDENTITY_TOKEN_SUBDIR}/{IDENTITY_TOKEN_NAME}"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="ascii") as f:
-            f.write(self._identity_token)
-        return {**values, IDENTITY_TOKEN_FILE_ENV: path}
+        return method_values(self._credential, self._secret, base, self._identity_token)
 
     async def _read(self, data: bytes, media_type: str, base: str, values: dict[str, str],
                     stages: Stages) -> ReadOutcome:
@@ -520,6 +508,22 @@ def resolve_query(query_fn: Callable | None, kwargs: dict, captured: list,
     if credential_names_in():
         raise CredentialEnvPresent("credential_env")
     return sdk_query, sdk_options(kwargs, captured, task)
+
+
+def method_values(credential: str, secret, base: str, identity_token: str | None) -> dict[str, str] | None:
+    """子に渡す方式の変数（明細の送り口と会話の送り口 chat.ChatSender が共有する。#302）。secret は値 1 つか方式の
+    変数の dict。federation は ID トークンを base の中のファイル（0600）に書き、その場所を足す（ファイルは base ごと
+    消える）。ID トークンが無ければ None（AI を呼ばない）"""
+    values = {CREDENTIAL_ENV[credential]: secret} if isinstance(secret, str) else dict(secret)
+    if credential != FEDERATION:
+        return values
+    if not identity_token:
+        return None
+    path = f"{base}/{IDENTITY_TOKEN_SUBDIR}/{IDENTITY_TOKEN_NAME}"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as f:
+        f.write(identity_token)
+    return {**values, IDENTITY_TOKEN_FILE_ENV: path}
 
 
 def user_message(data: bytes, media_type: str, task: ReadTask = STATEMENT_TASK) -> dict:

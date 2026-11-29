@@ -502,10 +502,25 @@ export function RecordScreen() {
   // まとめて読み終えた（#299）: 進み具合のシートが閉じて明細が読めていれば、1 枚の読み取りが終わったときと同じく LC へ移り、
   // 明細の行を 1 回明るくする（シートが開いたボタンへフォーカスを戻した後に移す）
   const prevBatch = useRef(state.batch?.source);
+  /** チャートの枠で 2 枚以上を選んだ枠（読み終えたらそこへフォーカスを戻す。#301 のレビュー N2） */
+  const chartsPick = useRef<{ readonly slot: AnySlot; readonly inSheet: boolean } | null>(null);
   const batchEnded = prevBatch.current === 'pick' && state.batch === undefined;
   const legsBatchEnded = prevBatch.current === 'legs' && state.batch === undefined;
+  const chartsBatchEnded = prevBatch.current === 'charts' && state.batch === undefined;
   useEffect(() => {
     prevBatch.current = state.batch?.source;
+    // チャートの枠で 2 枚以上を読み終えた（#301 のレビュー N2）: 押した枠へ（空の枠の input は入った後にボタンへ替わり、シートが
+    // 開いたボタンへ戻す先が無くなるので body に落とさない）。チャートのシートの中ならその枠
+    if (chartsBatchEnded) {
+      const pick = chartsPick.current;
+      chartsPick.current = null;
+      if (pick) {
+        focusSoonId(
+          pick.inSheet || !isMainSlot(pick.slot) ? chartBoxId(pick.slot) : miniChartId(pick.slot),
+        );
+      }
+      return;
+    }
     // ［明細を追加］・［明細から追加］ を 2 枚以上で読み終えた: 1 枚のときと同じく ［元に戻す］（追加できなければ押したボタン）へ
     // （シートが開いたボタンへフォーカスを戻した後に移す。#299 のレビュー N2）
     if (legsBatchEnded) {
@@ -824,6 +839,7 @@ export function RecordScreen() {
       }}
       onPickCharts={(slot, files) => {
         setReplaced(null);
+        chartsPick.current = { slot, inSheet: sheet?.kind === 'chart' };
         void controller.setCharts(slot, files);
       }}
       onAcceptChartTimeframe={(slot) => {
@@ -1390,7 +1406,7 @@ function RecordForm(p: RecordViewProps) {
               prefix="record"
               charts={state.charts}
               timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
-              blocked={chartNoticeOf(state.chartBlocked, state.chartDropped)}
+              blocked={chartNoticeOf(state.chartBlocked, state.chartDropped, state.chartUnread)}
               extras={(state.extras ?? []).length}
               onPick={(slot, f) => p.onPickChart?.(slot, f)}
               onPickMany={p.onPickCharts}
@@ -1562,7 +1578,7 @@ function RecordForm(p: RecordViewProps) {
             charts={state.charts}
             extras={state.extras ?? []}
             timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
-            blocked={chartNoticeOf(state.chartBlocked, state.chartDropped)}
+            blocked={chartNoticeOf(state.chartBlocked, state.chartDropped, state.chartUnread)}
             {...(p.onPickChart ? { onPick: p.onPickChart } : {})}
             {...(p.onPickCharts ? { onPickMany: p.onPickCharts } : {})}
             {...(p.onRemoveChart ? { onRemove: p.onRemoveChart } : {})}
@@ -2327,9 +2343,9 @@ function StageInput(p: RecordViewProps) {
             id={CHART_SEND_INFO.id}
           />
         </p>
-        {chartNoticeOf(state.chartBlocked, state.chartDropped) ? (
+        {chartNoticeOf(state.chartBlocked, state.chartDropped, state.chartUnread) ? (
           <p class="statement__text" role="status">
-            {chartNoticeOf(state.chartBlocked, state.chartDropped)}
+            {chartNoticeOf(state.chartBlocked, state.chartDropped, state.chartUnread)}
           </p>
         ) : null}
         <ChartReplaced text={p.chartReplaced} />

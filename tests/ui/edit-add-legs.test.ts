@@ -556,3 +556,49 @@ describe('#299 AC-9: 編集の画面の ［明細から追加］ で 2 枚選ぶ
     expect(strikes(c)).toEqual(['36000', '35000', '40000']);
   });
 });
+
+describe('#301 B1: ［明細から追加］ の 1 枚の読み取りの途中にチャートを 2 枚選ぶ', () => {
+  it('明細の読み取りが終わるまでチャートを送らず、AI への要求は同時に 2 本まで', async () => {
+    const fake = createFakeApi({
+      trades: [storedTrade()],
+      instruments: [XYZ],
+      accounts: ACCOUNTS,
+      reads: [read([ADD_C])],
+      chartReads: [
+        { status: 200, body: { kind: 'chart', timeframe: '4h' } },
+        { status: 200, body: { kind: 'chart', timeframe: '1h' } },
+      ],
+    });
+    let inflight = 0;
+    let peak = 0;
+    const c = createEditController({
+      api: async (path, init) => {
+        const ai = path === READ_PATH || path === '/api/chart-reads';
+        if (ai) peak = Math.max(peak, ++inflight);
+        try {
+          return await fake.api(path, init);
+        } finally {
+          if (ai) inflight--;
+        }
+      },
+      id: 'T263',
+      prepare: async () => ({ ok: true, image: preparedImage(fakePreview()) }),
+      preview: async () => fakePreview(),
+    });
+    await c.load();
+    fake.holdReads();
+    const legs = c.addLegsFromStatement(file());
+    await new Promise((r) => setTimeout(r, 0));
+    const charts = c.setCharts('entry', [file(), file()]);
+    for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(c.getState().batch?.rows.map((r) => r.phase)).toEqual(['waiting', 'waiting']);
+    expect(fake.calls.filter((x) => x.path === '/api/chart-reads')).toHaveLength(0);
+    fake.releaseReads();
+    await legs;
+    await charts;
+    expect(fake.calls.filter((x) => x.path === '/api/chart-reads')).toHaveLength(2);
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(c.getState().charts?.entry?.phase).toBe('ready');
+    expect(c.getState().charts?.exit?.phase).toBe('ready');
+  });
+});

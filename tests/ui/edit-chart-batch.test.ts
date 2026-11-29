@@ -23,7 +23,10 @@ const H2: StoredTrade = stored(
   { charts: { exit: PNG } },
 );
 
-const img = () => blobOf(pngBytes(1200, 800, 2048));
+/** 画像は大きさで見分け、時間足の読み取りの答えを画像に結び付ける（同時に送るので届く順によらない） */
+const P = 2002;
+const Q = 2003;
+const img = (size = 2048) => blobOf(pngBytes(1200, 800, size));
 const tf = (timeframe: string | null): ReadScript => ({
   status: 200,
   body: { kind: 'chart', timeframe },
@@ -32,7 +35,11 @@ const tick = async (n = 50) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
-async function opened(t: StoredTrade, chartReads: readonly ReadScript[]) {
+async function opened(
+  t: StoredTrade,
+  chartReads: readonly ReadScript[],
+  bySize?: Readonly<Record<number, string | null>>,
+) {
   const fake = createFakeApi({
     trades: [t],
     instruments: [US30],
@@ -42,9 +49,22 @@ async function opened(t: StoredTrade, chartReads: readonly ReadScript[]) {
     ),
   });
   const c = createEditController({
-    api: fake.api,
+    api: async (path, init) => {
+      const n = init?.body instanceof Uint8Array ? init.body.length : -1;
+      if (path === '/api/chart-reads' && bySize && n in bySize) {
+        await fake.api(path, init);
+        return new Response(JSON.stringify({ kind: 'chart', timeframe: bySize[n] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return fake.api(path, init);
+    },
     id: t.id,
-    prepare: async () => ({ ok: true, image: preparedImage(fakePreview()) }),
+    prepare: async (file) => ({
+      ok: true,
+      image: { ...preparedImage(fakePreview()), bytes: pngBytes(1200, 800, file.size) },
+    }),
     preview: async () => fakePreview(),
   });
   await c.load();
@@ -55,9 +75,9 @@ const writes = (fake: ReturnType<typeof createFakeApi>) =>
 
 describe('編集の画面のチャートの枠で複数枚を選ぶ（#301）', () => {
   it('例 #9・AC-9: 差し替えの印・前の時間足の扱いは 1 枚の差し替えと同じ。保存は PUT 1 回で 2 枚', async () => {
-    const { fake, c } = await opened(H1, [tf(null), tf('1h')]);
+    const { fake, c } = await opened(H1, [], { [P]: null, [Q]: '1h' });
     fake.holdChartReads();
-    const p = c.setCharts('entry', [img(), img()]);
+    const p = c.setCharts('entry', [img(P), img(Q)]);
     await tick();
     // 読んでいる間は保存しない（帯の文はスクショの読み取り中）
     expect(c.getState().batch?.source).toBe('charts');

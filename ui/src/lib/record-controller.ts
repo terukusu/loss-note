@@ -69,12 +69,7 @@ import {
 } from './batch-read';
 import { type BatchRunner, createBatchRunner, STOPPED } from './batch-runner';
 import { planPicks, swapTargetOf } from './bulk-pick';
-import {
-  type ChartBatchItem,
-  chartFillTargets,
-  readChartBatch,
-  splitByCapacity,
-} from './chart-batch';
+import { chartFillTargets, placeable, readChartBatch, splitByCapacity } from './chart-batch';
 import { CHART_READ_MSG } from './chart-read';
 import {
   CHART_MSG,
@@ -469,6 +464,8 @@ export interface RecordState {
    * 操作・次の取引で 0
    */
   readonly chartDropped?: number;
+  /** チャートの枠で複数枚を選んで、上限・ログイン切れで読まずに入れなかった枚数（#301 のレビュー N4。消え方は chartDropped と同じ） */
+  readonly chartUnread?: number;
 }
 
 export interface RecordController {
@@ -739,6 +736,8 @@ export function createRecordController(deps: {
   let legPlace: LegAddPlace | null = null;
   /** まとめて読んでいる読み取り（#299・C87。進み具合のシートが開いている間だけ。画像のプレビューは反映するか捨てるまで持つ） */
   let batchRun: BatchRun | null = null;
+  /** ほかの読み取りが終わるのを待っている（set のたびに確かめる。#301 のレビュー B1） */
+  let idleWaiters: (() => void)[] = [];
   /** 足した直後の ［元に戻す］ の戻り先（足す前と足した直後の足・時刻・注文の種類・決済の理由と印） */
   let legUndo: {
     readonly before: Partial<Draft>;
@@ -835,7 +834,18 @@ export function createRecordController(deps: {
     }
     state = { ...base, read };
     for (const fn of listeners) fn(state);
+    // ほかの読み取りが終わるのを待っているまとめて読むチャート（#301 のレビュー B1）
+    if (idleWaiters.length > 0 && !othersReading()) {
+      const ws = idleWaiters;
+      idleWaiters = [];
+      for (const w of ws) w();
+    }
   };
+
+  /** 明細・足の追加の 1 枚の読み取りが走っている（まとめて読むチャートは終わるのを待つ。#301 のレビュー B1） */
+  const othersReading = () => statementBusy() || state.legAdd?.phase === 'reading';
+  const othersIdle = () =>
+    othersReading() ? new Promise<void>((ok) => idleWaiters.push(ok)) : Promise.resolve();
 
   const statementBusy = () =>
     state.statement?.phase === 'preparing' || state.statement?.phase === 'reading';
@@ -878,6 +888,7 @@ export function createRecordController(deps: {
   const clearCharts = () => {
     slots.clear();
     dropBulk();
+    dropChartNotes();
     if (state.charts || state.extras) {
       const { charts: _gone, extras: _x, ...rest } = state;
       state = rest;
@@ -889,6 +900,13 @@ export function createRecordController(deps: {
     bulk = null;
     if ((state.bulkSlots?.length ?? 0) > 0 || (state.bulkDropped ?? 0) > 0) {
       state = { ...state, bulkSlots: [], bulkDropped: 0 };
+    }
+  };
+
+  /** チャートの場所の入れなかった枚数の 1 行を消す（次のチャートの操作。#301 のレビュー N5。次の set で写る） */
+  const dropChartNotes = () => {
+    if ((state.chartDropped ?? 0) > 0 || (state.chartUnread ?? 0) > 0) {
+      state = { ...state, chartDropped: 0, chartUnread: 0 };
     }
   };
 
@@ -1379,6 +1397,7 @@ export function createRecordController(deps: {
   };
 
   const pickMany = async (files: readonly Blob[]) => {
+    dropChartNotes();
     if (files.length <= 1) {
       if (files[0]) await readImage(files[0]);
       return;
@@ -1822,6 +1841,7 @@ export function createRecordController(deps: {
   const swapBulk = async () => {
     const b = bulk;
     if (!b || state.phase !== 'editing') return;
+    dropChartNotes();
     const target = swapTargetOf({
       statement: state.statement,
       charts: state.charts,
@@ -2248,6 +2268,7 @@ export function createRecordController(deps: {
       readBlocked: null,
       chartBlocked: null,
       chartDropped: dropped,
+      chartUnread: 0,
     };
     await slots.setChart(slot, file);
   };
@@ -2271,12 +2292,15 @@ export function createRecordController(deps: {
       if (only) await setChart(slot, only, dropped);
       return;
     }
-    state = { ...state, chartDropped: 0 };
+    state = { ...state, chartDropped: 0, chartUnread: 0 };
     const run = startBatch(
       'charts',
       sent.map((): BatchRow => ({ kind: 'chart', phase: 'waiting', result: null })),
     );
+    // 明細・足の読み取りとチャートの 1 枚の読み取りが終わるまで、行は「待っています」のまま（同時は全体で 2 本まで）
+    await othersIdle();
     await chartIdle();
+    if (batchRun !== run || disposed) return;
     const items = await readChartBatch({
       files: sent,
       prepare: deps.prepare,
@@ -2296,10 +2320,7 @@ export function createRecordController(deps: {
     }
     // ここから同じ 1 回で置く（押した枠 → 空いている枠。#301 の R3）
     const targets = chartFillTargets(slot, fill());
-    const live = items.filter(
-      (x): x is ChartBatchItem & { image: NonNullable<ChartBatchItem['image']> } =>
-        x !== null && x.image !== null,
-    );
+    const { items: live, unread } = placeable(items);
     let lost = dropped;
     let auth = false;
     for (const [i, item] of live.entries()) {
@@ -2316,8 +2337,10 @@ export function createRecordController(deps: {
     }
     for (const p of run.previews) p.close();
     run.previews.clear();
+    if (items.some((x) => x?.read?.kind === 'auth')) auth = true;
     set({
       chartDropped: lost,
+      chartUnread: unread,
       ...(auth ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : {}),
     });
     pump();
@@ -2332,7 +2355,7 @@ export function createRecordController(deps: {
       return;
     }
     unbulkSlot(slot);
-    state = { ...state, error: null, chartDropped: 0 };
+    state = { ...state, error: null, chartDropped: 0, chartUnread: 0 };
     slots.remove(slot);
   };
 
@@ -2351,6 +2374,7 @@ export function createRecordController(deps: {
         manual: false,
         readCancelled: false,
         chartDropped: 0,
+        chartUnread: 0,
         ...withBaseline(
           applyDraft(EMPTY_DRAFT, {
             type: 'reset',
@@ -2723,10 +2747,12 @@ export function createRecordController(deps: {
         return null;
       }
       state = { ...state, error: null, chartBlocked: null };
+      dropChartNotes();
       return slots.addExtra();
     },
     setExtraTimeframe(slot, value) {
       if (state.phase !== 'editing') return;
+      dropChartNotes();
       slots.setExtraTimeframe(slot, value);
     },
     setExtraNote(slot, note) {

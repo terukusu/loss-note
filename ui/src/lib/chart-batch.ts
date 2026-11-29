@@ -6,6 +6,9 @@
 //   空いていない（削除した枠を黙って埋めると ［元に戻す］ が消える）。押した枠そのものは今の 1 枚と同じく入れる
 // - 時間足の読み取りは進み具合のシート（#299）で見せ、同時に BATCH_PARALLEL 本まで（batch-runner.ts）。全部終わるまで枠を変えず、
 //   終わったら呼ぶ側が一度に chart-slots.ts の place で置く。描き直せなかった画像は枠を取らない（次の画像がその枠に入る）
+// - 上限・ログイン切れで止めた残りの画像は入れずに枚数を知らせる（時間足が空のまま黙って入れない。#301 のレビュー N4）
+// - ほかの読み取り（明細・足の追加の 1 枚）が走っている間は送り始めない（呼ぶ側が待つ。同時は全体で BATCH_PARALLEL 本まで =
+//   KEEP-4。#301 のレビュー B1）
 // - チャートでないと読めた画像も枠に入れる（今の 1 枚の知らせのまま。足に入れるのは 1 段目のまとめて選ぶだけ = C84）
 import { BATCH_RESULT, type BatchRow, chartDoneText } from './batch-read';
 import { type BatchRunner, STOPPED } from './batch-runner';
@@ -69,9 +72,17 @@ export function splitByCapacity<T>(
 }
 
 /** チャートの場所の知らせ（送れない知らせが先。無ければ入れなかった枚数） */
-export function chartNoticeOf(blocked: string | null | undefined, dropped: number | undefined) {
+export function chartNoticeOf(
+  blocked: string | null | undefined,
+  dropped: number | undefined,
+  unread?: number,
+) {
   if (blocked) return blocked;
-  return dropped !== undefined && dropped > 0 ? bulkDroppedText(dropped) : null;
+  const lines = [
+    ...(dropped !== undefined && dropped > 0 ? [bulkDroppedText(dropped)] : []),
+    ...(unread !== undefined && unread > 0 ? [unreadChartsText(unread)] : []),
+  ];
+  return lines.length > 0 ? lines.join('') : null;
 }
 
 /** チャートの時間足の読み取りの結果 → 進み具合のシートの行（#299 と同じ文言） */
@@ -88,10 +99,36 @@ export function chartReadRow(read: ChartFetch): Partial<BatchRow> {
 
 type PreparedImage = Extract<PrepareResult, { ok: true }>['image'];
 
-/** 読んだ 1 枚（image = null は描き直せなかった、read = null は送らなかった） */
+/** 読んだ 1 枚（image = null は描き直せなかった、read = null は送らなかった。stopped = 上限・ログイン切れで送らなかった） */
 export interface ChartBatchItem {
   readonly image: (PreparedImage & { readonly preview: PreviewHandle }) | null;
   readonly read: ChartFetch | null;
+  readonly stopped?: true;
+}
+
+/**
+ * 読み終えた画像のうち枠に入れるもの（描き直せた・止めずに読んだ）と、上限・ログイン切れで読まずに入れない枚数（#301 のレビュー N4。
+ * 時間足が空のまま黙って入れない）
+ */
+export function placeable(items: readonly (ChartBatchItem | null)[]): {
+  readonly items: readonly (ChartBatchItem & {
+    readonly image: NonNullable<ChartBatchItem['image']>;
+  })[];
+  readonly unread: number;
+} {
+  const live = items.filter(
+    (x): x is ChartBatchItem & { image: NonNullable<ChartBatchItem['image']> } =>
+      x !== null && x.image !== null,
+  );
+  return {
+    items: live.filter((x) => x.stopped !== true),
+    unread: live.filter((x) => x.stopped === true).length,
+  };
+}
+
+/** 上限・ログイン切れで読まずに入れなかった枚数の 1 行 */
+export function unreadChartsText(n: number): string {
+  return `読み取りを止めたため、選んだ画像のうち ${n} 枚は入れていません。もう一度選んでください。`;
 }
 
 /**
@@ -127,7 +164,7 @@ export async function readChartBatch(p: {
       }, fatalRead);
       if (read === STOPPED) {
         p.row(i, { phase: 'skipped' });
-        return { image, read: null };
+        return { image, read: null, stopped: true };
       }
       p.row(i, chartReadRow(read));
       return { image, read };

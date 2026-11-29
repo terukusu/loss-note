@@ -57,7 +57,7 @@ async function opened(chartReads: ReadScript[], reads: ReadScript[] = []) {
   let inflight = 0;
   let peak = 0;
   const api: ApiFn = async (path, init) => {
-    const ai = path === '/api/chart-reads';
+    const ai = path === '/api/chart-reads' || path === '/api/statement-reads';
     if (ai) peak = Math.max(peak, ++inflight);
     try {
       return await fake.api(path, init);
@@ -199,8 +199,16 @@ describe('チャートの枠で複数枚を選ぶ（#301）', () => {
   });
 
   it('例 #6・AC-6: 描き直せなかった画像は枠を取らない（次の画像がその枠へ）', async () => {
-    const { c } = await opened([tf('4h')]);
-    await c.setCharts('entry', [img(BAD), img(P)]);
+    const { fake, c } = await opened([tf('4h')]);
+    fake.holdChartReads();
+    const p = c.setCharts('entry', [img(BAD), img(P)]);
+    await tick();
+    expect(rowsText(c)).toEqual([
+      '1 枚目 · チャート · 画像を読み込めません',
+      '2 枚目 · チャート · 読み取り中…',
+    ]);
+    fake.releaseChartReads();
+    await p;
     expect(filled(c)).toEqual({ entry: true });
     expect(c.getState().draft.entryChartTimeframe).toBe('4h');
     expect(c.getState().charts?.exit).toBeUndefined();
@@ -237,5 +245,47 @@ describe('チャートの枠で複数枚を選ぶ（#301）', () => {
     expect(c.getState().draft.legs.length).toBe(legs);
     expect(filled(c)).toEqual({ entry: true, exit: true });
     expect(c.getState().charts?.exit?.readNote).toBe(CHART_READ_MSG.notChart);
+  });
+
+  it('B1・KEEP-4: 明細を 1 枚読んでいる間に 2 段目のチャートの枠へ 2 枚 → 明細が終わるまで送らず、同時は全体で 2 本まで', async () => {
+    const { fake, c, peak } = await opened(
+      [tf('4h'), tf('1h')],
+      [{ status: 200, body: statementBody([ADD_A, ADD_B].map(optionRowJson)) }],
+    );
+    fake.holdReads();
+    const st = c.readImage(img(A));
+    await tick(5);
+    const p = c.setCharts('entry', [img(P), img(Q)]);
+    await tick();
+    expect(rowsText(c)).toEqual([
+      '1 枚目 · チャート · 待っています',
+      '2 枚目 · チャート · 待っています',
+    ]);
+    expect(chartCalls(fake)).toEqual([]);
+    fake.releaseReads();
+    await st;
+    await p;
+    expect(chartCalls(fake)).toEqual([P, Q]);
+    expect(peak()).toBeLessThanOrEqual(2);
+    expect(filled(c)).toEqual({ entry: true, exit: true });
+  });
+
+  it('N4: 上限で止めた残りの画像は入れず、枚数を知らせる', async () => {
+    const limited: ReadScript = { status: 429, body: { error: 'read_limited' } };
+    const { c } = await opened([limited, tf('4h')]);
+    await c.setCharts('entry', [img(P), img(Q), img(R)]);
+    const s = c.getState();
+    expect(Object.keys(filled(c)).sort()).toEqual(['entry', 'exit']);
+    expect(s.extras).toEqual([]);
+    expect(s.chartUnread).toBe(1);
+    expect(s.charts?.entry?.readNote).toBeTruthy();
+  });
+
+  it('N5: 入れなかった枚数の 1 行は、次のチャートの操作（追加・付属の時間足・まとめて選ぶ）で消える', async () => {
+    const { c } = await opened([]);
+    await c.setCharts('entry', [img(P), img(Q), img(R), img(S), img(T), img(P), img(Q), img(R)]);
+    expect(c.getState().chartDropped).toBe(1);
+    c.setExtraTimeframe('x1', '1d');
+    expect(c.getState().chartDropped).toBe(0);
   });
 });

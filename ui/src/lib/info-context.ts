@@ -12,6 +12,8 @@ export interface InfoRequest {
 }
 
 export interface InfoHostValue {
+  /** ［用語集で見る］ で残した説明の段の札が、まだ開き直せるか（#325。用語集の上の帯の ‹ の名前） */
+  canReturn(token: string): boolean;
   /** 今開いている説明を頼んだ「i」（閉じていれば null） */
   readonly owner: object | null;
   open(req: InfoRequest): void;

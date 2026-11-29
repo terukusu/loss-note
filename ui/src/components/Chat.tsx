@@ -80,6 +80,7 @@ import type { TradeRef } from '../lib/chat-tools';
 import type { GlossaryId } from '../lib/glossary';
 import { glossaryHref } from '../lib/glossary-text';
 import { InfoContext } from '../lib/info-context';
+import { appResumeHolds, registerPlace } from '../lib/place-resume';
 import { RECORD_STAGE_LAYER } from '../lib/record-screen';
 import { Link, type PushKeep } from '../lib/router';
 import { shouldInterceptClick } from '../lib/routes';
@@ -775,6 +776,8 @@ export function ChatHost(p: ChatHostProps) {
     info?.open({ source: { term: id }, owner: link });
   };
   const infoOwner = info?.owner ?? null;
+  const infoOwnerRef = useRef(infoOwner);
+  infoOwnerRef.current = infoOwner;
   useLayoutEffect(() => {
     if (!(infoOwner instanceof HTMLElement) || !infoOwner.classList.contains('glink')) return;
     infoOwner.setAttribute('aria-expanded', 'true');
@@ -821,6 +824,31 @@ export function ChatHost(p: ChatHostProps) {
 
   // 画面が替わったら閉じる（用語のリンクで用語集へ移った・札で進んだ。router が先に層の記録を捨てている）。戻るで会話の残した段に
   // 着き、札が控えと今の会話に合えば開き直す（#323。合わなければ閉じたまま = 糊が画面の段へ戻す）
+  // 説明のシートの ［用語集で見る］ で、会話の上の説明ごと進む（#325）: 開いていれば同じ札で控えを取り、会話の段も残させる
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(
+    () =>
+      registerPlace({
+        park: (token) => {
+          if (!openRef.current) return null;
+          const body = document.querySelector(`#${CHAT_SHEET_ID} .sheet__body`);
+          const terms = body ? Array.from(body.querySelectorAll('.chat__answer a.glink')) : [];
+          const owner = infoOwnerRef.current;
+          const term = owner instanceof HTMLElement ? terms.indexOf(owner) : -1;
+          parked.current = addParked(parked.current, {
+            token,
+            scrollTop: body?.scrollTop ?? 0,
+            card: 0,
+            ...(term >= 0 ? { term } : {}),
+            conversation: conversationOf(controller.getState()),
+          });
+          return CHAT_SHEET_ID;
+        },
+      }),
+    [controller],
+  );
+
   const lastPath = useRef(p.pathKey);
   useLayoutEffect(() => {
     if (lastPath.current === p.pathKey) return;
@@ -829,8 +857,10 @@ export function ChatHost(p: ChatHostProps) {
     const layers = backLayers();
     // 引き取りの途中のときだけ開き直す（着いた後に続けて戻った = 引き取りをやめた後は開かない。レビュー N1）。開き直さないなら
     // ここで引き取りを終える（引き取られなかった段を戻す）。開き直すなら、開いた後の効果で終える（順を描きに頼らない。レビュー N4）
-    if (back && (layers === null || layers.adopting())) {
+    if (back && p.resume && (layers === null || layers.adopting())) {
       reopening.current = back;
+      // 説明のシートも同じ札で開き直すことがある: 終えるのは全部が開き直した後（lib/place-resume.ts。#325）
+      appResumeHolds().hold(p.resume);
       setInstant(true);
       controller.open();
       setOpen(true);
@@ -838,7 +868,7 @@ export function ChatHost(p: ChatHostProps) {
     }
     setInstant(false);
     setOpen(false);
-    if (p.resume) layers?.resumeDone();
+    if (p.resume) appResumeHolds().settle(p.resume);
   }, [p.pathKey, p.resume, controller]);
 
   // 送っている間は経過秒を 1 秒ごとに描き直す
@@ -866,10 +896,14 @@ export function ChatHost(p: ChatHostProps) {
     reopening.current = null;
     if (back) {
       if (body) body.scrollTop = back.scrollTop;
-      const card = body?.querySelectorAll<HTMLElement>('.chat__trade')[back.card];
+      const card =
+        back.term !== undefined
+          ? body?.querySelectorAll<HTMLElement>('.chat__answer a.glink')[back.term]
+          : body?.querySelectorAll<HTMLElement>('.chat__trade')[back.card];
       card?.focus({ preventScroll: true });
       // シート（子）の効果が層を開いて段を引き取った後: 引き取りを終える（#323 のレビュー N4）
-      backLayers()?.resumeDone();
+      if (p.resume) appResumeHolds().release(p.resume);
+      else backLayers()?.resumeDone();
       return;
     }
     if (body) body.scrollTop = body.scrollHeight;

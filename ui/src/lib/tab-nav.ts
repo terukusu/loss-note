@@ -25,7 +25,7 @@ export interface NavMark {
   /** ホームの段からこの項目までの URL（パス + 検索） */
   readonly stack: readonly string[];
   /**
-   * 場所のシートの段を残して進んだ画面の、来た場所（#323。chat = AI に聞く）。上の帯の ‹ の名前に使う。無ければ普通の画面
+   * 場所のシートの段を残して進んだ画面の、来た場所（#323。chat = AI に聞く・info = 説明のシート（#325））。上の帯の ‹ の名前に使う。無ければ普通の画面
    */
   readonly from?: NavFrom;
   /** 残した段の開き直しの札（#323。場所が開き直せる見込みがあるときだけ ‹ の名前を場所にする） */
@@ -33,9 +33,9 @@ export interface NavMark {
 }
 
 /** 場所のシート（段を残して進む元。#323） */
-export type NavFrom = 'chat';
+export type NavFrom = 'chat' | 'info';
 
-const FROMS: readonly NavFrom[] = ['chat'];
+const FROMS: readonly NavFrom[] = ['chat', 'info'];
 
 /** history.state の鍵（back-layers.ts は state を写して層の段を積むので、層の段にも残る） */
 export const MARK_KEYS = {

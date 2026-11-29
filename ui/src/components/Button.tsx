@@ -6,7 +6,7 @@
 // - Chip: 角の丸い面（関係する言葉の札など）。onClick を渡すと押す形（選ぶ・外す。aria-pressed。#156）
 // href があればアプリの中のリンクとして描く
 import type { ComponentChildren } from 'preact';
-import { Link } from '../lib/router';
+import { Link, type PushKeep } from '../lib/router';
 import { Icon, type IconName } from './Icon';
 
 export interface ButtonProps {
@@ -16,6 +16,8 @@ export interface ButtonProps {
   readonly icon?: IconName;
   readonly block?: boolean;
   readonly href?: string;
+  /** href のとき: 場所のシートの段を残して進む指定（#325。押した時点で決める。router の push の keep） */
+  readonly keep?: (() => PushKeep | undefined) | undefined;
   /** フォーカスを戻す先にするときの ID（保存に失敗して戻ったときなど） */
   readonly id?: string;
   readonly type?: 'button' | 'submit';
@@ -69,7 +71,7 @@ export function Button(p: ButtonProps) {
   );
   if (p.href !== undefined) {
     return (
-      <Link href={p.href} class={cls} aria-label={p.label}>
+      <Link href={p.href} class={cls} aria-label={p.label} keep={p.keep}>
         {body}
       </Link>
     );

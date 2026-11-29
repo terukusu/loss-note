@@ -1037,3 +1037,94 @@ describe('場所のシート（AI に聞く）の段を残して進み、戻っ�
     expect(nav.current.route).toEqual({ name: 'trades' });
   });
 });
+
+describe('会話の上の説明のシートから用語集へ進み、戻ったら 2 枚とも引き取る（#325。偽の履歴）', () => {
+  const INFO_KEEP = { ids: ['info-lc', 'chat-sheet'], token: 'info-1', from: 'info' as const };
+  /** /trades で会話 → 用語（説明）→ 説明の中の言葉をたどる（~1）→ ［用語集で見る］ */
+  function toKeptGlossary(order: 'layers' | 'router') {
+    const s = keepSetup(order);
+    s.nav.tab('trades');
+    s.h.flush();
+    const closes: string[] = [];
+    s.layers.open('chat-sheet', () => closes.push('chat'));
+    s.h.flush();
+    s.layers.open('info-lc', () => closes.push('info'));
+    s.h.flush();
+    s.layers.open('info-lc~1', () => closes.push('info~1'));
+    s.h.flush();
+    s.nav.push('/glossary?from=%2Ftrades#glossary-oneR', { keep: INFO_KEEP });
+    s.h.flush();
+    return { ...s, closes };
+  }
+  for (const order of ['layers', 'router'] as const) {
+    it(`3 段を残して用語集 → 戻る → 会話・説明・たどった段の順に引き取る（履歴は増えない）→ 戻るで 1 つずつ閉じる（聞き手の順: ${order} が先）`, () => {
+      const { h, nav, layers, closes } = toKeptGlossary(order);
+      expect(h.urls()).toEqual([
+        '/',
+        '/trades',
+        '/trades',
+        '/trades',
+        '/trades',
+        '/glossary?from=%2Ftrades#glossary-oneR',
+      ]);
+      expect(((h.at(4)?.state ?? {}) as Record<string, unknown>).resume).toBe('info-1');
+      expect(nav.current.mark.depth).toBe(5);
+      expect(nav.current.mark.from).toBe('info');
+      h.back();
+      h.flush();
+      expect(nav.current.route).toEqual({ name: 'trades' });
+      expect(nav.current.resume).toBe('info-1');
+      // 会話 → 説明 → たどった段（描きの順。操作の外）
+      h.active = false;
+      layers.open('chat-sheet', () => closes.push('chat'));
+      layers.open('info-lc', () => closes.push('info'));
+      layers.open('info-lc~1', () => closes.push('info~1'));
+      h.flush();
+      layers.resumeDone();
+      h.flush();
+      h.tick();
+      expect(h.index).toBe(4);
+      expect(h.length).toBe(6);
+      expect(layers.depth()).toBe(3);
+      expect(layers.top()).toBe('info-lc~1');
+      h.back();
+      h.flush();
+      expect(closes).toEqual(['info~1']);
+      h.back();
+      h.flush();
+      expect(closes).toEqual(['info~1', 'info']);
+      h.back();
+      h.flush();
+      expect(closes).toEqual(['info~1', 'info', 'chat']);
+      expect(h.index).toBe(1);
+      expect(nav.current.route).toEqual({ name: 'trades' });
+    });
+
+    it(`説明だけ開き直して会話は開かない（会話が替わった）→ 説明が 2 段を引き取り、余った 1 段は引き取りの終わりで戻す（聞き手の順: ${order} が先）`, () => {
+      const { h, layers } = toKeptGlossary(order);
+      h.back();
+      h.flush();
+      h.active = false;
+      // 会話は開かない。説明とたどった段だけ（2 段）
+      layers.open('info-lc', () => {});
+      layers.open('info-lc~1', () => {});
+      h.flush();
+      layers.resumeDone();
+      h.flush();
+      h.tick();
+      expect(layers.depth()).toBe(2);
+      expect(h.index).toBe(3);
+    });
+  }
+
+  it('その場で終わるシート（取引の欄）が下に混ざると残さない（今の道 = 巻き戻してから進む）', () => {
+    const s = keepSetup('layers');
+    s.nav.tab('trades');
+    s.h.flush();
+    s.layers.open('record-fields', () => {});
+    s.h.flush();
+    s.layers.open('info-lc', () => {});
+    s.h.flush();
+    expect(s.layers.park(['info-lc'], 'info-2')).toBe(0);
+  });
+});

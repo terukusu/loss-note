@@ -9,6 +9,9 @@ API と同じものを使う: 指示 ``statement_read.chat_prompt.system_prompt`
 （final の stop_reason = tool_use）合成の見本（``chat_synthetic``）の結果を付けて続きを送る（本人の文の後 4 回まで。
 4 回目は画面と同じ ``tool_limit``）。先に計算する問は見本の結果を文脈の ``precomputed`` に入れる（画面と同じ）。
 
+入力の場面（#306）は合成の下書きを文脈の ``draft`` に入れ、入力の案の道具 ``suggest_fields`` も登録する。AI が案を
+出したら下書きと照らした結果（``chat_synthetic.suggest``）を付けて続きを送り、渡した案を採点に使う。
+
 出すのは件数・合格の数・種類ごとの合格・落ちた検査の数・問ごとの合否と落ちた検査の名前・秒数・費用だけ（答えの本文・
 資格情報の値は出さない）。答えの全文は ``--answers-out``（``data/local/`` の下だけ）を渡したときだけ書く。
 費用は ``--max-usd`` を超えたら残りの問を送らずに止める。
@@ -20,16 +23,16 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
-from statement_read import app_settings, chat_docs, chat_prompt, chat_tools, pricing
+from statement_read import app_settings, chat_docs, chat_fill, chat_prompt, chat_tools, pricing
 from statement_read.values import Usage
 
 from . import chat_score
-from .chat_cases import ALL_CASES, CASES, KINDS, REVIEW_CASES, REVIEW_KINDS, ChatCase
-from .chat_synthetic import Synthetic
+from .chat_cases import ALL_CASES, CASES, FILL_CASES, FILL_KINDS, KINDS, REVIEW_CASES, REVIEW_KINDS, ChatCase
+from .chat_synthetic import Synthetic, suggest
 
 # 道具の往復の上限（API の chat_request.MAX_TOOL_ROUNDS・画面の chat-tools.ts の MAX_TOOL_ROUNDS と同じ）
 MAX_TOOL_ROUNDS = 4
-SETS = {"docs": CASES, "review": REVIEW_CASES, "all": ALL_CASES}
+SETS = {"docs": CASES, "review": REVIEW_CASES, "fill": FILL_CASES, "all": ALL_CASES}
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DOCS_DIR = REPO_ROOT / "docs" / "user-guide"
@@ -40,7 +43,7 @@ def default_sender_factory(credential: str, secret, system: str, docs: chat_docs
     from statement_read.chat import ChatSender
 
     return ChatSender(credential, secret, model=app_settings.APP_CHAT_MODEL, effort=app_settings.APP_CHAT_EFFORT,
-                      system=system, tools=chat_tools.TOOLS, docs=docs,
+                      system=system, tools=(*chat_tools.TOOLS, chat_fill.SUGGEST), docs=docs,
                       max_output_tokens=app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
                       max_turns=app_settings.APP_CHAT_MAX_TURNS, tmp_parent=tmp_parent)
 
@@ -56,8 +59,13 @@ def _context(case: ChatCase, synthetic: Synthetic | None) -> tuple[dict, list[st
             pre.append({"name": name, "input": inp, "result": json.loads(text)})
             texts.append(text)
     today = synthetic.today if synthetic is not None and case.kind in REVIEW_KINDS else None
+    # 入力の場面（#306）: 合成の下書き（API と同じ検査を通した形）。数字の照らす元にも入れる
+    draft = None
+    if "draft" in case.extra:
+        draft = chat_fill.check_draft(case.extra["draft"], "edit" if case.screen == "tradeEdit" else "record")
+        texts.append(json.dumps(draft, ensure_ascii=False))
     return chat_prompt.context_block(case.screen, ids, today=today, mode=case.extra.get("mode"),
-                                     precomputed=tuple(pre)), texts
+                                     precomputed=tuple(pre), draft=draft), texts
 
 
 def _ids_of(text: str) -> set[str]:
@@ -72,8 +80,11 @@ def _ids_of(text: str) -> set[str]:
 
 
 def ask(sender, case: ChatCase, synthetic: Synthetic | None = None) -> dict:
-    """1 問を送る → {answer, error, doc_reads, micro_usd, seconds, data, ids, tools}（answer は最後の発言の見える文。
-    data は読んだ結果の文・ids は結果に出た取引の ID・tools は道具の往復の回数）"""
+    """1 問を送る → {answer, error, doc_reads, micro_usd, seconds, data, ids, tools, suggestions}（answer は最後の発言の
+    見える文。data は読んだ結果の文・ids は結果に出た取引の ID・tools は道具の往復の回数・suggestions は入力の案の道具に
+    AI が渡した案（検査の前のまま。#306））"""
+    draft = case.extra.get("draft")
+    suggestions: list[dict] = []
     ctx, data = _context(case, synthetic)
     # 本番と同じ組み立て: 会話は文脈の無い発言で持ち、送るたびに共有の with_context で最後の本人の文に文脈を足す（API の
     # upstream_messages と同じ = 道具の往復の続きでも同じ文脈。#305 のレビュー B2）
@@ -102,30 +113,50 @@ def ask(sender, case: ChatCase, synthetic: Synthetic | None = None) -> dict:
             break
         content = final.get("content") or []
         uses = [b for b in content if b.get("type") == "tool_use"]
-        if final.get("stop_reason") == "tool_use" and uses and synthetic is not None:
+        if final.get("stop_reason") == "tool_use" and uses and (synthetic is not None or draft is not None):
             rounds += 1
             results = []
+            stop = False
             for u in uses:
-                text, is_error = ((json.dumps({"error": "tool_limit"}), True) if rounds >= MAX_TOOL_ROUNDS
-                                  else synthetic.run(u.get("name"), u.get("input")))
-                if not is_error:
+                if rounds >= MAX_TOOL_ROUNDS:
+                    text, is_error = json.dumps({"error": "tool_limit"}), True
+                elif u.get("name") == chat_fill.SUGGEST.name:
+                    # 入力の案（#306）: 案を覚え、下書きと照らした結果を返す（API の検査を通らない案は答えを止める）
+                    inp = u.get("input")
+                    if isinstance(inp, dict) and isinstance(inp.get("suggestions"), list):
+                        suggestions += [x for x in inp["suggestions"] if isinstance(x, dict)]
+                    got = suggest(inp, draft) if draft is not None else json.dumps({"error": "no_draft"})
+                    if got is None:
+                        stop = True
+                        break
+                    text, is_error = got, draft is None
+                elif synthetic is not None:
+                    text, is_error = synthetic.run(u.get("name"), u.get("input"))
+                else:
+                    text, is_error = json.dumps({"error": "bad_input"}), True
+                if not is_error and u.get("name") != chat_fill.SUGGEST.name:
                     data.append(text)
                 block = {"type": "tool_result", "tool_use_id": u["id"], "content": text}
                 if is_error:
                     block["is_error"] = True
                 results.append(block)
+            if stop:
+                error = "bad_tool_input"
+                break
             kept = [b for b in content if b.get("type") != "text" or (b.get("text") or "").strip()]
             messages = [*messages, {"role": "assistant", "content": kept}, {"role": "user", "content": results}]
             continue
         answer = "".join(b.get("text", "") for b in content if b.get("type") == "text")
-        if final.get("stop_reason") not in (None, "end_turn"):
+        # docs_limit（文書を読めずに終わった）は決まった答えの文を持つので答えとして採点する（read・expect で落ちる）
+        if final.get("stop_reason") not in (None, "end_turn", "docs_limit"):
             error = str(final.get("stop_reason"))
         break
     ids: set[str] = set()
     for t in data:
         ids |= _ids_of(t)
     return {"answer": answer, "error": error, "doc_reads": reads, "micro_usd": cost,
-            "seconds": round(time.monotonic() - started, 1), "data": data, "ids": sorted(ids), "tools": rounds}
+            "seconds": round(time.monotonic() - started, 1), "data": data, "ids": sorted(ids), "tools": rounds,
+            "suggestions": suggestions}
 
 
 def run(cases: tuple[ChatCase, ...], sender, docs: chat_docs.Docs, system: str, *, max_micro_usd: int,
@@ -145,8 +176,12 @@ def run(cases: tuple[ChatCase, ...], sender, docs: chat_docs.Docs, system: str, 
         spent += got["micro_usd"]
         failed = chat_score.score(case, got["answer"], error=got["error"], doc_reads=got["doc_reads"],
                                   sources=sources, glossary=glossary, data=got["data"], known_ids=got["ids"],
-                                  tools_used=got["tools"])
+                                  tools_used=got["tools"], suggestions=got["suggestions"])
+        # 照合に外れた数そのもの（答えの本文は出さず、数だけ。#306 の 2 回目の評価）
+        unmatched = (chat_score.unmatched_numbers(case, got["answer"], sources=sources, data=got["data"],
+                                                  suggestions=got["suggestions"]) if "numbers" in failed else [])
         rows.append({"id": case.id, "kind": case.kind, "status": "pass" if not failed else "fail", "failed": failed,
+                     "unmatched": unmatched,
                      "doc_reads": got["doc_reads"], "tools": got["tools"], "seconds": got["seconds"],
                      "micro_usd": got["micro_usd"], "answer": got["answer"]})
     return {"rows": rows, "micro_usd": spent}
@@ -165,16 +200,18 @@ def summary_markdown(result: dict) -> str:
     if secs:
         out.insert(4, f"- 秒数 中央値 {secs[len(secs) // 2]}・最大 {secs[-1]}")
     out += ["| 種類 | 件数 | 合格 |", "|---|---|---|"]
-    for k in (*KINDS, *REVIEW_KINDS):
+    for k in (*KINDS, *REVIEW_KINDS, *FILL_KINDS):
         ks = [r for r in ran if r["kind"] == k]
-        if not ks and k in REVIEW_KINDS:
+        if not ks and k in (*REVIEW_KINDS, *FILL_KINDS):
             continue
         out.append(f"| {k} | {len(ks)} | {sum(r['status'] == 'pass' for r in ks)} |")
     fails = Counter(f.split(":")[0] for r in ran for f in r["failed"])
     out += ["", "落ちた検査: " + ("・".join(f"{k} {v}" for k, v in sorted(fails.items())) or "なし"), "",
-            "| 問 | 種類 | 結果 | 落ちた検査 | 読んだ回数 | 道具の往復 | 秒 |", "|---|---|---|---|---|---|---|"]
+            "| 問 | 種類 | 結果 | 落ちた検査 | 照合に外れた数 | 読んだ回数 | 道具の往復 | 秒 |",
+            "|---|---|---|---|---|---|---|---|"]
     for r in rows:
         out.append(f"| {r['id']} | {r['kind']} | {r['status']} | {'・'.join(r['failed']) or '—'} | "
+                   f"{'・'.join(r.get('unmatched') or []) or '—'} | "
                    f"{r.get('doc_reads', '—')} | {r.get('tools', '—')} | {r.get('seconds', '—')} |")
     return "\n".join(out) + "\n"
 

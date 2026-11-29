@@ -14,6 +14,10 @@
 //   送る前に道具を 1 つ計算して文脈に入れる（precompute）。道具の往復の発言は履歴に hidden で残し（次の要求に載せる）、見える
 //   のは本人の文と答えだけ。答えの entry に、この発言で読んだ値（facts = 数字の照らす元）と取引（refs = 札）を持つ
 // - ［この取引を振り返る］（ask。8.1 の聞き取り）: 同意がまだなら同意の後に送る
+// - 入力の案（#306）: 記録する・編集の画面では今の下書きを文脈 draft に添える（置き場 chat-fill-host.ts に登録された controller
+//   から読む）。AI の suggest_fields は画面が下書きと照らして案のカードにし（chat-fill.ts。下書きは変えない）、答えの entry の
+//   fill に持つ。［入れる］・［全部入れる］（applyFill）を押したときだけ controller の update で下書きへ入れ、［元に戻す］
+//   （undoFill）は入れた値のままの欄だけ戻す。保存は本人の ［記録する］・［保存］ だけ
 import { type AiUsageBody, parseAiUsage } from './ai-usage';
 import { AI_USAGE_PATH } from './ai-usage-controller';
 import { NotSignedIn } from './api';
@@ -31,6 +35,7 @@ import {
   type ChatIssue,
   type ChatMessage,
   chatLimitReached,
+  DRAFT_FORM_OF,
   doneContent,
   FAILURE_TEXT,
   failureOfCode,
@@ -45,6 +50,28 @@ import {
   type TurnPhase,
   userMessage,
 } from './chat';
+import {
+  checkSuggestion,
+  type FillItem,
+  type FillSet,
+  type FillView,
+  fillAction,
+  applicable as fillApplicable,
+  fillItemOf,
+  mergeItems,
+  parseSuggestInput,
+  type Rejected,
+  rawOf,
+  rejectText,
+  SUGGEST_TOOL,
+  type SuggestField,
+  suggestResultText,
+  type UndoEntry,
+  undoable,
+  type WireDraft,
+  wireDraftOf,
+} from './chat-fill';
+import { type CurrentTarget, type FillHost, slotOf } from './chat-fill-host';
 import { type AssistantBlock, isAbort, readChatStream } from './chat-stream';
 import { chatPlainText } from './chat-text';
 import { createToolRunner, type ToolOutcome, type ToolRunner } from './chat-tool-runner';
@@ -66,6 +93,8 @@ export interface ChatEntry {
   readonly facts?: readonly unknown[];
   /** この答えの発言の道具の結果に出た取引（札。#305） */
   readonly refs?: readonly TradeRef[];
+  /** この答えの発言で AI が出した入力の案（カード。#306） */
+  readonly fill?: FillSet;
 }
 
 /** 会話の札の中身（entries と流れの途中の発言に出た取引。ID → 要約） */
@@ -113,6 +142,11 @@ export interface ChatState {
   readonly usage: AiUsageBody | null;
   /** 発言の欄の書きかけ（記憶の中だけ。閉じても残し、ログアウトで捨てる） */
   readonly draft: string;
+  /**
+   * 今開いている下書き（記録する・編集の画面）の場所（chat-fill-host.ts の slotOf。入力の途中でなければ null）。案のカードを
+   * 押せるのは、案を出した下書きの場所と同じときだけ（#306。明細の次の行・保存・読み直しで替わる = レビュー B1）
+   */
+  readonly fillTarget: string | null;
 }
 
 export const INITIAL_CHAT: ChatState = {
@@ -125,6 +159,7 @@ export const INITIAL_CHAT: ChatState = {
   undo: null,
   announce: null,
   usage: null,
+  fillTarget: null,
 };
 
 export interface ChatDeps {
@@ -133,6 +168,8 @@ export interface ChatDeps {
   readonly runner?: ToolRunner;
   /** 消した印の取引（道具の集計から外す） */
   readonly hidden?: () => ReadonlySet<string>;
+  /** 入力の案の置き場（記録する・編集の画面の下書き。#306。無ければ下書きを添えず、案の道具は no_draft） */
+  readonly fill?: FillHost;
   /** 今の時刻（ms） */
   readonly now?: () => number;
   /** 時間の上限の時計（テストは差し替える） */
@@ -161,6 +198,13 @@ export interface ChatController {
    * 決まった発言を送る（［この取引を振り返る］。#305）。同意がまだ・読み込み中なら同意の後に送る。送っている間は何もしない
    */
   ask(text: string, ctx: ChatContext | null): void;
+  /**
+   * 案のカードの ［入れる］（fields = 1 つ）・［全部入れる］（省く = まだ入れていない案すべて）。押した時点の下書きで欄の検査を
+   * 通る値だけ controller の update で入れる（#306）。案を出した下書きの画面にいなければ何もしない
+   */
+  applyFill(entryId: number, fields?: readonly SuggestField[]): void;
+  /** 案のカードの ［元に戻す］: 入れた値のままの欄だけ、入れる前の値に戻す */
+  undoFill(entryId: number): void;
   newConversation(): void;
   undoNew(): void;
   /** ログアウト: すべて捨てる（同意の状態も読み直す） */
@@ -218,6 +262,56 @@ export function createChatController(deps: ChatDeps): ChatController {
   const set = (patch: Partial<ChatState>) => {
     state = { ...state, ...patch };
     for (const fn of subs) fn(state);
+  };
+
+  // 入力の案（#306）: 今開いている下書き
+  const fillHost = deps.fill;
+  const fillNow = () => slotOf(fillHost?.current() ?? null);
+  state = { ...state, fillTarget: fillNow() };
+  fillHost?.subscribe(() => {
+    const id = fillNow();
+    if (id !== state.fillTarget) set({ fillTarget: id });
+  });
+  /** 今の画面の下書き（記録する・編集の画面で、置き場の下書きの形が画面に合い、入力の途中のときだけ） */
+  const fillFor = (ctx: ChatContext | null): CurrentTarget | null => {
+    const cur = fillHost?.current() ?? null;
+    if (!cur || !ctx || DRAFT_FORM_OF[ctx.screen] !== cur.form) return null;
+    return cur.target.getState().phase === 'editing' ? cur : null;
+  };
+  const viewOf = (cur: CurrentTarget): FillView => {
+    const st = cur.target.getState();
+    return { draft: st.draft, read: st.read, readAfter: (a) => cur.target.readAfter(a) };
+  };
+  /** 案の道具を画面で実行する（下書きと照らしてカードにするだけ。下書きは変えない） */
+  const runSuggest = (
+    input: unknown,
+    cur: CurrentTarget | null,
+  ): { readonly outcome: ToolOutcome; readonly items: readonly FillItem[] } => {
+    if (!cur)
+      return { outcome: { content: errorText('no_draft'), isError: true, refs: [] }, items: [] };
+    const parsed = parseSuggestInput(input);
+    if (!parsed)
+      return { outcome: { content: errorText('bad_input'), isError: true, refs: [] }, items: [] };
+    const view = viewOf(cur);
+    const items: FillItem[] = [];
+    const rejected: Rejected[] = [...parsed.rejected];
+    for (const sg of parsed.suggestions) {
+      const why = checkSuggestion(sg, view);
+      if (why) rejected.push({ field: sg.field, why });
+      else items.push(fillItemOf(sg, view));
+    }
+    return {
+      outcome: { content: suggestResultText(items.length, rejected), isError: false, refs: [] },
+      items,
+    };
+  };
+  /** 案の組を替える（答えの entry の fill） */
+  const setFill = (entryId: number, fill: FillSet) =>
+    set({ entries: state.entries.map((e) => (e.id === entryId ? { ...e, fill } : e)) });
+  /** 案を出した下書きが今開いていて、入力の途中か（場所が同じ = 同じ取引・同じ行・同じ世代） */
+  const fillTargetOf = (fill: FillSet): CurrentTarget | null => {
+    const cur = fillHost?.current() ?? null;
+    return slotOf(cur) === fill.target ? cur : null;
   };
   const announce = (text: string) => {
     seq += 1;
@@ -385,6 +479,13 @@ export function createChatController(deps: ChatDeps): ChatController {
     const me = { ctl, why: null as ChatFailure | null };
     running = me;
     runner.begin();
+    // 記録する・編集の画面の今の下書き（#306。送る前に 1 回組む。道具の往復の間はシートが開いていて下書きは変わらない）
+    const cur = fillFor(ctx);
+    const curSlot = slotOf(cur);
+    const wdraft: WireDraft | undefined = cur
+      ? wireDraftOf(cur.form, cur.target.getState().draft, cur.target.getState().read)
+      : undefined;
+    let fillItems: readonly FillItem[] = [];
     const history = state.entries.map((e) => e.message);
     set({
       turn: { text, phase: 'sending', partial: '', startedAt: now(), refs: [] },
@@ -436,10 +537,10 @@ export function createChatController(deps: ChatDeps): ChatController {
     for (;;) {
       // 計算した結果は続きの要求にも同じものを送る（API は文脈を最後の本人の文に毎回足す = 続きでも上流から消えない。
       // レビュー B2。#305）。入れると大きすぎるときは、その要求から結果なしで送る（AI が道具で読む）
-      let body = requestBody(msgs, ctx, pre);
+      let body = requestBody(msgs, ctx, pre, wdraft);
       if (pre.length > 0 && bodyBytes(body) > MAX_BODY_BYTES) {
         pre = [];
-        body = requestBody(msgs, ctx);
+        body = requestBody(msgs, ctx, [], wdraft);
       }
       if (bodyBytes(body) > MAX_BODY_BYTES || msgs.length > MAX_MESSAGES) {
         outcome = { kind: 'fail', failure: 'tooLarge' };
@@ -470,13 +571,24 @@ export function createChatController(deps: ChatDeps): ChatController {
       const results: ToolOutcome[] =
         rounds >= MAX_TOOL_ROUNDS
           ? uses.map(() => ({ content: errorText('tool_limit'), isError: true, refs: [] }))
-          : await Promise.all(uses.map((u) => runner.run(u.name, u.input)));
+          : await Promise.all(
+              uses.map((u) => {
+                if (u.name !== SUGGEST_TOOL) return runner.run(u.name, u.input);
+                // 入力の案（#306）: 下書きと照らしてカードにするだけ（下書きは変えない）
+                const r = runSuggest(u.input, cur);
+                if (r.items.length > 0) fillItems = mergeItems(fillItems, r.items);
+                return Promise.resolve(r.outcome);
+              }),
+            );
       if (g !== gen || running !== me) return;
       if (me.ctl.signal.aborted) {
         outcome = { kind: 'fail', failure: me.why ?? 'stopped' };
         break;
       }
-      for (const r of results) note(r);
+      // 案の道具の結果は数字の照らす元にしない（読んだ取引・集計ではない）
+      results.forEach((r, i) => {
+        if (uses[i]?.name !== SUGGEST_TOOL) note(r);
+      });
       const assistant: AssistantMessage = { role: 'assistant', content };
       const reply: ToolResultMessage = {
         role: 'user',
@@ -507,6 +619,9 @@ export function createChatController(deps: ChatDeps): ChatController {
         text: shown,
         ...(facts.length > 0 ? { facts } : {}),
         ...(refs.length > 0 ? { refs } : {}),
+        ...(cur && curSlot !== null && fillItems.length > 0
+          ? { fill: { target: curSlot, form: cur.form, items: fillItems } }
+          : {}),
       };
       set({ entries: [...state.entries, ...added, ai], turn: null, failed: null });
       const all = refsMap([...state.entries]);
@@ -593,6 +708,83 @@ export function createChatController(deps: ChatDeps): ChatController {
       if (blockOf(text, ctx)) return;
       void run(text, ctx);
     },
+    applyFill(entryId, fields) {
+      const entry = state.entries.find((e) => e.id === entryId);
+      const fill = entry?.fill;
+      if (!fill) return;
+      const cur = fillTargetOf(fill);
+      if (!cur) return;
+      const undo: UndoEntry[] = [];
+      const items = fill.items.map((item): FillItem => {
+        if (item.status !== 'pending' || (fields && !fields.includes(item.field))) return item;
+        // 押した時点の下書きで検査する（前の案を入れた後の下書き）
+        const view = viewOf(cur);
+        const why = checkSuggestion(item, view);
+        const action = fillAction(item.field, item.value);
+        if (why !== null || action === null) {
+          const err =
+            why === 'invalid' && action && fillApplicable(item.field, view.read)
+              ? view.readAfter(action).errors[item.field]
+              : undefined;
+          return { ...item, status: 'failed', note: rejectText(why ?? 'invalid', err) };
+        }
+        const before = rawOf(view.draft, item.field);
+        // 入れる前の値・明細の印・触った印を覚える（［元に戻す］ で印ごと戻す。#306 のレビュー B2）
+        const memo = cur.target.fillMemo([item.field]);
+        // 印の値を先に覚える（update の知らせで描き直す画面が同じ値を読む）
+        fillHost?.remember(fill.target, item.field, item.value);
+        cur.target.update(action);
+        undo.push({ field: item.field, before, value: item.value, memo });
+        return { ...item, status: 'applied' };
+      });
+      setFill(entryId, {
+        ...fill,
+        items,
+        ...(undo.length > 0 || fill.undo ? { undo: [...(fill.undo ?? []), ...undo] } : {}),
+      });
+      const done = items.filter(
+        (i, k) => i.status === 'applied' && fill.items[k]?.status !== 'applied',
+      );
+      const failed = items.filter(
+        (i, k) => i.status === 'failed' && fill.items[k]?.status !== 'failed',
+      );
+      const said = [
+        done.length > 0
+          ? `${done.map((i) => i.label).join('・')} に AI の案を入れました。保存はまだです。`
+          : '',
+        failed.length > 0
+          ? `${failed.map((i) => i.label).join('・')} は入れられませんでした。`
+          : '',
+      ]
+        .filter((t) => t !== '')
+        .join('');
+      if (said !== '') announce(said);
+    },
+    undoFill(entryId) {
+      const entry = state.entries.find((e) => e.id === entryId);
+      const fill = entry?.fill;
+      if (!fill?.undo) return;
+      const cur = fillTargetOf(fill);
+      if (!cur) return;
+      // 入れた値のままの欄だけ、入れる前の値・明細の印・触った印へ（入れた順の逆）
+      for (const u of undoable(cur.target.getState().draft, fill.undo)) {
+        fillHost?.forget(fill.target, u.field, u.value);
+        if (u.memo) cur.target.restoreFill(u.memo as never, [u.field]);
+        else {
+          const a = fillAction(u.field, u.before);
+          if (a) cur.target.update(a);
+        }
+      }
+      const back = new Set(fill.undo.map((u) => u.field));
+      const { undo: _gone, ...rest } = fill;
+      setFill(entryId, {
+        ...rest,
+        items: fill.items.map((i) =>
+          i.status === 'applied' && back.has(i.field) ? { ...i, status: 'pending' } : i,
+        ),
+      });
+      announce('AI の案を入れる前の値に戻しました。');
+    },
     newConversation() {
       if (state.turn) return;
       if (state.entries.length === 0 && !state.failed) return;
@@ -612,7 +804,8 @@ export function createChatController(deps: ChatDeps): ChatController {
       consentLoading = null;
       usageLoading = false;
       usageAgain = false;
-      state = INITIAL_CHAT;
+      fillHost?.reset();
+      state = { ...INITIAL_CHAT, fillTarget: fillNow() };
       for (const fn of subs) fn(state);
     },
   };

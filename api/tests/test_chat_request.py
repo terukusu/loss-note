@@ -113,10 +113,10 @@ def test_unregistered_tool_is_rejected():
     assert e.value.kind == "unknownTool"
 
 
-def test_registered_tools_are_read_only_three():
-    """AC-1（#305）: 登録の道具は読むだけの 3 本だけ（書く道具は 0 本。EPIC #307 の終了条件 6）。
-    どれも結果の検査を持つ"""
-    assert [t.name for t in cr.CHAT_TOOLS] == ["review_period", "find_trades", "trade_detail"]
+def test_registered_tools_are_read_only_three_and_suggest():
+    """AC-1（#305）: 登録の道具は読むだけの 3 本と、#306 の入力の案 suggest_fields（案を返すだけで下書きを変えない =
+    EPIC #307 の終了条件 7）だけ（書く道具は 0 本。終了条件 6）。どれも結果の検査を持つ"""
+    assert [t.name for t in cr.CHAT_TOOLS] == ["review_period", "find_trades", "trade_detail", "suggest_fields"]
     assert all(t.result is not None for t in cr.CHAT_TOOLS)
     for t in cr.CHAT_TOOLS:
         assert not any(w in t.name for w in ("set", "save", "write", "update", "delete", "put", "add"))
@@ -166,9 +166,9 @@ def _reserve(b: dict, tools=(PROBE,)) -> int:
 
 
 # 本文の上限いっぱいの会話の予約額（µUSD。文書の読みの分を含む。#304 の AC-7。#305 で読むだけの道具の定義と指示の分を
-# 足し、本文の上限を 28 → 24 KiB に下げた = AC-9。文書・指示・道具を変えると動くので、天井との差 = 足せる余裕を
-# 見えるようにする）
-MAX_BODY_RESERVE_MICRO_USD = 482_200
+# 足し、本文の上限を 28 → 24 KiB に下げた = AC-9。#306 で入力の案の道具と指示の分を足し 24 → 21 KiB = #306 の AC-8。
+# 文書・指示・道具を変えると動くので、天井との差 = 足せる余裕を見えるようにする）
+MAX_BODY_RESERVE_MICRO_USD = 496_700
 
 
 def test_reserve_of_max_body_is_within_ceiling():
@@ -176,7 +176,8 @@ def test_reserve_of_max_body_is_within_ceiling():
     assert DOCS is not None
     b = _max_body()
     assert cr.MAX_BODY_BYTES - 3 < len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES
-    got = _reserve(b)
+    # 登録の道具（読むだけの 3 本 + 入力の案。#306 から実際の登録で数える）の定義を含めて
+    got = _reserve(b, cr.CHAT_TOOLS)
     assert got <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
     assert abs(got - MAX_BODY_RESERVE_MICRO_USD) <= 2_000, got
 
@@ -307,5 +308,87 @@ def test_reserve_with_precomputed_and_tool_results_is_within_ceiling():
     b = {"messages": msgs, "context": {"screen": "review", "today": "2026-11-19", "precomputed": [
         {"name": "review_period", "input": PERIOD["input"], "result": PERIOD["content"]}]}}
     # 大きさを先に固定する（見本が育って本文の上限を超えたら、ここで知らせる。空振りさせない。レビュー 指摘 8）
+    assert len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES
+    assert _reserve(b, cr.CHAT_TOOLS) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD
+
+
+# ── 入力の案（#306）──
+
+FILL = json.loads((chat.REPO_DOCS_DIR.parents[1] / "tests" / "fixtures" / "records" / "chat-fill.json")
+                  .read_text(encoding="utf-8"))
+RECORD_DRAFT = next(d["draft"] for d in FILL["drafts"] if d["screen"] == "record")
+EDIT_DRAFT = next(d["draft"] for d in FILL["drafts"] if d["screen"] == "tradeEdit")
+
+
+def test_draft_reaches_upstream_context():
+    """AC-6: 記録する・編集の画面の下書きは検査を通って上流の文脈の block に入る。道具の往復の続きでも残る"""
+    for ctx in ({"screen": "record", "draft": RECORD_DRAFT},
+                {"screen": "tradeEdit", "tradeId": "e1", "draft": EDIT_DRAFT}):
+        req = cr.parse_chat({"messages": [user()], "context": ctx}, REAL)
+        assert req.draft is not None and req.draft["form"] == ctx["draft"]["form"]
+        head = cr.upstream_messages(req)[-1]["content"][0]["text"]
+        inner = json.loads(head[len("<context>"):-len("</context>")])
+        assert inner["draft"]["fields"] == ctx["draft"]["fields"]
+    tool_turn = [{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_5", "name": "suggest_fields",
+                                                    "input": {"suggestions": [
+                                                        {"field": "feeYen", "value": "220", "reason": "架空"}]}}]},
+                 {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_5",
+                                               "content": FILL["results"][0]}]}]
+    cont = cr.parse_chat({"messages": [user(), *tool_turn], "context": {"screen": "record", "draft": RECORD_DRAFT}},
+                         REAL)
+    assert cont.rounds == 1
+    up = cr.upstream_messages(cont)
+    assert '"draft"' in up[0]["content"][0]["text"] and json.dumps(up).count("<context>") == 1
+
+
+@pytest.mark.parametrize("ctx", [
+    {"screen": "home", "draft": RECORD_DRAFT},
+    {"screen": "trade", "tradeId": "c3", "draft": EDIT_DRAFT},
+    {"screen": "record", "draft": EDIT_DRAFT},
+    {"screen": "tradeEdit", "tradeId": "e1", "draft": RECORD_DRAFT},
+    {"screen": "record", "draft": {**RECORD_DRAFT, "fields": [
+        {"field": "lc", "label": "LC", "filled": True, "value": "99.0"}]}},
+    {"screen": "record", "draft": "x"},
+])
+def test_draft_invalid(ctx):
+    """AC-6: 画面の外れ・形の違い・本人の欄の値（LC の価格）は 400（値は返さない）"""
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": [user()], "context": ctx}, REAL)
+    assert e.value.issue() == {"field": "context.draft", "kind": "invalid"}
+
+
+@pytest.mark.parametrize("field", ["lc", "lcMove", "timeframeChange", "lcDecided", "brokenCondition", "lcBasis",
+                                   "gapSlip"])
+def test_suggest_of_judgment_field_is_refused(field):
+    """AC-2: 判定に効く欄の案の tool_use は本文の検査で断る（toolInput）。送り口の答えも bad_tool_input で止まる"""
+    msgs = [user(), {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_6", "name": "suggest_fields",
+                                                       "input": {"suggestions": [
+                                                           {"field": field, "value": "1", "reason": "架空"}]}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_6", "content": "{}"}]}]
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": msgs}, REAL)
+    assert e.value.kind == "toolInput"
+    assert chat.final_content([{"type": "tool_use", "id": "toolu_6", "name": "suggest_fields",
+                                "input": {"suggestions": [{"field": field, "value": "1", "reason": "r"}]}}],
+                              REAL) is None
+
+
+def test_suggest_cannot_be_precomputed():
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": [user()], "context": {"screen": "record", "precomputed": [
+            {"name": "suggest_fields", "input": {"suggestions": [{"field": "feeYen", "value": "1", "reason": "r"}]},
+             "result": FILL["results"][0]}]}}, REAL)
+    assert e.value.field == "context.precomputed[0].name"
+
+
+def test_reserve_with_draft_and_suggest_round_is_within_ceiling():
+    """AC-8: 下書きの文脈と案の道具の往復を載せた本文でも、本文の上限の内側なら天井の内側"""
+    msgs = [user("あ" * 300), {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_7",
+                                                                "name": "suggest_fields", "input": {"suggestions": [
+                                                                    {"field": "feeYen", "value": "220",
+                                                                     "reason": "架空"}]}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_7",
+                                          "content": FILL["results"][1]}]}]
+    b = {"messages": msgs, "context": {"screen": "record", "today": "2026-11-19", "draft": RECORD_DRAFT}}
     assert len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES
     assert _reserve(b, cr.CHAT_TOOLS) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD

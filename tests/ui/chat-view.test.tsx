@@ -362,3 +362,90 @@ describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
     expect(all(tree, (e) => String(e.props.class) === 'chat__unverified')).toHaveLength(0);
   });
 });
+
+// ── 入力の案のカード（#306 の AC-1・AC-7）──
+
+describe('入力の案のカード（#306）', () => {
+  const fill = {
+    target: '7:0:0',
+    form: 'record' as const,
+    items: [
+      {
+        field: 'feeYen' as const,
+        label: '手数料',
+        value: '220',
+        reason: '架空の理由',
+        before: '—',
+        after: '220',
+        status: 'pending' as const,
+      },
+      {
+        field: 'exitReason' as const,
+        label: '決済の理由',
+        value: 'tp',
+        reason: '架空',
+        before: 'その他',
+        after: 'TP',
+        status: 'pending' as const,
+      },
+    ],
+  };
+  const entries = [
+    { id: 1, message: userMessage('手伝って'), text: '手伝って' },
+    { id: 2, message: AI('案です'), text: '案です', fill },
+  ];
+
+  it('答えの下に 欄の名前・今の値 → 案の値・理由と ［入れる］・［全部入れる］。押すと entry と欄を渡す', () => {
+    const onApplyFill = vi.fn();
+    const tree = expand(ChatBody(props({ entries, fillTarget: '7:0:0' }, { onApplyFill })));
+    const [sec] = all(tree, (e) => e.props['aria-label'] === '入力の案');
+    expect(text(sec ?? [])).toContain('手数料— → から220');
+    expect(text(sec ?? [])).toContain('架空の理由');
+    const buttons = all(sec ? [sec] : [], (e) => e.type === 'button');
+    expect(buttons.map((b) => text(b))).toEqual(['入れる', '入れる', '全部入れる']);
+    expect(buttons[0]?.props['aria-label']).toBe('手数料 に 220 を入れる');
+    click(buttons[0]);
+    expect(onApplyFill).toHaveBeenLastCalledWith(2, ['feeYen']);
+    click(buttons[2]);
+    expect(onApplyFill).toHaveBeenLastCalledWith(2);
+  });
+
+  it('案を出した下書きの画面にいなければ押せない形と理由の 1 行（例 #10）', () => {
+    const tree = expand(ChatBody(props({ entries, fillTarget: null }, { onApplyFill: noop })));
+    const [sec] = all(tree, (e) => e.props['aria-label'] === '入力の案');
+    const buttons = all(sec ? [sec] : [], (e) => e.type === 'button');
+    expect(buttons.every((b) => b.props.disabled === true)).toBe(true);
+    expect(text(sec ?? [])).toContain('記録する画面で入れられます');
+  });
+
+  it('入れた後は「入れました」と ［元に戻す］・保存はまだの 1 行。入れられなかった案は理由', () => {
+    const onUndoFill = vi.fn();
+    const done = {
+      ...fill,
+      items: [
+        { ...fill.items[0], status: 'applied' as const },
+        { ...fill.items[1], status: 'failed' as const, note: '今の値と同じです' },
+      ],
+      undo: [{ field: 'feeYen' as const, before: '', value: '220' }],
+    };
+    const tree = expand(
+      ChatBody(
+        props(
+          {
+            entries: [entries[0] as never, { ...entries[1], fill: done } as never],
+            fillTarget: '7:0:0',
+          },
+          { onUndoFill },
+        ),
+      ),
+    );
+    const [sec] = all(tree, (e) => e.props['aria-label'] === '入力の案');
+    expect(text(sec ?? [])).toContain('入れました');
+    expect(text(sec ?? [])).toContain('今の値と同じです');
+    expect(text(sec ?? [])).toContain('保存はまだです');
+    const buttons = all(sec ? [sec] : [], (e) => e.type === 'button');
+    expect(buttons.map((b) => text(b))).toEqual(['元に戻す']);
+    click(buttons[0]);
+    expect(onUndoFill).toHaveBeenCalledWith(2);
+  });
+});

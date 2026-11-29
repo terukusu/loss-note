@@ -1,0 +1,205 @@
+{
+  "enums": {
+    "suggestFields": [
+      "instrumentName",
+      "side",
+      "entryPrice",
+      "exitPrice",
+      "quantity",
+      "fxRate",
+      "entryTime",
+      "exitTime",
+      "pnlYen",
+      "feeYen",
+      "exitReason"
+    ],
+    "ownFields": ["lc", "brokenCondition", "lcMove", "timeframeChange"],
+    "exitReasons": ["lc", "tp", "brokeManual", "satisfied", "timeout", "other"],
+    "rejectWhy": ["invalid", "same", "empty", "not_applicable", "not_allowed"]
+  },
+  "drafts": [
+    {
+      "screen": "record",
+      "draft": {
+        "form": "record",
+        "fields": [
+          {
+            "field": "instrumentName",
+            "label": "銘柄",
+            "filled": true,
+            "value": "US30"
+          },
+          {
+            "field": "side",
+            "label": "L / S",
+            "filled": true,
+            "value": "L"
+          },
+          {
+            "field": "entryPrice",
+            "label": "イン",
+            "filled": true,
+            "value": "100"
+          },
+          {
+            "field": "exitPrice",
+            "label": "決済",
+            "filled": true,
+            "value": "99.5"
+          },
+          {
+            "field": "quantity",
+            "label": "数量",
+            "filled": true,
+            "value": "10000"
+          },
+          {
+            "field": "entryTime",
+            "label": "エントリーの時刻",
+            "filled": false,
+            "value": ""
+          },
+          {
+            "field": "exitTime",
+            "label": "決済の時刻",
+            "filled": true,
+            "value": "2026-03-04T10:00"
+          },
+          {
+            "field": "pnlYen",
+            "label": "損益（明細の値）",
+            "filled": false,
+            "value": ""
+          },
+          {
+            "field": "feeYen",
+            "label": "手数料",
+            "filled": false,
+            "value": ""
+          },
+          {
+            "field": "exitReason",
+            "label": "決済の理由",
+            "filled": true,
+            "value": "other"
+          },
+          {
+            "field": "lc",
+            "label": "LC",
+            "filled": true
+          },
+          {
+            "field": "brokenCondition",
+            "label": "根拠が崩れる条件",
+            "filled": true
+          },
+          {
+            "field": "lcMove",
+            "label": "LC を動かしたか",
+            "filled": true
+          },
+          {
+            "field": "timeframeChange",
+            "label": "時間足を変えたか",
+            "filled": true
+          }
+        ],
+        "missing": []
+      }
+    },
+    {
+      "screen": "tradeEdit",
+      "draft": {
+        "form": "edit",
+        "fields": [
+          {
+            "field": "instrumentName",
+            "label": "銘柄",
+            "filled": true,
+            "value": "US30"
+          },
+          {
+            "field": "side",
+            "label": "L / S",
+            "filled": true,
+            "value": "L"
+          },
+          {
+            "field": "entryPrice",
+            "label": "イン",
+            "filled": true,
+            "value": "abc",
+            "error": "数値を入力してください（例: 100.5）"
+          },
+          {
+            "field": "exitPrice",
+            "label": "決済",
+            "filled": true,
+            "value": "99.5"
+          },
+          {
+            "field": "quantity",
+            "label": "数量",
+            "filled": true,
+            "value": "10000"
+          },
+          {
+            "field": "entryTime",
+            "label": "エントリーの時刻",
+            "filled": false,
+            "value": ""
+          },
+          {
+            "field": "exitTime",
+            "label": "決済の時刻",
+            "filled": false,
+            "value": ""
+          },
+          {
+            "field": "pnlYen",
+            "label": "損益（明細の値）",
+            "filled": false,
+            "value": ""
+          },
+          {
+            "field": "feeYen",
+            "label": "手数料",
+            "filled": false,
+            "value": ""
+          },
+          {
+            "field": "exitReason",
+            "label": "決済の理由",
+            "filled": true,
+            "value": "other"
+          },
+          {
+            "field": "lc",
+            "label": "LC",
+            "filled": true
+          },
+          {
+            "field": "brokenCondition",
+            "label": "根拠が崩れる条件",
+            "filled": true
+          },
+          {
+            "field": "lcMove",
+            "label": "LC を動かしたか",
+            "filled": false
+          },
+          {
+            "field": "timeframeChange",
+            "label": "時間足を変えたか",
+            "filled": true
+          }
+        ],
+        "missing": ["決済の時刻", "LC を動かしたか"]
+      }
+    }
+  ],
+  "results": [
+    "{\"shown_count\":2,\"rejected\":[]}",
+    "{\"shown_count\":1,\"rejected\":[{\"field\":\"lcMove\",\"why\":\"not_allowed\"},{\"field\":\"exitPrice\",\"why\":\"invalid\"}]}"
+  ]
+}

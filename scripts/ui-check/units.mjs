@@ -304,7 +304,7 @@ export const CHANGE_RULES = [
   [/Glossary|glossary|InfoSheet|InfoTip|info-(tip|context)|drafts|draft-status/, () => ['sheets']],
   // AI に聞く（#303）: 会話のシート・入口・SSE の読み取り・403 の同意
   [
-    /Chat\.tsx$|lib\/chat(-[a-z]+)?\.ts$|chat\.css$|^ui\/src\/lib\/api\.ts$/,
+    /Chat\.tsx$|lib\/chat(-[a-z]+)*\.ts$|chat\.css$|^ui\/src\/lib\/api\.ts$/,
     () => ['chat', 'shell'],
   ],
   [/statement-(tz|positions|remove)|zone-memory/, () => ['record-rows', 'record-read']],

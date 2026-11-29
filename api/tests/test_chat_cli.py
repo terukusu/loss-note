@@ -21,6 +21,7 @@ claude_agent_sdk = pytest.importorskip("claude_agent_sdk")
 from helpers.fake_messages_api import (  # noqa: E402
     DOC_TOOL,
     EXCHANGED,
+    FILL_INPUT,
     REVIEW_INPUT,
     SIG,
     TEXT_PARTS,
@@ -29,7 +30,7 @@ from helpers.fake_messages_api import (  # noqa: E402
     FakeMessagesApi,
 )
 from statement_read import agent_reader, app_settings, chat_docs, pricing  # noqa: E402
-from statement_read.chat import RESUME_PROMPT, ChatSender, ChatTool, to_cli_name  # noqa: E402
+from statement_read.chat import DOCS_FALLBACK_TEXT, RESUME_PROMPT, ChatSender, ChatTool, to_cli_name  # noqa: E402
 
 from loss_note_api import chat_request  # noqa: E402
 
@@ -269,7 +270,7 @@ def test_chat_api_end_to_end_through_real_cli(parent, monkeypatch):
                          chat_options={"extra_env": {"ANTHROPIC_BASE_URL": api.base_url}})
         c = app.test_client()
         h = {"Authorization": f"Bearer {unsigned_token('chatCliA', PROJECT)}"}
-        assert c.put("/api/chat/consent", json={"version": 2}, headers=h).status_code == 200
+        assert c.put("/api/chat/consent", json={"version": 3}, headers=h).status_code == 200
         res = c.post("/api/chat", json={"messages": [user("架空の問い")], "context": {"screen": "home"}}, headers=h)
         text = res.get_data(as_text=True)
         posts = api.posts()
@@ -334,9 +335,11 @@ def test_read_doc_every_turn_stops_at_max_turns(parent):
         evs = run(doc_sender(api), [user("架空の問い")])
         posts = api.posts()
     assert len(posts) == app_settings.APP_CHAT_MAX_TURNS
-    # 読もうとしたまま終わった答えは、画面が道具を待たないように docs_limit（見える文が無ければ画面は「答えられません
-    # でした」）
-    assert evs[-1]["type"] == "final" and evs[-1]["stop_reason"] == "docs_limit" and evs[-1]["content"] == []
+    # 読もうとしたまま終わった答えは、画面が道具を待たないように docs_limit。見える文が無ければ決まった答え（答え
+    # られないと言う）を足す（空の答えで終わらせない。#306 の 2 回目の評価の g10）
+    assert evs[-1]["type"] == "final" and evs[-1]["stop_reason"] == "docs_limit"
+    assert evs[-1]["content"] == [{"type": "text", "text": DOCS_FALLBACK_TEXT}]
+    assert {"type": "text", "text": DOCS_FALLBACK_TEXT} in evs
     assert not [e for e in evs if e["type"] == "tool_use"]
 
 
@@ -388,4 +391,32 @@ def test_read_only_tools_roundtrip_through_real_cli(parent):
     assert evs2[-1]["type"] == "final" and evs2[-1]["stop_reason"] == "end_turn"
     got = strip(posts[0]["body"]["messages"])
     assert got[-1]["content"][0] == {"type": "tool_result", "tool_use_id": use["id"], "content": result}
+    assert_input_within_bound(posts[0], nxt, tools)
+
+
+def test_suggest_fields_roundtrip_through_real_cli(parent):
+    """#306 の AC-1・AC-8: 入力の案の道具 suggest_fields が定義（案にできる欄の列挙）ごと上流に載り、呼び出しは
+    フックが止めて final（tool_use）で返る（CLI の中で実行しない = 下書きにも保存先にも触れない）。画面の結果を
+    付けた続きで答える"""
+    tools = chat_request.CHAT_TOOLS
+    first = [user("架空の問い（手数料は 220 円）")]
+    with FakeMessagesApi("fill") as api:
+        s = sender(api, tools=tools)
+        evs = run(s, first)
+        posts = api.posts()
+    defs = {t["name"]: t for t in posts[0]["body"].get("tools") or []}
+    sug = defs[to_cli_name("suggest_fields")]["input_schema"]["properties"]["suggestions"]["items"]["properties"]
+    assert "lc" not in sug["field"]["enum"] and "lcMove" not in sug["field"]["enum"]
+    final = evs[-1]
+    assert final["type"] == "final" and final["stop_reason"] == "tool_use"
+    use = next(b for b in final["content"] if b["type"] == "tool_use")
+    assert use["name"] == "suggest_fields" and use["input"] == FILL_INPUT and s.tool_calls == 0
+    result = '{"shown_count":1,"rejected":[]}'
+    nxt = first + [{"role": "assistant", "content": final["content"]},
+                   {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use["id"], "content": result}]}]
+    with FakeMessagesApi("fill") as api:
+        evs2 = run(sender(api, tools=tools), nxt)
+        posts = api.posts()
+    assert evs2[-1]["type"] == "final" and evs2[-1]["stop_reason"] == "end_turn"
+    assert strip(posts[0]["body"]["messages"])[-1]["content"][0]["content"] == result
     assert_input_within_bound(posts[0], nxt, tools)

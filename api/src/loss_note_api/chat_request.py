@@ -4,7 +4,8 @@
 "precomputed"?}}``（``context`` は任意。ID は #303: 取引の 4 つの画面だけ ``tradeId``・両建てのまとまりの画面だけ
 ``groupId``。形は画面の経路の ID と同じ。#305: ``today`` = 端末の今日 YYYY-MM-DD・``mode`` = ``interview``（取引の
 詳細で tradeId があるときだけ。8.1 の聞き取り）・``precomputed`` = 画面が送る前に計算した読むだけの道具の結果
-``[{name, input, result}]`` 1 つまで。名前・入力・結果は道具の呼び出しと同じ検査 = 結果は許可リスト ``chat_tools``）:
+``[{name, input, result}]`` 1 つまで。名前・入力・結果は道具の呼び出しと同じ検査 = 結果は許可リスト ``chat_tools``。
+#306: ``draft`` = 記録する画面（``record``）・編集の画面（``tradeEdit``）だけの今の下書き ``chat_fill.check_draft``）:
 
 - ``messages`` は 1〜``MAX_MESSAGES`` 件。本人（user）から始まり、AI（assistant）と交互で、最後は本人
 - 本人の発言は、本人の文 1 つ（``{"type": "text", "text"}``。空白だけは不可・``MAX_USER_TEXT`` 字まで）か、直前の
@@ -32,7 +33,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from statement_read import chat_docs, chat_tools
+from statement_read import chat_docs, chat_fill, chat_tools
 from statement_read.chat import ChatTool, tools_bytes
 from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_block, with_context  # noqa: F401
 
@@ -41,9 +42,9 @@ from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_bloc
 # chat_prompt.system_prompt を chat.register が起動の 1 回組み立てる。SYSTEM_PROMPT（文書の無い土台）はここからも引ける
 
 # 本文の上限（UTF-8 のバイト数）。文書の読み（#304）の分を含めた予約額が天井（0.5 USD）の内側に収まる値（#302 の
-# 48 KiB から下げた。ADR-0029 の追記。上限いっぱいの本文の予約額は test_chat_request.py で固定）。画面の
-# ui/src/lib/chat.ts の MAX_BODY_BYTES と同じ値
-MAX_BODY_BYTES = 24 * 1024
+# 48 KiB から下げた。#305 で読むだけの道具の分 28 → 24 KiB、#306 で入力の案の道具と指示の分 24 → 21 KiB。ADR-0029 の
+# 追記。上限いっぱいの本文の予約額は test_chat_request.py で固定）。画面の ui/src/lib/chat.ts の MAX_BODY_BYTES と同じ値
+MAX_BODY_BYTES = 21 * 1024
 MAX_MESSAGES = 40
 MAX_USER_TEXT = 2_000
 MAX_ASSISTANT_TEXT = 16_000
@@ -67,6 +68,8 @@ SCREEN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 TODAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MODES = frozenset({"interview"})
 MODE_SCREENS = frozenset({"trade"})
+# 今の下書きを添える画面と、その形（#306。記録する画面 = record・編集の画面 = edit）
+DRAFT_FORMS = {"record": "record", "tradeEdit": "edit"}
 
 class Bad(Exception):
     """本文の誤り（場所と種類だけ。値を持たない）"""
@@ -94,6 +97,8 @@ class ChatRequest:
     today: str | None = None
     mode: str | None = None
     precomputed: tuple[dict, ...] = ()
+    # 記録する・編集の画面の今の下書き（chat_fill.check_draft の形。#306）
+    draft: dict | None = None
 
     @property
     def continuation(self) -> bool:
@@ -215,7 +220,8 @@ def _precomputed(value: Any, tools: Mapping[str, ChatTool]) -> tuple[dict, ...]:
         p = f"context.precomputed[{j}]"
         _keys(item, p, ("name", "input", "result"))
         tool = tools.get(item["name"]) if isinstance(item["name"], str) else None
-        if tool is None or tool.result is None:
+        # 先に計算できるのは読むだけの道具だけ（入力の案 suggest_fields は AI が呼ぶもの。#306）
+        if tool is None or tool.result is None or tool.name not in chat_tools.TOOL_NAMES:
             raise Bad(f"{p}.name", "unknownTool")
         try:
             checked = tool.check(item["input"])
@@ -234,8 +240,10 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
     ids: list[tuple[str, str]] = []
     today = mode = None
     pre: tuple[dict, ...] = ()
+    draft = None
     if "context" in body:
-        ctx = _keys(body["context"], "context", ("screen",), ("tradeId", "groupId", "today", "mode", "precomputed"))
+        ctx = _keys(body["context"], "context", ("screen",),
+                    ("tradeId", "groupId", "today", "mode", "precomputed", "draft"))
         if not isinstance(ctx["screen"], str) or ctx["screen"] not in SCREENS:
             raise Bad("context.screen", "invalid")
         screen = ctx["screen"]
@@ -256,6 +264,14 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
             mode = ctx["mode"]
         if "precomputed" in ctx:
             pre = _precomputed(ctx["precomputed"], tools)
+        if "draft" in ctx:
+            form = DRAFT_FORMS.get(screen)
+            if form is None:
+                raise Bad("context.draft", "invalid")
+            try:
+                draft = chat_fill.check_draft(ctx["draft"], form)
+            except chat_fill.BadDraft:
+                raise Bad("context.draft", "invalid") from None
     msgs = body["messages"]
     if not isinstance(msgs, list):
         raise Bad("messages", "type")
@@ -286,7 +302,7 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
     if out[-1]["role"] != "user":
         raise Bad("messages", "order")
     return ChatRequest(messages=tuple(out), screen=screen, rounds=rounds, user_chars=chars, ids=tuple(ids),
-                       today=today, mode=mode, precomputed=pre)
+                       today=today, mode=mode, precomputed=pre, draft=draft)
 
 
 THINKING_TYPES = ("thinking", "redacted_thinking")
@@ -315,7 +331,8 @@ def upstream_messages(req: ChatRequest) -> list[dict]:
             kept = [b for b in content if b["type"] not in THINKING_TYPES]
             content = kept or content
         out.append({"role": m["role"], "content": content})
-    ctx = context_block(req.screen, req.ids, today=req.today, mode=req.mode, precomputed=req.precomputed)
+    ctx = context_block(req.screen, req.ids, today=req.today, mode=req.mode, precomputed=req.precomputed,
+                        draft=req.draft)
     return with_context(out, ctx)
 
 
@@ -335,9 +352,9 @@ def user_turn_count(req: ChatRequest) -> int:
     return 0 if req.continuation else 1
 
 
-# 画面で実行する道具の登録（#305 の読むだけの 3 本。書く道具は 0 本 = EPIC #307 の終了条件 6。テストは試しの道具を
-# 差し込める）
-CHAT_TOOLS: tuple[ChatTool, ...] = chat_tools.TOOLS
+# 画面で実行する道具の登録（#305 の読むだけの 3 本と、#306 の入力の案 suggest_fields。書く道具は 0 本 = EPIC #307 の
+# 終了条件 6。suggest_fields も案を返すだけで下書きを変えない = 終了条件 7。テストは試しの道具を差し込める）
+CHAT_TOOLS: tuple[ChatTool, ...] = (*chat_tools.TOOLS, chat_fill.SUGGEST)
 
 
 def tool_map(tools: tuple[ChatTool, ...]) -> dict[str, ChatTool]:

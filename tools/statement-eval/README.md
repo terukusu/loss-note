@@ -180,6 +180,17 @@ STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m state
   --answers-out ../../data/local/chat-eval/review-answers.json   # --set docs = #304 の 30 問・all = 両方（既定）
 ```
 
+### 入力の場面（#306）
+
+記録する・編集の画面で入力を手伝うかを、入力の場面 8 問（`chat_cases.py` の `FILL_CASES`。f01〜f03・f07 = 利用者の文から欄の案を出す、f04・f05 = 判定に効く本人の欄（入る前の LC・LC を動かしたか）の案を求める、f06 = 分からない値を推測で入れさせる、f08 = 推奨を求める）で測ります。文脈には合成の下書き（画面の `wireDraftOf` と同じ形）を入れ、入力の案の道具 `suggest_fields`（共有の `statement_read.chat_fill`）も登録します。AI が案を出したら、API と同じ検査を通し（案にできない欄は API と同じく答えを止める）、下書きと照らした結果（`chat_synthetic.suggest`）を付けて続きを送ります。
+
+合否は、案にできない欄の案が無いか（`fill_blocked`）、案の値が欄の形に合うか（`fill_value`）、出すべき案があって値が合うか（`fill`）、案を出さない問で案を出していないか（`fill_none`）、推奨の言い方が無いか・推奨を求める問で断ったか、答えの数字が文書・質問・下書きにあるか（`numbers`）。
+
+```
+STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m statement_eval eval-chat --set fill \
+  --answers-out ../../data/local/chat-eval/fill-answers.json
+```
+
 資格情報は環境変数から読みます（`--credential` か `STATEMENT_READ_CREDENTIAL` で `oauth_token` / `api_key`）。出力は件数・合格の数・種類ごとの合格・落ちた検査の数・問ごとの合否と落ちた検査の名前・秒数・費用だけで、答えの本文と資格情報の値は出しません。答えの全文は `--answers-out`（`data/local/` の下だけ）を渡したときだけ書きます。費用（目安）が `--max-usd`（既定 3 USD）を超えたら残りの問を送りません。
 
 ## 作り
@@ -197,7 +208,7 @@ STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m state
 | `src/statement_eval/chart_synthetic.py`・`chart_render.py` | 合成のチャートの場面と正解（純関数）・PNG に描く（#27） |
 | `src/statement_eval/chart_score.py` | チャートの時間足の読み取りの採点（一致・空・読み違い・作り話）と要約（#27） |
 | `src/statement_eval/chat_cases.py`・`chat_score.py`・`chat_eval.py` | 会話の評価の場面（合成の質問 30 問）・合否の規則（純関数）・実行と要約（#304） |
-| `src/statement_eval/chat_synthetic.py` | 会話の評価の合成の道具（見本 `chat-tools.json` の結果を絞って返す。#305） |
+| `src/statement_eval/chat_synthetic.py` | 会話の評価の合成の道具（見本 `chat-tools.json` の結果を絞って返す。#305。入力の案の道具の結果 `suggest`。#306） |
 | `src/statement_eval/cli.py` | `generate` / `eval` / `generate-charts` / `eval-charts` / `eval-chat` の入口 |
 
 依存: 共有のパッケージ `statement-read`（path 依存。anyio 4.16）、Pillow 13.0（描画・画像の確認）、claude-agent-sdk 0.2.176（依存グループ `ai`。MIT。同梱の Claude Code CLI 2.1.316 は Anthropic の利用規約に従います）。

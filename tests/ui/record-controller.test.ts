@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
 import { ACCOUNT_MSG } from '../../ui/src/lib/accounts';
 import { NotSignedIn } from '../../ui/src/lib/api';
+import { createChatController } from '../../ui/src/lib/chat-controller';
+import { createFillHost } from '../../ui/src/lib/chat-fill-host';
 import { floorToMinute, toLocalInput } from '../../ui/src/lib/datetime';
 import { recordDraftStatus } from '../../ui/src/lib/draft-status';
 import { formatR } from '../../ui/src/lib/format';
@@ -48,7 +50,7 @@ import {
   ZONE_KEY,
 } from '../../ui/src/lib/statement-tz';
 import { account, defaultAccount } from './helpers/accounts';
-import { createFakeApi, type FakeApi, type ReadScript } from './helpers/fake-api';
+import { type ChatScript, createFakeApi, type FakeApi, type ReadScript } from './helpers/fake-api';
 import { E1, E2, E6, US30 } from './helpers/record-drafts';
 import {
   blobOf,
@@ -2740,5 +2742,133 @@ describe('読み取った明細の削除と読み直し（#184）', () => {
     expect(previews[0]?.closed()).toBe(true);
     c.undoRemoveStatement();
     expect(c.getState().statement).toBeUndefined();
+  });
+});
+
+// ── AI の入力の案（#306 のレビュー B1・B2・N7）: 本物の記録する画面の controller と会話の controller ──
+
+const suggestScript = (suggestions: unknown[]): ChatScript[] => [
+  {
+    events: [
+      ['accepted', { counted: true }],
+      [
+        'done',
+        {
+          stop_reason: 'tool_use',
+          content: [
+            { type: 'tool_use', id: 'toolu_s', name: 'suggest_fields', input: { suggestions } },
+          ],
+        },
+      ],
+    ],
+  },
+  {
+    events: [
+      ['accepted', { counted: false }],
+      ['text', { text: '案です' }],
+      ['done', { stop_reason: 'end_turn', content: [{ type: 'text', text: '案です' }] }],
+    ],
+  },
+];
+
+async function withChat(c: RecordController, suggestions: unknown[]) {
+  const chatFake = createFakeApi({ chatConsented: true, chats: suggestScript(suggestions) });
+  const host = createFillHost();
+  host.register(c, 'record');
+  const chat = createChatController({ api: chatFake.api, now: () => NOW, fill: host });
+  chat.open();
+  await until(() => chat.getState().consent === 'granted');
+  chat.send('手伝って', { screen: 'record' });
+  await until(() => chat.getState().entries.some((e) => e.fill) || chat.getState().failed !== null);
+  const entry = chat.getState().entries.find((e) => e.fill);
+  if (!entry) throw new Error('案のカードが無い');
+  // 画面の hook の層と同じく、下書きの鍵が替わったら置き場に知らせる
+  c.subscribe(() => host.refresh());
+  return { host, chat, id: entry.id };
+}
+
+describe('AI の入力の案（#306 のレビュー B1）: 前の行・前の取引の案は押しても入らない', () => {
+  const FEE = { field: 'feeYen', value: '330', reason: '架空' };
+
+  it('明細の行 1 で出した案は、行 1 を保存して行 2 に移ったら入らない（別の取引に入れない）', async () => {
+    const { c } = await openedForRead([ok(ROWS_E10)]);
+    await c.readImage(img());
+    const { chat, id } = await withChat(c, [FEE]);
+    typeFive(c);
+    await c.save();
+    expect(c.getState().statement?.index).toBe(1);
+    expect(c.getState().draft.feeYen).toBe('');
+    expect(chat.getState().fillTarget).not.toBe(
+      chat.getState().entries.find((e) => e.id === id)?.fill?.target,
+    );
+    chat.applyFill(id);
+    expect(c.getState().draft.feeYen).toBe('');
+  });
+
+  it('［この行を飛ばす］・明細の読み直しの後も入らない', async () => {
+    const { c } = await openedForRead([ok(ROWS_E10), ok(ROWS_E10)]);
+    await c.readImage(img());
+    const a = await withChat(c, [FEE]);
+    c.skipRow();
+    expect(c.getState().statement?.index).toBe(1);
+    a.chat.applyFill(a.id);
+    expect(c.getState().draft.feeYen).toBe('');
+    const b = await withChat(c, [FEE]);
+    await c.readImage(img());
+    b.chat.applyFill(b.id);
+    expect(c.getState().draft.feeYen).not.toBe('330');
+  });
+
+  it('同じ行のままなら入る（鍵が同じ）', async () => {
+    const { c } = await openedForRead([ok(ROWS_E10)]);
+    await c.readImage(img());
+    const { chat, id } = await withChat(c, [FEE]);
+    chat.applyFill(id);
+    expect(c.getState().draft.feeYen).toBe('330');
+  });
+});
+
+describe('AI の入力の案（#306 のレビュー B2）: ［元に戻す］ は明細の印ごと戻す', () => {
+  it('時間帯の書かれていない決済の時刻に案を入れて戻すと、印 tz と保存の門が入れる前に戻る', async () => {
+    const st = fakeStorage();
+    const { c } = await openedForRead([ok([tzRow('2026-11-10T10:30')])], {
+      zoneMemory: st.zoneMemory,
+    });
+    await c.readImage(img());
+    typeFive(c);
+    const before = c.getState();
+    expect(before.statement?.marks.exitTime).toBe('tz');
+    expect(before.read.canSave).toBe(false);
+    const { chat, id } = await withChat(c, [
+      { field: 'exitTime', value: '2026-11-10T19:30', reason: '架空' },
+    ]);
+    chat.applyFill(id);
+    expect(c.getState().draft.exitTime).toBe('2026-11-10T19:30');
+    chat.undoFill(id);
+    const after = c.getState();
+    expect(after.draft.exitTime).toBe(before.draft.exitTime);
+    expect(after.statement?.marks.exitTime).toBe('tz');
+    expect(after.read.canSave).toBe(false);
+    expect(after.read.missing).toEqual(before.read.missing);
+  });
+
+  it('明細の損益に案を入れて戻すと、印「読み取り」・本文・判定・R が入れる前と同じ', async () => {
+    const { c } = await openedForRead([ok([ROW_E1])]);
+    await c.readImage(img());
+    typeFive(c);
+    const before = c.getState();
+    expect(before.statement?.marks.pnlYen).toBe('read');
+    const { chat, id } = await withChat(c, [{ field: 'pnlYen', value: '-2100', reason: '架空' }]);
+    chat.applyFill(id);
+    expect(c.getState().statement?.marks.pnlYen).toBe('edited');
+    chat.undoFill(id);
+    const after = c.getState();
+    expect(after.statement?.marks.pnlYen).toBe('read');
+    expect(after.read.canSave).toBe(before.read.canSave);
+    expect(after.read.body).toEqual(before.read.body);
+    expect(before.read.preview.pnlYen).toBeDefined();
+    expect(after.read.preview.pnlYen).toEqual(before.read.preview.pnlYen);
+    expect(after.read.preview.r).toEqual(before.read.preview.r);
+    expect(after.read.preview.judgment).toEqual(before.read.preview.judgment);
   });
 });

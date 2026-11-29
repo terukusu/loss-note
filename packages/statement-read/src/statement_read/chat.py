@@ -66,6 +66,9 @@ DOC_ALLOW_REASON = "read_doc runs in the API."
 DOC_LIMIT_REASON = "read_doc limit reached."
 # 文書を読もうとしたまま turn の上限・読みの上限で終わった final の stop_reason（API の done にそのまま出る）
 DOCS_STOP = "docs_limit"
+# 文書を読もうとしたまま終わり、見える文が無いときの決まった答え（空の答えで終わらせない。#306 の 2 回目の評価の g10）
+DOCS_FALLBACK_TEXT = ("使い方の文書を読めなかったため、答えられませんでした。聞きたいことを 1 つに絞って、"
+                      "もう一度送ってください。")
 CANCEL_POLL_SECONDS = 0.05
 # read_doc のフックが、その呼び出しの載った message を事象から探して待つ間隔と回数（合わせて 3 秒まで）
 LOCATE_POLL_SECONDS = 0.01
@@ -359,7 +362,7 @@ def option_kwargs(*, model: str, effort: str, system: str, credential: str, valu
     }
 
 
-def make_hook(seen: list, reader: chat_docs.Reader | None = None, locate=None):
+def make_hook(seen: list, reader: chat_docs.Reader | None = None, locate=None, current=None):
     """PreToolUse: 文書の read_doc（``mcp__docs__read_doc`` ちょうど。reader があるときだけ）は、1 要求の **最初の上流の
     message** の呼び出しで、``DOC_MAX_READS`` 回目までだけ allow（API の中の関数が節を返す。入力の検査は関数の側）。
     それ以外（2 つ目以降の message の呼び出し・回数の超え・message が分からない）は deny + continue_=False（要求を
@@ -367,14 +370,18 @@ def make_hook(seen: list, reader: chat_docs.Reader | None = None, locate=None):
     上流の呼び出しは 読み 1 + 答え 1 + 続き 3 = 5 回（予約額の turn）に収まる（#304 のレビュー S1。続きの要求の後に
     読むと 1 + 3 + 1 + 3 = 8 回になりうる）。locate は tool_use の id → 上流の message の番号（1 から）を返す awaitable
     （送り口の Assembler が事象から数える）。それ以外のツールは deny + continue_=False（画面が実行する。組み込みの
-    ツールは無い）。呼ばれた名前だけ seen に残す（入力は持たない）"""
+    ツールは無い）。呼ばれた名前だけ seen に残す（入力は持たない）。current は今までに始まった上流の message の数を返す
+    関数で、locate が message を見つけられなかった（事象の読みが追いつかない）ときに、まだ 1 つ目の message しか
+    始まっていなければ最初の message とみなす（#306 の 2 回目の評価の g10 = 読み 0 回で終わった）"""
 
     async def pre_tool_use(input_data, tool_use_id, context):
         name = str(input_data.get("tool_name"))
         seen.append(name)
         if name == chat_docs.CLI_TOOL_NAME and reader is not None:
             tid = tool_use_id or input_data.get("tool_use_id")
-            first = True if locate is None else (await locate(tid)) == 1
+            where = None if locate is None else await locate(tid)
+            first = True if locate is None else where == 1 or (where is None and current is not None
+                                                                and current() == 1)
             if first and reader.permit():
                 return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                                "permissionDecisionReason": DOC_ALLOW_REASON}}
@@ -606,7 +613,7 @@ class ChatSender:
                 await asyncio.sleep(LOCATE_POLL_SECONDS)
             return None
 
-        hook = make_hook(self.hooked, reader, locate)
+        hook = make_hook(self.hooked, reader, locate, lambda: asm.messages)
         reported = False
 
         def report(item: dict) -> None:
@@ -684,6 +691,10 @@ class ChatSender:
                             # 文書を読もうとしたまま turn の上限で終わった（画面で実行する道具は無い）。画面が道具を
                             # 待たないように、道具の終わり方と分ける（見える文が無ければ画面は「答えられませんでした」）
                             stop = DOCS_STOP
+                            if not any(b["type"] == "text" and b["text"].strip() for b in content):
+                                # 見える文が無い: 決まった答え（答えられないと言う）を足す（空の答えで終わらせない）
+                                content = [*content, {"type": "text", "text": DOCS_FALLBACK_TEXT}]
+                                q.put({"type": "text", "text": DOCS_FALLBACK_TEXT})
                         report({"type": "final", "content": content, "usage": usage, "stop_reason": stop,
                                 "sdk_cost_usd": cost, "turns": asm.messages})
         except Exception as e:  # noqa: BLE001 - 型と状態だけ（例外の文言は CLI の標準エラーを含みうる）

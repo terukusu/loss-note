@@ -175,6 +175,14 @@ describe('find_trades（例 #2）', () => {
       findTradesResult({ ...WEEK, emotion: 'fear' }, RANGE, DATA, ENV).trades.map((t) => t.id),
     ).toEqual(['c7', 'c1']);
     expect(findTradesResult({ ...WEEK, instrument: 'zzz' }, RANGE, DATA, ENV).match_count).toBe(0);
+    // off = 崩れの取引すべて（B・危ない勝ち・C。振り返りの「崩れの取引」と同じ。件数は match_count。評価の v04）
+    const off = findTradesResult({ ...WEEK, grade: 'off' }, RANGE, DATA, ENV);
+    expect(
+      off.trades.every((t) => t.grade === 'B' || t.grade === 'riskyWin' || t.grade === 'C'),
+    ).toBe(true);
+    expect(off.match_count).toBe(off.trades.length);
+    expect(off.trades.map((t) => t.id)).toEqual(expect.arrayContaining(['c3', 'c5', 'c7']));
+    expect(parseToolCall('find_trades', { period: '7d', grade: 'off' })).not.toBeNull();
     const two = findTradesResult({ ...WEEK, limit: 2 }, RANGE, DATA, ENV);
     expect([two.match_count, two.trades.length]).toEqual([7, 2]);
   });

@@ -85,6 +85,7 @@ import {
   type ExtraSlot,
   isMainSlot,
 } from '../lib/charts';
+import { FillHostContext } from '../lib/chat-context';
 import { currencyView } from '../lib/currency';
 import {
   exitTimeKept,
@@ -394,6 +395,14 @@ export function RecordScreen() {
       ?.focus();
   }, [emotionPicks?.expanded]);
 
+  // 入力の案（#306）: 画面にいる間だけ下書きを会話の置き場に登録する（AI の案を押したときだけ update で入る）
+  const fillHost = useContext(FillHostContext);
+  useEffect(() => fillHost?.register(controller, 'record'), [fillHost, controller]);
+  const aiMarks = fillHost ? fillHost.marksFor(controller, state.draft) : undefined;
+  // 下書きの鍵（明細の行・保存・読み直し）か入力の途中かが替わったら置き場に知らせる（前の取引の案を押せなくする。#306 のレビュー B1）
+  const draftKey = controller.draftKey();
+  useEffect(() => fillHost?.refresh(), [fillHost, state.phase, draftKey]);
+
   useEffect(() => {
     const off = controller.subscribe((s) => {
       setState(s);
@@ -700,6 +709,7 @@ export function RecordScreen() {
   return (
     <RecordView
       state={state}
+      {...(aiMarks ? { aiMarks } : {})}
       sheet={sheet}
       onSheet={onSheet}
       {...(emotionState ? { emotion: emotionState } : {})}
@@ -902,6 +912,8 @@ export function RecordScreen() {
 
 export interface RecordViewProps {
   readonly state: RecordState;
+  /** 欄の印「AI の案」（会話の案を押して入れた欄。#306。明細の印より前に出す。省けば無い） */
+  readonly aiMarks?: Marks;
   /** 保存の後のシートの心理のタグ（#156。省けば保存の後のシートを出さない） */
   readonly emotion?: EmotionState;
   /** チップを押した */
@@ -1246,6 +1258,8 @@ function RecordForm(p: RecordViewProps) {
   const errorFields = (Object.keys(e) as (keyof typeof e)[]).filter((k) => e[k] !== undefined);
   const errorLabels = [...new Set(errorFields.map((k) => FIELD_LABEL[k]))];
   const marks = state.statement?.marks ?? {};
+  // 欄の印は AI の案（#306）を明細の印より前に（入れた値のままの欄だけ）
+  const fieldMarks: Marks = p.aiMarks ? { ...marks, ...p.aiMarks } : marks;
   // 押せない理由（判定のシートの案内。[記録する] の読み上げの説明に結ぶ）
   const reason = blockReason(read, errorLabels);
   // 3 つ目のタップの答えとチャートの時間足の違いの食い違い（#27。責めずに事実として並べる）
@@ -1305,7 +1319,7 @@ function RecordForm(p: RecordViewProps) {
       option: read.option !== undefined,
     }),
     instruments: state.instruments,
-    marks,
+    marks: fieldMarks,
     onUpdate,
     ...(currency ? { currency } : {}),
     ...(read.option

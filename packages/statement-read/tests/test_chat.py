@@ -485,4 +485,20 @@ def test_hook_denies_read_doc_of_unknown_message():
     for loc in (nowhere, second):
         out = asyncio.run(chat.make_hook([], reader, loc)(call, "t", None))
         assert out["continue_"] is False
+    # 見つからなくても、始まった message が 2 つ目以降なら断る
+    out = asyncio.run(chat.make_hook([], reader, nowhere, lambda: 2)(call, "t", None))
+    assert out["continue_"] is False
     assert reader.permits == 0
+
+
+def test_hook_allows_read_doc_when_events_lag_in_first_message():
+    """#306 の 2 回目の評価の g10: 事象の読みが追いつかず message が分からなくても、まだ 1 つ目の message しか始まって
+    いなければ最初の message とみなして読ませる（読み 0 回のまま終わらせない）"""
+    reader = chat_docs.Reader(DOCS)
+
+    async def nowhere(tid):
+        return None
+
+    call = {"tool_name": chat_docs.CLI_TOOL_NAME, "tool_input": {}}
+    out = asyncio.run(chat.make_hook([], reader, nowhere, lambda: 1)(call, "t", None))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "allow" and reader.permits == 1

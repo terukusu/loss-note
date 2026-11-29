@@ -52,6 +52,10 @@ describe('照合（例 #6）', () => {
     expect(unmatchedTokens('率は 75% です', SRC).map((t) => t.raw)).toEqual(['75%']);
     expect(unmatchedTokens('−9.9R の損', SRC).map((t) => t.raw)).toEqual(['−9.9R']);
   });
+  it('「1 件ずつ」は数え方の言い方で件数に数えない（#306 の 2 回目の評価の v04）', () => {
+    expect(unmatchedTokens('1 件ずつ振り返れます。3件ずつでも', SRC)).toEqual([]);
+    expect(unmatchedTokens('崩れは 9 件', SRC).map((t) => t.raw)).toEqual(['9 件']);
+  });
   it('決まりの値は合う（1R・−1R・5 件・1〜2%）', () => {
     expect(unmatchedTokens('1R は −1R、5 件から、1〜2%', collectSources([]))).toEqual([]);
     expect(RULE_VALUES.count).toContain(5);

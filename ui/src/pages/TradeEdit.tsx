@@ -68,6 +68,7 @@ import {
   type ExtraSlot,
   isMainSlot,
 } from '../lib/charts';
+import { FillHostContext } from '../lib/chat-context';
 import { CURRENCY_CLEARED_NOTE, CURRENCY_FX_CLEARED_NOTE, currencyView } from '../lib/currency';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
 import { editDraftImages, editDraftLabel, editDraftStatus, resumedNote } from '../lib/draft-status';
@@ -113,7 +114,7 @@ import {
 } from '../lib/resnapshot';
 import { NavigatorContext } from '../lib/router';
 import { addLegsBlock, legNoticeWithPnl } from '../lib/statement-add-legs';
-import { imageFileFromClipboard, type PasteTarget } from '../lib/statement-fill';
+import { imageFileFromClipboard, type Marks, type PasteTarget } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
 import { legFixOf, pressOf, shownErrors } from '../lib/submit-check';
 import { submitStatus } from '../lib/verdict-notes';
@@ -228,6 +229,12 @@ function TradeEditScreen({
       }
     }
   });
+  // 入力の案（#306）: 画面にいる間だけ下書きを会話の置き場に登録する（AI の案を押したときだけ update で入る）
+  const fillHost = useContext(FillHostContext);
+  useEffect(() => fillHost?.register(controller, 'edit'), [fillHost, controller]);
+  // 入力の途中か（保存中は押せない）が替わったら置き場に知らせる
+  useEffect(() => fillHost?.refresh(), [fillHost, state.phase]);
+  const aiMarks = fillHost ? fillHost.marksFor(controller, state.draft) : undefined;
   useEffect(() => {
     const off = controller.subscribe(setState);
     if (!restored) void controller.load();
@@ -318,6 +325,7 @@ function TradeEditScreen({
     <TradeEditView
       id={id}
       state={state}
+      {...(aiMarks ? { aiMarks } : {})}
       sheet={sheet}
       onSheet={onSheet}
       legUndo={legUndo}
@@ -449,6 +457,8 @@ function TradeEditScreen({
 export interface TradeEditViewProps {
   readonly id: string;
   readonly state: EditState;
+  /** 欄の印「AI の案」（会話の案を押して入れた欄。#306。省けば無い） */
+  readonly aiMarks?: Marks;
   readonly hidden: ReadonlySet<string>;
   readonly notFound: JSX.Element;
   readonly onUpdate: (action: DraftAction) => void;
@@ -597,7 +607,7 @@ function TradeEditBody(p: TradeEditViewProps) {
       option: read.option !== undefined,
     }),
     instruments: state.instruments,
-    marks: {},
+    marks: p.aiMarks ?? {},
     onUpdate: p.onUpdate,
     // 足の一覧は取引の欄のシートではなく画面の足のカード（#281）
     legsOnPage: true,

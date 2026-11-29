@@ -9,6 +9,7 @@ import uiGuide from '../../docs/ui-guidelines.md?raw';
 import guideMd from '../../docs/user-guide/guide.md?raw';
 import rulesMd from '../../docs/user-guide/rules.md?raw';
 import { type ChatScreen, chatPresets } from '../../ui/src/lib/chat';
+import { SUGGEST_TOOL } from '../../ui/src/lib/chat-fill';
 import { isToolName } from '../../ui/src/lib/chat-tools';
 import { GLOSSARY, GLOSSARY_GROUPS } from '../../ui/src/lib/glossary';
 
@@ -184,6 +185,9 @@ const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
   編集の画面で直せる欄を教えてください: ['guide:6.1'],
   '「今の値と比べる」とは何ですか': ['guide:6.2'],
   '「LC を入る前に決めていたか」とは何ですか': ['glossary:lcDecided'],
+  // 入力を手伝う例（#306）: 記録する・編集の画面の下書きと入力の案の道具
+  未入力の欄を埋めるのを手伝ってください: ['tool:suggest_fields', 'guide:11.4'],
+  手数料の内訳はどう入れますか: ['guide:3.11'],
   一覧の判定の印の意味を教えてください: ['guide:4.1', 'rules:1.1'],
   危ない勝ちとは何ですか: ['rules:4.1', 'glossary:judgment'],
   'R が「—」になるのはなぜですか': ['guide:4.1', 'rules:1.2'],
@@ -225,7 +229,7 @@ const SCREENS: readonly ChatScreen[] = [
 describe('質問の例の根拠（AC-9）', () => {
   const exists = (ref: string): boolean => {
     const [file, id = ''] = ref.split(':');
-    if (file === 'tool') return isToolName(id);
+    if (file === 'tool') return isToolName(id) || id === SUGGEST_TOOL;
     if (file === 'guide') return GUIDE.has(id);
     if (file === 'rules') return RULES.has(id);
     return GLOSSARY.some((g) => g.id === id);

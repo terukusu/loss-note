@@ -1,6 +1,7 @@
 // 殻の入口のボタン（components/Chat.tsx の ChatButton）と、アプリに 1 つの会話のシート（ChatHost）をつなぐ文脈（#303）。
 // ボタンは開いてほしいことだけを頼み、シートの開閉・戻るの層・会話は ChatHost が持つ
 import { createContext } from 'preact';
+import type { FillHost } from './chat-fill-host';
 
 export interface ChatHostValue {
   /** 会話のシートが開いているか（入口のボタンの aria-expanded） */
@@ -15,3 +16,9 @@ export interface ChatHostValue {
 
 /** 無い = テスト・部品だけの描画（押しても何もしない） */
 export const ChatContext = createContext<ChatHostValue | null>(null);
+
+/**
+ * 入力の案の置き場（#306。殻に 1 つ）。記録する・編集の画面の hook の層が開いている間だけ controller を登録し、欄の印
+ * 「AI の案」を読む。無い = テスト・部品だけの描画（登録しない・印なし）
+ */
+export const FillHostContext = createContext<FillHost | null>(null);

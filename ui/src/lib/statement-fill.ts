@@ -217,9 +217,10 @@ export function parseReadResponse(json: unknown): ReadResult | null {
 
 /**
  * 欄の印: 読み取り / 読み取れませんでした / 直した / 時間帯が明細にありません / 明細から（逆指値の既定）/
- * 自動で選択（前にこの明細で選んだ口座。#66）/ SQ の日（満期で消えた売りの足が最後に閉じた。C54・#118）
+ * 自動で選択（前にこの明細で選んだ口座。#66）/ SQ の日（満期で消えた売りの足が最後に閉じた。C54・#118）/
+ * AI の案（会話の案を押して入れた。入れた値のままの間だけ。chat-fill.ts の aiMarksOf。#306）
  */
-export type FieldMark = 'read' | 'unread' | 'edited' | 'tz' | 'statement' | 'auto' | 'sq';
+export type FieldMark = 'read' | 'unread' | 'edited' | 'tz' | 'statement' | 'auto' | 'sq' | 'ai';
 export type Marks = Readonly<Partial<Record<DraftField, FieldMark>>>;
 
 export const MARK_LABEL: Readonly<Record<FieldMark, string>> = {
@@ -230,6 +231,7 @@ export const MARK_LABEL: Readonly<Record<FieldMark, string>> = {
   statement: '明細から',
   auto: '自動で選択',
   sq: 'SQ の日',
+  ai: 'AI の案',
 };
 
 /** 読み取りの欄（画面の並びの順） */

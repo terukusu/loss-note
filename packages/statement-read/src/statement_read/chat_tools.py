@@ -37,6 +37,9 @@ PERIOD_KEYS = ("1d", "7d", "1m", "3m", "custom")
 # 判定（core/judge.ts の Grade）と判定なし
 GRADES = ("A", "safeWin", "B", "riskyWin", "C")
 GRADE_KEYS = (*GRADES, "none")
+# find_trades の判定の絞り込み（off = 崩れの取引 = B・危ない勝ち・C。振り返りの「崩れの取引」と同じ。件数を AI に
+# 数えさせない）
+FIND_GRADES = (*GRADE_KEYS, "off")
 # 崩れ方（core/review.ts の BREACH_KINDS。5.3 の表の順）
 BREACH_KINDS = ("noLc", "lcCancelled", "lcWidened", "timeframeLonger", "heldPastLc", "overRisk", "amountBasedLc",
                 "averagingDown")
@@ -48,8 +51,9 @@ EMOTION_IDS = ("calm", "fear", "nervous", "distress", "lossAversion", "reassuran
                "regret", "hope", "cantCut", "confirmation", "bargain")
 # LC の物差しの点（core/ruler.ts の RulerPointKind と NoLcPointKind）
 RULER_KINDS = ("entry", "plannedLc", "movedLc", "exit", "tp", "noLc")
-# 誤りの結果（is_error の tool_result の content = {"error": 符号}）。tool_limit = 往復の上限（画面が実行せずに返す）
-ERRORS = ("not_found", "bad_input", "bad_period", "unavailable", "tool_limit")
+# 誤りの結果（is_error の tool_result の content = {"error": 符号}）。tool_limit = 往復の上限（画面が実行せずに返す）。
+# no_draft = 入力の案の道具（chat_fill。#306）を下書きの無い画面で呼んだ
+ERRORS = ("not_found", "bad_input", "bad_period", "unavailable", "tool_limit", "no_draft")
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 TRADE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -107,7 +111,7 @@ def check_review_period(v: Any) -> dict:
 def check_find_trades(v: Any) -> dict:
     v = _keys(v, ("period", "from", "to", "include_imports", "grade", "breach", "emotion", "instrument", "limit"))
     out = _period(v)
-    for key, allowed in (("grade", GRADE_KEYS), ("breach", BREACH_KINDS), ("emotion", EMOTION_IDS)):
+    for key, allowed in (("grade", FIND_GRADES), ("breach", BREACH_KINDS), ("emotion", EMOTION_IDS)):
         if key in v:
             if v[key] not in allowed:
                 raise _bad()
@@ -147,9 +151,9 @@ FIND_TRADES = ChatTool(
     "答えで取引を挙げるときは行の id を [[trade:id]] で書く",
     {"type": "object", "properties": {
         **_PERIOD_PROPS,
-        "grade": {"type": "string", "enum": list(GRADE_KEYS),
+        "grade": {"type": "string", "enum": list(FIND_GRADES),
                   "description": "判定で絞る（A = いい損失・safeWin = 計画どおりの勝ち・B = 悪い損失・"
-                                 "riskyWin = 危ない勝ち・C = 極悪な損失・none = 判定なし）"},
+                                 "riskyWin = 危ない勝ち・C = 極悪な損失・none = 判定なし・off = 崩れの取引すべて）"},
         "breach": {"type": "string", "enum": list(BREACH_KINDS), "description": "崩れ方で絞る"},
         "emotion": {"type": "string", "enum": list(EMOTION_IDS), "description": "心理のタグで絞る"},
         "instrument": {"type": "string", "description": "銘柄の名前に含む文字で絞る"},

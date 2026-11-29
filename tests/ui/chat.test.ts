@@ -225,8 +225,9 @@ describe('chatPresets（AC-11）', () => {
       expect(q.length).toBeLessThanOrEqual(MAX_USER_TEXT);
     }
   });
-  it('記録する画面は記録の例・文脈が無ければホームの例', () => {
-    expect(chatPresets('record')[0]).toContain('記録');
+  it('記録する・編集の画面は入力を手伝う例（#306）・文脈が無ければホームの例', () => {
+    expect(chatPresets('record')[0]).toContain('未入力');
+    expect(chatPresets('tradeEdit')[0]).toContain('未入力');
     expect(chatPresets(null)).toEqual(chatPresets('home'));
   });
 });

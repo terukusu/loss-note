@@ -11,7 +11,9 @@ import { DRAFT_UNDO_ID, TOAST_UNDO_ID, Toast, UNLINK_UNDO_ID } from './component
 import { loadParts } from './devPages';
 import { RootTitleBar, Shell, tabLabel } from './layout/Shell';
 import { chatContextOf } from './lib/chat';
+import { FillHostContext } from './lib/chat-context';
 import { createChatController } from './lib/chat-controller';
+import { createFillHost } from './lib/chat-fill-host';
 import { createDeletions, type DeletionsState } from './lib/deletions';
 import { DeletionsContext } from './lib/deletions-context';
 import { createDrafts, type DraftsState, editKey, recordKey } from './lib/drafts';
@@ -215,9 +217,11 @@ export function App(props: AppProps) {
   );
   // AI に聞く（#303）: アプリの殻に 1 つ。会話は記憶の中だけで、閉じても画面を移っても残し、ログアウトで捨てる
   // 読むだけの道具（#305）は消した印の取引を集計から外す（一覧・振り返りと同じ）
+  // 入力の案（#306）: 記録する・編集の画面の下書きの置き場（会話の controller が読み、押したときだけ下書きへ入れる）
+  const fillHost = useMemo(() => createFillHost(), []);
   const chat = useMemo(
-    () => createChatController({ api, hidden: () => deletions.getState().hidden }),
-    [deletions],
+    () => createChatController({ api, hidden: () => deletions.getState().hidden, fill: fillHost }),
+    [deletions, fillHost],
   );
   const [unlinkState, setUnlinkState] = useState<UnlinksState>(unlinks.getState());
   useEffect(() => unlinks.subscribe(setUnlinkState), [unlinks]);
@@ -512,7 +516,7 @@ export function App(props: AppProps) {
                   <InfoHost pathKey={hrefOf(route)}>
                     {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
                     <ChatHost controller={chat} context={chatContext} pathKey={hrefOf(route)}>
-                      {body}
+                      <FillHostContext.Provider value={fillHost}>{body}</FillHostContext.Provider>
                     </ChatHost>
                   </InfoHost>
                 </UnlinksContext.Provider>

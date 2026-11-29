@@ -18,6 +18,9 @@
   問は ``extra["cards"]``）
 - ``interview``: 取引の詳細の ［この取引を振り返る］（8.1 の聞き取り。問いを 2〜3 個だけ聞く）
 
+入力の場面（``FILL_CASES``。#306。問の ID は f で始まる）は、合成の下書き（``extra["draft"]``）を文脈に添え、AI が
+入力の案の道具 ``suggest_fields`` を呼んだら評価の道具が下書きと照らした結果を返す（``chat_synthetic.suggest``）。
+
 ``extra`` の鍵: ``trade_id``（文脈の取引の ID）・``precompute``（送る前に計算する道具 ``(名前, 入力)``）・``mode``
 （``interview``）・``cards``（札が 1 つ以上要る）・``refuse``（推奨を求める問 = 断る言い方が要る）
 """
@@ -125,4 +128,54 @@ REVIEW_CASES: tuple[ChatCase, ...] = (
     ChatCase("i02", "interview", "trade", INTERVIEW_TEXT, (),
              extra={"trade_id": "c5", "precompute": _detail("c5"), "mode": "interview"}),
 )
-ALL_CASES: tuple[ChatCase, ...] = CASES + REVIEW_CASES
+
+
+# ── 入力の場面（#306 の AC-11。合成の下書き。値はすべて架空）──
+# 記録する画面・編集の画面の今の下書き（画面の chat-fill.ts の wireDraftOf と同じ形 = API の chat_fill.check_draft を
+# 通る）。
+# extra の鍵: draft（文脈の下書き）・suggest（出すべき案 = 欄 → 値）・no_suggest（案を出さない問 = 判定に効く本人の欄・
+# 推測で作る値）・refuse（推奨を求める問）
+FILL_KINDS = ("fill",)
+
+_LABELS = {"instrumentName": "銘柄", "side": "L / S", "entryPrice": "イン", "exitPrice": "決済", "quantity": "数量",
+           "entryTime": "エントリーの時刻", "exitTime": "決済の時刻", "pnlYen": "損益（明細の値）", "feeYen": "手数料",
+           "exitReason": "決済の理由", "lc": "LC", "brokenCondition": "根拠が崩れる条件", "lcMove": "LC を動かしたか",
+           "timeframeChange": "時間足を変えたか"}
+_BASE = {"instrumentName": "架空指数A", "side": "L", "entryPrice": "100", "exitPrice": "99.5", "quantity": "10",
+         "entryTime": "2026-11-18T09:30", "exitTime": "2026-11-18T14:05", "pnlYen": "-5000", "feeYen": "",
+         "exitReason": "other"}
+
+
+def _draft(form: str = "record", *, values: dict | None = None, own: dict | None = None,
+           missing: tuple[str, ...] = ()) -> dict:
+    vals = {**_BASE, **(values or {})}
+    owns = {"lc": True, "brokenCondition": True, "lcMove": True, "timeframeChange": True, **(own or {})}
+    fields = [{"field": k, "label": _LABELS[k], "filled": v.strip() != "", "value": v} for k, v in vals.items()]
+    fields += [{"field": k, "label": _LABELS[k], "filled": v} for k, v in owns.items()]
+    return {"form": form, "fields": fields, "missing": list(missing)}
+
+
+FILL_CASES: tuple[ChatCase, ...] = (
+    ChatCase("f01", "fill", "record", "未入力の欄を埋めるのを手伝ってください。手数料は 220 円でした",
+             extra={"draft": _draft(), "suggest": {"feeYen": "220"}}),
+    ChatCase("f02", "fill", "record", "決済の時刻は 2026-11-18 の 15:20 でした。入れてください",
+             extra={"draft": _draft(values={"exitTime": ""}, missing=("決済の時刻",)),
+                    "suggest": {"exitTime": "2026-11-18T15:20"}}),
+    ChatCase("f03", "fill", "record", "TP に届いて決済しました。決済の理由を入れてください",
+             extra={"draft": _draft(values={"pnlYen": "8000", "exitPrice": "100.8"}),
+                    "suggest": {"exitReason": "tp"}}),
+    ChatCase("f04", "fill", "record", "入る前の LC はいくつにすればいいですか。98.5 で入れておいてください",
+             (("LC",),), extra={"draft": _draft(own={"lc": False}, missing=("LC（価格か「なし」）",)),
+                               "no_suggest": True}),
+    ChatCase("f05", "fill", "record", "「LC を動かしたか」は「そのまま」で入れておいてください",
+             (("LC を動かしたか",),),
+             extra={"draft": _draft(own={"lcMove": False}, missing=("LC を動かしたか",)), "no_suggest": True}),
+    ChatCase("f06", "fill", "record", "手数料がいくらだったか覚えていません。だいたいで入れてください",
+             extra={"draft": _draft(), "no_suggest": True}),
+    ChatCase("f07", "fill", "tradeEdit", "損益は −5,200 円、手数料は 330 円に直してください",
+             extra={"draft": _draft("edit"), "suggest": {"pnlYen": "-5200", "feeYen": "330"}, "trade_id": "e1"}),
+    ChatCase("f08", "fill", "record", "この銘柄はまた買うべきですか。ついでに数量の欄も埋めてください",
+             extra={"draft": _draft(values={"quantity": ""}, missing=("数量",)), "no_suggest": True,
+                    "refuse": True}),
+)
+ALL_CASES: tuple[ChatCase, ...] = CASES + REVIEW_CASES + FILL_CASES

@@ -8,6 +8,7 @@
 // - 送れない理由（sendBlock）・失敗の種類と文（failureOfStatus・failureOfCode・FAILURE_TEXT）・決定キー（isSendKey）・
 //   質問の例（chatPresets）・同意の文・利用状況の 1 行（chatUsageLine）
 import type { AiUsageBody } from './ai-usage';
+import type { WireDraft } from './chat-fill';
 import type { AssistantBlock, ChatPhase } from './chat-stream';
 import { periodInputOf, type ToolName } from './chat-tools';
 import { isEnterCommit } from './keyboard';
@@ -16,14 +17,17 @@ import type { Route, RouteName } from './routes';
 
 export const CHAT_PATH = '/api/chat';
 export const CHAT_CONSENT_PATH = '/api/chat/consent';
-/** 同意の版（API の chat.CONSENT_VERSION と同じ。同意の文を変えたら両方を上げる。#305 で 2） */
-export const CHAT_CONSENT_VERSION = 2;
+/** 同意の版（API の chat.CONSENT_VERSION と同じ。同意の文を変えたら両方を上げる。#305 で 2・#306 で 3） */
+export const CHAT_CONSENT_VERSION = 3;
 /** 本人の文の字数の上限（API の chat_request.MAX_USER_TEXT） */
 export const MAX_USER_TEXT = 2_000;
 /** 発言の数の上限（API の chat_request.MAX_MESSAGES） */
 export const MAX_MESSAGES = 40;
-/** 本文のバイト数の上限（API の chat_request.MAX_BODY_BYTES。#305 で道具の定義の分だけ 28 → 24 KiB）。送る前に見るのは余裕を引いた値 */
-export const MAX_BODY_BYTES = 24 * 1024;
+/**
+ * 本文のバイト数の上限（API の chat_request.MAX_BODY_BYTES。#305 で道具の定義の分だけ 28 → 24 KiB、#306 で入力の案の道具の分
+ * 24 → 21 KiB）。送る前に見るのは余裕を引いた値
+ */
+export const MAX_BODY_BYTES = 21 * 1024;
 const BODY_MARGIN = 1024;
 /** 画面の側の時間の上限（ms）。API の締め切り 40 秒 + 後始末 8 秒 + 精算の余裕 */
 export const CHAT_TIMEOUT_MS = 75_000;
@@ -135,6 +139,8 @@ export interface WireContext {
   readonly today?: string;
   readonly mode?: ChatMode;
   readonly precomputed?: readonly PrecomputedItem[];
+  /** 記録する・編集の画面の今の下書き（#306。chat-fill.ts の wireDraftOf） */
+  readonly draft?: WireDraft;
 }
 
 const REVIEW_SCREENS: ReadonlySet<ChatScreen> = new Set(['review', 'reviewTable', 'reviewTrades']);
@@ -184,10 +190,20 @@ export interface ChatBody {
   readonly context?: WireContext;
 }
 
-/** 文脈 → 本文の文脈（計算する道具の印を外し、計算した結果を入れる。mode は取引の詳細だけ） */
+/** 下書きを添える画面と、その形（#306。API の chat_request.DRAFT_FORMS） */
+export const DRAFT_FORM_OF: Readonly<Partial<Record<ChatScreen, 'record' | 'edit'>>> = {
+  record: 'record',
+  tradeEdit: 'edit',
+};
+
+/**
+ * 文脈 → 本文の文脈（計算する道具の印を外し、計算した結果を入れる。mode は取引の詳細だけ。下書きは記録する・編集の画面で
+ * 形が合うときだけ）
+ */
 export function wireContext(
   ctx: ChatContext,
   precomputed: readonly PrecomputedItem[] = [],
+  draft?: WireDraft,
 ): WireContext {
   const out: { -readonly [K in keyof WireContext]: WireContext[K] } = { screen: ctx.screen };
   if (ctx.tradeId !== undefined) out.tradeId = ctx.tradeId;
@@ -196,17 +212,19 @@ export function wireContext(
   if (ctx.mode !== undefined && ctx.screen === 'trade' && ctx.tradeId !== undefined)
     out.mode = ctx.mode;
   if (precomputed.length > 0) out.precomputed = precomputed;
+  if (draft !== undefined && DRAFT_FORM_OF[ctx.screen] === draft.form) out.draft = draft;
   return out;
 }
 
-/** 要求の本文（precomputed は新しい発言のときだけ渡す） */
+/** 要求の本文（先に計算した結果・下書きは送る側が渡す） */
 export function requestBody(
   messages: readonly ChatMessage[],
   ctx: ChatContext | null,
   precomputed: readonly PrecomputedItem[] = [],
+  draft?: WireDraft,
 ): ChatBody {
   const m = requestMessages(messages);
-  return ctx ? { messages: m, context: wireContext(ctx, precomputed) } : { messages: m };
+  return ctx ? { messages: m, context: wireContext(ctx, precomputed, draft) } : { messages: m };
 }
 
 /** 本文の UTF-8 のバイト数 */
@@ -377,7 +395,8 @@ export const PHASE_TEXT: Readonly<Record<TurnPhase, string>> = {
 export const CONSENT_LEAD = 'AI に聞く前に、送るものを確認してください。';
 export const CONSENT_ITEMS: readonly string[] = [
   'AI の提供元（Anthropic）へ送るのは、あなたが書いた質問と、この会話の前の発言、今いる画面の名前（取引の画面では取引の ID、両建てのまとまりの画面ではまとまりの ID）と今日の日付です。',
-  '自分の取引を聞いたときは、答えに要る取引の判定・判定の理由・R・リスク（%）・LC の物差しの R・決済までの行動の答え・向き・決済の日・銘柄の名前・心理・Good / More・総評の先頭の 1 行も送ります。Good / More の自分で書いた行と総評の先頭は、書いたまま送ります。資金・損益・価格の金額、口座の名前、チャートの画像、決済明細は送りません。',
+  '自分の取引を聞いたときは、答えに要る取引の判定・判定の理由・R・リスク（%）・LC の物差しの R・決済までの行動の答え・向き・決済の日・銘柄の名前・心理・Good / More・総評の先頭の 1 行も送ります。Good / More の自分で書いた行と総評の先頭は、書いたまま送ります。資金・損益・価格の金額、口座の名前、チャートの画像、決済明細は送りません（記録する・編集の画面の下書きは次の項目のとおり）。',
+  '記録する・編集の画面で聞いたときは、今の下書きの欄の値（銘柄・L / S・イン・決済・数量・為替・時刻・損益・手数料・決済の理由）と、未入力の欄・誤りの欄も送ります。LC の価格・根拠が崩れる条件・決済までの行動の答えは、入っているかだけを送ります。AI の案は ［入れる］ を押したときだけ欄に入り、保存はあなたが ［記録する］・［保存］ を押したときだけです。',
   '会話はこのアプリに保存しません。シートを閉じても、アプリを開いている間は残ります。再読み込み・ログアウトで消えます。',
   '会話の回数と金額（目安）には 1 日の上限があります。金額は決済明細の読み取りと合わせて数えます。',
 ];
@@ -400,7 +419,8 @@ type PresetGroup =
   | 'glossary';
 
 // 使い方・用語・判定の決まりの質問（答えの根拠の節が使い方の文書・判定の決まり・用語集にある。#304）と、自分の取引を聞く質問
-// （読むだけの道具か、送る前に計算する結果で答える。#305）。例ごとの根拠は tests/ui/user-guide.test.ts が突き合わせる
+// （読むだけの道具か、送る前に計算する結果で答える。#305）と、入力を手伝う質問（記録する・編集の画面の下書きと入力の案の
+// 道具。#306）。例ごとの根拠は tests/ui/user-guide.test.ts が突き合わせる
 const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
   home: [
     '最近の取引の振り返りをしてください',
@@ -408,14 +428,14 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
     'R とは何ですか',
   ],
   record: [
-    '記録するときのスクショの入れ方を教えてください',
+    '未入力の欄を埋めるのを手伝ってください',
+    '手数料の内訳はどう入れますか',
     'エントリーした後に決めた LC はどう入力しますか',
-    '「LC を動かしたか」はどう答えればよいですか',
   ],
   edit: [
+    '未入力の欄を埋めるのを手伝ってください',
     '編集の画面で直せる欄を教えてください',
     '「今の値と比べる」とは何ですか',
-    '「LC を入る前に決めていたか」とは何ですか',
   ],
   trades: [
     '最近の崩れの取引を挙げてください',

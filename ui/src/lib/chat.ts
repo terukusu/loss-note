@@ -19,7 +19,7 @@ export const MAX_USER_TEXT = 2_000;
 /** 発言の数の上限（API の chat_request.MAX_MESSAGES） */
 export const MAX_MESSAGES = 40;
 /** 本文のバイト数の上限（API の chat_request.MAX_BODY_BYTES）。送る前に見るのは余裕を引いた値 */
-export const MAX_BODY_BYTES = 48 * 1024;
+export const MAX_BODY_BYTES = 28 * 1024;
 const BODY_MARGIN = 1024;
 /** 画面の側の時間の上限（ms）。API の締め切り 40 秒 + 後始末 8 秒 + 精算の余裕 */
 export const CHAT_TIMEOUT_MS = 75_000;
@@ -303,22 +303,32 @@ type PresetGroup =
   | 'settings'
   | 'glossary';
 
+// 使い方・用語・判定の決まりの質問だけ（答えの根拠の節が使い方の文書・判定の決まり・用語集にある。#304。
+// 例ごとの根拠の節は tests/ui/user-guide.test.ts が文書の目次と突き合わせる）
 const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
-  home: ['このアプリの使い方を教えてください', '計画どおりとは何ですか', 'R とは何ですか'],
+  home: [
+    'このアプリの使い方を教えてください',
+    '計画どおりの勝ちと危ない勝ちの違いは何ですか',
+    'R とは何ですか',
+  ],
   record: [
-    '記録するときに入れる欄を教えてください',
-    'LC と根拠が崩れる条件の違いは何ですか',
+    '記録するときのスクショの入れ方を教えてください',
+    'エントリーした後に決めた LC はどう入力しますか',
     '「LC を動かしたか」はどう答えればよいですか',
   ],
   edit: [
     '編集の画面で直せる欄を教えてください',
-    '判定はどう決まりますか',
+    '「今の値と比べる」とは何ですか',
     '「LC を入る前に決めていたか」とは何ですか',
   ],
-  trades: ['一覧の判定の印の意味を教えてください', '危ない勝ちとは何ですか', 'R とは何ですか'],
+  trades: [
+    '一覧の判定の印の意味を教えてください',
+    '危ない勝ちとは何ですか',
+    'R が「—」になるのはなぜですか',
+  ],
   trade: [
     'この画面の見方を教えてください',
-    '判定の決まりを教えてください',
+    'B 悪い損失になるのはどんなときですか',
     'LC の物差しの見方を教えてください',
   ],
   review: [
@@ -331,7 +341,11 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
     '口座と資金の設定の仕方を教えてください',
     'AI チャットの上限を教えてください',
   ],
-  glossary: ['LC と TP の違いは何ですか', '時間足の変更とは何ですか', '窓・滑りとは何ですか'],
+  glossary: [
+    'LC と TP の違いは何ですか',
+    '「時間足を変えたか」とは何ですか',
+    '窓・滑りとは何ですか',
+  ],
 };
 
 const PRESET_GROUP: Readonly<Record<ChatScreen, PresetGroup>> = {
@@ -360,7 +374,7 @@ export function chatPresets(screen: ChatScreen | null): readonly string[] {
   return PRESETS[screen ? PRESET_GROUP[screen] : 'home'];
 }
 
-export const PRESETS_LEAD = '使い方や言葉の意味を聞けます。';
+export const PRESETS_LEAD = '使い方・言葉の意味・判定の決まりを聞けます。';
 
 // ── 利用状況 ──
 

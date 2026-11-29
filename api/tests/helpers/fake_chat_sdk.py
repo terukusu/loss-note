@@ -15,6 +15,8 @@
 - ``"raise"``: 送り先の失敗（例外。文言に ``raise_text``）/ ``"is_error"``: 送り先のエラーの結果
   （状態 ``error_status``）
 - ``"no_final"``: message_stop の前に結果が来る（終わらない答え）
+- ``"doc"``: 1 つ目の message で文書の道具 read_doc（入力 ``doc_input``）を呼び（フック → 登録の server ``docs`` の
+  関数。返りを ``doc_results`` に残す）、2 つ目の message で文を返す（#304）
 - ``"hang"``: 締め切りまで返さない（取り消されたら shield の中で後始末をして ``cleaned`` を数える）
 
 ``hold`` が Event なら、事象を返す前にそれが立つまで待つ（同時の要求の試験）。ResultMessage の使用量と合計額は
@@ -86,6 +88,8 @@ class FakeChatSdk(types.ModuleType):
         self.hold: threading.Event | None = None
         self.cleaned = 0
         self.hook_results: list[dict] = []
+        self.doc_input: object = {"reads": [{"file": "glossary", "section": "lc"}]}
+        self.doc_results: list[dict] = []
         self._lock = threading.Lock()
 
     async def _query(self, *, prompt, options):
@@ -126,6 +130,25 @@ class FakeChatSdk(types.ModuleType):
             yield ResultMessage(is_error=True, usage=self.result_usage, cost=self.result_cost,
                                 status=self.error_status, subtype="error_during_execution")
             return
+        if self.script == "doc":
+            import json
+
+            servers = getattr(options, "mcp_servers", None) or {}
+            hook = options.hooks["PreToolUse"][0].hooks[0]
+            cli = "mcp__docs__read_doc"
+            # 本物の CLI と同じ順: 読みの message の事象を書いてから、フック → API の中の関数
+            yield StreamEvent(start)
+            for ev in ({"type": "content_block_start", "index": 0,
+                        "content_block": {"type": "tool_use", "id": "toolu_doc", "name": cli, "input": {}}},
+                       {"type": "content_block_delta", "index": 0, "delta": {
+                           "type": "input_json_delta", "partial_json": json.dumps(self.doc_input, ensure_ascii=False)}},
+                       {"type": "content_block_stop", "index": 0},
+                       {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": delta_usage},
+                       {"type": "message_stop"}):
+                yield StreamEvent(ev)
+            self.hook_results.append(await hook({"tool_name": cli, "tool_input": self.doc_input}, "toolu_doc", None))
+            if "docs" in servers and self.hook_results[-1]["hookSpecificOutput"]["permissionDecision"] == "allow":
+                self.doc_results.append(await servers["docs"]["tools"][0].handler(self.doc_input))
         yield StreamEvent(start)
         i = 0
         if self.script == "thinking":
@@ -143,7 +166,7 @@ class FakeChatSdk(types.ModuleType):
         stop = "end_turn"
         if self.script in ("tool", "tool_named", "bad_json"):
             servers = getattr(options, "mcp_servers", None) or {}
-            registered = [t.name for s in servers.values() for t in s["tools"]]
+            registered = [t.name for t in (servers.get("chat") or {"tools": []})["tools"]]
             name = registered[0] if self.script != "tool_named" and registered else self.tool_name
             cli = f"mcp__chat__{name}"
             hook = options.hooks["PreToolUse"][0].hooks[0]

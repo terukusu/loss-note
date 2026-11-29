@@ -11,6 +11,9 @@
 | `normalize.py` | 読み取りの結果 → API の応答の形（L / S・日本時間・手数料の合計・範囲の外の欄を空に） |
 | `agent_reader.py` | Claude Agent SDK で 1 枚を読む送り口（締め切り・一時ディレクトリ・失敗の分類）。SDK は使う側の依存グループ `ai` |
 | `app_settings.py` | アプリの読み取りのモデル・effort・締め切り |
+| `chat.py` | 会話（AI チャット）の送り口 `ChatSender`（履歴・ストリーミング・画面で実行する道具・文書の道具。守りは `agent_reader` と共有。#302・#304） |
+| `chat_docs.py` | 会話で AI が読む文書（`docs/user-guide/` の使い方・判定の決まり・用語集の写し）の索引と、文書を読む道具 `read_doc`（#304） |
+| `chat_prompt.py` | 会話の指示（system。文書が読めれば目次つき）と文脈の包み。API と評価の道具 `eval-chat` が共有する（#304） |
 
 ```sh
 cd packages/statement-read

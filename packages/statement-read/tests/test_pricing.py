@@ -11,7 +11,7 @@ from decimal import Decimal
 
 import pytest
 
-from statement_read import agent_reader, app_settings, image, pricing, prompt, result
+from statement_read import agent_reader, app_settings, chat_docs, image, pricing, prompt, result
 from statement_read.values import Usage
 
 SONNET = "claude-sonnet-5-5"
@@ -205,18 +205,37 @@ def test_chat_reserve_covers_any_usage_within_bounds():
 
 
 # 会話の予約額の値を固定する箇所（本文 0 バイトのときの下限。本文の上限いっぱいの値は api/tests/test_chat_request.py）。
-# 式の turn は 1 + CLI の続きの要求 3 回 = 4（レビューの指摘 1）・最大出力 3,000
-CHAT_FLOOR_MICRO_USD = 242_900
+# 式の turn は turn の上限 2（文書の読み + 答え。#304）+ CLI の続きの要求 3 回 = 5（#302 のレビューの指摘 1）・
+# 最大出力 2,500・文書の読みの上界 D = 12 KiB + 枠 3,000（#304）
+CHAT_FLOOR_MICRO_USD = 254_500
+CHAT_FLOOR_WITH_DOCS_MICRO_USD = 320_239
 
 
 def test_chat_settings_reserve_within_ceiling():
-    assert app_settings.APP_CHAT_RESERVE_TURNS == 4 and app_settings.APP_CHAT_MAX_OUTPUT_TOKENS == 3_000
-    assert pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 0, app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
-                                          app_settings.APP_CHAT_RESERVE_TURNS) == CHAT_FLOOR_MICRO_USD
-    # 本文の上限 48 KiB + 指示などの余裕 8 KiB でも天井 0.5 USD の内側
-    worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 48 * 1024 + 8 * 1024,
-                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
+    assert app_settings.APP_CHAT_RESERVE_TURNS == 5 and app_settings.APP_CHAT_MAX_OUTPUT_TOKENS == 2_500
+    args = (app_settings.APP_CHAT_MODEL, 0, app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
+            app_settings.APP_CHAT_RESERVE_TURNS)
+    assert pricing.chat_reserve_micro_usd(*args) == CHAT_FLOOR_MICRO_USD
+    assert pricing.chat_reserve_micro_usd(*args, chat_docs.request_tokens_bound()) == CHAT_FLOOR_WITH_DOCS_MICRO_USD
+    # 本文の上限 28 KiB + 指示（目次つき）・道具の定義の余裕 10 KiB でも、文書の読みを含めて天井 0.5 USD の内側
+    worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 28 * 1024 + 10 * 1024,
+                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS,
+                                           chat_docs.request_tokens_bound())
     assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
+
+
+def test_chat_reserve_docs_term_by_hand():
+    """D の項の手計算（#304）: t = 1 では足さない、t = 2 は書き込みに D、t = 3 は書き込みに D と読み出しに D"""
+    e_bytes, m, d = 1_000, 100, 500
+    e = e_bytes + pricing.CLI_OVERHEAD_TOKENS  # 21,000
+    # Sonnet 5.5: 入力 2・出力 10・cache 読み 0.10 µUSD / トークン、書き込みは入力の 2 倍 = 4
+    assert pricing.chat_reserve_micro_usd(SONNET, e_bytes, m, 1, d) == e * 4 + m * 10
+    assert pricing.chat_reserve_micro_usd(SONNET, e_bytes, m, 2, d) == math.ceil((e + m + d) * 4 + e * 0.1 + 2 * m * 10)
+    # t = 3: 書き込み = E + 2M + D、読み出し = 2E + M + D、出力 = 3M
+    want = (e + 2 * m + d) * 4 + (2 * e + m + d) * 0.1 + 3 * m * 10
+    assert pricing.chat_reserve_micro_usd(SONNET, e_bytes, m, 3, d) == math.ceil(want - 1e-9)
+    assert pricing.chat_reserve_micro_usd(SONNET, e_bytes, m, 3, 0) < pricing.chat_reserve_micro_usd(
+        SONNET, e_bytes, m, 3, d)
 
 
 def test_chat_deadline_fits_cloud_run():

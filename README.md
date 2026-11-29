@@ -6,6 +6,8 @@
 
 いまは開発の土台（画面のデザインの土台と各画面の骨組み、ログイン、記録の API（取引・銘柄・設定）、確認コマンド、手元で動かす手順）と、記録する画面（決済明細のスクショを貼るか手で入れて、LC・決済までの行動の 2 つのタップを入れると、判定・理由・R がその場で出て保存されます）があります。設計は [`docs/design.md`](docs/design.md) にあります。
 
+アプリの使い方は [`docs/user-guide/guide.md`](docs/user-guide/guide.md)、判定の決まりは [`docs/user-guide/rules.md`](docs/user-guide/rules.md) にあります（アプリの「AI に聞く」も、この 2 つと用語集を読んで答えます）。
+
 ## 前提の道具
 
 - [mise](https://mise.jdx.dev/)（道具の版をそろえるために使います。リポジトリの `mise.toml` に Node 24.22.3・Java 21（Temurin 21.0.13）・uv 0.13.6・terraform 1.17.1 の版が書いてあります）
@@ -150,6 +152,15 @@ curl -sN -X POST -H "$AUTH" -H 'Content-Type: application/json' \
 ```
 
 事象は `accepted` → `progress`・`text` → `done`（失敗は `error`）の順に届きます。
+
+AI は、使い方・判定の決まり・用語集（`docs/user-guide/`）の目次を受け取り、要る節だけを API の中の道具 `read_doc` で読んで答えます（呼び出しは事象に出ません。進み具合は `progress` の `tool`）。文書を直したら、用語集の写し `docs/user-guide/glossary.json` は画面の用語集（`ui/src/lib/glossary.ts`）から `UPDATE_FIXTURES=1 npx vitest run tests/ui/user-guide.test.ts` で作り直します。答えの質は、合成の質問 30 問を実際の AI に送る評価の道具で測れます（資格情報の環境変数が要ります。答えの本文は `data/local/` の下にだけ書きます）:
+
+```sh
+cd tools/statement-eval
+uv sync --locked --group ai
+STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m statement_eval eval-chat \
+  --answers-out ../../data/local/chat-eval/answers.json
+```
 
 終わったら `(cd api && uv sync --locked)` で AI の SDK を外し、確認コマンドと同じ状態に戻します。
 

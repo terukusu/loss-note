@@ -14,10 +14,11 @@ from helpers import fake_chat_sdk
 from helpers.emulator import PROJECT, clear_firestore, emulator_hosts, require_emulator
 from helpers.memory_store import MemoryStore
 from helpers.tokens import unsigned_token
-from statement_read import agent_reader, app_settings, pricing
+from statement_read import agent_reader, app_settings, chat_docs, pricing
 from statement_read.chat import RESUME_PROMPT, RESUME_PROMPT_ENV, RESUME_TURN_ENV, ChatTool
+from statement_read.chat_prompt import system_prompt
 
-from loss_note_api import chat_request
+from loss_note_api import chat, chat_request
 from loss_note_api.app import create_app
 from loss_note_api.read_limits import (
     PER_USER_MICRO_USD_DEFAULT,
@@ -38,6 +39,9 @@ MARK_TOOL = "MARKER道具の結果5x1"
 NOON_1118 = 1_794_970_800_000  # 2026-11-18 03:00 UTC = 日本時間 11-18 の 12:00
 D1118 = "2026-11-18"
 SETTLED = 10_000  # 偽の SDK の既定の精算の額（料金表 6,000 と SDK の合計 10,000 の大きい方）
+# 入口が起動の 1 回読む文書（リポジトリの docs/user-guide。#304）と、それを足した指示
+DOCS = chat_docs.load(chat.REPO_DOCS_DIR)
+SYSTEM = system_prompt(DOCS)
 
 
 def _check_probe(v):
@@ -86,8 +90,8 @@ def reserve_of(b: dict) -> int:
     req = chat_request.parse_chat(b, {"probe": PROBE})
     up = chat_request.upstream_messages(req)
     return pricing.chat_reserve_micro_usd(
-        app_settings.APP_CHAT_MODEL, chat_request.input_bytes(up, chat_request.SYSTEM_PROMPT, (PROBE,)),
-        app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
+        app_settings.APP_CHAT_MODEL, chat_request.input_bytes(up, SYSTEM, (PROBE,), docs=True),
+        app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS, chat_docs.request_tokens_bound())
 
 
 class Ledger:
@@ -238,7 +242,7 @@ def test_sender_options_and_context(client, sdk):
     assert opts.extra_args == {"no-session-persistence": None}
     assert opts.model == app_settings.APP_CHAT_MODEL and opts.effort == app_settings.APP_CHAT_EFFORT
     assert opts.max_turns == app_settings.APP_CHAT_MAX_TURNS
-    assert opts.system_prompt == chat_request.SYSTEM_PROMPT
+    assert DOCS is not None and opts.system_prompt == SYSTEM  # 文書が読める起動は目次つきの指示（#304）
     assert opts.env["CLAUDE_CODE_MAX_RETRIES"] == "0"
     assert opts.env[agent_reader.MAX_OUTPUT_ENV] == str(app_settings.APP_CHAT_MAX_OUTPUT_TOKENS)
     assert RESUME_TURN_ENV not in opts.env
@@ -656,7 +660,7 @@ def test_no_conversation_text_in_logs_or_store(make_any, sdk, capfd):
     assert lines[0]["chars"] == len(MARK_USER) and lines[0]["tool_uses"] == 1 and lines[0]["stop"] == "tool_use"
     assert set(lines[0]) <= {"event", "reason", "ms", "turn", "messages", "chars", "rounds", "tool_uses", "stop",
                              "accepted_ms", "spawn_ms", "first_text_ms", "limit_ms", "token_ms", "read_ms",
-                             "settled", "exc"}
+                             "settled", "exc", "doc_reads", "doc_calls", "doc_bytes"}
 
 
 # ---- AC-11: 子の環境の資格情報は選んだ方式の変数だけ（偽の SDK の重ね方） ----
@@ -729,3 +733,63 @@ def test_bypass_skips_user_limits(make, sdk):
     c.ledger.seed(A, {"chatCount": 50, "microUsd": PER_USER_MICRO_USD_DEFAULT})
     res = c.post(email="fictional.chat.bypass@example.com", email_verified=True)
     assert res.status_code == 200
+
+
+# ---- #304: 文書の道具 read_doc（AC-3・AC-5）----
+
+
+def test_read_doc_runs_in_api_and_is_hidden(client, sdk, capfd):
+    """例 #6: read_doc は API の中で節を返し、SSE は progress tool だけ（tool_use なし）・done は答えの文だけ。ログは
+    読んだ回数とバイト数だけで、節の ID・本文は出さない"""
+    capfd.readouterr()
+    sdk.script = "doc"
+    status, evs = client.chat(body([user("LC とは何ですか")]))
+    assert status == 200
+    names = [n for n, _ in evs]
+    assert ("progress", {"phase": "tool"}) in evs and "tool_use" not in names
+    assert names[-1] == "done"
+    assert evs[-1][1]["content"] == [{"type": "text", "text": "".join(fake_chat_sdk.TEXT_PARTS)}]
+    assert sdk.hook_results[0]["hookSpecificOutput"]["permissionDecision"] == "allow"
+    text = sdk.doc_results[0]["content"][0]["text"]
+    assert text.startswith("[用語集 lc「LC」]") and "is_error" not in sdk.doc_results[0]
+    opts = sdk.calls[0]["options"]
+    assert set(opts.mcp_servers) == {"chat", "docs"}
+    assert opts.max_turns == app_settings.APP_CHAT_MAX_TURNS == 2
+    _out, err = capfd.readouterr()
+    line = next(json.loads(ln) for ln in err.splitlines() if '"event":"chat"' in ln)
+    assert line["doc_reads"] == 1 and line["doc_calls"] == 1 and line["doc_bytes"] == len(text.encode())
+    body_line = text.splitlines()[2]
+    assert body_line and body_line not in err and "「LC」" not in err and '"lc"' not in err
+
+
+def test_read_doc_bad_input_is_fixed_error(client, sdk):
+    sdk.script = "doc"
+    sdk.doc_input = {"reads": [{"file": "guide", "section": "../../etc/passwd"}]}
+    status, evs = client.chat(body())
+    assert status == 200 and evs[-1][0] == "done"
+    assert sdk.doc_results[0] == {"content": [{"type": "text", "text": chat_docs.ERR_SECTION}], "is_error": True}
+
+
+def test_docs_unavailable_has_no_toc_and_no_tool(make, sdk, tmp_path, capfd):
+    """例 #7: 文書の置き場が読めない起動は、指示に目次が無く道具も無い。会話は答える。起動のログは unavailable"""
+    capfd.readouterr()
+    c = make(env={chat.DOCS_DIR_ENV: str(tmp_path / "none")})
+    _out, err = capfd.readouterr()
+    assert '"event":"chat_docs","docs":"unavailable"' in err and str(tmp_path) not in err
+    assert c.consent().status_code == 200
+    sdk.script = "doc"
+    status, evs = c.chat(body())
+    assert status == 200 and evs[-1][0] == "done"
+    opts = sdk.calls[0]["options"]
+    assert opts.system_prompt == chat_request.SYSTEM_PROMPT
+    assert "docs" not in (getattr(opts, "mcp_servers", None) or {})
+    # 文書の無い送り口のフックは read_doc もほかの道具と同じく止める
+    assert sdk.hook_results[0]["continue_"] is False and sdk.doc_results == []
+
+
+def test_docs_from_env_reads_the_dir(tmp_path):
+    assert chat.docs_from_env({}) is not None  # リポジトリの docs/user-guide
+    for f in chat_docs.FILES:
+        src = chat.REPO_DOCS_DIR / f.name
+        (tmp_path / f.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    assert chat.docs_from_env({chat.DOCS_DIR_ENV: str(tmp_path)}) is not None

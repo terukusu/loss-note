@@ -114,19 +114,23 @@ def chat_input_tokens_bound(input_bytes: int) -> int:
     return max(input_bytes, 0) + CLI_OVERHEAD_TOKENS
 
 
-def chat_reserve_micro_usd(model: str, input_bytes: int, max_output_tokens: int, turns: int = 1) -> int:
+def chat_reserve_micro_usd(model: str, input_bytes: int, max_output_tokens: int, turns: int = 1,
+                           per_request_tokens: int = 0) -> int:
     """会話の 1 要求の費用の上界（整数の µUSD。切り上げ）。表に無いモデルは KeyError。
 
-    E = 入力の上界（chat_input_tokens_bound）、M = 1 turn の出力の上限、t = turns（1 以上）。turn i ≥ 1 の要求は前の
-    turn の要求（キャッシュの読み出し）+ 前の出力 M を書き込みとして数える（option-simulator の式で S = D = 0）:
-      書き込み = E + (t−1)·M、読み出し = (t−1)·E + M·(t−1)(t−2)/2、出力 = t·M
+    E = 入力の上界（chat_input_tokens_bound）、M = 1 turn の出力の上限、t = turns（1 以上）、D = 1 要求で読む文書の
+    上界（per_request_tokens。文書の道具 read_doc の 1 要求の合計の上限 + 枠。#304。要求全体で数えるので 1 要求に
+    1 回だけ足す）。turn i ≥ 1 の要求は前の turn の要求（キャッシュの読み出し）+ 前の出力 M と読んだ文書を書き込みと
+    して数える。文書は最悪の並び（turn 0 の結果で全部読む）で数える（option-simulator の式で S = 0）:
+      書き込み = E + (t−1)·M + D·[t > 1]、読み出し = (t−1)·E + M·(t−1)(t−2)/2 + D·max(t−2, 0)、出力 = t·M
     書き込みの単価は 1 時間の cache 作成（入力の 2 倍。最も高い入力の単価）。t = 1 なら E × 入力 × 2 + M × 出力
     （明細の予約額と同じ形）"""
     inp, out, cache_read = PRICES_PER_MTOK[model]
     e = Decimal(chat_input_tokens_bound(input_bytes))
     m = Decimal(output_tokens_bound(model, max_output_tokens))
+    d = Decimal(max(per_request_tokens, 0))
     t = max(turns, 1)
-    written = e + (t - 1) * m
-    read = (t - 1) * e + m * Decimal((t - 1) * (t - 2) // 2)
+    written = e + (t - 1) * m + (d if t > 1 else 0)
+    read = (t - 1) * e + m * Decimal((t - 1) * (t - 2) // 2) + d * max(t - 2, 0)
     total = written * inp * CACHE_WRITE_1H_FACTOR + read * cache_read + t * m * out
     return _ceil_int(total)

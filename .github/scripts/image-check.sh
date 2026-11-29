@@ -27,6 +27,16 @@ assert decide_runtime(os.environ).mode == "verify"
 assert create_app().name
 assert os.environ["STATIC_DIR"] == "/app/static"' || fail "loss_note_api.app の create_app() を本番の形で作れない"
 echo "ok: import（create_app・verify・STATIC_DIR=/app/static）"
+# 会話で AI が読む文書（#304）: イメージの置き場（LOSS_NOTE_DOCS_DIR=/app/docs）から索引を作れ、指示に目次が入ること
+docker run --rm "$img" python -c '
+import os
+from loss_note_api import chat
+from statement_read import chat_prompt
+assert os.environ["LOSS_NOTE_DOCS_DIR"] == "/app/docs"
+docs = chat.docs_from_env(os.environ)
+assert docs is not None and len(docs.of("glossary")) >= 20 and docs.of("guide") and docs.of("rules")
+assert "# 目次" in chat_prompt.system_prompt(docs)' > /dev/null || fail "会話の文書（/app/docs）を読めない"
+echo "ok: 会話の文書（/app/docs の使い方・判定の決まり・用語集）"
 # gunicorn がある（CMD の入口）
 docker run --rm --entrypoint gunicorn "$img" --version > /dev/null || fail "gunicorn が無い"
 echo "ok: gunicorn"
@@ -65,10 +75,12 @@ found=$(docker run --rm --entrypoint sh "$img" -c '
     -o -name "conftest.py" \) -print 2>/dev/null
   true')
 [ -z "$found" ] || fail "イメージに入れてはいけないものがある: $(printf '%s\n' "$found" | wc -l) 件"$'\n'"$found"
-# /app は同梱の dist（static）だけ。static は index.html と assets/ と直下のアイコン 3 つ（ui/public/。#52）と
-# manifest・そのアイコン 4 つ（#77）だけ
+# /app は会話の文書（docs。#304）と同梱の dist（static）だけ。docs は使い方・判定の決まり・用語集の 3 つだけ。static は
+# index.html と assets/ と直下のアイコン 3 つ（ui/public/。#52）と manifest・そのアイコン 4 つ（#77）だけ
 top=$(docker run --rm --entrypoint ls "$img" -A /app | tr '\n' ' ')
-[ "$top" = "static " ] || fail "/app に static 以外がある: ${top}"
+[ "$top" = "docs static " ] || fail "/app に docs・static 以外がある: ${top}"
+docs_ls=$(docker run --rm --entrypoint ls "$img" -A /app/docs | tr '\n' ' ')
+[ "$docs_ls" = "glossary.json guide.md rules.md " ] || fail "/app/docs に文書の 3 つ以外がある（または欠けている）: ${docs_ls}"
 static_ls=$(docker run --rm --entrypoint ls "$img" -A /app/static | tr '\n' ' ')
 want_ls="apple-touch-icon.png assets favicon.ico favicon.svg icon-192.png icon-512.png icon-maskable-192.png"
 want_ls+=" icon-maskable-512.png index.html manifest.webmanifest "

@@ -15,6 +15,7 @@
 !packages/statement-read/pyproject.toml
 !packages/statement-read/src/
 !.github/uv-requirements.txt
+!docs/user-guide/
 **/__pycache__
 **/*.pyc
 **/node_modules

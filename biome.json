@@ -14,7 +14,8 @@
       "!data/local",
       "!api/.venv",
       "!tools/statement-eval/.venv",
-      "!tools/statement-eval/synthetic"
+      "!tools/statement-eval/synthetic",
+      "!docs/user-guide/glossary.json"
     ]
   },
   "formatter": {

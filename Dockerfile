@@ -49,12 +49,15 @@ FROM ${PYTHON_IMAGE}
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 COPY --from=build /opt/venv /opt/venv
 COPY --from=web /src/dist /app/static
+# 会話で AI が読む文書（#304。使い方・判定の決まり・用語集の写し）。API が LOSS_NOTE_DOCS_DIR から起動の 1 回読む（配らない）
+COPY docs/user-guide /app/docs
 # STATIC_DIR があるときだけ API が画面の静的ファイルも配る（api/src/loss_note_api/web.py）。
 # GOOGLE_CLOUD_PROJECT（必須）は実行時の環境変数（infra/prod）。エミュレーターの接続先は持たない（ADR-0004 の verify）
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     STATIC_DIR=/app/static \
+    LOSS_NOTE_DOCS_DIR=/app/docs \
     PORT=8080
 WORKDIR /app
 USER 10001

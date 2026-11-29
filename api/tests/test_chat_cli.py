@@ -19,6 +19,7 @@ import pytest
 claude_agent_sdk = pytest.importorskip("claude_agent_sdk")
 
 from helpers.fake_messages_api import (  # noqa: E402
+    DOC_TOOL,
     EXCHANGED,
     SIG,
     TEXT_PARTS,
@@ -26,7 +27,7 @@ from helpers.fake_messages_api import (  # noqa: E402
     TOOL_INPUT,
     FakeMessagesApi,
 )
-from statement_read import agent_reader, app_settings, pricing  # noqa: E402
+from statement_read import agent_reader, app_settings, chat_docs, pricing  # noqa: E402
 from statement_read.chat import RESUME_PROMPT, ChatSender, ChatTool, to_cli_name  # noqa: E402
 
 from loss_note_api import chat_request  # noqa: E402
@@ -193,12 +194,14 @@ def test_tool_roundtrip_through_real_cli(parent):
 
 def test_max_tokens_recovery_requests_are_counted_in_reserve(parent):
     """レビューの指摘 1: 答えが最大出力に届いて止まると、CLI は max_turns = 1 でも「続きを書け」の要求を自分で足す。
-    その回数（1 + 3 = 4 回）を予約額の式の turn に入れている（APP_CHAT_RESERVE_TURNS）。終わりは error max_tokens"""
+    その回数（1 + 3 = 4 回）を予約額の式の turn に入れている（APP_CHAT_RESERVE_TURNS = turn の上限 + 3。#304 で turn の
+    上限が 2 になり、読みの turn の後でも続きは 3 回 = test_read_doc_and_max_tokens_stay_within_reserve_turns）。
+    終わりは error max_tokens"""
     msgs = [user("架空の長い答えになる問い")]
     with FakeMessagesApi("max_tokens") as api:
         evs = run(sender(api), msgs)
         posts = api.posts()
-    assert len(posts) == app_settings.APP_CHAT_RESERVE_TURNS == 4
+    assert len(posts) == 1 + 3 and len(posts) <= app_settings.APP_CHAT_RESERVE_TURNS
     assert evs[-1]["type"] == "error" and evs[-1]["code"] == "max_tokens"
     # 続きの要求ごとの本文の伸びは前の出力の分だけ（式の「前の出力 M を書き込みとして数える」の前提）
     sizes = [len(json.dumps(p["body"], ensure_ascii=False).encode()) for p in posts]
@@ -275,3 +278,78 @@ def test_chat_api_end_to_end_through_real_cli(parent, monkeypatch):
     assert set(names[2:-1]) == {"text"}
     # 文脈は最後の本人の発言の先頭の block
     assert strip(posts[0]["body"]["messages"])[-1]["content"][0]["text"] == '<context>{"screen":"home"}</context>'
+
+
+# ---- #304: 文書の道具 read_doc（AC-6）----
+
+DOCS = chat_docs.load(Path(__file__).resolve().parents[2] / "docs" / "user-guide")
+
+
+def doc_sender(api: FakeMessagesApi) -> ChatSender:
+    assert DOCS is not None
+    return sender(api, docs=DOCS)
+
+
+def test_read_doc_through_real_cli(parent):
+    """AC-6: 本物の CLI が read_doc を呼ぶと、フックが通して API の中の関数が節を返し、その結果が次の上流の要求に
+    届く。上流は 2 回（読み + 答え）。事象・final には read_doc が出ない"""
+    with FakeMessagesApi("doc") as api:
+        s = doc_sender(api)
+        evs = run(s, [user("架空の問い（用語）")])
+        posts = api.posts()
+    assert len(posts) == 2
+    assert DOC_TOOL in [t["name"] for t in posts[0]["body"].get("tools") or []]
+    results = [b for m in posts[1]["body"]["messages"] if m["role"] == "user" and isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_result"]
+    assert len(results) == 1
+    content = results[0]["content"]
+    text = content if isinstance(content, str) else "".join(c.get("text", "") for c in content)
+    assert text.startswith("[用語集 lc「LC」]"), text[:200]
+    assert {"type": "doc"} in evs and not [e for e in evs if e["type"] == "tool_use"]
+    final = evs[-1]
+    assert final["type"] == "final" and final["content"] == [{"type": "text", "text": "".join(TEXT_PARTS)}]
+    meta = [e for e in evs if e["type"] == "meta" and "doc_reads" in e]
+    assert meta and meta[0]["doc_reads"] == 1
+    assert s.hooked == [DOC_TOOL] and s.tool_calls == 0
+    # 予約額の入力の上界の前提: 読みの後の要求も、本文 + 指示 + 文書の道具の定義 + 読んだ量 + 上乗せ以下
+    sent = len(json.dumps(posts[1]["body"], ensure_ascii=False).encode("utf-8"))
+    bound = (chat_request.input_bytes([user("架空の問い（用語）")], SYSTEM, (), docs=True)
+             + chat_docs.request_tokens_bound() + pricing.CLI_OVERHEAD_TOKENS)
+    assert sent <= bound, (sent, bound)
+
+
+def test_read_doc_and_max_tokens_stay_within_reserve_turns(parent):
+    """AC-6: 読みの turn の後に答えが最大出力に届いても、上流の呼び出しの回数は予約額の式の turn 以下"""
+    with FakeMessagesApi("doc_max_tokens") as api:
+        evs = run(doc_sender(api), [user("架空の長い答えになる問い")])
+        posts = api.posts()
+    assert len(posts) == 1 + 1 + 3 == app_settings.APP_CHAT_RESERVE_TURNS  # 読み + 答え + CLI の続き 3 回
+    assert evs[-1]["type"] == "error" and evs[-1]["code"] == "max_tokens"
+
+
+def test_read_doc_every_turn_stops_at_max_turns(parent):
+    """AC-6: 毎回 read_doc を呼ぶ AI でも、上流の呼び出しは turn の上限（2）で止まる"""
+    with FakeMessagesApi("doc_again") as api:
+        evs = run(doc_sender(api), [user("架空の問い")])
+        posts = api.posts()
+    assert len(posts) == app_settings.APP_CHAT_MAX_TURNS
+    # 読もうとしたまま終わった答えは、画面が道具を待たないように docs_limit（見える文が無ければ画面は「答えられません
+    # でした」）
+    assert evs[-1]["type"] == "final" and evs[-1]["stop_reason"] == "docs_limit" and evs[-1]["content"] == []
+    assert not [e for e in evs if e["type"] == "tool_use"]
+
+
+def test_max_tokens_before_read_stays_within_reserve_turns(parent):
+    """#304 のレビュー S1: 読みの前の turn が最大出力で止まり、CLI の続きの要求で read_doc を呼び、答えがまた最大出力に
+    届く筋。同梱の CLI 2.1.316 は続きの 3 回を turn ごとに数える（止めなければ 1 + 1 + 1 + 3 = 6 回を手元で観測）ので、
+    フックは最初の上流の message の read_doc だけを通し、続きの後の read_doc は要求を終える。上流は 2 回で、
+    予約額の turn（5）の内側"""
+    with FakeMessagesApi("mt_then_doc") as api:
+        evs = run(doc_sender(api), [user("架空の長い答えになる問い")])
+        posts = api.posts()
+    assert len(posts) <= app_settings.APP_CHAT_RESERVE_TURNS
+    # 続きの要求（2 つ目の message）の read_doc はフックが止める = 読みも答えの turn も無い
+    assert len(posts) == 2 and not any(
+        b.get("type") == "tool_result" for p in posts for m in p["body"]["messages"] if isinstance(m["content"], list)
+        for b in m["content"])
+    assert {"type": "doc"} in evs and evs[-1]["type"] in ("final", "error")

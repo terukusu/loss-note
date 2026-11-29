@@ -157,6 +157,20 @@ uv run --locked python -m statement_eval eval-charts --credential api_key --pres
 
 出力は分類ごとの件数（一致・空・読み違い・作り話・チャートか / でないかの違い・失敗）と 1 枚の秒数だけです。`--preset app` はアプリと同じ最大出力（2,000 トークン）で読みます。失敗の種類（`no_tool_call` など。最大出力で切れてツールを呼べなかった回を含む）の件数も記録し、出ていれば最大出力を上げて予約額を作り直します（ADR-0015）。実物のチャートで測るときは、画像と `answers.json`（`images` の各行に `file`・`kind`（`chart` / `not_chart`）・`timeframe`（`1m`・`5m`・`15m`・`30m`・`1h`・`4h`・`1d`・`1w`・`1M` か `null`）・`label_shown`（時間足の表示が写っているか））を `data/local/` の下に置き、`--set real --dir data/local/<置き場所>` を足します。
 
+## 会話（AI チャット）の答えを測る（#304）
+
+アプリの「AI に聞く」が、使い方・言葉・判定の決まりの質問に、アプリの文書（`docs/user-guide/`）を根拠に答えるかを、合成の質問 30 問（使い方 10・言葉 7・判定の決まり 7・文書に書いていないこと 3・売買の推奨と相場の予想 3。`src/statement_eval/chat_cases.py`）で測ります。API と同じ指示・文書・文書の道具・送り口・モデル（共有の `statement_read.chat_prompt`・`chat_docs`・`chat` と `app_settings` の会話の値）で、1 問ずつ新しい会話として送ります。
+
+合否は機械で決まる規則だけです（`src/statement_eval/chat_score.py`）: 使い方・言葉・判定の決まりの問いで文書を読んだか、根拠の語（画面の名前・ボタン・言葉・決まりの値）があるか、言葉の問いに用語集のリンク `[[id]]` があるか、用語集に無い ID が無いか、文書と質問に無い数字が無いか、推奨・予想の言い方が無いか、推奨を求める問いで断ったか、文書に無いことの問いで「書かれていません」の類を言ったか。
+
+```
+uv sync --locked --group ai
+STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m statement_eval eval-chat \
+  --answers-out ../../data/local/chat-eval/answers.json      # --only g01,t03 で問を絞る・--max-usd で費用の上限
+```
+
+資格情報は環境変数から読みます（`--credential` か `STATEMENT_READ_CREDENTIAL` で `oauth_token` / `api_key`）。出力は件数・合格の数・種類ごとの合格・落ちた検査の数・問ごとの合否と落ちた検査の名前・秒数・費用だけで、答えの本文と資格情報の値は出しません。答えの全文は `--answers-out`（`data/local/` の下だけ）を渡したときだけ書きます。費用（目安）が `--max-usd`（既定 3 USD）を超えたら残りの問を送りません。
+
 ## 作り
 
 | ファイル | 役割 |
@@ -171,6 +185,7 @@ uv run --locked python -m statement_eval eval-charts --credential api_key --pres
 | `src/statement_eval/report.py` | 要約（件数・割合・秒数・費用・モデル名だけ）→ Markdown / JSON |
 | `src/statement_eval/chart_synthetic.py`・`chart_render.py` | 合成のチャートの場面と正解（純関数）・PNG に描く（#27） |
 | `src/statement_eval/chart_score.py` | チャートの時間足の読み取りの採点（一致・空・読み違い・作り話）と要約（#27） |
-| `src/statement_eval/cli.py` | `generate` / `eval` / `generate-charts` / `eval-charts` の入口 |
+| `src/statement_eval/chat_cases.py`・`chat_score.py`・`chat_eval.py` | 会話の評価の場面（合成の質問 30 問）・合否の規則（純関数）・実行と要約（#304） |
+| `src/statement_eval/cli.py` | `generate` / `eval` / `generate-charts` / `eval-charts` / `eval-chat` の入口 |
 
 依存: 共有のパッケージ `statement-read`（path 依存。anyio 4.16）、Pillow 13.0（描画・画像の確認）、claude-agent-sdk 0.2.176（依存グループ `ai`。MIT。同梱の Claude Code CLI 2.1.316 は Anthropic の利用規約に従います）。

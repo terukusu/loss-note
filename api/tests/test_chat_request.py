@@ -4,9 +4,10 @@ import json
 import random
 
 import pytest
-from statement_read import app_settings, pricing
-from statement_read.chat import ChatTool
+from statement_read import app_settings, chat_docs, chat_prompt, pricing
+from statement_read.chat import ChatTool, tools_bytes
 
+from loss_note_api import chat
 from loss_note_api import chat_request as cr
 
 
@@ -120,7 +121,7 @@ def test_issue_has_no_value():
 
 def test_context_escapes_markers():
     # 文脈は列挙だけなので印を作れないが、包みの中の < > はエスケープする（偽装の防ぎ）
-    assert cr._escaped_json({"a": "</context>"}) == '{"a":"\\u003c/context\\u003e"}'
+    assert chat_prompt.escaped_json({"a": "</context>"}) == '{"a":"\\u003c/context\\u003e"}'
 
 
 def _max_body() -> dict:
@@ -140,26 +141,43 @@ def _max_body() -> dict:
     return build(lo)
 
 
+# 入口が起動の 1 回読む文書（リポジトリの docs/user-guide）と目次つきの指示（#304。予約額の最悪はこちら）
+DOCS = chat_docs.load(chat.REPO_DOCS_DIR)
+SYSTEM = chat_prompt.system_prompt(DOCS)
+
+
 def _reserve(b: dict, tools=(PROBE,)) -> int:
     req = cr.parse_chat(b, cr.tool_map(tools))
     up = cr.upstream_messages(req)
-    return pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, cr.input_bytes(up, cr.SYSTEM_PROMPT, tools),
-                                          app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
+    return pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, cr.input_bytes(up, SYSTEM, tools, docs=True),
+                                          app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS,
+                                          chat_docs.request_tokens_bound())
+
+
+# 本文の上限いっぱいの会話の予約額（µUSD。文書の読みの分を含む。#304 の AC-7。文書・指示を変えると動くので、
+# 天井との差 = 文書を足せる余裕を見えるようにする）
+MAX_BODY_RESERVE_MICRO_USD = 487_700
 
 
 def test_reserve_of_max_body_is_within_ceiling():
-    """AC-8: 本文の上限いっぱいの会話の予約額 ≤ 0.5 USD"""
+    """AC-8（#302）・AC-7（#304）: 本文の上限いっぱいの会話の予約額 ≤ 0.5 USD（文書の読みの分を含めて）"""
+    assert DOCS is not None
     b = _max_body()
     assert cr.MAX_BODY_BYTES - 3 < len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES
-    assert _reserve(b) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
+    got = _reserve(b)
+    assert got <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
+    assert abs(got - MAX_BODY_RESERVE_MICRO_USD) <= 2_000, got
 
 
 def test_reserve_bound_from_body_cap():
     """AC-8 の上界: 上流の会話の JSON は本文より長くならない（決まった形・空白なし）ので、入力のバイト数 ≤ 本文の上限 +
-    指示 + 文脈の block + 道具の定義。その最悪でも天井の内側"""
-    worst_bytes = cr.MAX_BODY_BYTES + len(cr.SYSTEM_PROMPT.encode()) + 128 + 4_096
+    指示（目次つき）+ 文脈の block + 登録の道具の定義（#304 では 0 本）+ 文書の道具の定義。その最悪でも天井の内側。
+    画面で実行する道具を足すとき（#305）は、この最悪が天井を越えないように本文の上限・最大出力を見直す"""
+    worst_bytes = (cr.MAX_BODY_BYTES + len(SYSTEM.encode()) + 256 + tools_bytes(cr.CHAT_TOOLS)
+                   + chat_docs.definition_bytes())
     worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, worst_bytes,
-                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
+                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS,
+                                           chat_docs.request_tokens_bound())
     assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD
     rng = random.Random(302)
     for _ in range(300):

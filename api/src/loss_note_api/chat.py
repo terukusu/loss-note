@@ -28,18 +28,27 @@
 
 ログ（``event=chat``）: 理由・時間・``turn``（new / continue）・``messages``（発言の数）・``chars``（本人の文の字数の
 合計）・``rounds``・``tool_uses``・``stop``・``accepted_ms``・``spawn_ms``・``first_text_ms``・``limit_ms``・``token_ms``・
-``read_ms`` だけ。会話の本文・道具の入出力・uid・メールは出さない。同意は ``event=chat_consent``・``reason``。
+``read_ms``・``doc_reads``・``doc_calls``・``doc_bytes`` だけ。会話の本文・道具の入出力・節の ID・uid・メールは
+出さない。同意は ``event=chat_consent``・``reason``。
+
+文書（#304）: AI が読める使い方・判定の決まり・用語集（``statement_read.chat_docs``）の索引を ``register`` の 1 回だけ
+受け取り（``create_app`` が置き場 ``LOSS_NOTE_DOCS_DIR`` から読む）、読めれば指示に目次を足し、文書の道具 read_doc を
+送り口に渡す。read_doc は API の中で実行し、呼び出しと結果は SSE・done に出さない（進み具合 ``progress {phase: tool}``
+だけ）。予約額は 1 要求で読む文書の上界（``chat_docs.request_tokens_bound``）を足して数える。読めない起動では目次も
+道具も出さない（会話は答える）。起動のログ ``event=chat_docs``・``docs``（ok / unavailable）。
 """
 
 import json
 import threading
 import time
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 from flask import Blueprint, Response, g, jsonify, request
-from statement_read import app_settings, pricing
+from statement_read import app_settings, chat_docs, pricing
 from statement_read.agent_reader import FEDERATION, credential_names_in
 from statement_read.chat import ChatSender, ChatTool
+from statement_read.chat_prompt import system_prompt
 
 from loss_note_api import chat_request, read_limits, schema
 from loss_note_api.logs import log_event
@@ -55,8 +64,12 @@ MAX_CONCURRENT = 2
 SSE_TYPE = "text/event-stream; charset=utf-8"
 # 日の文書の会話の回数の鍵（明細・チャートの読み取りは count。#302 の決定 = 回数は種類ごと・費用は共有）
 CHAT_COUNTER = "chatCount"
+# AI が読める文書の置き場（#304）。イメージは Dockerfile が /app/docs に置いて渡す。無ければリポジトリの docs/user-guide
+DOCS_DIR_ENV = "LOSS_NOTE_DOCS_DIR"
+REPO_DOCS_DIR = Path(__file__).resolve().parents[3] / "docs" / "user-guide"
 # ログに出す stop_reason（決まった語だけ。ほかは other）
-STOP_REASONS = frozenset({"end_turn", "tool_use", "max_tokens", "refusal", "stop_sequence", "pause_turn"})
+STOP_REASONS = frozenset({"end_turn", "tool_use", "max_tokens", "refusal", "stop_sequence", "pause_turn",
+                          "docs_limit"})
 
 
 def sse(event: str, data: Mapping) -> str:
@@ -93,6 +106,13 @@ def _invalid(issues: list[dict]) -> Response:
     return res
 
 
+def docs_from_env(env: Mapping[str, str]) -> chat_docs.Docs | None:
+    """起動の 1 回: 文書の索引を読む（読めなければ None。理由の文言・パスはログに出さない）"""
+    docs = chat_docs.load(env.get(DOCS_DIR_ENV) or REPO_DOCS_DIR)
+    log_event(event="chat_docs", docs="ok" if docs is not None else "unavailable")
+    return docs
+
+
 def consent_of(doc: Mapping | None) -> bool:
     """本人の設定の文書 → 今の版の同意があるか"""
     return isinstance(doc, Mapping) and doc.get("consentVersion") == CONSENT_VERSION
@@ -109,11 +129,15 @@ def register(
     extra_env: Mapping[str, str] | None = None,
     deadline_seconds: float = app_settings.APP_CHAT_DEADLINE_SECONDS,
     max_concurrent: int = MAX_CONCURRENT,
+    docs: chat_docs.Docs | None = None,
 ) -> None:
     """記録の API の blueprint（認証済み）に会話の入口を足す。tools は画面で実行する道具の登録（テストは試しの道具を
-    渡す）。extra_env はテストだけ（偽の上流。本番の create_app は渡さない）"""
+    渡す）。extra_env はテストだけ（偽の上流。本番の create_app は渡さない）。docs は AI が読める文書の索引（None =
+    読めない起動。目次も道具も出さない。#304）"""
     tool_by_name = chat_request.tool_map(tools)
     gate = threading.BoundedSemaphore(max_concurrent)
+    system = system_prompt(docs)
+    doc_tokens = chat_docs.request_tokens_bound() if docs is not None else 0
 
     # ── 同意 ──
     @bp.get(CONSENT_PATH)
@@ -179,11 +203,10 @@ def register(
         rec.update(turn="continue" if req.continuation else "new", messages=len(req.messages), chars=req.user_chars,
                    rounds=req.rounds)
         upstream = chat_request.upstream_messages(req)
-        system = chat_request.SYSTEM_PROMPT
         model = app_settings.APP_CHAT_MODEL
         reserve = pricing.chat_reserve_micro_usd(
-            model, chat_request.input_bytes(upstream, system, tools), app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
-            app_settings.APP_CHAT_RESERVE_TURNS)
+            model, chat_request.input_bytes(upstream, system, tools, docs=docs is not None),
+            app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS, doc_tokens)
         if reserve > app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD:
             return reject(invalid([{"field": "", "kind": "tooLarge"}]), "reserve_ceiling")
 
@@ -238,7 +261,8 @@ def register(
                 return fail(429, "chat_limited", f"limited_{decision}")
 
             sender = ChatSender(config.credential, config.values, model=model, effort=app_settings.APP_CHAT_EFFORT,
-                                system=system, tools=tools, max_output_tokens=app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
+                                system=system, tools=tools, docs=docs,
+                                max_output_tokens=app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
                                 max_turns=app_settings.APP_CHAT_MAX_TURNS, identity_token=token,
                                 extra_env=extra_env)
             del token
@@ -274,8 +298,15 @@ def register(
                 for ev in stream:
                     kind = ev["type"]
                     if kind == "meta":
-                        if isinstance(ev.get("spawn_ms"), int):
-                            rec["spawn_ms"] = ev["spawn_ms"]
+                        for key in ("spawn_ms", "doc_reads", "doc_calls", "doc_bytes"):
+                            if isinstance(ev.get(key), int):
+                                rec[key] = ev[key]
+                        continue
+                    if kind == "doc":
+                        # 文書の道具 read_doc の呼び出し（中身は出さない。画面には「調べています」）
+                        if phase != "tool":
+                            phase = "tool"
+                            yield sse("progress", {"phase": "tool"})
                         continue
                     if kind == "thinking":
                         if phase != "thinking":

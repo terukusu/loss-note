@@ -31,7 +31,7 @@ from flask import Flask, Request, Response, g, request
 from statement_read.agent_reader import scrub_process_env
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from loss_note_api import allowlist, logs, schema, statement_read, warmup, web
+from loss_note_api import allowlist, chat, logs, schema, statement_read, warmup, web
 from loss_note_api.auth import TokenVerifier
 from loss_note_api.read_limits import ReadLimits, limits_from_env
 from loss_note_api.routes import error, invalid, make_blueprint, make_unconfigured_blueprint
@@ -129,10 +129,14 @@ def create_app(
         app.extensions["statement_read_warm"] = read_config.warm
         records = store or FirestoreStore(runtime.project_id)
         verifier = TokenVerifier(runtime)
+        # 会話で AI が読める文書（#304。起動の 1 回。テストは chat_options の docs で差し替えられる）
+        chat_opts = dict(chat_options or {})
+        if "docs" not in chat_opts:
+            chat_opts["docs"] = chat.docs_from_env(env)
         app.register_blueprint(
             make_blueprint(records, verifier, clock, read_config,
                            allowed=allowlist.policy_for(runtime.mode, env),
-                           read_limits=read_limits or limits_from_env(env), chat_options=chat_options)
+                           read_limits=read_limits or limits_from_env(env), chat_options=chat_opts)
         )
         # 起動の準備（#60）: 資格情報の名前を外した後（背後のスレッドを起こすのはここから）。準備は裏のスレッドで進め、
         # 返るのを待たない（待つと眠っていたインスタンスの最初の HTML が準備の約 3.4 秒ぶん遅れ、スマホのホーム画面から

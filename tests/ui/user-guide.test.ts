@@ -1,0 +1,229 @@
+// 利用者向けの使い方の文書（docs/user-guide/。Issue #304）の検査。
+// (1) 会話で AI が読む用語集の写し docs/user-guide/glossary.json が、画面の用語集（ui/src/lib/glossary.ts）と同じ
+//     （ずれたら `UPDATE_FIXTURES=1 npx vitest run tests/ui/user-guide.test.ts` で書き直す。API は写しだけを読む）
+// (2) 使い方・判定の決まりに、画面ごと・判定の決まりの節がそろっている
+// (3) 文書に ui-guidelines 8 章の「使わない言葉」が 0 件（8.4 の変えない言葉を除く）
+// (4) 会話のシートの質問の例（chatPresets）ごとに、答えの根拠になる節が文書にある
+import { describe, expect, it } from 'vitest';
+import uiGuide from '../../docs/ui-guidelines.md?raw';
+import guideMd from '../../docs/user-guide/guide.md?raw';
+import rulesMd from '../../docs/user-guide/rules.md?raw';
+import { type ChatScreen, chatPresets } from '../../ui/src/lib/chat';
+import { GLOSSARY, GLOSSARY_GROUPS } from '../../ui/src/lib/glossary';
+
+const node = (
+  globalThis as unknown as {
+    process: {
+      env: Record<string, string | undefined>;
+      getBuiltinModule(id: 'node:fs'): {
+        readFileSync(p: URL, enc: 'utf8'): string;
+        writeFileSync(p: URL, data: string): void;
+      };
+    };
+  }
+).process;
+const fs = node.getBuiltinModule('node:fs');
+const GLOSSARY_JSON = new URL('../../docs/user-guide/glossary.json', import.meta.url);
+
+/** AI に渡す用語集の写し（判定の記号・設計書の節の番号は渡さない。説明の文の [[id]] はそのまま） */
+function glossaryDocument() {
+  return {
+    version: 1,
+    groups: GLOSSARY_GROUPS.map((g) => ({ id: g.id, name: g.name })),
+    terms: GLOSSARY.map((t) => ({
+      id: t.id,
+      term: t.term,
+      label: t.label,
+      group: t.group,
+      summary: t.summary,
+      body: [...t.body],
+      ...(t.items ? { items: t.items.map((i) => ({ name: i.name, text: i.text })) } : {}),
+      ...(t.example ? { example: t.example } : {}),
+    })),
+  };
+}
+
+/** Markdown の番号つきの見出し → 番号と見出し（コードブロックの外。番号の段の数が見出しの段と合うもの） */
+function sections(md: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let fence = false;
+  for (const line of md.split('\n')) {
+    if (/^ {0,3}(```|~~~)/.test(line)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence) continue;
+    const m = /^(#{2,4}) +([0-9]{1,2}(?:\.[0-9]{1,2}){0,2})\.? +(.+?) *$/.exec(line);
+    if (m && (m[2] ?? '').split('.').length === (m[1] ?? '').length - 1)
+      out.set(m[2] ?? '', m[3] ?? '');
+  }
+  return out;
+}
+
+const GUIDE = sections(guideMd);
+const RULES = sections(rulesMd);
+
+describe('用語集の写し（AC-2）', () => {
+  it('docs/user-guide/glossary.json は画面の用語集と同じ（ずれたら UPDATE_FIXTURES=1 で書き直す）', () => {
+    const built = glossaryDocument();
+    const json = `${JSON.stringify(built, null, 2)}\n`;
+    if (node.env.UPDATE_FIXTURES === '1') fs.writeFileSync(GLOSSARY_JSON, json);
+    expect(JSON.parse(fs.readFileSync(GLOSSARY_JSON, 'utf8'))).toEqual(built);
+    expect(built.terms).toHaveLength(GLOSSARY.length);
+  });
+});
+
+describe('使い方・判定の決まりの節（AC-1）', () => {
+  const titles = (m: Map<string, string>) => [...m.values()].join('\n');
+  it.each([
+    'はじめに',
+    'ホーム',
+    '記録する',
+    '1 段目「スクショを入れる」',
+    '2 段目「振り返る」',
+    '決済明細の読み取り',
+    'チャート',
+    'まとめて選ぶ',
+    'オプションのポジション',
+    '取引の一覧',
+    '取引の詳細',
+    '取引を編集',
+    '両建て',
+    '振り返り',
+    '設定',
+    '用語集',
+    'AI に聞く',
+  ])('使い方に「%s」の節がある', (t) => {
+    expect(titles(GUIDE)).toContain(t);
+  });
+  it.each(['負けの判定', '勝ちの判定', 'R と 1R', '振り返りの指標'])(
+    '判定の決まりに「%s」の節がある',
+    (t) => {
+      expect(titles(RULES)).toContain(t);
+    },
+  );
+  it('節の番号は重ならず、子の番号は親の番号で始まる', () => {
+    for (const m of [GUIDE, RULES]) {
+      for (const id of m.keys()) {
+        const parent = id.split('.').slice(0, -1).join('.');
+        if (parent) expect(m.has(parent)).toBe(true);
+      }
+    }
+  });
+  it('判定の名前はバッジと同じ言葉で書く', () => {
+    for (const g of ['A いい損失', 'B 悪い損失', 'C 極悪な損失', '計画どおりの勝ち', '危ない勝ち'])
+      expect(rulesMd).toContain(g);
+  });
+});
+
+// ── 使わない言葉（wording.test.ts と同じ表の読み方） ──
+
+function tableRows(heading: string): string[][] {
+  const start = uiGuide.indexOf(`\n### ${heading}\n`);
+  if (start < 0) return [];
+  const rest = uiGuide.slice(start + 1);
+  const end = rest.search(/\n#{2,3} /);
+  const body = end < 0 ? rest : rest.slice(0, end);
+  return body
+    .split('\n')
+    .filter((l) => l.startsWith('|'))
+    .map((l) =>
+      l
+        .slice(1, l.endsWith('|') ? -1 : undefined)
+        .split('|')
+        .map((c) => c.trim()),
+    )
+    .slice(2);
+}
+const codes = (cell: string | undefined): string[] =>
+  [...(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? '');
+
+describe('文書の言葉（AC-1）', () => {
+  const banned = [
+    ...tableRows('8.1 操作の言葉').flatMap((r) => codes(r[1])),
+    ...tableRows('8.2 相場の用語').flatMap((r) => codes(r[2])),
+  ];
+  // 8.4 の変えない言葉（心理のタグの名前・決済の理由の選択肢・両建て など）は、語ごと除いてから探す
+  const keep = tableRows('8.4 変えない言葉').flatMap((r) => codes(r[0]));
+  it('使わない言葉の表を読めている', () => {
+    expect(banned.length).toBeGreaterThan(40);
+    expect(keep).toContain('両建て');
+  });
+  it.each([
+    ['guide.md', guideMd],
+    ['rules.md', rulesMd],
+  ])('%s に使わない言葉が無い', (_name, md) => {
+    const text = keep.reduce((acc, k) => acc.replaceAll(k, '\u0000'), md);
+    const hits = text
+      .split('\n')
+      .flatMap((line, i) => banned.filter((w) => line.includes(w)).map((w) => `${i + 1}: ${w}`));
+    expect(hits).toEqual([]);
+  });
+});
+
+// ── 質問の例の根拠（AC-9） ──
+
+/** 質問の例 → 答えの根拠の節（guide:番号 / rules:番号 / glossary:ID） */
+const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
+  このアプリの使い方を教えてください: ['guide:1.1', 'guide:1.2'],
+  計画どおりの勝ちと危ない勝ちの違いは何ですか: ['rules:4.1'],
+  'R とは何ですか': ['glossary:r', 'rules:2.2'],
+  記録するときのスクショの入れ方を教えてください: ['guide:3.2', 'guide:3.7'],
+  'エントリーした後に決めた LC はどう入力しますか': ['guide:3.9', 'glossary:lcDecided'],
+  '「LC を動かしたか」はどう答えればよいですか': ['guide:3.10', 'glossary:lcMove'],
+  編集の画面で直せる欄を教えてください: ['guide:6.1'],
+  '「今の値と比べる」とは何ですか': ['guide:6.2'],
+  '「LC を入る前に決めていたか」とは何ですか': ['glossary:lcDecided'],
+  一覧の判定の印の意味を教えてください: ['guide:4.1', 'rules:1.1'],
+  危ない勝ちとは何ですか: ['rules:4.1', 'glossary:judgment'],
+  'R が「—」になるのはなぜですか': ['guide:4.1', 'rules:1.2'],
+  この画面の見方を教えてください: ['guide:5.1', 'guide:7.2'],
+  'B 悪い損失になるのはどんなときですか': ['rules:3.2'],
+  'LC の物差しの見方を教えてください': ['glossary:ruler'],
+  振り返りの画面の見方を教えてください: ['guide:8.1'],
+  規律コストとは何ですか: ['rules:7.2', 'glossary:disciplineCost'],
+  計画どおり率とは何ですか: ['rules:7.1', 'glossary:planRate'],
+  許容リスクとは何ですか: ['glossary:riskTolerance', 'guide:9.1'],
+  口座と資金の設定の仕方を教えてください: ['guide:9.1'],
+  'AI チャットの上限を教えてください': ['guide:11.2', 'guide:9.4'],
+  'LC と TP の違いは何ですか': ['glossary:lc', 'glossary:tp'],
+  '「時間足を変えたか」とは何ですか': ['glossary:timeframeChange'],
+  '窓・滑りとは何ですか': ['glossary:gapSlip', 'rules:3.4'],
+};
+
+const SCREENS: readonly ChatScreen[] = [
+  'home',
+  'record',
+  'trades',
+  'review',
+  'reviewTable',
+  'reviewTrades',
+  'trade',
+  'tradeEdit',
+  'tradeFields',
+  'tradeComment',
+  'tradeGroup',
+  'settings',
+  'settingsAccounts',
+  'settingsInstruments',
+  'settingsAiUsage',
+  'settingsEmotions',
+  'settingsExport',
+  'glossary',
+];
+
+describe('質問の例の根拠（AC-9）', () => {
+  const exists = (ref: string): boolean => {
+    const [file, id = ''] = ref.split(':');
+    if (file === 'guide') return GUIDE.has(id);
+    if (file === 'rules') return RULES.has(id);
+    return GLOSSARY.some((g) => g.id === id);
+  };
+  it.each(SCREENS)('%s の質問の例はどれも根拠の節を持つ', (screen) => {
+    for (const q of chatPresets(screen)) {
+      const refs = PRESET_SOURCES[q];
+      expect(refs, q).toBeDefined();
+      for (const r of refs ?? []) expect(exists(r), `${q} → ${r}`).toBe(true);
+    }
+  });
+});

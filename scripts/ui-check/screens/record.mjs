@@ -2413,6 +2413,30 @@ export async function flows(kit) {
       });
     const path = (p) => new URL(p.url()).pathname;
     const focusId = (p) => p.evaluate(() => document.activeElement?.id ?? '');
+    /** navigator.userActivation.isActive を偽物にして、window.__actOff が真の間は false を返す（Playwright の付け直しを外す） */
+    const activationSwitch = (c) =>
+      c.addInitScript(() => {
+        const real = Object.getOwnPropertyDescriptor(Navigator.prototype, 'userActivation');
+        if (!real?.get) return;
+        Object.defineProperty(Navigator.prototype, 'userActivation', {
+          configurable: true,
+          get() {
+            const ua = real.get.call(this);
+            return {
+              get isActive() {
+                return window.__actOff ? false : ua.isActive;
+              },
+              get hasBeenActive() {
+                return ua.hasBeenActive;
+              },
+            };
+          },
+        });
+      });
+    const setActivation = (p, on) =>
+      p.evaluate((on) => {
+        window.__actOff = !on;
+      }, on);
     /** 1 段目の ［スクショを選ぶ］ を押して明細を 1 枚選ぶ（押した操作の中で 2 段目へ移る） */
     const pickStatement = async (p, fake) => {
       fake.read = { status: 200, rows: [READ_E1], holdMs: 0 };
@@ -2527,7 +2551,8 @@ export async function flows(kit) {
         await fillRecord(p, EX_E1);
         await p.locator('button[type="submit"]').click();
         await p.locator('#record-emotion-sheet[open]').waitFor({ timeout: 10000 });
-        await waitBack(p, 1, '保存の後の心理のシート');
+        // 保存の予約の段（［記録する］ を押した操作の中）+ シートの段。シートを閉じたら予約の段も戻る（#327 の R6）
+        await waitBack(p, 2, '保存の後の心理のシート');
         await p.goBack();
         await p
           .locator('#record-emotion-sheet[open]')
@@ -2537,17 +2562,18 @@ export async function flows(kit) {
         await p.goBack();
         await waitReady(p, '取引');
         expectEq(path(p), '/trades', '保存の後の戻る');
-        out.push('保存 → 心理のシート（段 1）→ 戻る = 閉じる → 取引');
+        out.push('保存 → 心理のシート（段 2 = 予約 + シート）→ 戻る = 閉じる（段 0）→ 取引');
         expectEq(errors.length, 0, 'ページのエラー');
       } finally {
         await c.close();
       }
     }
-    // 選ぶ画面で時間がかかる・選ばずに閉じる（#327 の続き）: ［スクショを選ぶ］ を押した操作の中で段を積んでおくので、選ぶまでに
-    // 6 秒かかっても（操作の一時的な有効が切れた後でも）2 段目の戻るは 1 段目へ。選ばずに閉じた（cancel）なら段を戻す。
-    // 待ちは waitForTimeout（ページの中で何も動かさない = Playwright の evaluate の操作扱いで有効を延ばさない）
+    // 選ぶ画面で時間がかかる・選ばずに閉じる（#327 の続き）: ［スクショを選ぶ］ を押した操作の中で段を積んでおくので、選んだ時点で
+    // 操作の一時的な有効が切れていても（Chrome は約 5 秒）2 段目の戻るは 1 段目へ。選ばずに閉じた（cancel）なら段を戻す。
+    // Playwright は評価のたびに有効を付け直すので、有効は偽物（actOff）で切る（back-layers・router が読む navigator.userActivation）
     {
       const { c, p, fake, errors } = await recordContext();
+      await activationSwitch(c);
       try {
         await p.setViewportSize({ width: 390, height: 844 });
         await fromTrades(p);
@@ -2556,15 +2582,22 @@ export async function flows(kit) {
         const opened = p.waitForEvent('filechooser');
         await p.locator('label[for="record-statement-file"]').click();
         const fc = await opened;
-        await p.waitForTimeout(6000);
+        // 選ぶ画面で 5 秒を超えた: 有効が切れた
+        await setActivation(p, false);
         await fc.setFiles([{ name: 'statement.png', mimeType: 'image/png', buffer: bytes }]);
         await p.locator('#record-lc').waitFor({ state: 'visible', timeout: 15000 });
-        await waitBack(p, 1, '6 秒かけて選んだ 2 段目');
+        expectEq(
+          await p.evaluate(() => navigator.userActivation.isActive),
+          false,
+          '選んだ時点の操作の有効',
+        );
+        await waitBack(p, 1, '有効が切れた後に選んだ 2 段目');
         await p.goBack();
         await p.locator('form.record[data-stage="input"]').waitFor({ timeout: 5000 });
-        await waitBack(p, 0, '6 秒かけて選んだ後の戻る');
-        expectEq(path(p), '/record', '6 秒かけて選んだ後の戻るの URL');
-        out.push('選ぶのに 6 秒 → 戻る = 1 段目');
+        await waitBack(p, 0, '有効が切れた後に選んだ後の戻る');
+        expectEq(path(p), '/record', '有効が切れた後に選んだ後の戻るの URL');
+        out.push('有効が切れた後に選ぶ → 戻る = 1 段目');
+        await setActivation(p, true);
         // 1 段目で選ぶ画面を開いて選ばずに閉じる → 段は戻り、戻る 1 回で前の画面
         const opened2 = p.waitForEvent('filechooser');
         await p.locator('label[for="record-statement-file"]').click();
@@ -2581,23 +2614,30 @@ export async function flows(kit) {
         await c.close();
       }
     }
-    // 例 #8（AC-9・経路 R6）: 保存の応答が 6 秒遅いときの心理のシートの段（測るだけ。積まれなければ ui-guidelines 9.3 の例外）
+    // 例 #8（AC-9・経路 R6）: 保存の応答が遅く、心理のシートが操作の有効の切れた後に開く。［記録する］ を押した操作の中で段を
+    // 持つ（保存の予約）ので、戻る 1 回でシートだけ閉じて記録する画面に残り、もう 1 回で前の画面（有効は偽物で切る）
     {
-      const { c, p, errors } = await recordContext({ delayMs: 6000 });
+      const { c, p, errors } = await recordContext({ delayMs: 1500 });
+      await activationSwitch(c);
       try {
         await p.setViewportSize({ width: 390, height: 844 });
         await fromTrades(p);
         await fillRecord(p, EX_E1);
         await p.locator('button[type="submit"]').click();
+        await setActivation(p, false);
         await p.locator('#record-emotion-sheet[open]').waitFor({ timeout: 15000 });
-        await p.waitForTimeout(500);
-        const n = await backOf(p);
+        await waitBack(p, 1, '有効が切れた後に開いた心理のシート');
         await p.goBack();
-        await p.waitForTimeout(800);
-        const where = path(p);
-        const open = (await p.locator('#record-emotion-sheet[open]').count()) > 0;
+        await p
+          .locator('#record-emotion-sheet[open]')
+          .waitFor({ state: 'detached', timeout: 5000 });
+        await waitBack(p, 0, '戻るで心理のシートを閉じた後');
+        expectEq(path(p), '/record', '戻るで心理のシートを閉じた後の URL');
+        await p.goBack();
+        await waitReady(p, '取引');
+        expectEq(path(p), '/trades', '保存の後の戻る（有効が切れた後）');
         out.push(
-          `R6 保存 6 秒: 心理のシートの段 ${n} · 戻る → ${where}${open ? '（シートは開いたまま）' : ''}`,
+          'R6 有効が切れた後に開いた心理のシート: 段 1 · 戻る = シートだけ閉じる · 戻る = 取引',
         );
         expectEq(errors.length, 0, 'ページのエラー（R6）');
       } finally {

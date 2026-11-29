@@ -345,7 +345,8 @@ export async function flows(kit) {
     }
   });
 
-  // ── チャートの枠で複数枚を選ぶ（BP4。#301・C87）: 明細を入れて 2 段目へ → 2 段目のチャートの枠で 2 枚 → 進み具合のシート（2 行。
+  // ── チャートの枠で複数枚を選ぶ（BP4。#301・C87）: 明細を入れて 2 段目へ → 明細を読んでいる間に 2 段目のチャートの枠で 2 枚 →
+  // 進み具合のシート（2 行。先頭に待っている先の 1 行 → 明細が読めると消える。
   // 読んでいる間は枠を変えない）→ 閉じて一度にエントリー時・決済時へ・フォーカスは押した枠。チャートのシートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・
   // 2 枚目は追加 1 へ。もう一度 2 枚 → Esc で ［キャンセル］ = 枠は変わらない
   await check('BP4', async () => {
@@ -360,17 +361,38 @@ export async function flows(kit) {
         mimeType: 'image/png',
         buffer: chart,
       }));
-      // 明細を 1 枚入れて 2 段目へ（明細の読み取りが終わってから 2 段目のチャートの枠に渡す）
+      // 明細を 1 枚入れて 2 段目へ。明細を読んでいる間に 2 段目のチャートの枠で 2 枚を選ぶ → 進み具合のシートの先頭に待っている先の
+      // 1 行（チャートは明細の後に送る）→ 明細が読み終わると 1 行が消えてチャートの行が進む（#301 の再レビュー R2）
+      fake.read = { ...fake.read, holdMs: 2500 };
       await p.locator('#record-statement-file').setInputFiles({
         name: 's05.png',
         mimeType: 'image/png',
         buffer: synthetic,
       });
-      await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+      await p.locator('#record-mini-entry-file').waitFor({ state: 'attached', timeout: 5000 });
       await p.locator('#record-mini-entry-file').setInputFiles(two);
       const batch = p.locator('#record-batch-sheet');
       await batch.waitFor({ state: 'visible', timeout: 5000 });
       expectEq(await batch.locator('.batch__row').count(), 2, '進み具合のシートの行');
+      expectEq(
+        (await batch.locator('.batch__wait').textContent())?.trim(),
+        '明細の読み取りが終わってから読みます（明細を読み取り中…）',
+        '明細を読んでいる間の待っている先の 1 行',
+      );
+      expectEq(
+        (await batch.locator('.batch__row').allTextContents()).every((t) =>
+          t.includes('待っています'),
+        ),
+        true,
+        '明細を読んでいる間のチャートの行（待っています）',
+      );
+      expectEq(fake.chartReads, 0, '明細を読んでいる間の時間足の読み取りの要求');
+      await batch.locator('.batch__wait').waitFor({ state: 'detached', timeout: 10000 });
+      await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+      await batch
+        .locator('.batch__row', { hasText: '読み取り中…' })
+        .first()
+        .waitFor({ timeout: 5000 });
       expectEq(
         (await batch.locator('.batch__lead').textContent())?.trim(),
         '2 枚を読み取っています',
@@ -429,7 +451,7 @@ export async function flows(kit) {
         'キャンセルの後の決済時',
       );
       expectEq(errors.length, 0, 'ページのエラー');
-      return '明細 → 2 段目の枠で 2 枚 → シート 2 行 → 閉じてエントリー時・決済時・押した枠へフォーカス。シートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・追加 1。追加 2 で 2 枚 → Esc で枠は変わらない';
+      return '明細を読んでいる間に 2 段目の枠で 2 枚 → シート 2 行・先頭に「明細の読み取りが終わってから読みます」（チャートは送らない）→ 明細が読めると消えてチャートの行が読み取り中へ → 閉じてエントリー時・決済時・押した枠へフォーカス。シートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・追加 1。追加 2 で 2 枚 → Esc で枠は変わらない';
     } finally {
       await c.close();
     }

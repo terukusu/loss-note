@@ -653,7 +653,7 @@ async function motionChecks({ browser, base, signedIn, check, expectEq }) {
     });
     await act();
     // 詳細は読めた後の見出し（銘柄と向き）まで待つ
-    await waitReady(p, h1 === '取引の詳細' ? 'US30 · L ロング' : h1);
+    await waitReady(p, h1 === '取引の詳細' ? 'US30 · L' : h1);
     await settle(p);
     return p.evaluate(() => ({
       vt: window.__vt ?? [],
@@ -664,7 +664,7 @@ async function motionChecks({ browser, base, signedIn, check, expectEq }) {
     expectEq(got.vt.length, 1, `${what}: 動きの開始の数`);
     expectEq(got.vt[0]?.motion, motion, `${what}: 動きの種類`);
     // 詳細の見出しは読み込みの間「取引の詳細」、読めたら銘柄と向き（撮影の前に読めることもある）
-    const want = h1 === '取引の詳細' ? /^(取引の詳細|US30 · L ロング)$/ : new RegExp(`^${h1}$`);
+    const want = h1 === '取引の詳細' ? /^(取引の詳細|US30 · L)$/ : new RegExp(`^${h1}$`);
     if (!want.test(got.vt[0]?.h1 ?? ''))
       throw new Error(`${what}: 撮影の直前の見出し ${JSON.stringify(got.vt[0]?.h1)}（期待 ${h1}）`);
     expectEq(got.vt[0]?.focused, true, `${what}: 撮影の直前に見出しにフォーカス`);

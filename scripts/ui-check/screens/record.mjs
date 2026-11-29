@@ -877,7 +877,7 @@ export async function flows(kit) {
             .locator('#record-fields-sheet[open]')
             .waitFor({ state: 'visible', timeout: 5000 });
           await settleSheet(p);
-          await seg(p, 'L / S', 'S ショート').click();
+          await seg(p, 'L / S', 'S').click();
           await closeSheets(p);
           await p.locator('.rsum__chip').first().waitFor();
         },

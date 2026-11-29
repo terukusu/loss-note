@@ -336,8 +336,8 @@ export function TradeCoreFields(p: TradeFieldsProps) {
           value={d.side}
           onChange={set('side')}
           options={[
-            { value: 'L', label: 'L ロング' },
-            { value: 'S', label: 'S ショート' },
+            { value: 'L', label: 'L' },
+            { value: 'S', label: 'S' },
           ]}
         />
       )}

@@ -491,7 +491,7 @@ export function orphanNotice(state: Pick<EditState, 'orphans'>): string | null {
  */
 export function TradeEditView(p: TradeEditViewProps) {
   const saving = p.state.phase === 'saving' || p.state.phase === 'saved';
-  // 題は「どの取引か」（詳細と同じ「US30 · L ロング」）と「決済 11/09 14:30 · 編集中」。読み上げは「US30 L の取引を編集」（#280・C83）
+  // 題は「どの取引か」（詳細と同じ「US30 · L」）と「決済 11/09 14:30 · 編集中」。読み上げは「US30 L の取引を編集」（#280・C83）
   const heading = editHeading(p.state.trade, p.state.instruments, p.now ?? Date.now());
   return (
     <>

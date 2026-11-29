@@ -57,12 +57,12 @@ export const UNKNOWN_INSTRUMENT = '銘柄が見つかりません';
 /** ホームに出す直近の件数 */
 export const RECENT_COUNT = 5;
 
-export const SIDE_TEXT = { L: 'L ロング', S: 'S ショート' } as const;
+export const SIDE_TEXT = { L: 'L', S: 'S' } as const;
 /** 一覧の行の L / S（記号だけ。読み上げは SIDE_TEXT） */
 export const SIDE_SHORT = { L: 'L', S: 'S' } as const;
 /**
  * 取引の向きの文字（C86。#293）。足を持つ取引は建てたときの Δ・ベガの向き（出なければ目線）、そうでなければ L / S。
- * short = 一覧・ホームの行・トースト（「ΔL ベガS」/「L」）、full = 詳細の題・読み上げ・「すべての欄」（「Δ ロング · ベガ ショート」/「L ロング」）
+ * short = 一覧・ホームの行・トースト（「ΔL νS」/「L」）、full = 詳細の題・読み上げ・「すべての欄」（「Δ L · ν S」/「L」）
  */
 export function sideTextOf(
   t: Pick<StoredTrade, 'record' | 'snapshot'>,
@@ -97,7 +97,7 @@ export interface TradeRow {
   readonly instrumentName: string;
   /** 口座の名前（口座が 2 つ以上のときだけ。U16） */
   readonly accountName?: string;
-  /** L / S（記号だけ）。足を持つ取引は Δ・ベガの向きの短い形「ΔL ベガS」（C86） */
+  /** L / S（記号だけ）。足を持つ取引は Δ・ベガの向きの短い形「ΔL νS」（C86） */
   readonly sideText: string;
   /** オプションのポジションの足の数（「足 3」。#117・設計書 7.6。足の無い取引には無い） */
   readonly legsText?: string;
@@ -490,7 +490,7 @@ export function recordFields(
       rows.push(
         { label: 'Δ（エントリー時）', value: formatDelta(g.delta) },
         {
-          label: 'ベガ（エントリー時）',
+          label: 'ν（エントリー時）',
           value:
             g.vegaYen === undefined
               ? GREEK_DIRECTION_TEXT[g.vegaDirection]
@@ -498,7 +498,7 @@ export function recordFields(
         },
       );
     } else {
-      rows.push({ label: 'Δ・ベガ（エントリー時）', value: GREEKS_FAILURE_TEXT[dir.reason] });
+      rows.push({ label: 'Δ・ν（エントリー時）', value: GREEKS_FAILURE_TEXT[dir.reason] });
     }
   }
   // 提案の数量と数量の比（#67。記録したときの資金・許容リスクで。数量どうしを隣に並べる。出ないときは行ごと出さない）
@@ -632,7 +632,7 @@ function firstEntryTime(t: StoredTrade): number | undefined {
   return times.length > 0 ? Math.min(...times) : undefined;
 }
 
-/** 詳細の見出し（銘柄 · L ロング。足を持つ取引は「銘柄 · Δ ロング · ベガ ショート」。C86）と添え書き（決済の日時。エントリーの時刻があれば「· 保有 2 日 4 時間」（#58）、口座が 2 つ以上なら「· 口座 A」も。U17） */
+/** 詳細の見出し（銘柄 · L。足を持つ取引は「銘柄 · Δ L · ν S」。C86）と添え書き（決済の日時。エントリーの時刻があれば「· 保有 2 日 4 時間」（#58）、口座が 2 つ以上なら「· 口座 A」も。U17） */
 export function detailHeading(
   t: StoredTrade,
   instrumentName: string,

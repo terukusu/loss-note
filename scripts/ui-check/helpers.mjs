@@ -225,7 +225,7 @@ export async function fillRecord(page, ex, taps = true, lastTap = true) {
   // 取引の欄は取引の欄のシートで入れて閉じる（#130）。LC・2 つのタップは 1 画面のまま
   await openFields(page);
   await page.locator('#record-instrument').fill('US30');
-  await seg(page, 'L / S', ex.side === 'S' ? 'S ショート' : 'L ロング').click();
+  await seg(page, 'L / S', ex.side === 'S' ? 'S' : 'L').click();
   await page.locator('#record-entry').fill(ex.entry);
   await page.locator('#record-exit').fill(ex.exit);
   await page.locator('#record-quantity').fill('10000');
@@ -266,7 +266,7 @@ export const EX_SAFE = {
   lc: '99.50',
   move: 'そのまま',
 };
-/** Issue #33 例 8: S ショートで LC を広げた（広げた後の LC の欄が出る）。値は架空 */
+/** Issue #33 例 8: Sで LC を広げた（広げた後の LC の欄が出る）。値は架空 */
 export const EX_S8 = {
   side: 'S',
   entry: '150.00',
@@ -444,7 +444,7 @@ export function imageInfoOf(b) {
 export async function fillFx(page, exit = '99.50', keepOpen = true) {
   await openFields(page);
   await page.locator('#record-instrument').fill(FAKE_USD_IDX.name);
-  await seg(page, 'L / S', 'L ロング').click();
+  await seg(page, 'L / S', 'L').click();
   await page.locator('#record-entry').fill('100.00');
   await page.locator('#record-exit').fill(exit);
   await page.locator('#record-quantity').fill('100');

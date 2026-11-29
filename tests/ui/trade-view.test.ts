@@ -101,7 +101,7 @@ describe('AC-1: 一覧の行（例 L1〜L4）', () => {
 
   it('読み上げの名前に日付・銘柄・L / S・判定・R・リスクが入る（出ない値は理由の文言）', () => {
     const r = tradeRow(L1, INSTRUMENTS);
-    expect(r.label).toBe(`${formatDate(T_1110)} US30 L ロング A いい損失 R −1.0R リスク 0.5%`);
+    expect(r.label).toBe(`${formatDate(T_1110)} US30 L A いい損失 R −1.0R リスク 0.5%`);
     expect(tradeRow(L3, INSTRUMENTS).label).toContain(
       'R LC が無いため表示されません リスク LC が無いため表示されません',
     );
@@ -120,7 +120,7 @@ describe('AC-1: 一覧の行（例 L1〜L4）', () => {
 
   it('トースト・見出しの短い名前', () => {
     expect(shortLabel(L2, 'US30')).toMatch(/^US30 S 11\/1[23]$/);
-    expect(detailHeading(D1, 'US30').title).toBe('US30 · L ロング');
+    expect(detailHeading(D1, 'US30').title).toBe('US30 · L');
     expect(detailHeading(D1, 'US30').sub).toBe(`決済 ${formatDateTime(T_1110)}`);
   });
 
@@ -277,7 +277,7 @@ describe('recordFields（詳細の記録した欄）', () => {
   it('D1: 主な欄と、広げた後の LC・明細の損益（#56 E9）', () => {
     const f = Object.fromEntries(recordFields(D1, 'US30').map((r) => [r.label, r.value]));
     expect(f.銘柄).toBe('US30');
-    expect(f['L / S']).toBe('L ロング');
+    expect(f['L / S']).toBe('L');
     expect(f.イン).toBe('100');
     expect(f.決済).toBe('99.2');
     expect(f.数量).toBe('10,000');

@@ -103,11 +103,11 @@ function optionTrade(legs: readonly [Leg, ...Leg[]], time: number | null = AT): 
   };
 }
 
-/** E1: P 38,000 売り（500）・P 37,000 買い（200）→ Δ +0.19 · ベガ −13,239円 */
+/** E1: P 38,000 売り（500）・P 37,000 買い（200）→ Δ +0.19 · ν −13,239円 */
 const E1 = optionTrade([lg('l1', 'P', 38_000, 'sell', 500), lg('l2', 'P', 37_000, 'buy', 200)]);
 /** E7: E1 でエントリーの時刻が無い → 目線 上（LC から） */
 const E7 = optionTrade(E1.record.legs as [Leg, ...Leg[]], null);
-/** E2: 売りのストラングル → Δ 中立 · ベガ ショート */
+/** E2: 売りのストラングル → Δ 中立 · ν S */
 const E2 = optionTrade([lg('l1', 'P', 36_500, 'sell', 150), lg('l2', 'C', 40_500, 'sell', 120)]);
 
 interface El {
@@ -142,18 +142,18 @@ function text(n: Node | Node[]): string {
 }
 
 describe('向きの文（option-view）', () => {
-  it('E1: 「Δ ロング · ベガ ショート」・短い形「ΔL ベガS」・数の 1 行', () => {
+  it('E1: 「Δ L · ν S」・短い形「ΔL νS」・数の 1 行', () => {
     const d = summarize(E1).option?.direction;
     if (d === undefined) throw new Error('向きが無い');
-    expect(directionText(d)).toBe('Δ ロング · ベガ ショート');
-    expect(directionShort(d)).toBe('ΔL ベガS');
-    expect(greeksLine(d, 'JPY')).toBe('エントリー時 Δ +0.19 · ベガ −13,239円 / IV 1pt');
+    expect(directionText(d)).toBe('Δ L · ν S');
+    expect(directionShort(d)).toBe('ΔL νS');
+    expect(greeksLine(d, 'JPY')).toBe('エントリー時 Δ +0.19 · ν −13,239円 / IV 1pt');
   });
-  it('E2: 「Δ 中立 · ベガ ショート」・「Δ中立 ベガS」', () => {
+  it('E2: 「Δ 中立 · ν S」・「Δ中立 νS」', () => {
     const d = summarize(E2).option?.direction;
     if (d === undefined) throw new Error('向きが無い');
-    expect(directionText(d)).toBe('Δ 中立 · ベガ ショート');
-    expect(directionShort(d)).toBe('Δ中立 ベガS');
+    expect(directionText(d)).toBe('Δ 中立 · ν S');
+    expect(directionShort(d)).toBe('Δ中立 νS');
   });
   it('E7: 目線（LC から）。数の 1 行は出さない', () => {
     const d = summarize(E7).option?.direction;
@@ -172,13 +172,11 @@ describe('向きの文（option-view）', () => {
 describe('取引の表示（AC-5）', () => {
   it('一覧の行・読み上げ・詳細の題・トースト・編集の読み上げ', () => {
     const row = tradeRow(E1, [XYZ]);
-    expect(row.sideText).toBe('ΔL ベガS');
-    expect(row.label).toContain('Δ ロング · ベガ ショート');
-    expect(detailHeading(E1, XYZ.name).title).toBe(
-      '架空指数XYZオプション · Δ ロング · ベガ ショート',
-    );
-    expect(shortLabel(E1, XYZ.name)).toMatch(/^架空指数XYZオプション ΔL ベガS \d{2}\/\d{2}$/);
-    expect(editHeading(E1, [XYZ], AT).label).toBe('架空指数XYZオプション ΔL ベガS の取引を編集');
+    expect(row.sideText).toBe('ΔL νS');
+    expect(row.label).toContain('Δ L · ν S');
+    expect(detailHeading(E1, XYZ.name).title).toBe('架空指数XYZオプション · Δ L · ν S');
+    expect(shortLabel(E1, XYZ.name)).toMatch(/^架空指数XYZオプション ΔL νS \d{2}\/\d{2}$/);
+    expect(editHeading(E1, [XYZ], AT).label).toBe('架空指数XYZオプション ΔL νS の取引を編集');
     expect(tradeRow(E7, [XYZ]).sideText).toBe('目線 上');
   });
 
@@ -186,12 +184,12 @@ describe('取引の表示（AC-5）', () => {
     const rows = recordFields(E1, XYZ.name);
     const get = (label: string) => rows.find((r) => r.label === label)?.value;
     expect(get('L / S')).toBeUndefined();
-    expect(get('向き')).toBe('Δ ロング · ベガ ショート');
+    expect(get('向き')).toBe('Δ L · ν S');
     expect(get('Δ（エントリー時）')).toBe('+0.19');
-    expect(get('ベガ（エントリー時）')).toBe('−13,239円 / IV 1pt');
+    expect(get('ν（エントリー時）')).toBe('−13,239円 / IV 1pt');
     const none = recordFields(E7, XYZ.name);
     expect(none.find((r) => r.label === '向き')?.value).toBe('目線 上（LC から）');
-    expect(none.find((r) => r.label === 'Δ・ベガ（エントリー時）')?.value).toBe(
+    expect(none.find((r) => r.label === 'Δ・ν（エントリー時）')?.value).toBe(
       'エントリーの時刻が無いので出せません',
     );
   });
@@ -210,14 +208,14 @@ describe('取引の表示（AC-5）', () => {
     const col = CSV_COLUMNS.indexOf('L / S');
     const lines = csv.replace(/^﻿/, '').trim().split('\r\n');
     const cells = lines.slice(1).map((l) => l.split(',')[col]);
-    expect(cells.sort()).toEqual(['L', 'Δ ロング · ベガ ショート']);
+    expect(cells.sort()).toEqual(['L', 'Δ L · ν S']);
   });
 
   it('オプションでない取引は今どおり（E9）', () => {
     expect(sideTextOf(L1, 'short')).toBe('L');
-    expect(sideTextOf(L1, 'full')).toBe('L ロング');
+    expect(sideTextOf(L1, 'full')).toBe('L');
     expect(tradeRow(L1, [US30]).sideText).toBe('L');
-    expect(recordFields(L1, US30.name).find((r) => r.label === 'L / S')?.value).toBe('L ロング');
+    expect(recordFields(L1, US30.name).find((r) => r.label === 'L / S')?.value).toBe('L');
   });
 });
 
@@ -227,14 +225,14 @@ describe('外貨建てで為替が無い（AC-6・N1）', () => {
     ...E1,
     snapshot: { ...E1.snapshot, instrument: { ...E1.snapshot.instrument, priceCurrency: 'USD' } },
   };
-  it('数の 1 行は「エントリー時 Δ +0.19 · ベガ ショート」', () => {
+  it('数の 1 行は「エントリー時 Δ +0.19 · ν S」', () => {
     expect(optionVerdictLines(summarize(usd).option, 'JPY').greeks).toBe(
-      'エントリー時 Δ +0.19 · ベガ ショート',
+      'エントリー時 Δ +0.19 · ν S',
     );
   });
   it('「すべての欄」のベガの行は向きの言葉だけ', () => {
     const rows = recordFields(usd, XYZ.name);
-    expect(rows.find((r) => r.label === 'ベガ（エントリー時）')?.value).toBe('ショート');
+    expect(rows.find((r) => r.label === 'ν（エントリー時）')?.value).toBe('S');
     expect(rows.find((r) => r.label === 'Δ（エントリー時）')?.value).toBe('+0.19');
   });
 });
@@ -244,7 +242,7 @@ describe('判定の枠（AC-6・AC-7）', () => {
     const tree = expand(<Verdict summary={summarize(E1)} side="L" />);
     const line = all(tree, (e) => String(e.props.class ?? '').includes('verdict__greeks'))[0];
     if (line === undefined) throw new Error('1 行が無い');
-    expect(text(line)).toContain('エントリー時 Δ +0.19 · ベガ −13,239円 / IV 1pt');
+    expect(text(line)).toContain('エントリー時 Δ +0.19 · ν −13,239円 / IV 1pt');
     const tip = all([line], (e) => e.props['aria-label'] === '「Δ（デルタ）」の説明');
     expect(tip).toHaveLength(1);
   });

@@ -19,13 +19,23 @@ export interface AiUsageBody {
   };
   readonly bypass: boolean;
   readonly blocked: { readonly count: boolean; readonly microUsd: boolean };
+  /**
+   * 会話（AI チャット）の回数（#303。読み取りの回数とは別。金額は today / month に入っている）。limit は上限（上限を
+   * 受けない利用者は null）、blocked は次の新しい発言が回数の上限で止まるか。古い応答には無い
+   */
+  readonly chat?: {
+    readonly today: number;
+    readonly month: number;
+    readonly limit: number | null;
+    readonly blocked: boolean;
+  };
 }
 
 /** 上限に近いとみなす割合（%） */
 export const NEAR_PCT = 80;
 
 export const USAGE_TITLE = 'AI の利用状況';
-export const USAGE_INTRO = '決済明細の読み取りの回数と金額（目安）です。';
+export const USAGE_INTRO = '決済明細の読み取りと AI チャットの回数と金額（目安）です。';
 /** 日の区切り・金額の扱いは「i」の中（C70・#254） */
 export const USAGE_INFO = {
   label: '金額（目安）',
@@ -37,6 +47,8 @@ export const USAGE_INFO = {
 } as const;
 export const AMOUNT_LABEL = '金額（目安）';
 export const COUNT_LABEL = '回数';
+/** 会話の回数の行（#303） */
+export const CHAT_COUNT_LABEL = '会話の回数';
 /** まとめの 1 行（「今日」の見出しのすぐ下） */
 export const NEAR_SUMMARY = '今日の読み取りは上限に近づいています。';
 export const REACHED_SUMMARY =
@@ -72,7 +84,10 @@ export function parseAiUsage(raw: unknown): AiUsageBody | null {
   const personal = [limits.count, limits.userMicroUsd];
   // 上限を受けない利用者なら利用者の上限は null、そうでなければ数
   if (bypass ? !personal.every((v) => v === null) : !personal.every(isCount)) return null;
+  const chat = parseChatUsage(raw.chat, bypass);
+  if (chat === null) return null;
   return {
+    ...(chat ? { chat } : {}),
     today: { date: today.date, count: today.count as number, microUsd: today.microUsd as number },
     month: { month: month.month, count: month.count as number, microUsd: month.microUsd as number },
     limits: {
@@ -83,6 +98,16 @@ export function parseAiUsage(raw: unknown): AiUsageBody | null {
     bypass,
     blocked: { count: blocked.count, microUsd: blocked.microUsd },
   };
+}
+
+/** 会話の回数（#303）。無ければ undefined（古い応答）、形が違えば null */
+function parseChatUsage(v: unknown, bypass: boolean): AiUsageBody['chat'] | null | undefined {
+  if (v === undefined) return undefined;
+  if (!isObj(v)) return null;
+  const { today, month, limit, blocked } = v;
+  if (!isCount(today) || !isCount(month) || typeof blocked !== 'boolean') return null;
+  if (bypass ? limit !== null : !isCount(limit)) return null;
+  return { today, month, limit: limit as number | null, blocked };
 }
 
 /** 3 桁ごとにカンマで区切る */
@@ -190,6 +215,7 @@ export function usageView(u: AiUsageBody): UsageView {
     monthLabel: `今月（${Number(u.month.month.slice(5, 7))} 月）`,
     month: [
       { label: COUNT_LABEL, valueText: formatCount(u.month.count) },
+      ...(u.chat ? [{ label: CHAT_COUNT_LABEL, valueText: formatCount(u.chat.month) }] : []),
       { label: AMOUNT_LABEL, valueText: formatUsedUsd(u.month.microUsd) },
     ],
   };
@@ -202,6 +228,7 @@ export function usageView(u: AiUsageBody): UsageView {
       today: [],
       todayPlain: [
         { label: COUNT_LABEL, valueText: formatCount(u.today.count) },
+        ...(u.chat ? [{ label: CHAT_COUNT_LABEL, valueText: formatCount(u.chat.today) }] : []),
         { label: AMOUNT_LABEL, valueText: formatUsedUsd(u.today.microUsd) },
       ],
       bypassLines: [BYPASS_TEXT, bypassGlobalNote(global)],
@@ -226,8 +253,24 @@ export function usageView(u: AiUsageBody): UsageView {
       AMOUNT_REACHED_TEXT,
     ),
   ];
+  // まとめの 1 行は読み取り（回数・金額）で決める。会話の回数（#303）はその行の状態の文だけで示す（読み取りは止まらない）
   const reached = today.some((m) => m.status === 'reached');
   const near = today.some((m) => m.status === 'near');
+  const chat = u.chat;
+  if (chat && chat.limit !== null) {
+    today.splice(
+      1,
+      0,
+      meter(
+        CHAT_COUNT_LABEL,
+        `あと ${formatCount(Math.max(chat.limit - chat.today, 0))}`,
+        `${group(String(chat.today))} / ${group(String(chat.limit))} 回`,
+        usagePct(chat.today, chat.limit),
+        chat.blocked,
+        COUNT_REACHED_TEXT,
+      ),
+    );
+  }
   return {
     ...base,
     bypass: false,

@@ -397,6 +397,30 @@ body:has(.shell--bare) {
   display: none;
 }
 
+/* AI に聞くの入口（#303・設計書 C88）: 幅 720px 未満は窓の右上（画面ごとの上の帯の高さの中）に固定する。殻に 1 つ（画面ごとに
+   置かない = 入れ忘れない）。画面ごとの上の帯・タブの根の題は、その分だけ右を空ける（帯の操作と重ねない） */
+.apphead__ai {
+  position: fixed;
+  top: calc(var(--safe-top) + (var(--topbar-h) - var(--tap)) / 2);
+  right: calc(var(--sp-2) + var(--safe-right));
+  z-index: 25;
+}
+
+.shell--ai {
+  /* 固定の入口の分（当たり 44px + 帯の端の余白 + すき間） */
+  --ai-room: calc(var(--tap) + var(--sp-1));
+}
+
+.shell--ai .appbar {
+  padding-inline-end: calc(var(--sp-2) + var(--safe-right) + var(--ai-room));
+}
+
+.shell--ai .pagehead,
+.shell--ai .homehead {
+  /* 「i」の当たり（.info-wrap の負の余白 12px）も入口に重ねない */
+  padding-inline-end: max(0px, calc(var(--ai-room) + var(--sp-2) + var(--sp-3) - var(--gutter)));
+}
+
 @media (min-width: 720px) {
   :root {
     --gutter: 32px;
@@ -606,6 +630,21 @@ body:has(.shell--bare) {
     font-weight: var(--fw-heavy);
     letter-spacing: -0.01em;
   }
+
+  /* AI に聞くの入口は上の帯の右端（窓の右上に固定。行き先の並びを折り返させない）。画面ごとの帯は右を空けない */
+  .apphead__ai {
+    top: calc(var(--safe-top) + (var(--apphead-h) - var(--tap)) / 2);
+    right: calc(var(--gutter) + var(--safe-right));
+  }
+
+  .shell--ai .appbar {
+    padding-inline-end: 0;
+  }
+
+  .shell--ai .pagehead,
+  .shell--ai .homehead {
+    padding-inline-end: 0;
+  }
 }
 
 /* 幅 720〜1023px（タブレットの縦など）: 上の帯を 1 行に収める（名前を隠して印だけ・行き先の余白を詰める。画面の 3 つの形を
@@ -617,6 +656,11 @@ body:has(.shell--bare) {
 
   .apphead__inner {
     flex-wrap: nowrap;
+  }
+
+  /* 上の帯が窓の幅いっぱいの間は、右端の AI に聞くの入口の分だけ行き先を内側へ（重ねない。#303） */
+  .shell--ai .apphead__inner {
+    padding-inline-end: calc(var(--gutter) + var(--safe-right) + var(--ai-room));
   }
 
   .appnav__link {

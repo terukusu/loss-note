@@ -205,6 +205,12 @@ def _day_numbers(doc: Mapping[str, object], reserve_micro: int) -> tuple[int, in
     return count, effective_user_micro(count, doc.get("microUsd"), reserve_micro)
 
 
+def _chat_count(doc: Mapping[str, object]) -> int:
+    """日の文書 → 会話の回数（``chatCount``。#302。整数に直し、負・型違いは 0）"""
+    raw = doc.get("chatCount", 0)
+    return max(int(raw), 0) if isinstance(raw, int | float) and not isinstance(raw, bool) else 0
+
+
 def usage_of(today: str, days: Mapping[str, Mapping[str, object]], limits: ReadLimits, *, bypass: bool) -> dict:
     """本人の日の文書（日付 → 文書）→ 使った量の応答。今日はその日の文書、今月は今月 1 日〜今日の文書の和（ほかの日付の
     鍵は入れない）。blocked は今日の次の読み取りが本人の上限で止まるか（``decide`` の利用者の 2 段と同じ式。全体は
@@ -212,12 +218,14 @@ def usage_of(today: str, days: Mapping[str, Mapping[str, object]], limits: ReadL
     reserve = limits.reserve_micro_usd
     first = month_first_day(today)
     t_count, t_micro = _day_numbers(days.get(today, {}), reserve)
-    m_count = m_micro = 0
+    t_chat = _chat_count(days.get(today, {}))
+    m_count = m_micro = m_chat = 0
     for day, doc in days.items():
         if first <= day <= today and day.startswith(today[:8]):
             c, m = _day_numbers(doc, reserve)
             m_count += c
             m_micro += m
+            m_chat += _chat_count(doc)
     return {
         "today": {"date": today, "count": t_count, "microUsd": t_micro},
         "month": {"month": today[:7], "count": m_count, "microUsd": m_micro},
@@ -230,5 +238,13 @@ def usage_of(today: str, days: Mapping[str, Mapping[str, object]], limits: ReadL
         "blocked": {
             "count": not bypass and t_count >= limits.per_user,
             "microUsd": not bypass and t_micro + reserve > limits.per_user_micro_usd,
+        },
+        # 会話の回数（#303。読み取りの回数とは別の鍵 chatCount。金額は上の today / month に入っている）。blocked は次の
+        # 新しい発言が本人の回数の上限で止まるか（decide の会話の回数の段と同じ式）
+        "chat": {
+            "today": t_chat,
+            "month": m_chat,
+            "limit": None if bypass else limits.per_user_chat,
+            "blocked": not bypass and t_chat >= limits.per_user_chat,
         },
     }

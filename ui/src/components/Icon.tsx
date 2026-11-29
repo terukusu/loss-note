@@ -29,7 +29,8 @@ export type IconName =
   | 'close'
   | 'chevron'
   | 'more'
-  | 'download';
+  | 'download'
+  | 'sparkle';
 
 const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
   home: () => (
@@ -135,6 +136,13 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
   ),
   // 「…」（操作のシート。#131）。点は線の太さの丸（線だけで描く記号と同じ重さ）
   more: () => <path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3" />,
+  /** AI に聞く（#303）: 大小 2 つのきらめき */
+  sparkle: () => (
+    <>
+      <path d="M10.5 4 12.3 8.7 17 10.5l-4.7 1.8L10.5 17l-1.8-4.7L4 10.5l4.7-1.8z" />
+      <path d="M18 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" />
+    </>
+  ),
   // アプリの印: 下げたあと、決めた所で止まって上を向く線
   mark: () => (
     <>

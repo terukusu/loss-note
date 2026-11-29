@@ -1,0 +1,328 @@
+/* AI に聞く（#303。components/Chat.tsx が読み込む。設計書 C88・ui-guidelines 9.3・9.6・10.1）。
+   見せ方は下のシートの部品（.sheet）の chat: 縦の形は窓いっぱい（下から出る）、横・広いの形は右のパネル（幅 420px・高さいっぱい）。
+   会話の枠がスクロールし、発言の欄は本文の下に貼り付く（キーボードが出ている間は本文の最後 = 貼り付けない。10.1・#172）。
+   色は文字・面・線のトークンだけ（判定の段の色を使わない。P2）。style 属性を使わない（CSP） */
+
+/* ── シートの見せ方 ── */
+.sheet.sheet--chat {
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  border-radius: 0;
+}
+
+.sheet--chat .sheet__panel {
+  flex: 1 1 auto;
+  max-block-size: 100dvh;
+  padding-block-start: var(--safe-top);
+}
+
+.sheet--chat .sheet__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  padding-block-end: 0;
+}
+
+/* 幅 720px 以上（と、高さの低い横向きの端末）は右のパネル（高さいっぱい。後ろは暗くする = 会話の間は後ろを操作しない）。
+   形（<html data-form>。#134）が入るまでは幅と向きで替える */
+@media (min-width: 720px), (orientation: landscape) and (max-height: 500px) {
+  .sheet.sheet--chat {
+    inset: 0 0 0 auto;
+    inline-size: min(100%, calc(420px + var(--safe-right)));
+    margin: 0;
+    border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
+    translate: 100% 0;
+  }
+
+  .sheet.sheet--chat[open] {
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .sheet.sheet--chat[open] {
+      translate: 100% 0;
+    }
+  }
+}
+
+/* iOS の Safari でキーボードが出ている間（窓は縮まない）: 発言の欄までスクロールできるように下に余白（keyboard-reveal が寄せる） */
+:root[data-keyboard="overlay"] .sheet--chat .sheet__body {
+  padding-block-end: var(--kbd-room);
+}
+
+/* ── 中身 ── */
+.chat {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-block-size: 0;
+}
+
+.chat__log {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding-block: var(--sp-2);
+}
+
+.chat__lead {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.chat__start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.chat__undo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+/* 質問の例: 押すと送る。行の幅いっぱいで折り返す（幅 360px でも横に出ない） */
+.chat__presets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat__preset {
+  display: block;
+  inline-size: 100%;
+  min-block-size: var(--tap);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--s1);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+@media (hover: hover) {
+  .chat__preset:hover {
+    background: var(--s3);
+  }
+}
+
+.chat__preset:active {
+  background: var(--s3);
+  transition-duration: 0s;
+}
+
+.chat__preset:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* 発言 */
+.chat__msg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-inline-size: 0;
+  scroll-margin-block-start: var(--sp-2);
+}
+
+.chat__msg--user {
+  align-items: flex-end;
+}
+
+.chat__bubble {
+  max-inline-size: min(100%, 34em);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md) var(--radius-md) var(--radius-sm) var(--radius-md);
+  background: var(--s3);
+  color: var(--ink);
+  font-size: var(--fs-md);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat__answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-inline-size: 0;
+  color: var(--ink);
+  font-size: var(--fs-md);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+
+.chat__answer p,
+.chat__answer ul,
+.chat__answer ol {
+  margin: 0;
+}
+
+.chat__answer ul,
+.chat__answer ol {
+  padding-inline-start: 1.4em;
+}
+
+.chat__answer ul,
+.chat__consent-items {
+  list-style: disc;
+}
+
+.chat__answer ol {
+  list-style: decimal;
+}
+
+.chat__answer li + li {
+  margin-block-start: var(--sp-1);
+}
+
+.chat__answer strong {
+  font-weight: var(--fw-bold);
+}
+
+/* 進み具合（読み上げの領域にしない。経過秒は読み上げから隠す） */
+.chat__progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.chat__dots {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-3);
+  animation: chat-pulse 1.2s var(--ease) infinite;
+}
+
+@keyframes chat-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat__dots {
+    animation: none;
+  }
+}
+
+.chat__failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.chat__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}
+
+/* 同意の段 */
+.chat__consent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding-block: var(--sp-2) var(--sp-6);
+}
+
+.chat__consent-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding-inline-start: 1.2em;
+  font-size: var(--fs-md);
+  line-height: var(--lh-body);
+}
+
+/* 発言の欄: 本文の下に貼り付く（シートの下の安全域の分も面を敷く） */
+.chat__composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--sp-2);
+  padding-block: var(--sp-3) calc(var(--sp-3) + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--s2);
+}
+
+/* キーボードが出ている間は貼り付けない（本文の最後。10.1・#172） */
+:root[data-keyboard] .chat__composer {
+  position: static;
+}
+
+.chat__input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--tap);
+  max-block-size: 9.5em;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--s1);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-md);
+  line-height: var(--lh-body);
+  resize: none;
+  field-sizing: content;
+}
+
+.chat__input::placeholder {
+  color: var(--ink-3);
+}
+
+.chat__input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.chat__input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.chat__send {
+  min-block-size: var(--tap);
+}
+
+.chat__reason,
+.chat__usage {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--fs-xs);
+}
+
+.chat__reason {
+  color: var(--danger);
+}
+
+.chat__usage {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}

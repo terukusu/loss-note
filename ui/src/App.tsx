@@ -5,10 +5,13 @@ import { errorCode, loginErrorMessage, SIGN_OUT_FAILED } from './auth/errors';
 import { onAuthKind } from './auth/forbidden';
 import { type AuthState, gate } from './auth/gate';
 import { type AuthSession, api, forbiddenFlag } from './auth/session';
+import { ChatButton, ChatHost } from './components/Chat';
 import { InfoHost } from './components/InfoSheet';
 import { DRAFT_UNDO_ID, TOAST_UNDO_ID, Toast, UNLINK_UNDO_ID } from './components/Toast';
 import { loadParts } from './devPages';
 import { RootTitleBar, Shell, tabLabel } from './layout/Shell';
+import { chatContextOf } from './lib/chat';
+import { createChatController } from './lib/chat-controller';
 import { createDeletions, type DeletionsState } from './lib/deletions';
 import { DeletionsContext } from './lib/deletions-context';
 import { createDrafts, type DraftsState, editKey, recordKey } from './lib/drafts';
@@ -210,6 +213,8 @@ export function App(props: AppProps) {
       }),
     [],
   );
+  // AI に聞く（#303）: アプリの殻に 1 つ。会話は記憶の中だけで、閉じても画面を移っても残し、ログアウトで捨てる
+  const chat = useMemo(() => createChatController({ api }), []);
   const [unlinkState, setUnlinkState] = useState<UnlinksState>(unlinks.getState());
   useEffect(() => unlinks.subscribe(setUnlinkState), [unlinks]);
   // 下のシート（#129。9.3）: 1 つでも開いている間は、トーストの取り消しの時間（削除の [元に戻す]・書きかけの知らせ）を止める
@@ -296,8 +301,9 @@ export function App(props: AppProps) {
     if (auth.kind === 'signedOut') {
       drafts.reset();
       unlinks.reset();
+      chat.reset();
     }
-  }, [auth.kind, tradesCache, drafts, unlinks]);
+  }, [auth.kind, tradesCache, drafts, unlinks, chat]);
   useEffect(() => forbiddenFlag.subscribe(setForbidden), []);
   // 使えないアカウント（#43）: ログイン・ログアウトで旗を下ろし、ログインしたら 1 度だけ読んで確かめる
   // （ホームは /api を読まないので、403 をすぐ受けて「このアカウントでは使えません」を出す。forbidden.ts）
@@ -336,6 +342,7 @@ export function App(props: AppProps) {
         deletions.reset();
         drafts.reset();
         unlinks.reset();
+        chat.reset();
         tradesCache.clear();
       })
       .then(() => nav.replace('/login'))
@@ -411,6 +418,7 @@ export function App(props: AppProps) {
         route={route}
         tab={mark.tab}
         rootbar={<RootTitleBar title={tabLabel(mark.tab)} />}
+        ai={<ChatButton />}
         emulator={emulator}
         recordDraft={draftState.kept.has(recordKey())}
         toast={
@@ -495,7 +503,16 @@ export function App(props: AppProps) {
                   }}
                 >
                   {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
-                  <InfoHost pathKey={hrefOf(route)}>{body}</InfoHost>
+                  <InfoHost pathKey={hrefOf(route)}>
+                    {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
+                    <ChatHost
+                      controller={chat}
+                      context={chatContextOf(route)}
+                      pathKey={hrefOf(route)}
+                    >
+                      {body}
+                    </ChatHost>
+                  </InfoHost>
                 </UnlinksContext.Provider>
               </SheetsContext.Provider>
             </TradesCacheContext.Provider>

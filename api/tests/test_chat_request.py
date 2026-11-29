@@ -44,6 +44,36 @@ def test_new_message():
     assert up[:2] == [user("あいう"), ai()]  # 前の発言には文脈を足さない
 
 
+@pytest.mark.parametrize(("ctx", "want"), [
+    ({"screen": "trade", "tradeId": "tr-001"}, '{"screen":"trade","tradeId":"tr-001"}'),
+    ({"screen": "tradeEdit", "tradeId": "A_b-9"}, '{"screen":"tradeEdit","tradeId":"A_b-9"}'),
+    ({"screen": "tradeFields", "tradeId": "x"}, '{"screen":"tradeFields","tradeId":"x"}'),
+    ({"screen": "tradeComment", "tradeId": "x"}, '{"screen":"tradeComment","tradeId":"x"}'),
+    ({"screen": "tradeGroup", "groupId": "g-1"}, '{"groupId":"g-1","screen":"tradeGroup"}'),
+])
+def test_context_ids(ctx, want):
+    # #303: 取引の 4 つの画面は取引の ID、まとまりの画面はまとまりの ID を文脈に添える（中身の読み方は #305）
+    req = cr.parse_chat({"messages": [user()], "context": ctx}, TOOLS)
+    assert cr.upstream_messages(req)[-1]["content"][0] == {"type": "text", "text": f"<context>{want}</context>"}
+
+
+@pytest.mark.parametrize(("ctx", "field"), [
+    ({"screen": "home", "tradeId": "tr-001"}, "context.tradeId"),  # 取引の画面でない
+    ({"screen": "trade", "groupId": "g-1"}, "context.groupId"),  # まとまりの画面でない
+    ({"screen": "tradeGroup", "tradeId": "tr-001"}, "context.tradeId"),
+    ({"screen": "trade", "tradeId": ""}, "context.tradeId"),
+    ({"screen": "trade", "tradeId": "a" * 65}, "context.tradeId"),
+    ({"screen": "trade", "tradeId": "a/b"}, "context.tradeId"),
+    ({"screen": "trade", "tradeId": "<x>"}, "context.tradeId"),
+    ({"screen": "trade", "tradeId": 1}, "context.tradeId"),
+    ({"screen": "trade", "tradeId": "x", "note": "y"}, "context.note"),
+])
+def test_context_ids_invalid(ctx, field):
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": [user()], "context": ctx}, TOOLS)
+    assert e.value.field == field
+
+
 def test_continuation_rounds_and_no_context():
     req = cr.parse_chat({"messages": [user(), *turn(1), *turn(2)], "context": {"screen": "home"}}, TOOLS)
     assert req.rounds == 2 and req.continuation and cr.user_turn_count(req) == 0

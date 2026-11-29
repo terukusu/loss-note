@@ -1052,6 +1052,11 @@ export async function installFakeApi(context, opts = {}) {
     groups: [...(opts.groups ?? [])],
     /** GET /api/ai-usage の応答（Issue #62。{ status, body, holdMs }。後から書き換えてよい） */
     aiUsage: { status: 200, body: FAKE_AI_USAGE },
+    /** AI に聞く（#303）: 同意の状態・応答の台本（{ status, body } か { events, holdMs }。空なら CHAT_ANSWER）・届いた本文 */
+    chatConsented: opts.chatConsented ?? false,
+    chats: [...(opts.chats ?? [])],
+    chatBodies: [],
+    consentPuts: 0,
   };
   let seq = 0;
   let clock = 1800000000000;
@@ -1088,6 +1093,36 @@ export async function installFakeApi(context, opts = {}) {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const key = `${req.method()} ${path}`;
+    // AI に聞く（#303。本物の chat.py の形。実際の AI は呼ばない）
+    if (key === 'GET /api/chat/consent') {
+      return json(route, 200, { version: 1, consented: api.chatConsented });
+    }
+    if (key === 'PUT /api/chat/consent') {
+      api.consentPuts += 1;
+      api.chatConsented = true;
+      return json(route, 200, { version: 1, consented: true });
+    }
+    if (key === 'POST /api/chat') {
+      api.chatBodies.push(JSON.parse(req.postData() ?? '{}'));
+      if (!api.chatConsented) return json(route, 403, { error: 'consent_required' });
+      const s = api.chats.length > 0 ? api.chats.shift() : { events: CHAT_ANSWER };
+      if (s.holdMs) {
+        await new Promise((ok) => {
+          const t = setTimeout(ok, s.holdMs);
+          t.unref?.();
+        });
+      }
+      try {
+        if (s.status) return await json(route, s.status, s.body ?? { error: 'x' });
+        return await route.fulfill({
+          status: 200,
+          contentType: 'text/event-stream; charset=utf-8',
+          body: s.events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join(''),
+        });
+      } catch {
+        return undefined; // 待たせている間に止めた・画面を離れた
+      }
+    }
     if (key === 'POST /api/statement-reads') {
       api.reads.push({
         contentType: req.headers()['content-type'] ?? '',
@@ -1751,7 +1786,30 @@ export const FAKE_AI_USAGE = {
   limits: { count: 30, userMicroUsd: 1000000, dailyMicroUsd: 2000000 },
   bypass: false,
   blocked: { count: false, microUsd: false },
+  /** 会話の回数（#303） */
+  chat: { today: 2, month: 9, limit: 50, blocked: false },
 };
+
+/** AI に聞くの既定の答え（#303。架空の文。強調・箇条書き・用語のリンク・長い語を含む = 幅 360 の折り返しを見る） */
+export const CHAT_ANSWER_TEXT =
+  '**LC** は、エントリーの根拠が崩れたと確かめられる価格です。\n\n- 入る前に決める\n- [[brokenCondition]] と合わせて書く\n- 長い語の折り返しの確かめ: ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ';
+export const CHAT_ANSWER = [
+  ['accepted', { counted: true }],
+  ['progress', { phase: 'thinking' }],
+  ['progress', { phase: 'writing' }],
+  ['text', { text: CHAT_ANSWER_TEXT.slice(0, 20) }],
+  ['text', { text: CHAT_ANSWER_TEXT.slice(20) }],
+  [
+    'done',
+    {
+      stop_reason: 'end_turn',
+      content: [
+        { type: 'thinking', thinking: '架空の考える過程', signature: 'sig-x' },
+        { type: 'text', text: CHAT_ANSWER_TEXT },
+      ],
+    },
+  ],
+];
 export const usageBody = (over) => ({ ...FAKE_AI_USAGE, ...over });
 /** 自動で足されたままの銘柄（初期値のまま） */
 export const FAKE_US30_AUTO = { ...FAKE_US30, underlyingKind: 'other' };

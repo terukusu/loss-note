@@ -35,6 +35,11 @@ export interface ShellProps {
   readonly recordDraft?: boolean;
   /** タブの根の小さな題（RootTitleBar。App が作る。タブの根の画面だけに置く） */
   readonly rootbar?: ComponentChildren;
+  /**
+   * AI に聞くの入口（components/Chat.tsx の ChatButton。#303）。上の帯の行き先の右に置く。幅 720px 未満は窓の右上（画面ごとの
+   * 上の帯の高さ）に固定し、画面ごとの帯はその分だけ右を空ける（layout.css）
+   */
+  readonly ai?: ComponentChildren;
 }
 
 function Brand() {
@@ -123,6 +128,7 @@ export function Shell({
   toast,
   recordDraft,
   rootbar,
+  ai,
 }: ShellProps) {
   if (route.name === 'login' || bare) {
     return (
@@ -145,7 +151,7 @@ export function Shell({
     </li>
   ));
   return (
-    <div class={`shell shell--${kind}`}>
+    <div class={`shell shell--${kind}${ai ? ' shell--ai' : ''}`}>
       <div class="statusbar-bg" aria-hidden="true" />
       {kind === 'root' ? (rootbar ?? null) : null}
       <header class="apphead">
@@ -163,6 +169,7 @@ export function Shell({
               {tabs.slice(2)}
             </ul>
           </nav>
+          {ai ? <div class="apphead__ai">{ai}</div> : null}
         </div>
       </header>
       <main id="main" class={`content content--${kind}`}>

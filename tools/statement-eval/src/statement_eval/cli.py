@@ -10,6 +10,8 @@
 - eval-charts: チャートの時間足の表示を AI で読み（共有の送り口に chart_timeframe.CHART_TASK を差し込む。API と同じ
   指示）、読み違い・作り話の件数と秒数だけを出す（#27 の AC-7）。--preset app はアプリの設定。--set real は
   data/local/ の下だけ
+- eval-chat: 会話（AI チャット）の合成の質問 30 問を、アプリの会話の設定（指示・文書・送り口・モデル）で AI に送り、
+  合否の件数だけを出す（#304。答えの全文は --answers-out の data/local/ の下だけ）
 """
 
 import argparse
@@ -480,6 +482,13 @@ def build_parser() -> argparse.ArgumentParser:
     ec.add_argument("--effort", choices=EFFORTS, help=f"effort（既定は {DEFAULT_EFFORT}）")
     ec.add_argument("--repeat", type=int, choices=range(1, 11), metavar="1-10")
     ec.add_argument("--json-out", help="要約の JSON の書き出し先（data/local/ の下か一時ディレクトリだけ）")
+    ch = sub.add_parser("eval-chat",
+                        help="会話の合成の質問を、アプリの会話の設定で AI に送って採点する（件数と合否だけ。#304）")
+    ch.add_argument("--credential", choices=("oauth_token", "api_key"),
+                    help="資格情報の方式（無ければ STATEMENT_READ_CREDENTIAL）")
+    ch.add_argument("--only", help="送る問の ID（カンマ区切り。例 g01,t03）")
+    ch.add_argument("--max-usd", type=float, default=3.0, help="費用（目安）の上限。超えたら残りを送らない")
+    ch.add_argument("--answers-out", help="答えの全文の書き出し先（data/local/ の下だけ）")
     return p
 
 
@@ -504,4 +513,9 @@ def main(argv: list[str] | None = None, *, env: dict[str, str] | None = None,
         scrub_process_env()
     if args.cmd == "eval-charts":
         return run_eval_charts(args, env, reader_factory or _default_chart_reader_factory, out, err)
+    if args.cmd == "eval-chat":
+        from . import chat_eval
+
+        kw = {"sender_factory": reader_factory} if reader_factory is not None else {}
+        return chat_eval.run_eval_chat(args, env, out, within=lambda p: _within(p, DATA_LOCAL), **kw)
     return run_eval(args, env, reader_factory or _default_reader_factory, out, err)

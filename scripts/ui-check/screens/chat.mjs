@@ -251,7 +251,15 @@ export async function flows(kit) {
       await openChat(p);
       await askPreset(p);
       const body = fake.chatBodies.at(-1);
-      expectEq(JSON.stringify(body.context), '{"screen":"trade","tradeId":"x-d1"}', '文脈');
+      // #305: 今日の日付と、送る前に計算した trade_detail（判定の要約。金額のキーなし）を添える
+      const ctx = body.context ?? {};
+      expectEq(`${ctx.screen}/${ctx.tradeId}`, 'trade/x-d1', '文脈');
+      expectEq(/^\d{4}-\d{2}-\d{2}$/.test(String(ctx.today)), true, '今日の日付');
+      const pre = ctx.precomputed?.[0];
+      expectEq(pre?.name, 'trade_detail', '先に計算した道具');
+      const detail = JSON.parse(pre?.result ?? '{}');
+      expectEq(detail.id, 'x-d1', '先に計算した取引');
+      expectEq(/yen|price|capital/i.test(pre?.result ?? ''), false, '金額のキーなし');
       expectEq(body.messages.length, 1, '発言の数');
     } finally {
       await c.close();

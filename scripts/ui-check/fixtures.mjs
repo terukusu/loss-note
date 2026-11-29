@@ -1095,12 +1095,12 @@ export async function installFakeApi(context, opts = {}) {
     const key = `${req.method()} ${path}`;
     // AI に聞く（#303。本物の chat.py の形。実際の AI は呼ばない）
     if (key === 'GET /api/chat/consent') {
-      return json(route, 200, { version: 1, consented: api.chatConsented });
+      return json(route, 200, { version: 2, consented: api.chatConsented });
     }
     if (key === 'PUT /api/chat/consent') {
       api.consentPuts += 1;
       api.chatConsented = true;
-      return json(route, 200, { version: 1, consented: true });
+      return json(route, 200, { version: 2, consented: true });
     }
     if (key === 'POST /api/chat') {
       api.chatBodies.push(JSON.parse(req.postData() ?? '{}'));

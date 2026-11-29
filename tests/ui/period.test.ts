@@ -222,7 +222,7 @@ describe('振り返りのタブとホームの今月（#128。設計書 9.2・ui
   });
 
   it('ホームの今月 = 今月の期間（取り込みを外す）。範囲は今月 1 日 0:00〜明日 0:00（KEEP-5: 前の指定の期間と同じ範囲）', () => {
-    const sel = monthSelection(NOW);
+    const sel = monthSelection();
     expect(sel).toEqual({ key: 'month', imports: false });
     const r = ok(sel);
     expect(r.from).toBe(at(2026, 11, 1));
@@ -233,7 +233,7 @@ describe('振り返りのタブとホームの今月（#128。設計書 9.2・ui
   });
 
   it('AC-8・KEEP-4: 振り返りのタブと「数で見る」の URL は同じ検索部分 `?period=month`（往復で同じ期間）', () => {
-    const sel = monthSelection(NOW);
+    const sel = monthSelection();
     expect(reviewHref(sel)).toBe('/review?period=month');
     expect(reviewTableHref(sel)).toBe('/review/table?period=month');
     expect(parsePeriod(reviewTableHref(sel).slice('/review/table'.length))).toEqual(sel);

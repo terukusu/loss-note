@@ -246,6 +246,23 @@ function viewOf(
 }
 
 describe('期間の取引の画面（AC-1・AC-3・AC-4・AC-7・AC-8）', () => {
+  it('#142 のレビュー 5: URL の誤りの期間は帯のすぐ後に誤りの 1 行（本文の代わり。範囲の行は出さない）', () => {
+    const bad: PeriodSelection = {
+      key: 'custom',
+      from: '2026-11-19',
+      to: '2026-11-13',
+      imports: false,
+    };
+    const tree = viewOf(bad, E1, E1_HIDDEN, { kind: 'emotion', id: 'recoup' });
+    const box = all(tree, hasClass('review--trail'))[0] as El;
+    const kids = box.children.filter((c): c is El => typeof c !== 'string');
+    const bar = kids.findIndex(hasClass('review__period-bar'));
+    expect(kids[bar + 1]?.props.class).toBe('review__change');
+    expect(text(all([kids[bar + 1] as El], (e) => e.props.id === 'review-period-error'))).toBe(
+      '開始日は終了日より前にしてください',
+    );
+  });
+
   it('L1: 題・範囲・要約・行（押すと詳細）・戻るは同じ期間の振り返り（切り替えは心理 = 鍵なし。#228）', () => {
     const tree = viewOf(SEVEN, E1, E1_HIDDEN, { kind: 'emotion', id: 'recoup' });
     expect(text(all(tree, (e) => e.type === 'h1'))).toBe('取り戻したい');

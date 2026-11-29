@@ -56,6 +56,11 @@ export interface SegmentProps<V extends string> {
    * Issue 142）。クリック（Space を含む）のときだけ
    */
   readonly onReselect?: (value: V) => void;
+  /**
+   * 項目を位置で描き分ける（値が替わっても同じ radio の要素を使い続ける。振り返りの期間の帯の 5 つ目は今月 / 指定で値が替わるが、
+   * 開いたシートを閉じた後のフォーカスを同じ要素に残す = Issue 142 のレビュー 1）
+   */
+  readonly keyByIndex?: boolean;
 }
 
 export function Segment<V extends string>(p: SegmentProps<V>) {
@@ -104,7 +109,7 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
       >
         {p.options.map((o, i) => (
           <label
-            key={o.value}
+            key={p.keyByIndex ? i : o.value}
             class={[
               'seg__item',
               fit && i === p.grow ? 'seg__item--grow' : '',

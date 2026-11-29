@@ -9,6 +9,7 @@ import {
   homeDate,
   type MonthSlot,
   monthCard,
+  monthHrefAt,
 } from '../../ui/src/lib/home-view';
 import { monthSelection, periodRange } from '../../ui/src/lib/period';
 import type { ReviewState } from '../../ui/src/lib/review-controller';
@@ -60,7 +61,7 @@ const hasClass = (c: string) => (e: El) =>
 const noop = () => {};
 const NONE = new Set<string>();
 
-const MONTH = monthSelection(REVIEW_NOW);
+const MONTH = monthSelection();
 const RANGE = periodRange(MONTH, REVIEW_NOW);
 const R = RANGE.ok ? { from: RANGE.from, to: RANGE.to } : { from: 0, to: 1 };
 
@@ -289,5 +290,28 @@ describe('HomeView の並び（K18・9.4）', () => {
     const m = all(tree, hasClass('homemonth'))[0] as El;
     expect(text(m)).toContain('読めません');
     expect(text(m)).toContain('再読み込み');
+  });
+});
+
+describe('今月の規律の行き先は押した時点で決める（#142 のレビュー 3。月の境をまたぐ例）', () => {
+  const at = (y: number, m: number, d: number, h = 0, min = 0) =>
+    new Date(y, m - 1, d, h, min).getTime();
+  it('描いた日と押した日が同じ → `/review?period=month`', () => {
+    expect(monthHrefAt(at(2026, 11, 19, 9), at(2026, 11, 19, 23, 59))).toBe('/review?period=month');
+  });
+  it('月末の夜に描き、翌月 1 日に押した → カードと同じ前の月の範囲（指定の期間）', () => {
+    expect(monthHrefAt(at(2026, 11, 30, 23, 59), at(2026, 12, 1, 0, 1))).toBe(
+      '/review?period=custom&from=2026-11-01&to=2026-11-30',
+    );
+  });
+  it('大みそかに描き、元日に押した → 前の年の 12 月の範囲', () => {
+    expect(monthHrefAt(at(2026, 12, 31, 23), at(2027, 1, 1, 8))).toBe(
+      '/review?period=custom&from=2026-12-01&to=2026-12-31',
+    );
+  });
+  it('同じ月で日だけまたいだ → 描いた日までの範囲（カードの数字と同じ）', () => {
+    expect(monthHrefAt(at(2026, 11, 19, 23), at(2026, 11, 20, 7))).toBe(
+      '/review?period=custom&from=2026-11-01&to=2026-11-19',
+    );
   });
 });

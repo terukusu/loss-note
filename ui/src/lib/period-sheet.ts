@@ -23,6 +23,8 @@ export const PERIOD_TO_ID = 'period-to';
 /** URL で開いた誤りの指定の期間の 1 行（集計しない） */
 export const PERIOD_ERROR_ID = 'review-period-error';
 export const PERIOD_APPLY = '適用';
+/** 範囲の行の下の今の状態の 1 行と ［変更］ の包みのクラス（［適用］ の後のフォーカスの戻し先を探す） */
+export const CHANGE_CLASS = 'review__change';
 export const PERIOD_CHANGE = '変更';
 export const IMPORTS_LABEL = '取り込んだ取引を含めて集計する';
 

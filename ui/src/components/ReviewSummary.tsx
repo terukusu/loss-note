@@ -15,7 +15,7 @@ import type { ReviewState } from '../lib/review-controller';
 import { OFF_LINK, type TrailFilter } from '../lib/review-trades';
 import { NO_CURVE, type ReviewModel, ROWS_CAPTION } from '../lib/review-view';
 import '../styles/review.css';
-import { PERIOD_CHANGE, PERIOD_ERROR_ID } from '../lib/period-sheet';
+import { CHANGE_CLASS, PERIOD_CHANGE, PERIOD_ERROR_ID } from '../lib/period-sheet';
 import { DENSE_NARROW, DENSE_WIDE } from '../lib/review-chart';
 import { Button, RowLink } from './Button';
 import { CurveLegend, DisciplineCurve } from './DisciplineCurve';
@@ -105,7 +105,7 @@ export function ReviewSection(p: ReviewSlot) {
 /** 範囲の行の下の今の状態の 1 行と ［変更］（期間のシートを開く。#142） */
 function ChangeLine({ text, onChange }: { readonly text: string; readonly onChange: () => void }) {
   return (
-    <div class="review__change">
+    <div class={CHANGE_CLASS}>
       <p class="review__sub">{text}</p>
       <Button variant="tonal" size="sm" onClick={onChange} label={`期間を${PERIOD_CHANGE}`}>
         {PERIOD_CHANGE}
@@ -123,7 +123,7 @@ export function PeriodErrorLine({
   readonly onChange: () => void;
 }) {
   return (
-    <div class="review__change">
+    <div class={CHANGE_CLASS}>
       <p class="notice notice--error" id={PERIOD_ERROR_ID}>
         {error}
       </p>

@@ -285,9 +285,9 @@ export function reviewTableHref(sel: PeriodSelection): string {
 /**
  * 今月（今月 1 日〜今日。取り込みを外す）の期間（#128。ホームの今月の規律。設計書 9.2・ui-guidelines 9.4）。振り返りのタブも
  * 同じ「今月」で開く（`/review?period=month`。#142。前の行き先 `?period=custom&from=<1 日>&to=<今日>` は指定の期間のまま開く）。
- * now は受けるだけ（範囲は periodRange が今日から決める）
+ * 範囲は periodRange が今日から決める
  */
-export function monthSelection(_now?: number): PeriodSelection {
+export function monthSelection(): PeriodSelection {
   return { key: 'month', imports: false };
 }
 

@@ -8,6 +8,7 @@ import {
   PeriodSheet,
   PeriodSheetBody,
   type PeriodSheetSlot,
+  resetBarNav,
 } from '../../ui/src/components/PeriodPicker';
 import { Segment } from '../../ui/src/components/Segment';
 import { PERIOD_ERROR, type PeriodSelection, parsePeriod } from '../../ui/src/lib/period';
@@ -193,6 +194,66 @@ describe('AC-4・KEEP-3: 帯を押す', () => {
     // 選ばれている 4 つのどれかをもう一度押しても何もしない
     expect(press({ key: '7d', imports: false }, '7d', 'click')).toEqual({ keys: [], opened: 0 });
   });
+  it('レビュー 2: 矢印キーで 5 つ目へ移っただけでは開かない・Space / Enter で開く・押したら開く', () => {
+    resetBarNav();
+    const keys: string[] = [];
+    let opened = 0;
+    const sel: PeriodSelection = { key: '3m', imports: false };
+    const tree = expand(
+      <PeriodSegment selection={sel} onKey={(k) => keys.push(k)} onOpenSheet={() => opened++} />,
+    );
+    const box = all(tree, (e) => e.props.class === 'review__period')[0] as El;
+    const fifth = inputs(tree, 'radio').find((x) => x.props.value === 'custom') as El;
+    const one = inputs(tree, 'radio').find((x) => x.props.value === '1m') as El;
+    const key = (k: string) => {
+      let prevented = false;
+      (box.props.onKeyDown as (e: unknown) => void)({
+        key: k,
+        target: null,
+        preventDefault: () => {
+          prevented = true;
+        },
+      });
+      return prevented;
+    };
+    key('ArrowRight');
+    (fifth.props.onChange as () => void)();
+    expect(opened).toBe(0);
+    // 矢印キーで 4 つのどれかへ移るのは今までどおりすぐ置き換える（KEEP-3）
+    key('ArrowLeft');
+    (one.props.onChange as () => void)();
+    expect(keys).toEqual(['1m']);
+    // 押した（ポインタ）→ 開く
+    (box.props.onPointerDown as () => void)();
+    (fifth.props.onChange as () => void)();
+    expect(opened).toBe(1);
+    resetBarNav();
+  });
+
+  it('レビュー 1: 帯の項目は位置で描き分ける（5 つ目の値が 指定 ↔ 今月 で替わっても同じ要素 = 閉じた後のフォーカスが残る）', () => {
+    const keysOf = (sel: PeriodSelection) => {
+      const out: unknown[] = [];
+      const walk = (v: unknown): void => {
+        if (v === null || typeof v !== 'object') return;
+        if (Array.isArray(v)) {
+          v.forEach(walk);
+          return;
+        }
+        const vn = v as VNode<Record<string, unknown>>;
+        if (vn.type === 'label') out.push(vn.key);
+        if (typeof vn.type === 'function') {
+          walk((vn.type as (p: unknown) => unknown)(vn.props));
+          return;
+        }
+        walk(vn.props?.children);
+      };
+      walk(<PeriodSegment selection={sel} onKey={noop} onOpenSheet={noop} />);
+      return out;
+    };
+    expect(keysOf({ key: '7d', imports: false })).toEqual([0, 1, 2, 3, 4]);
+    expect(keysOf({ key: 'month', imports: false })).toEqual([0, 1, 2, 3, 4]);
+  });
+
   it('Segment の onReselect は渡したときだけ click を付ける', () => {
     const tree = expand(
       <Segment label="x" options={[{ value: 'a', label: 'A' }]} value="a" onChange={noop} />,

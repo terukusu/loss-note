@@ -308,6 +308,10 @@ describe('件数が少ない・0 件・期間の誤り', () => {
     const err = all([r], (e) => e.props.id === 'review-period-error');
     expect(text(err)).toBe('開始日は終了日より前にしてください');
     expect(all([r], hasClass('review__meta'))).toEqual([]);
+    // 読み上げの位置（#142 のレビュー 5）: 誤りの 1 行は期間の帯のすぐ後（前の欄の下の文と同じく、帯の次に読まれる）
+    const kids = r.children.filter((c): c is El => typeof c !== 'string');
+    const bar = kids.findIndex(hasClass('review__period-bar'));
+    expect(text(kids[bar + 1] as El)).toContain('開始日は終了日より前にしてください');
   });
 });
 
@@ -329,7 +333,7 @@ describe('KEEP-4: 振り返りだけ失敗しても直近の取引は出る', ()
     // 応答の本文を出さない
     expect(text(r)).not.toContain('偽物');
     // ホーム: 今月の規律だけ失敗し、直近の取引は出る
-    const month = monthSelection(REVIEW_NOW);
+    const month = monthSelection();
     const homeTree = expand(
       <HomeView
         state={recent.getState()}

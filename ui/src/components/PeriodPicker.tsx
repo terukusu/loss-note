@@ -44,23 +44,73 @@ export interface PeriodSegmentProps {
   readonly onOpenSheet: () => void;
 }
 
-/** 期間の 5 つの選択肢（振り返りのタブ・期間の取引の画面では上に貼り付く帯の中。#128・#142） */
+/**
+ * 帯の操作の出どころ（矢印キーで移っただけの change ではシートを開かない。#142 のレビュー 2）。radio の change は矢印キーでも出るので、
+ * 直前のキーを覚えて見分ける。押した（ポインタ）・ほかのキーで忘れる
+ */
+const barNav = { arrow: false };
+const ARROWS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+
+/** 押した radio の値（帯の 5 つ目か）。キーの Space / Enter で 5 つ目を開く */
+function radioValue(t: EventTarget | null): string | null {
+  const r = t as { readonly type?: unknown; readonly value?: unknown } | null;
+  return r && r.type === 'radio' && typeof r.value === 'string' ? r.value : null;
+}
+
+/**
+ * 期間の 5 つの選択肢（振り返りのタブ・期間の取引の画面では上に貼り付く帯の中。#128・#142）。4 つは選ぶとすぐ、5 つ目は
+ * 押す・Space / Enter で期間のシート（矢印キーで移っただけでは開かず、フォーカスだけ置く。選択は今の期間のまま）
+ */
 export function PeriodSegment(p: PeriodSegmentProps) {
   return (
-    <div class="review__period">
+    // biome-ignore lint/a11y/noStaticElementInteractions: 中の radio の出来事を包みで受けて出どころを見分けるだけ（操作の対象は radio）
+    <div
+      class="review__period"
+      onPointerDown={() => {
+        barNav.arrow = false;
+      }}
+      onKeyDown={(e) => {
+        barNav.arrow = ARROWS.has(e.key);
+        const v = radioValue(e.target);
+        if ((e.key === ' ' || e.key === 'Enter') && v !== null && isSheetKey(v as PeriodKey)) {
+          e.preventDefault();
+          p.onOpenSheet();
+        }
+      }}
+      onChange={(e) => {
+        // 矢印キーで 5 つ目へ移った: 開かず、radio の選択を今の期間に戻す（見た目の選択と URL をずらさない）
+        const t = e.target;
+        if (!barNav.arrow || !(t instanceof HTMLInputElement) || !isSheetKey(t.value as PeriodKey))
+          return;
+        t.checked = false;
+        const box = e.currentTarget;
+        box.querySelectorAll<HTMLInputElement>('input[type="radio"]').forEach((r) => {
+          r.checked = r.value === p.selection.key;
+        });
+      }}
+    >
       <Segment
         label="期間"
         name="review-period"
         showLabel={false}
+        keyByIndex
         options={barOptions(p.selection)}
         value={p.selection.key}
-        onChange={(k) => (isSheetKey(k) ? p.onOpenSheet() : p.onKey(k))}
+        onChange={(k) => {
+          if (!isSheetKey(k)) p.onKey(k);
+          else if (!barNav.arrow) p.onOpenSheet();
+        }}
         onReselect={(k) => {
           if (isSheetKey(k)) p.onOpenSheet();
         }}
       />
     </div>
   );
+}
+
+/** テスト用: 帯の操作の出どころを戻す */
+export function resetBarNav() {
+  barNav.arrow = false;
 }
 
 export interface PeriodSheetProps {

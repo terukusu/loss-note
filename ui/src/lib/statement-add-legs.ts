@@ -17,7 +17,7 @@ export { isSameLeg };
 
 import type { Draft, DraftField } from './record-form';
 import type { FieldMark, Marks, ReadRow } from './statement-fill';
-import { legDraftOf, OPTION_SUFFIX } from './statement-positions';
+import { legDraftOf, optionBaseOf } from './statement-positions';
 import type { TzId } from './statement-tz';
 
 /** ボタンの文字（足の一覧の ［＋ 足］ の隣。操作の言葉は「追加」= ui-guidelines 8.1） */
@@ -51,11 +51,12 @@ export function failedText(message: string): string {
   return `${first}${ADD_LEGS_MSG.unchanged}`;
 }
 
-/** 原資産の名前の鍵（名前の同一視 4.1 の後に末尾の「オプション」を外す。「XYZ」と「XYZオプション」を同じにする） */
+/**
+ * 原資産の名前の鍵（名前の同一視 4.1 の後に末尾のオプションの印「オプション」「オプ」「OP」を外す。「XYZ」「XYZオプション」
+ * 「XYZOP」を同じにする。銘柄の当て方 optionInstrumentName と同じ印）
+ */
 export function underlyingKey(name: string): string {
-  const k = nameKey(name);
-  const suffix = nameKey(OPTION_SUFFIX);
-  return k.endsWith(suffix) && k.length > suffix.length ? k.slice(0, -suffix.length).trim() : k;
+  return nameKey(optionBaseOf(name) ?? name);
 }
 
 /**

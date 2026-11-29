@@ -480,23 +480,40 @@ export function gatePosition(read: DraftReading, row: ReadRow | undefined): Draf
 export const OPTION_SUFFIX = 'オプション';
 
 /**
+ * 原資産の名前の末尾のオプションの印（「オプション」「オプ」「OP」。大小・全角は NFKC と大小の無視でそろえる）と、それを
+ * 除いた基の名前（「日経225OP」→「日経225」）。印が無い・基が空なら null
+ */
+export function optionBaseOf(underlying: string): string | null {
+  const m = /^(.*?)\s*(?:オプション|オプ|op)$/iu.exec(underlying.normalize('NFKC').trim());
+  const base = m?.[1]?.trim() ?? '';
+  return base === '' ? null : base;
+}
+
+/**
  * 明細から読んだポジションの銘柄（#118 のレビュー B1・設計書 7.6 の 2）: 商品の形がオプションの銘柄の中からだけ、
- * 名前 = 原資産の名前 か 名前 = 原資産の名前 +「オプション」（名前の同一視 4.1）で探す。先物・CFD などには当てない。
- * 1 つならそれ、複数なら最後に記録した取引の銘柄（lastName）、それも無ければ一覧の先の銘柄。
- * 当たらなければ「<原資産>オプション」（readDraft が取引の形態 オプションで足す案にする。乗数は本人が入れる）
+ * 名前 = 原資産の名前 か 名前 = 原資産の名前 +「オプション」（名前の同一視 4.1）で探す。原資産の名前の末尾がオプションの印
+ * （「OP」「オプ」「オプション」）なら、基の名前・基 +「オプション」・基 +「OP」でも探す（「日経225OP」→「日経225オプション」）。
+ * 先物・CFD などには当てない。1 つならそれ、複数なら最後に記録した取引の銘柄（lastName）、それも無ければ一覧の先の銘柄。
+ * 当たらなければ「<原資産>オプション」（末尾がすでにオプションの印ならそのまま。readDraft が取引の形態 オプションで足す案に
+ * する。乗数は本人が入れる）
  */
 export function optionInstrumentName(
   underlying: string,
   instruments: readonly InstrumentRecord[],
   lastName?: string,
 ): { readonly name: string; readonly matched: boolean } {
-  const keys = new Set([nameKey(underlying), nameKey(`${underlying}${OPTION_SUFFIX}`)]);
+  const base = optionBaseOf(underlying);
+  const names = [
+    underlying,
+    `${underlying}${OPTION_SUFFIX}`,
+    ...(base === null ? [] : [base, `${base}${OPTION_SUFFIX}`, `${base}OP`]),
+  ];
+  const keys = new Set(names.map(nameKey));
   const hits = instruments.filter((i) => i.productForm === 'option' && keys.has(nameKey(i.name)));
   const last = lastName === undefined ? undefined : nameKey(lastName);
   const pick = hits.find((i) => nameKey(i.name) === last) ?? hits[0];
   if (pick) return { name: pick.name, matched: true };
-  const suffixed = nameKey(underlying).endsWith(nameKey(OPTION_SUFFIX));
-  return { name: suffixed ? underlying : `${underlying}${OPTION_SUFFIX}`, matched: false };
+  return { name: base === null ? `${underlying}${OPTION_SUFFIX}` : underlying, matched: false };
 }
 
 /** 明細の次のポジションの見出しの中身（LegList の NextPosition と同じ形） */

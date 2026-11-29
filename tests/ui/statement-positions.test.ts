@@ -30,6 +30,7 @@ import {
   nextPositionIndex,
   nextPositionView,
   OPTION_INSTRUMENT_NEEDED,
+  optionBaseOf,
   optionInstrumentName,
   splitUnit,
   statementPnlWithLegs,
@@ -506,6 +507,52 @@ describe('銘柄の当て方（レビュー B1）: オプションの形の銘�
   });
   it('原資産の名前がすでに「オプション」で終われば重ねない', () => {
     expect(optionInstrumentName('架空225オプション', []).name).toBe('架空225オプション');
+  });
+});
+
+describe('銘柄の当て方: 原資産の名前の末尾の「OP」「オプ」も「オプション」と同じ印（「架空225OPオプション」にしない）', () => {
+  const N225: InstrumentRecord = { ...N225OP, id: 'i-n225-base', name: '架空225' };
+  const N225OPNAME: InstrumentRecord = { ...N225OP, id: 'i-n225-opname', name: '架空225OP' };
+  it('「架空225OP」→ 基の名前・基 +「オプション」・基 +「OP」のオプションの銘柄に当てる（先物には当てない）', () => {
+    expect(optionInstrumentName('架空225OP', [N225F, N225OP])).toEqual({
+      name: '架空225オプション',
+      matched: true,
+    });
+    expect(optionInstrumentName('架空225OP', [N225F, N225])).toEqual({
+      name: '架空225',
+      matched: true,
+    });
+    expect(optionInstrumentName('架空225オプション', [N225OPNAME])).toEqual({
+      name: '架空225OP',
+      matched: true,
+    });
+    expect(optionInstrumentName('架空225オプ', [N225OP]).name).toBe('架空225オプション');
+  });
+  it('OP の大小・全角、間の空白も同じ', () => {
+    for (const u of ['架空225op', '架空225Op', '架空225ＯＰ', '架空２２５ｏｐ', '架空225 OP']) {
+      expect(optionInstrumentName(u, [N225F, N225OP])).toEqual({
+        name: '架空225オプション',
+        matched: true,
+      });
+    }
+  });
+  it('当たらなければ、末尾がすでに OP・オプションの印ならそのままの名前を足す案', () => {
+    expect(optionInstrumentName('架空225OP', [N225F])).toEqual({
+      name: '架空225OP',
+      matched: false,
+    });
+    expect(optionInstrumentName('架空225ＯＰ', []).name).toBe('架空225ＯＰ');
+    expect(optionInstrumentName('架空225', [N225F]).name).toBe('架空225オプション');
+  });
+  it('印だけの名前（基が空）は印として扱わない', () => {
+    expect(optionBaseOf('OP')).toBeNull();
+    expect(optionBaseOf('オプション')).toBeNull();
+    expect(optionBaseOf('架空225')).toBeNull();
+    expect(optionBaseOf('架空225ｏｐ')).toBe('架空225');
+    expect(optionInstrumentName('OP', []).name).toBe('OPオプション');
+  });
+  it('別の原資産の名前（基が違う）には当てない', () => {
+    expect(optionInstrumentName('架空226OP', [N225OP, N225]).matched).toBe(false);
   });
 });
 

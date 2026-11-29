@@ -877,7 +877,7 @@ describe('明細から読んだポジション（#118。取引の欄のシート
     const calls = { split: [] as number[], merged: 0 };
     const tree = view(c, { kind: 'fields', step: 'main' }, calls);
     expect(byId(tree, NEW_MULTIPLIER_ID)).toBeDefined();
-    expect(text(tree)).toContain(newInstrumentText('架空指数XYZOPオプション', 'JPY'));
+    expect(text(tree)).toContain(newInstrumentText('架空指数XYZOP', 'JPY'));
     expect(
       byId(view(await read(), { kind: 'fields', step: 'main' }, calls), NEW_MULTIPLIER_ID),
     ).toBeUndefined();

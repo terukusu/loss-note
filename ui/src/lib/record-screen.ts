@@ -6,7 +6,9 @@
 //   （7.5 の「確かめずに記録へ入る経路は無い」を、要約が常に見えていることと名指しで守る。K17）
 // - 判定は下の帯に 1 行（押すと判定のシート）。タイムゾーンが未選択なら押せない理由を 1 行に出す（保存の門は 7.5 のまま）
 // - 読み取りが終わったとき、どの欄にもフォーカスが無ければ LC へ移す（入力中の欄から奪わない）
+
 import type { Grade } from '../../../core/judge';
+import { type BatchSummary, batchDoneText } from './batch-read';
 import type { AnySlot } from './charts';
 import { formatAmount, formatMoney, formatPrice, formatQuantity } from './format';
 import { hasYearInferred } from './legs-form';
@@ -680,11 +682,15 @@ export function statementStatus(
         readonly reverted?: { readonly kind: 'failed' | 'cancelled' } | undefined;
         /** 別の明細の読み直しの途中（#184） */
         readonly rereading?: true | undefined;
+        /** まとめて読んだ後の枚数（#299・C87。あれば読み取りの文の代わりに完了の 1 行） */
+        readonly summary?: BatchSummary | undefined;
       })
     | undefined,
   named: number,
   /** 読み取り中に ［キャンセル］ を押した（controller の readCancelled） */
   cancelled = false,
+  /** 今の足の本数（オプションのポジションのとき。完了の 1 行の「足 N 本」は今の足から数える。#299 のレビュー B1） */
+  legs: number | null = null,
 ): StatementStatus {
   if (!st) return cancelled ? { kind: 'cancelled', text: READ_CANCELLED } : null;
   if (st.phase === 'preparing' || st.phase === 'reading')
@@ -697,9 +703,10 @@ export function statementStatus(
   if (st.index !== 0) return null;
   const s1 = stage1Statement(st);
   if (s1.kind !== 'filled') return null;
+  const text = st.summary ? batchDoneText({ ...st.summary, legs }) : s1.text;
   return {
     kind: 'done',
-    text: named > 0 ? `${s1.text} · 入力が必要な欄 ${named}` : s1.text,
+    text: named > 0 ? `${text} · 入力が必要な欄 ${named}` : text,
     need: named,
   };
 }

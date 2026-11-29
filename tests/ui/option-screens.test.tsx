@@ -666,7 +666,7 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
       const { fake, c, tree } = await open();
       const picked: File[] = [];
       const view = () =>
-        page(tree(null, null, {}, { onAddLegsFromStatement: (f) => picked.push(f) }));
+        page(tree(null, null, {}, { onAddLegsFromStatement: (fs) => picked.push(...fs) }));
       const btn = byId(view(), LEG_ADD_FROM_ID) as El;
       expect(btn.props.disabled).toBe(false);
       expect(text(btn)).toContain('明細から追加');
@@ -954,10 +954,10 @@ describe('［明細から追加］ の部品（#260・C73。AC-1）', () => {
       `${LEG_LIST_ID}-add`,
       LEG_ADD_FROM_ID,
     ]);
-    // 画像を 1 枚だけ選ぶ（multiple は無い）
+    // #299 で変えた: 複数を選べる（2 枚以上はまとめて読む。前は 1 枚だけ）
     const input = byId(tree, LEG_ADD_FILE_ID) as El;
     expect(input.props.type).toBe('file');
-    expect(input.props.multiple).toBeUndefined();
+    expect(input.props.multiple).toBe(true);
   });
 
   it('押せないとき（1 枚目の明細の読み取り中・10 本）は押せず、理由の 1 行を名前に結び付ける', () => {

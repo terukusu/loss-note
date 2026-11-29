@@ -286,6 +286,8 @@ export async function flows(kit) {
     try {
       fake.read = { status: 200, rows: [READ_E1], holdMs: 0 };
       fake.chartTimeframes = ['4h', '1d'];
+      // 読み取りを少し待たせて、進み具合のシート「読み取り中」を見る（#299・C87）
+      fake.chartRead = { status: 200, kind: 'chart', holdMs: 1200 };
       await openRecord(p, base);
       const chart = Buffer.from(await makeChart(p, 'bytes'));
       const choosers = countChoosers(p);
@@ -299,8 +301,27 @@ export async function flows(kit) {
         { name: `${CHART_MARKER}-1.png`, mimeType: 'image/png', buffer: chart },
         { name: `${CHART_MARKER}-2.png`, mimeType: 'image/png', buffer: chart },
       ]);
+      // 読み取りの間は進み具合のシート（3 行。1 段目のまま）。終わったら閉じて一度に反映する（#299）
+      const batch = p.locator('#record-batch-sheet');
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      expectEq(await batch.locator('.batch__row').count(), 3, '進み具合のシートの行');
+      expectEq(
+        (await batch.locator('.batch__lead').textContent())?.trim(),
+        '3 枚を読み取っています',
+        '進み具合のシートの先頭の 1 行',
+      );
+      expectEq(await p.locator('.rsum').count(), 0, '読んでいる間の 2 段目の要約');
+      await batch.waitFor({ state: 'hidden', timeout: 10000 });
       // 2 段目へ: 明細の要約・チャートの 2 枠（エントリー時 = 4 時間足 / 決済時 = 日足。#261）
       await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+      await p
+        .locator('.rsum__status--done', { hasText: '明細 1 枚・チャート 2 枚を読み取りました' })
+        .first()
+        .waitFor({ timeout: 5000 });
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-lc',
+        '読み終えた後のフォーカス（LC）',
+      );
       await p.locator('#record-mini-exit', { hasText: '日足' }).waitFor({ timeout: 10000 });
       await p.locator('#record-mini-entry', { hasText: '4 時間足' }).waitFor();
       expectEq(fake.reads.length, 1, '明細の読み取りの要求');
@@ -315,7 +336,7 @@ export async function flows(kit) {
       );
       expectEq(choosers.n, 1, '写真の選択の画面を開いた回数');
       expectEq(errors.length, 0, 'ページのエラー');
-      return `1 段目の ［スクショを選ぶ］ で 3 枚 → 明細・エントリー時・決済時。選択の画面 ${choosers.n} 回・明細の要求 1・時間足の要求 2`;
+      return `1 段目の ［スクショを選ぶ］ で 3 枚 → 進み具合のシート（3 行）→ 閉じて明細・エントリー時・決済時・LC へ。選択の画面 ${choosers.n} 回・明細の要求 1・時間足の要求 2`;
     } finally {
       await c.close();
     }

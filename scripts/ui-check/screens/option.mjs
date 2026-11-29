@@ -882,17 +882,38 @@ export async function flows(kit) {
         await makeImage(p, { ...STATEMENT_SPEC, w: STATEMENT_SPEC.w + 2 }, 'bytes'),
       );
       await openRecord(p, base);
-      // (1) まとめて選ぶ: 1 枚目の読み取りが終わったら、2 枚目の明細の答えに替える（チャートの読み取りの待ちの間に）
-      fake.read = { status: 200, holdMs: 0, rows: first };
+      // (1) まとめて選ぶ: 1 枚目 = 明細 A、2 枚目 = チャートの読み取りで「チャートでない」→ 明細 B として読む（#299: 全部読み終える
+      // まで進み具合のシート「読み取り中」を開いて 1 段目のまま、終わったら閉じて一度に反映する）
+      fake.readQueue = [
+        { status: 200, holdMs: 0, rows: first },
+        { status: 200, holdMs: 0, rows: second },
+      ];
       fake.chartRead = { status: 200, kind: 'not_chart', holdMs: 1500 };
       await p.locator('#record-statement-file').setInputFiles([
         { name: 'statement-1.png', mimeType: 'image/png', buffer: a },
         { name: 'statement-2.png', mimeType: 'image/png', buffer: b },
       ]);
-      await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+      const batch = p.locator('#record-batch-sheet');
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      expectEq(
+        (await batch.locator('.batch__lead').textContent())?.trim(),
+        '2 枚を読み取っています',
+        '進み具合のシートの先頭の 1 行',
+      );
+      expectEq(await batch.locator('.batch__row').count(), 2, '進み具合のシートの行');
+      expectEq(await hscroll(), 0, '進み具合のシートの横のスクロール');
+      // 読んでいる間は反映しない（1 段目のまま・2 段目の明細の行は無い）
+      expectEq(await p.locator('.rsum').count(), 0, '読んでいる間の 2 段目の要約');
+      await shot('opt299-batch');
+      await batch.waitFor({ state: 'hidden', timeout: 15000 });
+      // (2) の 1 枚の ［明細を追加］ は 2 枚目の明細の答え
       fake.read = { status: 200, holdMs: 0, rows: second };
       const note = p.locator('.rbulk', { hasText: '明細から足を 1 本追加しました' });
       await note.waitFor({ timeout: 15000 });
+      await p
+        .locator('.rsum__status--done', { hasText: '明細 2 枚を読み取りました · 足 3 本' })
+        .first()
+        .waitFor({ timeout: 5000 });
       await p.locator('#record-statement-legs-undo').waitFor({ state: 'visible' });
       expectEq(fake.reads.length, 2, '明細の読み取りは 2 回');
       expectEq(fake.chartReads, 1, 'チャートの読み取りは 1 回');
@@ -923,11 +944,36 @@ export async function flows(kit) {
       expectEq(inWindow, true, '1 段目の ［元に戻す］ が窓の中');
       await shot('opt288-stage1');
       expectEq(fake.reads.length, 3, '明細の読み取りは 3 回');
+      // (3) #299: ［スクショを変更］ で 2 枚 → 進み具合のシートの ［キャンセル］ で閉じ、前の明細のまま（足 3 本 = (2) の後のまま）
+      fake.read = { status: 200, holdMs: 4000, rows: first };
+      fake.chartRead = { status: 200, kind: 'not_chart', holdMs: 4000 };
+      await p.locator('#record-statement-file').setInputFiles([
+        { name: 'statement-1.png', mimeType: 'image/png', buffer: a },
+        { name: 'statement-2.png', mimeType: 'image/png', buffer: b },
+      ]);
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      // 後ろの暗い面を押しても閉じない（#299 のレビュー N1。下のシートの上 = 窓の上の端）
+      await p.mouse.click(180, 8);
+      await p.waitForTimeout(300);
+      expectEq(await batch.isVisible(), true, '後ろの面を押した後も進み具合のシートが開いている');
+      await p.locator('#record-batch-sheet-cancel').click();
+      await batch.waitFor({ state: 'hidden', timeout: 5000 });
+      expectEq(await add.isVisible(), true, 'キャンセルの後も 1 段目の ［明細を追加］');
+      // Esc も同じ
+      await p.locator('#record-statement-file').setInputFiles([
+        { name: 'statement-1.png', mimeType: 'image/png', buffer: a },
+        { name: 'statement-2.png', mimeType: 'image/png', buffer: b },
+      ]);
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      await p.keyboard.press('Escape');
+      await batch.waitFor({ state: 'hidden', timeout: 5000 });
+      await p.locator('#record-proceed').click();
+      expectEq(await legsIn(), 3, 'キャンセルの後の足（前のまま）');
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();
     }
-    return '幅 360: まとめて選んだ 2 枚目の明細は足に追加（足 3 本・チャートの枠は空・2 段目に知らせと ［元に戻す］・送信は明細 2 回とチャート 1 回）、1 段目の ［明細を追加］ で追加（枠の中の知らせと ［元に戻す］ が窓の中）。どれも横 0';
+    return '幅 360: まとめて選ぶと進み具合のシート（2 行・横 0・読んでいる間は 2 段目に反映しない）→ 閉じて 2 枚目の明細は足に追加（足 3 本・チャートの枠は空・明細の行に「明細 2 枚を読み取りました · 足 3 本」・知らせと ［元に戻す］・送信は明細 2 回とチャート 1 回）、1 段目の ［明細を追加］ で追加（枠の中の知らせと ［元に戻す］ が窓の中）、［スクショを変更］ で 2 枚 → 後ろの面を押しても閉じず、［キャンセル］・Esc で閉じて前のまま。どれも横 0';
   });
 
   // OPT263（#263・C82）: 編集の画面で明細から足を追加する。幅 360 で、保存済みの足 2 本（架空）の取引を編集で開き、画面の足の

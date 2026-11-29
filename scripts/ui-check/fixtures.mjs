@@ -964,7 +964,8 @@ export const SYNTHETIC_STATEMENT = 'tools/statement-eval/synthetic/s05.png';
  * PUT /api/instruments/<id> は本文に無い欄を既定に戻し、名前が自分以外と同じなら 409。設定・銘柄の書き込みは api.writes に残す
  * POST /api/statement-reads は api.read（{ status, rows, holdMs }。後から書き換えてよい）で答え、要求の
  * Content-Type と本文のバイト列を api.reads に残す（このスクリプトの記憶の中だけ）。api.read.profile（#66。明細の特徴の
- * 鍵と提案の口座。省けば null）を応答に足す。PUT /api/statement-profiles/<鍵> は 204 で api.profiles に残す
+ * 鍵と提案の口座。省けば null）を応答に足す。api.readQueue に答えを並べると、届いた順に先頭から 1 つずつ使い、空なら api.read
+ * （まとめて読むとき = 同時に届く明細の読み取りに別々に答える。#299）。PUT /api/statement-profiles/<鍵> は 204 で api.profiles に残す
  * 口座（Issue #47）: api.accounts（opts.accounts。書き換えてよい）。既定の口座 default（「口座 1」）が無ければ、口座を読む・使う
  * 入口で api.settings から作る（本物の移し替えと同じ）。取引の snapshot の資金・許容リスクは取引の口座から写し、PUT で口座を
  * 付け替えたときだけ付け替え先の今の値で写し直す。opts.failAccounts は PUT /api/accounts/<id> の状態
@@ -1032,6 +1033,8 @@ export async function installFakeApi(context, opts = {}) {
     posts: [],
     chartPosts: [],
     read: { status: 200, rows: [READ_E1], holdMs: 0 },
+    /** 明細の読み取りの答えを届いた順に（空なら read。#299） */
+    readQueue: [],
     reads: [],
     profiles: [],
     chartTimeframes: [],
@@ -1090,7 +1093,7 @@ export async function installFakeApi(context, opts = {}) {
         contentType: req.headers()['content-type'] ?? '',
         body: req.postDataBuffer() ?? Buffer.alloc(0),
       });
-      const r = api.read;
+      const r = api.readQueue.length > 0 ? api.readQueue.shift() : api.read;
       if (r.holdMs) {
         await new Promise((ok) => {
           const t = setTimeout(ok, r.holdMs);

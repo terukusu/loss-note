@@ -2471,7 +2471,62 @@ describe('2 段目の戻るの層（#327・規則 B3）', () => {
     expect(log).toEqual(['open', 'close']);
   });
 
-  it('保存に失敗して 2 段目へ戻ったときは積み直さない（操作の外）', async () => {
+  it('保存の予約: ［記録する］ を押した操作の中で層を持ち、保存の後のシートを閉じるまで保つ（R6）', async () => {
+    const fake = createFakeApi({ instruments: [US30] });
+    const c = await opened(fake);
+    c.setStage('review');
+    // 2 段目のまま開き直した形（層なし）から保存
+    const t = trackStageLayer(c);
+    fillFrom(c, E1);
+    t.layer.reserveSave();
+    expect(t.log).toEqual(['open']);
+    await c.save();
+    expect(c.getState().phase).toBe('saved');
+    expect(t.log).toEqual(['open']);
+    t.layer.savedSheetClosed();
+    expect(t.log).toEqual(['open', 'close']);
+  });
+
+  it('保存の予約: 保存の後のシートを戻るで閉じた（層の閉じ方）なら段を替えずに外れる', async () => {
+    const fake = createFakeApi({ instruments: [US30] });
+    const c = await opened(fake);
+    const t = trackStageLayer(c);
+    c.startManual();
+    fillFrom(c, E1);
+    t.layer.reserveSave();
+    await c.save();
+    t.back();
+    expect(t.layer.layered()).toBe(false);
+    expect(c.getState().phase).toBe('saved');
+    t.layer.savedSheetClosed();
+    expect(t.log).toEqual(['open']);
+  });
+
+  it('保存の予約: 保存に失敗して 2 段目へ戻ったら層を保つ（戻るは 1 段目へ）', async () => {
+    const fake = createFakeApi({ instruments: [US30], fail: { 'POST /api/trades': 503 } });
+    const c = await opened(fake);
+    const t = trackStageLayer(c);
+    c.startManual();
+    fillFrom(c, E1);
+    t.layer.reserveSave();
+    await c.save();
+    expect(c.getState().phase).toBe('editing');
+    expect(t.log).toEqual(['open']);
+    t.back();
+    expect(c.getState().stage).toBe('input');
+  });
+
+  it('引き取り: 離れたときに層を持っていて、引き取りの途中で 2 段目なら開き直す。どちらかが欠ければ開かない', async () => {
+    const { c } = await openedForRead([ok([ROW_E1])]);
+    await c.readImage(img());
+    expect(trackStageLayer(c, { adopting: true, resumeLayered: true }).log).toEqual(['open']);
+    expect(trackStageLayer(c, { adopting: false, resumeLayered: true }).log).toEqual([]);
+    expect(trackStageLayer(c, { adopting: true, resumeLayered: false }).log).toEqual([]);
+    c.setStage('input');
+    expect(trackStageLayer(c, { adopting: true, resumeLayered: true }).log).toEqual([]);
+  });
+
+  it('保存の予約が無ければ、保存中に外れて失敗の後も積み直さない（予約の要る理由）', async () => {
     const fake = createFakeApi({ instruments: [US30], fail: { 'POST /api/trades': 503 } });
     const c = await opened(fake);
     const { log } = trackStageLayer(c);

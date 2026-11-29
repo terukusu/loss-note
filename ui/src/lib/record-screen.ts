@@ -560,8 +560,9 @@ export function editingStageOf(s: {
  * ［振り返りへ進む］・［明細なしで手入力］）ときだけ層を 1 段積み、戻る = 上の帯の ［スクショ］ = 1 段目へ。開いたときに 2 段目
  * （書きかけを借り直した）・保存に失敗して 2 段目へ戻ったときは積まない（戻るは今のまま書きかけを残して離れる）。1 段目へ
  * 戻った・［記録する］ を押した（保存中・保存の後）・読み込み中は外す。before / after は前と今の入力中の段（editingStageOf）。
- * hold: 明細のスクショを選ぶ画面を開く押した操作の中で先に積んだ層（予約）を、1 段目のまま保つ間（選ぶ画面が開いている・
- * まとめて読んでいる）。選ぶ（change）は操作の外になりうる（スマホで選ぶのに 5 秒以上かかる）ので、押した瞬間に積んでおく
+ * hold: 押した操作の中で先に積んだ層（予約）を、2 段目でない間も保つ（明細を選ぶ画面が開いている・まとめて読んでいる = 1 段目、
+ * 保存中・保存の後の心理のシートを閉じるまで = 入力中でない）。選ぶ（change）・保存の応答は操作の外になりうる（Chrome の操作の
+ * 一時的な有効は約 5 秒）ので、押した瞬間に積んでおく。開け閉めは record-stage-layer.ts
  */
 export function stageLayerNext(
   layered: boolean,
@@ -570,8 +571,7 @@ export function stageLayerNext(
   hold = false,
 ): boolean {
   if (after === 'review') return before === 'input' ? true : layered;
-  if (after === 'input') return layered && hold;
-  return false;
+  return layered && hold;
 }
 
 /**

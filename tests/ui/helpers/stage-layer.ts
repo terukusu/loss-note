@@ -1,36 +1,39 @@
-// 記録する画面の 2 段目の戻るの層（#327）を、画面の hook の層（pages/Record.tsx）と同じつなぎ方で controller に付け、開け閉めを
-// 記録する。reserve = 明細のスクショを選ぶ画面を開いた（押した操作の中で先に積む）・release = 選ぶ画面が閉じた（選んだ後・cancel）
+// 記録する画面の 2 段目の戻るの層（#327）を、画面と同じ部品（record-stage-layer.ts）で controller に付け、開け閉めを記録する。
+// 戻るの層の記録は開け閉めを数えるだけの偽物（履歴の段の数まで見るのは record-stage-layer.test.ts）
 import type { RecordController } from '../../../ui/src/lib/record-controller';
-import { editingStageOf, stageLayerNext } from '../../../ui/src/lib/record-screen';
+import { createStageLayer } from '../../../ui/src/lib/record-stage-layer';
 
-export function trackStageLayer(c: RecordController) {
+export function trackStageLayer(
+  c: RecordController,
+  opts: { adopting?: boolean; resumeLayered?: boolean } = {},
+) {
   const log: string[] = [];
-  const at = { layered: false, picking: false, stage: editingStageOf(c.getState()) };
-  const apply = (next: boolean) => {
-    if (next === at.layered) return;
-    at.layered = next;
-    log.push(next ? 'open' : 'close');
-  };
-  const sync = () => {
-    const s = c.getState();
-    const after = editingStageOf(s);
-    const next = stageLayerNext(at.layered, at.stage, after, at.picking || s.batch !== undefined);
-    at.stage = after;
-    apply(next);
-  };
-  c.subscribe(sync);
+  const closers = new Map<string, () => void>();
+  const layer = createStageLayer(c, {
+    layers: () => ({
+      open: (id, onClose) => {
+        closers.set(id, onClose);
+        log.push('open');
+      },
+      close: (id) => {
+        closers.delete(id);
+        log.push('close');
+      },
+      adopting: () => opts.adopting === true,
+    }),
+    userActive: () => true,
+    ...(opts.resumeLayered === undefined ? {} : { resumeLayered: opts.resumeLayered }),
+  });
   return {
     log,
-    layered: () => at.layered,
-    reserve() {
-      if (editingStageOf(c.getState()) !== 'input') return;
-      at.picking = true;
-      apply(true);
-    },
-    release() {
-      if (!at.picking) return;
-      at.picking = false;
-      sync();
+    layer,
+    reserve: layer.reserve,
+    release: layer.release,
+    /** 戻るで層を閉じた（back-stack が閉じ方を呼ぶ） */
+    back() {
+      const f = [...closers.values()].at(-1);
+      closers.clear();
+      f?.();
     },
   };
 }

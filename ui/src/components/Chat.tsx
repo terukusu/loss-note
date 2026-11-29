@@ -15,7 +15,6 @@
 // - 答えの [[trade:ID]] は、この会話の道具の結果に出た取引だけ押せる札（取引の詳細へ。会話のシートを閉じる。#305）。道具の
 //   結果を読んだ答えは、R・%・件数を読んだ値と照らし、合わない数に点線の印と答えの下の 1 行（chat-numbers.ts）。道具の往復の
 //   発言（hidden）は描かない
-
 import { type ComponentChildren, Fragment } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signOutActive } from '../auth/session';

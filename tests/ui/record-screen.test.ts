@@ -726,7 +726,9 @@ describe('2 段目の戻るの層（#327・規則 B3）', () => {
     expect(stageLayerNext(true, 'input', 'review', false)).toBe(true);
     // 予約していなければ hold だけでは積まない・入力中でなければ外す
     expect(stageLayerNext(false, 'input', 'input', true)).toBe(false);
-    expect(stageLayerNext(true, 'input', null, true)).toBe(false);
+    // 保存の予約: 保存中・保存の後（入力中でない）も hold の間は保つ
+    expect(stageLayerNext(true, 'review', null, true)).toBe(true);
+    expect(stageLayerNext(false, 'review', null, true)).toBe(false);
   });
   it('入力中の段は editing のときだけ', () => {
     expect(editingStageOf({ phase: 'editing', stage: 'input' })).toBe('input');

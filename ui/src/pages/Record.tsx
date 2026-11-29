@@ -125,14 +125,12 @@ import {
 } from '../lib/record-controller';
 import { type DraftAction, FIELD_LABEL, OPTIONAL_FIELDS, summarize } from '../lib/record-form';
 import {
-  editingStageOf,
   FIELD_INPUT_ID,
   FIELDS_SHEET_TITLE,
   focusLcAfterRead,
   miniChartId,
   opensEmotionSheet,
   optionStatement,
-  RECORD_STAGE_LAYER,
   REREAD_CANCEL_LABEL,
   REREADING,
   type RecordSheet,
@@ -144,7 +142,6 @@ import {
   showProceed,
   stage1Reading,
   stage1Statement,
-  stageLayerNext,
   stageOf,
   statementRow,
   statementStatus,
@@ -154,6 +151,7 @@ import {
   tradeSummary,
   verdictLine,
 } from '../lib/record-screen';
+import { createStageLayer, type StageLayer } from '../lib/record-stage-layer';
 import { createRequest } from '../lib/request';
 import { stepDismiss } from '../lib/sheet';
 import { accountHintOf, learnedText, pnlFillOf } from '../lib/statement-account';
@@ -660,67 +658,32 @@ export function RecordScreen() {
   // 同じ。入力は保つ）。開いたときに 2 段目（書きかけを借り直した）なら積まない。controller の購読の中で開け閉めする = 段を進めた
   // 操作の中で積む（利用者の操作の外で開いた層は履歴に積まない）。［明細なしで手入力］ は取引の欄のシートと同時に開くので、
   // 描画の後に開くシートより先に積み、戻るはシート → 1 段目の順になる
-  // 明細のスクショを選ぶ画面は、選ぶ（change）が操作の外になりうる（スマホで選ぶのに 5 秒以上かかる）ので、画面を開く押した操作の
-  // 中で先に積む（予約 = reserve）。選ばずに閉じた（cancel）・選んでも 1 段目のまま（まとめて読み終えて・やめて 1 段目）なら外す
+  // 明細のスクショを選ぶ画面と ［記録する］ は、選ぶ・保存の応答が操作の外になりうるので、押した操作の中で先に積む（予約）。
+  // 開け閉めは record-stage-layer.ts（テストも同じものを流す）
   const [stageLayered, setStageLayered] = useState(false);
-  const stagePick = useRef<{ reserve(): void; release(): void }>({
-    reserve() {},
-    release() {},
-  });
+  const stageLayer = useRef<StageLayer | null>(null);
   // 描く前に（会話のシートの開き直しより先に。画面は ChatHost の子なので子の効果が先）開け閉めを始める
   useLayoutEffect(() => {
-    const at = { layered: false, picking: false, stage: editingStageOf(controller.getState()) };
-    const toInput = () => {
-      at.layered = false;
-      at.picking = false;
-      setStageLayered(false);
-      controller.setStage('input');
-    };
-    const apply = (next: boolean) => {
-      if (next === at.layered) return;
-      at.layered = next;
-      // 印は履歴に積む層（利用者の操作の中で開いた = back-layers と同じ見方）のときだけ
-      setStageLayered(next && (navigator.userActivation?.isActive ?? false));
-      const layers = backLayers();
-      if (next) layers?.open(STAGE_LAYER, toInput);
-      else layers?.close(STAGE_LAYER);
-    };
-    const sync = (s: RecordState) => {
-      const after = editingStageOf(s);
-      const next = stageLayerNext(at.layered, at.stage, after, at.picking || s.batch !== undefined);
-      at.stage = after;
-      apply(next);
-    };
-    stagePick.current = {
-      reserve() {
-        if (editingStageOf(controller.getState()) !== 'input') return;
-        at.picking = true;
-        apply(true);
-      },
-      release() {
-        if (!at.picking) return;
-        at.picking = false;
-        sync(controller.getState());
-      },
-    };
-    const off = controller.subscribe(sync);
-    // AI に聞くの札で会話の段と一緒に残した段へ戻った（引き取りの途中。#323）: 離れたときに層を持っていて 2 段目のままなら、開き
-    // 直して段を引き取る（会話より先 = 下の段。戻るは会話 → 1 段目 → 閉じる）
-    const layers = backLayers();
-    if (leftStageLayered.get(controller) && layers?.adopting() && at.stage === 'review') {
-      at.layered = true;
-      setStageLayered(true);
-      layers.open(STAGE_LAYER, toInput);
-    }
+    const layer = createStageLayer(controller, {
+      layers: backLayers,
+      userActive: () => navigator.userActivation?.isActive ?? false,
+      onMarker: setStageLayered,
+      resumeLayered: leftStageLayered.get(controller) === true,
+    });
     leftStageLayered.delete(controller);
+    stageLayer.current = layer;
     return () => {
-      off();
-      stagePick.current = { reserve() {}, release() {} };
-      leftStageLayered.set(controller, at.layered);
-      // 画面を離れた（戻る・タブ・✕）: router が層の記録を捨てた後なので、閉じても履歴は動かない
-      if (at.layered) backLayers()?.close(STAGE_LAYER);
+      stageLayer.current = null;
+      leftStageLayered.set(controller, layer.dispose());
     };
   }, [controller]);
+  // 保存の後の心理のシートを閉じたら、保存の予約を外す
+  const prevSheetKind = useRef(sheet?.kind);
+  useEffect(() => {
+    const before = prevSheetKind.current;
+    prevSheetKind.current = sheet?.kind;
+    if (before === 'emotion' && sheet?.kind !== 'emotion') stageLayer.current?.savedSheetClosed();
+  }, [sheet?.kind]);
 
   /** シートを開く・替える・閉じる。名指した欄から開いたら、開いた後にその欄へフォーカスを移す */
   const onSheet = (next: RecordSheet | null) => {
@@ -869,8 +832,11 @@ export function RecordScreen() {
             st?.phase === 'preparing' || st?.phase === 'reading' || s.legAdd?.phase === 'reading',
           lossPlanUp: s.read.option?.lossPlanUp === true,
         });
-        if (press.kind === 'save') void controller.save();
-        else if (press.kind === 'fix') {
+        if (press.kind === 'save') {
+          // 押した操作の中で戻るの層を持つ（保存の後の心理のシートを戻るで閉じられるように。R6・#327）
+          stageLayer.current?.reserveSave();
+          void controller.save();
+        } else if (press.kind === 'fix') {
           setAttempt(attemptKeyOf(s));
           if (press.target) goToFix(press.target);
         }
@@ -886,8 +852,8 @@ export function RecordScreen() {
         // ログアウトすると門がログイン画面へ置き換える（戻り先はこの画面）
         void signOutActive();
       }}
-      onPickStart={() => stagePick.current.reserve()}
-      onPickEnd={() => stagePick.current.release()}
+      onPickStart={() => stageLayer.current?.reserve()}
+      onPickEnd={() => stageLayer.current?.release()}
       onPickFile={(file) => {
         void controller.readImage(file);
       }}
@@ -1155,8 +1121,6 @@ const TZ_MARK_ID = 'record-tz-mark';
 const VERDICT_LINE_ID = 'record-verdict-line';
 /** 取引の欄のシートの段 2（ほかの欄）の戻るの層 */
 const MORE_LAYER = `${SHEET_ID.fields}~more`;
-/** 2 段目の戻るの層（#327） */
-const STAGE_LAYER = RECORD_STAGE_LAYER;
 /**
  * 画面を離れたときに 2 段目の戻るの層を持っていたか（controller ごと）。AI に聞くの札で会話の段と一緒に残して（#323 の park）進み、
  * 戻るで引き取りの途中に開き直すときだけ使う

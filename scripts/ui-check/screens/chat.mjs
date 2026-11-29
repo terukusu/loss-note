@@ -647,16 +647,27 @@ export async function flows(kit) {
     return '詳細 → 設定 → 取引（詳細）→ 戻る /trades（会話なし）→ ホーム';
   });
 
-  // AI-B6（#323 の AC-5・例 8）: about:blank → アプリで AI-B2 の道を通った後、about:blank に着くまでの戻るの回数が、会話を使わない
-  // 同じ道（一覧 → 詳細 → 戻る）と同じ（履歴に余分な段が残らない）
+  // AI-B6（#323 の AC-5・例 8。レビュー N6）: about:blank → アプリの取引 → 詳細から about:blank に着くまでの戻るの回数が、会話の札で
+  // 来たときは会話を使わない道（一覧の行で来た）よりちょうど 1 回多い（会話の段に着いて会話が開く 1 回だけ。履歴に余分な段が
+  // 残らない）。途中の各段で、画面の印の深さ + 層の段 = 履歴の位置
   await check('AI-B6', async () => {
     const backsToBlank = async (p) => {
-      for (let i = 1; i <= 8; i++) {
+      const off = [];
+      for (let i = 1; i <= 10; i++) {
         await p.goBack();
-        if (p.url() === 'about:blank') return i;
+        if (p.url() === 'about:blank') return { n: i, off };
         await settle(p);
+        const d = await p.evaluate(() => {
+          const s = history.state ?? {};
+          return {
+            depth: typeof s.appDepth === 'number' ? s.appDepth : -1,
+            back: typeof s.back === 'number' ? s.back : 0,
+            len: history.length,
+          };
+        });
+        off.push(d);
       }
-      return Number.POSITIVE_INFINITY;
+      return { n: Number.POSITIVE_INFINITY, off };
     };
     const counts = [];
     for (const withChat of [true, false]) {
@@ -668,27 +679,29 @@ export async function flows(kit) {
         if (withChat) {
           await toCard(p);
           await pressCard(p, expectEq, isOpen);
-          await p.goBack();
-          await p.locator(`${SHEET}[open]`).waitFor({ timeout: 5000 });
-          await waitBack(p, 1);
-          await p.goBack();
-          await p.waitForFunction((sel) => !document.querySelector(sel)?.open, SHEET);
-          await waitBack(p, 0);
         } else {
-          const row = p.locator('main a[href="/trades/x-d1"]').first();
-          await row.click();
+          await p.locator('main a[href="/trades/x-d1"]').first().click();
           await waitReady(p, 'US30 · L');
-          await p.goBack();
-          await waitReady(p, '取引');
         }
         await settle(p);
-        counts.push(await backsToBlank(p));
+        const r = await backsToBlank(p);
+        // 各段の (深さ + 層の段) は、戻るたびにちょうど 1 つずつ減る（飛ばす・同じ所に留まる段が無い）
+        const pos = r.off.map((d) => d.depth + d.back);
+        for (let i = 1; i < pos.length; i++) {
+          if (pos[i] !== pos[i - 1] - 1)
+            throw new Error(`${withChat ? '会話あり' : '会話なし'}: 段の並び ${pos.join(',')}`);
+        }
+        counts.push(r.n);
       } finally {
         await c.close();
       }
     }
-    expectEq(counts[0], counts[1], 'about:blank に着くまでの戻るの回数（会話あり / なし）');
-    return `about:blank まで戻る ${counts[0]} 回（会話を使わない道と同じ）`;
+    expectEq(
+      counts[0],
+      counts[1] + 1,
+      '詳細から about:blank までの戻るの回数（会話あり = なし + 1）',
+    );
+    return `詳細から about:blank まで 会話あり ${counts[0]} 回・なし ${counts[1]} 回（会話の段の 1 回だけ多い）`;
   });
 
   // AI8（KEEP-5）: 幅 360 / 390 / 768 / 1440 で、固定の入口が画面ごとの上の帯の操作・題・ホームの日付・殻の行き先と重ならない

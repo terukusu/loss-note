@@ -10,7 +10,6 @@ import { InfoHost } from './components/InfoSheet';
 import { DRAFT_UNDO_ID, TOAST_UNDO_ID, Toast, UNLINK_UNDO_ID } from './components/Toast';
 import { loadParts } from './devPages';
 import { RootTitleBar, Shell, tabLabel } from './layout/Shell';
-import { backLayers } from './lib/back-layers';
 import { chatContextOf } from './lib/chat';
 import { FillHostContext } from './lib/chat-context';
 import { createChatController } from './lib/chat-controller';
@@ -405,11 +404,6 @@ export function App(props: AppProps) {
   useEffect(() => {
     motion?.rendered(cur);
   }, [cur, motion]);
-  // 場所のシートの残した段へ戻った（#323）: 場所が開き直した後（描き終わり）に、引き取られなかった段を戻す（会話が消えていれば
-  // 画面の段へ。空振りしない）
-  useEffect(() => {
-    if (cur.resume !== null) backLayers()?.resumeDone();
-  }, [cur]);
 
   let body: JSX.Element;
   if (g.render === 'forbidden') {

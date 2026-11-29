@@ -25,9 +25,17 @@ export function conversationOf(s: Pick<ChatState, 'entries'>): number | null {
   return s.entries[0]?.id ?? null;
 }
 
-/** 開き直しの札（seq は ChatHost が数える） */
-export function parkToken(seq: number): string {
-  return `chat-${seq}`;
+/** 起動ごとの短い乱数（札の頭。文書をまたいで履歴の段が戻っても、古い段の札が新しい控えに当たらない。#323 のレビュー N3） */
+export function newBootId(rand: () => number = Math.random): string {
+  return Math.floor(rand() * 36 ** 8)
+    .toString(36)
+    .padStart(8, '0')
+    .slice(-8);
+}
+
+/** 開き直しの札（boot = 起動ごとの乱数、seq は ChatHost が数える） */
+export function parkToken(boot: string, seq: number): string {
+  return `chat-${boot}-${seq}`;
 }
 
 /** 控えを足す（同じ札は置き換え、古い方から捨てて上限を守る） */

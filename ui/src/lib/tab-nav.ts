@@ -28,6 +28,8 @@ export interface NavMark {
    * 場所のシートの段を残して進んだ画面の、来た場所（#323。chat = AI に聞く）。上の帯の ‹ の名前に使う。無ければ普通の画面
    */
   readonly from?: NavFrom;
+  /** 残した段の開き直しの札（#323。場所が開き直せる見込みがあるときだけ ‹ の名前を場所にする） */
+  readonly fromToken?: string;
 }
 
 /** 場所のシート（段を残して進む元。#323） */
@@ -41,6 +43,7 @@ export const MARK_KEYS = {
   tab: 'appTab',
   stack: 'appStack',
   from: 'appFrom',
+  fromToken: 'appFromToken',
 } as const;
 
 const TABS: readonly Tab[] = ['home', 'trades', 'review', 'settings'];
@@ -62,6 +65,7 @@ export function markState(mark: NavMark): Record<string, unknown> {
     [MARK_KEYS.tab]: mark.tab,
     [MARK_KEYS.stack]: [...mark.stack],
     ...(mark.from ? { [MARK_KEYS.from]: mark.from } : {}),
+    ...(mark.fromToken ? { [MARK_KEYS.fromToken]: mark.fromToken } : {}),
   };
 }
 
@@ -85,11 +89,16 @@ export function readMark(state: unknown, href: string, opts: RouteOptions): NavM
     stack.every((h) => typeof h === 'string' && h.startsWith('/') && !h.startsWith('//'))
   ) {
     const from = s[MARK_KEYS.from];
+    const token = s[MARK_KEYS.fromToken];
+    const known = (FROMS as readonly unknown[]).includes(from);
     return {
       depth,
       tab: tab as Tab,
       stack: stack as string[],
-      ...((FROMS as readonly unknown[]).includes(from) ? { from: from as NavFrom } : {}),
+      ...(known ? { from: from as NavFrom } : {}),
+      ...(known && typeof token === 'string' && token.length > 0 && token.length <= 64
+        ? { fromToken: token }
+        : {}),
     };
   }
   const route = parseRoute(pathOf(href), opts);
@@ -190,11 +199,23 @@ export function pushMark(cur: NavMark, href: string): NavMark {
  * 場所のシートの段を n 段残して進んだ画面の印（#323）: 残した段（今の URL のまま）の数だけ深く、並びにも今の URL を n 回足す
  * （実際の履歴の段の数と深さを揃え、タブの切り替えの go がホームの段に届く）。並びが上限を超えるなら null（呼ぶ側は今の道）
  */
-export function pushMarkOver(cur: NavMark, href: string, n: number, from: NavFrom): NavMark | null {
+export function pushMarkOver(
+  cur: NavMark,
+  href: string,
+  n: number,
+  from: NavFrom,
+  fromToken?: string,
+): NavMark | null {
   const here = cur.stack.at(-1) ?? '/';
   const stack = [...cur.stack, ...new Array<string>(n).fill(here), href];
   if (n <= 0 || stack.length > MAX_STACK) return null;
-  return { depth: cur.depth + n + 1, tab: cur.tab, stack, from };
+  return {
+    depth: cur.depth + n + 1,
+    tab: cur.tab,
+    stack,
+    from,
+    ...(fromToken ? { fromToken } : {}),
+  };
 }
 
 /** 置き換えた画面の印（深さ・タブはそのまま） */

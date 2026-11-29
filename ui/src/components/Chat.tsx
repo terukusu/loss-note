@@ -16,6 +16,7 @@
 import { type ComponentChildren, Fragment } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signOutActive } from '../auth/session';
+import { backLayers } from '../lib/back-layers';
 import {
   blockText,
   CHAT_BUTTON_LABEL,
@@ -67,6 +68,7 @@ import {
   type ChatParked,
   conversationOf,
   isHereTrade,
+  newBootId,
   parkedFor,
   parkToken,
   tradeHref,
@@ -134,12 +136,13 @@ function TradeCard({
 }) {
   const href = tradeHref(part.ref.id);
   const label = `取引の詳細: ${part.text}`;
+  // 今いる取引の札は押すと会話を閉じるだけ（読み上げの名前も押した結果に合わせる。#323 のレビュー N7）
   if (trade && isHereTrade(part.ref.id, trade.here)) {
     return (
       <a
         class="chat__trade"
         href={href}
-        aria-label={label}
+        aria-label={`${label}（表示中の取引。会話を閉じる）`}
         onClick={(e) => {
           if (!shouldInterceptClick(e)) return;
           e.preventDefault();
@@ -695,8 +698,17 @@ export function ChatHost(p: ChatHostProps) {
   const [attempted, setAttempted] = useState<SendBlock | null>(null);
   const state = useChatState(controller);
   const [tick, setTick] = useState(0);
+  // 取引の札で進んだときの控え（#323。札ごと・最大 8）と、開き直すときの控え・動かさずに開くか。札は起動ごとの乱数 + 連番
+  // （文書をまたいで履歴の段が戻っても、古い段の札が新しい控えに当たらない。レビュー N3）
+  const parked = useRef<ChatParked[]>([]);
+  const parkSeq = useRef(0);
+  const bootId = useRef(newBootId());
+  const reopening = useRef<ChatParked | null>(null);
+  const [instant, setInstant] = useState(false);
+  const conversation = conversationOf(state);
   const value = useMemo(
     () => ({
+      canReturn: (token: string) => parkedFor(parked.current, token, conversation) !== null,
       isOpen: open,
       open: () => {
         controller.open();
@@ -709,14 +721,8 @@ export function ChatHost(p: ChatHostProps) {
         if (ctx) controller.ask(INTERVIEW_TEXT, ctx);
       },
     }),
-    [open, controller, p.context],
+    [open, controller, p.context, conversation],
   );
-
-  // 取引の札で進んだときの控え（#323。札ごと・最大 8）と、開き直すときの控え・動かさずに開くか
-  const parked = useRef<ChatParked[]>([]);
-  const parkSeq = useRef(0);
-  const reopening = useRef<ChatParked | null>(null);
-  const [instant, setInstant] = useState(false);
   const trade = useMemo(
     () => ({
       here: p.pathKey,
@@ -725,7 +731,7 @@ export function ChatHost(p: ChatHostProps) {
         const cards = body ? Array.from(body.querySelectorAll('.chat__trade')) : [];
         parkSeq.current += 1;
         const entry: ChatParked = {
-          token: parkToken(parkSeq.current),
+          token: parkToken(bootId.current, parkSeq.current),
           scrollTop: body?.scrollTop ?? 0,
           card: Math.max(0, cards.indexOf(card)),
           conversation: conversationOf(controller.getState()),
@@ -745,7 +751,10 @@ export function ChatHost(p: ChatHostProps) {
     if (lastPath.current === p.pathKey) return;
     lastPath.current = p.pathKey;
     const back = parkedFor(parked.current, p.resume ?? null, conversationOf(controller.getState()));
-    if (back) {
+    const layers = backLayers();
+    // 引き取りの途中のときだけ開き直す（着いた後に続けて戻った = 引き取りをやめた後は開かない。レビュー N1）。開き直さないなら
+    // ここで引き取りを終える（引き取られなかった段を戻す）。開き直すなら、開いた後の効果で終える（順を描きに頼らない。レビュー N4）
+    if (back && (layers === null || layers.adopting())) {
       reopening.current = back;
       setInstant(true);
       controller.open();
@@ -754,6 +763,7 @@ export function ChatHost(p: ChatHostProps) {
     }
     setInstant(false);
     setOpen(false);
+    if (p.resume) layers?.resumeDone();
   }, [p.pathKey, p.resume, controller]);
 
   // 送っている間は経過秒を 1 秒ごとに描き直す
@@ -783,6 +793,8 @@ export function ChatHost(p: ChatHostProps) {
       if (body) body.scrollTop = back.scrollTop;
       const card = body?.querySelectorAll<HTMLElement>('.chat__trade')[back.card];
       card?.focus({ preventScroll: true });
+      // シート（子）の効果が層を開いて段を引き取った後: 引き取りを終える（#323 のレビュー N4）
+      backLayers()?.resumeDone();
       return;
     }
     if (body) body.scrollTop = body.scrollHeight;

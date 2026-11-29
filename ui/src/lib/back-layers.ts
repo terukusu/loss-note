@@ -66,8 +66,10 @@ export interface BackLayers {
    * 呼ぶ）。そうでなければ null
    */
   resume(): string | null;
-  /** 引き取りの終わり（殻が描き終えた後）: 引き取られなかった段を go で戻す */
+  /** 引き取りの終わり（場所が開き直した後・開き直さないと決めた後）: 引き取られなかった段を go で戻す */
   resumeDone(): void;
+  /** 引き取りの途中か（場所はこれが真のときだけ開き直す。#323 のレビュー N1） */
+  adopting(): boolean;
   /** 一番上の層の id */
   top(): string | null;
   /** 履歴に積んでいる段の数（テスト・検査用） */
@@ -181,12 +183,23 @@ export function createBackLayers(env: BackEnv): BackLayers {
     f?.();
   };
 
+  /**
+   * 引き取りの途中に、さらに下の段への戻るが来て引き取りをやめた（速い二度押し。#323 のレビュー N1）。この後に操作の外で開く
+   * 層（開き直すと決めた後に遅れて開く場所のシート）は、段の無いまま開かずに閉じ方を呼ぶ（戻るはもう場所の下へ届いている）
+   */
+  let abandoned = false;
   const onPop = (back: number) => {
     if (cancelUnstick && state.awaiting !== null && back === state.awaiting) {
       cancelUnstick();
       cancelUnstick = null;
     }
+    const wasAdopting = state.adopt > 0;
     dispatch({ type: 'popstate', back });
+    if (wasAdopting && state.adopt === 0) {
+      abandoned = true;
+      cancelResumeGuard?.();
+      cancelResumeGuard = null;
+    }
     settleScroll();
     scheduleSettle();
   };
@@ -198,6 +211,7 @@ export function createBackLayers(env: BackEnv): BackLayers {
   let cancelResumeGuard: (() => void) | null = null;
 
   const resumeDone = () => {
+    abandoned = false;
     if (state.adopt === 0) return;
     cancelResumeGuard?.();
     cancelResumeGuard = null;
@@ -248,10 +262,18 @@ export function createBackLayers(env: BackEnv): BackLayers {
 
   return {
     open(id, onClose) {
+      const activation = env.userActive();
+      if (abandoned && !activation) {
+        abandoned = false;
+        onClose();
+        return;
+      }
+      abandoned = false;
       closers.set(id, onClose);
-      dispatch({ type: 'open', id, activation: env.userActive() });
+      dispatch({ type: 'open', id, activation });
       scheduleSettle();
     },
+    adopting: () => state.adopt > 0,
     close(id) {
       if (!closers.has(id) && !state.layers.some((l) => l.id === id)) return;
       closers.delete(id);
@@ -265,6 +287,7 @@ export function createBackLayers(env: BackEnv): BackLayers {
       cancelUnstick = null;
       cancelResumeGuard?.();
       cancelResumeGuard = null;
+      abandoned = false;
       closers.clear();
       state = BACK_INITIAL;
       setMode('auto');
@@ -290,6 +313,7 @@ export function createBackLayers(env: BackEnv): BackLayers {
       const token = resumeOf(s);
       if (back <= 0 || token === null) return null;
       cancelResumeGuard?.();
+      abandoned = false;
       resumes++;
       dispatch({ type: 'resume', back });
       cancelResumeGuard = env.defer(() => {

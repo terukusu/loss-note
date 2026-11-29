@@ -368,6 +368,9 @@ describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
     const link = all(tree, (e) => e.type === 'a')[0] as El;
     expect(link.props.keep).toBeUndefined();
     expect(link.props.href).toBe('/trades/c3');
+    expect(link.props['aria-label']).toBe(
+      '取引の詳細: 11/15 架空指数 L · B 悪い損失（表示中の取引。会話を閉じる）',
+    );
     (link.props.onClick as (e: unknown) => void)({
       button: 0,
       metaKey: false,

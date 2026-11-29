@@ -270,7 +270,7 @@ function TradeDetailScreen({
     <TradeDetailView
       id={id}
       onInterview={chatHost ? () => chatHost.interview() : undefined}
-      back={backTargetOf(nav, '/trades')}
+      back={backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)}
       state={state}
       sheet={sheet}
       onSheet={onSheet}
@@ -348,12 +348,24 @@ function TradeDetailScreen({
  * 上の帯の「‹ 前の画面の名前」（9.2）: 今の並びの 1 つ下の画面の名前と、押すと前の画面へ（無ければ fallback へ置き換え）。
  * 殻の行き来が無い（テストで画面だけ）なら fallback へのリンク
  */
-export function backTargetOf(nav: Navigator | null, fallback: string): BackTarget {
+/**
+ * 上の帯の「‹ 前の画面」。canReturn = 場所のシートの段を残して進んだ画面で、場所が開き直せるか（#323。省けば開き直せる）。
+ * 開き直せない（再読み込みの後・会話を新しくした）なら、実際に着く前の画面の名前
+ */
+export function backTargetOf(
+  nav: Navigator | null,
+  fallback: string,
+  canReturn?: (token: string) => boolean,
+): BackTarget {
   const opts = { dev: import.meta.env.DEV };
   const stack = nav?.current.mark.stack ?? [];
   const prev = stack.length >= 2 ? stack[stack.length - 2] : undefined;
   // 場所のシート（AI に聞く）から段を残して進んだ: 戻ると場所が開き直すので、場所の名前（#323）
-  const from = nav?.current.mark.from;
+  const mark = nav?.current.mark;
+  const from =
+    mark?.from && (!canReturn || (mark.fromToken !== undefined && canReturn(mark.fromToken)))
+      ? mark.from
+      : undefined;
   const label = from
     ? FROM_LABEL[from]
     : (screenLabel(prev ?? fallback, opts) ?? screenLabel(fallback, opts) ?? '');

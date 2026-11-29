@@ -617,7 +617,15 @@ function markHistory(start = '/') {
     entries.push({ url, state, sr: entries[index]?.sr ?? 'auto' });
     index++;
   };
+  /** 利用者の操作の中か（戻るは操作でない = 開き直しは false で開く） */
+  const flags = { active: true };
   const h = {
+    get active() {
+      return flags.active;
+    },
+    set active(v: boolean) {
+      flags.active = v;
+    },
     urls: () => entries.map((e) => e.url),
     get index() {
       return index;
@@ -687,7 +695,7 @@ function markHistory(start = '/') {
         pops.push(fn);
         return () => pops.splice(pops.indexOf(fn), 1);
       },
-      userActive: () => true,
+      userActive: () => flags.active,
       defer,
     } satisfies BackEnv,
   };
@@ -750,6 +758,7 @@ describe('場所のシート（AI に聞く）の段を残して進み、戻っ�
         tab: 'trades',
         stack: ['/', '/trades', '/trades', '/trades/x'],
         from: 'chat',
+        fromToken: 'chat-1',
       });
       expect(layers.depth()).toBe(0);
       // 行き先の段は auto（残した段の manual を引き継がない）
@@ -801,6 +810,92 @@ describe('場所のシート（AI に聞く）の段を残して進み、戻っ�
       expect(nav.current.route).toEqual({ name: 'home' });
     });
   }
+
+  for (const order of ['layers', 'router'] as const) {
+    it(`レビュー N1: 残した段に着いて会話が開き直す前にもう 1 回戻る → 2 回目は 1 段下（/trades の画面の段）へ届き、遅れて開いた会話は段なしで開かずに閉じ方を呼ぶ（聞き手の順: ${order} が先）`, () => {
+      const { h, nav, layers, screens } = toKeptDetail(order);
+      h.back();
+      h.flush();
+      expect(layers.adopting()).toBe(true);
+      const n = screens();
+      // 会話が開き直す前に 2 回目の戻る
+      h.back();
+      h.flush();
+      expect(h.index).toBe(1);
+      expect(layers.adopting()).toBe(false);
+      expect(nav.current.route).toEqual({ name: 'trades' });
+      expect(screens()).toBe(n);
+      // 開き直すと決めていた会話が遅れて開く（操作の外）→ 開かずに閉じ方
+      h.active = false;
+      const closes: string[] = [];
+      layers.open('chat-sheet', () => closes.push('chat'));
+      layers.resumeDone();
+      h.flush();
+      h.tick();
+      expect(closes).toEqual(['chat']);
+      expect(layers.top()).toBeNull();
+      expect(layers.depth()).toBe(0);
+      expect(h.index).toBe(1);
+      // 次の戻るはホーム（空振りしない・アプリの外へ出ない）
+      h.back();
+      h.flush();
+      expect(nav.current.route).toEqual({ name: 'home' });
+    });
+  }
+
+  it('レビュー N1: 引き取りをやめた後でも、操作の中で開いた層はいつもどおり積む', () => {
+    const { h, layers } = toKeptDetail();
+    h.back();
+    h.flush();
+    h.back();
+    h.flush();
+    h.active = true;
+    layers.open('info-x', () => {});
+    h.flush();
+    expect(layers.depth()).toBe(1);
+  });
+
+  it('レビュー N5: 詳細で取引のタブを押し直す → /trades の画面の段（段 0・札なし・会話なし）', () => {
+    const { h, nav, layers } = toKeptDetail();
+    nav.tab('trades');
+    h.flush();
+    expect(h.index).toBe(1);
+    expect(nav.current.route).toEqual({ name: 'trades' });
+    expect(nav.current.resume).toBeNull();
+    expect(backOf(h.state())).toBe(0);
+    expect(layers.adopting()).toBe(false);
+    h.back();
+    h.flush();
+    expect(nav.current.route).toEqual({ name: 'home' });
+  });
+
+  it('レビュー N5: 詳細でログアウト → ホームの段まで戻って /login に置き換える（残した段も戻る）', () => {
+    const { h, nav } = toKeptDetail();
+    nav.replace('/login');
+    h.flush();
+    expect(h.index).toBe(0);
+    expect(h.urls()[0]).toBe('/login');
+    expect(nav.current.route).toEqual({ name: 'login' });
+  });
+
+  it('レビュー N6: 詳細から戻るの各段で、印の深さと履歴の位置がそろう（余分な段が無い）', () => {
+    const { h, nav, layers } = toKeptDetail();
+    expect(nav.current.mark.depth).toBe(h.index);
+    h.back();
+    h.flush();
+    layers.open('chat-sheet', () => {});
+    layers.resumeDone();
+    h.flush();
+    // 残した段（層 1 段）: 画面の印の深さ + 層の段 = 履歴の位置
+    expect(nav.current.mark.depth + backOf(h.state())).toBe(h.index);
+    h.back();
+    h.flush();
+    expect(nav.current.mark.depth).toBe(h.index);
+    h.back();
+    h.flush();
+    expect(nav.current.mark.depth).toBe(h.index);
+    expect(h.index).toBe(0);
+  });
 
   it('resumeDone が来ないときも、保険の時間の後に引き取られなかった段を戻す', () => {
     const { h, layers } = toKeptDetail();

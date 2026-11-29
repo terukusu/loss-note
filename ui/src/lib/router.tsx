@@ -379,7 +379,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
   const pushKept = (href: string, keep: PushKeep): boolean => {
     const n = hooks.park?.(keep.ids, keep.token) ?? 0;
     if (n <= 0) return false;
-    const next = pushMarkOver(mark, href, n, keep.from);
+    const next = pushMarkOver(mark, href, n, keep.from, keep.token);
     if (!next) return false;
     const from = before();
     // 層の記録を捨てる（残した段は履歴に残る。戻ったら resume で引き取る）

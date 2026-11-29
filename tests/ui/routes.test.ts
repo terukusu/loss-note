@@ -1261,6 +1261,27 @@ describe('場所のシートの段を残して進んだ印（#323。ui-guideline
     expect(backTargetOf(plain, '/trades').label).toBe('取引');
   });
 
+  it('レビュー N2: 会話を開き直せない（再読み込みの後・会話を新しくした）なら ‹ の名前は実際に着く前の画面', () => {
+    const m = pushMarkOver(cur, '/trades/x', 1, 'chat', 'chat-ab12cd34-1') as NavMark;
+    expect(readMark(markState(m), '/trades/x', PROD)?.fromToken).toBe('chat-ab12cd34-1');
+    const nav = { current: { mark: m }, back: () => {} } as unknown as Navigator;
+    const seen: string[] = [];
+    expect(
+      backTargetOf(nav, '/trades', (t) => {
+        seen.push(t);
+        return true;
+      }).label,
+    ).toBe('AI に聞く');
+    expect(seen).toEqual(['chat-ab12cd34-1']);
+    expect(backTargetOf(nav, '/trades', () => false).label).toBe('取引');
+    // 札の無い印（前の版）は、確かめられるときは開き直せないとみる
+    const noToken = {
+      current: { mark: pushMarkOver(cur, '/trades/x', 1, 'chat') },
+      back: () => {},
+    };
+    expect(backTargetOf(noToken as unknown as Navigator, '/trades', () => true).label).toBe('取引');
+  });
+
   it('push の keep: 残せない（park が 0）なら今の道（印に from が付かない）', () => {
     const b = new MarkBrowser('/trades');
     const nav = createNavigator(b, PROD, { park: () => 0 });

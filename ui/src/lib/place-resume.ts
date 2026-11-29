@@ -36,6 +36,11 @@ export function parkPlaces(token: string): string[] {
 }
 
 export interface ResumeHolds {
+  /**
+   * 戻るで残した段に着いた（新しい引き取りの始まり）: 数え直す。同じ札の段へ 2 回目に着いたとき、前の回の残りの数を持ち越さない
+   * （#325 のレビュー N3）。最初に効果が走る場所（会話の殻 = 説明の殻の子）が hold・settle の前に呼ぶ
+   */
+  begin(token: string): void;
   /** この札で開き直す（開き直した後に release） */
   hold(token: string): void;
   /**
@@ -69,6 +74,11 @@ export function createResumeHolds(
     waiters = [];
   };
   return {
+    begin(t) {
+      token = t;
+      holds = 0;
+      waiters = [];
+    },
     hold(t) {
       at(t);
       holds++;

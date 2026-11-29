@@ -855,6 +855,8 @@ export function ChatHost(p: ChatHostProps) {
     lastPath.current = p.pathKey;
     const back = parkedFor(parked.current, p.resume ?? null, conversationOf(controller.getState()));
     const layers = backLayers();
+    // 新しい引き取りの始まり: 持ち合いを数え直す（この殻の効果は説明の殻より先に走る = 最初の場所。#325 のレビュー N3・N4）
+    if (p.resume) appResumeHolds().begin(p.resume);
     // 引き取りの途中のときだけ開き直す（着いた後に続けて戻った = 引き取りをやめた後は開かない。レビュー N1）。開き直さないなら
     // ここで引き取りを終える（引き取られなかった段を戻す）。開き直すなら、開いた後の効果で終える（順を描きに頼らない。レビュー N4）
     if (back && p.resume && (layers === null || layers.adopting())) {

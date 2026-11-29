@@ -139,6 +139,11 @@ export function InfoHost({
   const parkSeq = useRef(0);
   const bootId = useRef(newBootId());
   const reopening = useRef<InfoParked | null>(null);
+  /**
+   * 開き直した説明の「i」の名前（画面が描き直されて「i」が別の物になった = 開いた時点のフォーカスが戻り先にならない）。閉じたら
+   * 同じ名前の「i」へフォーカスを戻す（無ければ画面の見出し。body に落とさない。#325 のレビュー N2）
+   */
+  const refocus = useRef<string | null>(null);
   const [instant, setInstant] = useState(false);
   const trailRef = useRef(trail);
   trailRef.current = trail;
@@ -162,6 +167,7 @@ export function InfoHost({
       canReturn: (token) => infoParkedFor(parked.current, token) !== null,
       owner: open && req ? req.owner : null,
       open: (r) => {
+        refocus.current = null;
         setReq({ ...r, from: typeof window === 'undefined' ? '' : window.location.pathname });
         setTrail([]);
         setOpen(true);
@@ -182,11 +188,14 @@ export function InfoHost({
   useLayoutEffect(() => {
     if (lastPath.current === pathKey) return;
     lastPath.current = pathKey;
+    refocus.current = null;
     const back = infoParkedFor(parked.current, resume ?? null);
     const layers = backLayers();
     if (back && resume && (layers === null || layers.adopting())) {
       const holds = appResumeHolds();
-      // 下の会話も同じ札で開き直すなら、会話が開いた後に開く（説明が上・層の段の順も会話 → 説明。lib/place-resume.ts）
+      // 下の会話も同じ札で開き直すなら、会話が開いた後に開く（説明が上・層の段の順も会話 → 説明。lib/place-resume.ts）。
+      // 前提: 会話の殻（ChatHost）はこの殻の子で、子の効果が先に走るので、会話の hold はこの after より先に入っている（入れ子を
+      // 入れ替えると説明が下になる。画面の検査 AI-B7 の「説明が会話の上」が捕まえる。#325 のレビュー N4）
       holds.after(resume, () => {
         if (layers !== null && !layers.adopting()) return;
         holds.hold(resume);
@@ -194,7 +203,9 @@ export function InfoHost({
         // 頼んだ「i」は画面が描き直されて別の物になる: 消えた「i」の後始末（release）で閉じないよう印を差し替える。会話の中の
         // 用語のリンクは同じ要素のまま（開いている印を戻す）
         const owner = back.req.owner;
-        setReq({ ...back.req, owner: owner instanceof Element && owner.isConnected ? owner : {} });
+        const same = owner instanceof Element && owner.isConnected;
+        refocus.current = same ? null : infoContent(back.req.source).name;
+        setReq({ ...back.req, owner: same ? owner : {} });
         setTrail(back.trail);
         setInstant(true);
         setOpen(true);
@@ -231,6 +242,15 @@ export function InfoHost({
   useLayoutEffect(() => {
     if (!open) {
       setInstant(false);
+      // 開き直した説明を閉じた: 同じ名前の「i」へ（シートが戻す先 = 開いた時点のフォーカスが無いので、ここで戻す）
+      const name = refocus.current;
+      refocus.current = null;
+      if (name !== null) {
+        const tip = Array.from(document.querySelectorAll<HTMLElement>('main button.info')).find(
+          (b) => b.getAttribute('aria-label') === name,
+        );
+        (tip ?? document.querySelector<HTMLElement>('main h1'))?.focus({ preventScroll: true });
+      }
       return;
     }
     const back = reopening.current;

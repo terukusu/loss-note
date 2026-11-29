@@ -106,6 +106,16 @@ describe('引き取りの持ち合い（createResumeHolds）', () => {
     expect(done()).toBe(1);
   });
 
+  it('begin: 同じ札の段へ 2 回目に着いたとき、前の回の残り（release されなかった hold）を持ち越さない', () => {
+    const { h, done } = setup();
+    h.hold('t');
+    // 前の回は開き直しの途中で終わった（release なし）→ 同じ札でもう一度
+    h.begin('t');
+    h.hold('t');
+    h.release('t');
+    expect(done()).toBe(1);
+  });
+
   it('別の札（新しい戻る）で数え直す・持っていない release はすぐ終える（#323 の会話だけの道）', () => {
     const { h, done } = setup();
     h.hold('old');

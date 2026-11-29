@@ -54,6 +54,41 @@
     "rulerKinds": ["entry", "plannedLc", "movedLc", "exit", "tp", "noLc"],
     "errors": ["not_found", "bad_input", "bad_period", "unavailable", "tool_limit"]
   },
+  "names": {
+    "emotions": {
+      "calm": "平常心",
+      "fear": "怖い",
+      "nervous": "ドキドキ",
+      "distress": "辛い",
+      "lossAversion": "減るのが嫌",
+      "reassurance": "安心したい",
+      "earlyProfit": "利確を急ぐ",
+      "wantProfit": "儲けたい",
+      "bigWin": "大儲けしたい",
+      "wantPosition": "ポジりたい",
+      "fomo": "乗り遅れ怖い",
+      "overconfident": "調子に乗った",
+      "recoup": "取り戻したい",
+      "frustrated": "悔しい",
+      "anger": "腹立たしい",
+      "missedMove": "取り逃した",
+      "regret": "後悔",
+      "hope": "祈り",
+      "cantCut": "切れない",
+      "confirmation": "都合よく解釈",
+      "bargain": "値ごろ感"
+    },
+    "breach": {
+      "noLc": "LC を決めずに入った",
+      "lcCancelled": "持っている間に逆指値を取消",
+      "lcWidened": "LC を広げた",
+      "timeframeLonger": "時間足を変えた",
+      "heldPastLc": "LC で切らずに持ち続けた",
+      "overRisk": "過剰リスク",
+      "amountBasedLc": "金額ありきの LC",
+      "averagingDown": "ナンピン"
+    }
+  },
   "cases": [
     {
       "name": "review_period",

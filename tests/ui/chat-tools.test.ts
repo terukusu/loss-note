@@ -22,8 +22,10 @@ import {
   TOOL_NAMES,
   tradeDetailResult,
 } from '../../ui/src/lib/chat-tools';
+import { EMOTION_TEXT } from '../../ui/src/lib/emotion-tags';
 import { formatR, formatRate } from '../../ui/src/lib/format';
 import { insightModel } from '../../ui/src/lib/insight-view';
+import { BREACH_NAME } from '../../ui/src/lib/reasons';
 import { reviewModel } from '../../ui/src/lib/review-view';
 import { CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
 import { exitAt, REVIEW_NOW } from './helpers/review-examples';
@@ -248,6 +250,11 @@ describe('見本 chat-tools.json（AC-2。API の結果の検査・評価の道�
     const built = {
       today: '2026-11-19',
       enums: TOOL_ENUMS,
+      // 評価の道具（eval-chat の合成の道具）が絞り込みに使う名前（ID → 画面の名前）
+      names: {
+        emotions: Object.fromEntries(Object.entries(EMOTION_TEXT).map(([k, v]) => [k, v.name])),
+        breach: BREACH_NAME,
+      },
       cases: cases.map(({ name, input, content }) => ({ name, input, content })),
       // 許可リストを外れた結果（API が断る。例 #4）
       bad: [

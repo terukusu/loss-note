@@ -18,7 +18,7 @@ import { StreakSection } from '../components/StreakStrip';
 import { recordKey } from '../lib/drafts';
 import { DraftsKeptContext } from '../lib/drafts-context';
 import { HOME_RECENT, homeDate, type MonthSlot, monthCard } from '../lib/home-view';
-import { monthSelection, periodRange, reviewHref } from '../lib/period';
+import { monthSelection, periodRange, reviewHref, ymdOf, ymdText } from '../lib/period';
 import { groupRowInfo } from '../lib/position-group';
 import { createReviewController, type ExitRange, type ReviewState } from '../lib/review-controller';
 import { type GroupSource, positionGroupIdOf } from '../lib/review-units';
@@ -72,10 +72,10 @@ function useMonth(instruments: readonly InstrumentRecord[], hidden: ReadonlySet<
       nav?.subscribe(() => {
         if (nav.current.via !== 'retap') return;
         const t = Date.now();
-        if (monthSelection(t).to !== sel.to) setNow(t);
+        if (ymdText(ymdOf(t)) !== ymdText(ymdOf(now))) setNow(t);
         else void controller.reload();
       }),
-    [nav, controller, sel.to],
+    [nav, controller, now],
   );
   const model = useMemo(
     () => reviewModelFor(state, range, { hidden, includeImports: false, instruments, now }),

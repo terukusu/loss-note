@@ -109,8 +109,7 @@ function slot(
     tableHref: reviewTableHref(sel),
     ...(trail ? { trailHref: (f: TrailFilter) => reviewTradesHref(sel, f) } : {}),
     onKey: noop,
-    onDates: noop,
-    onImports: noop,
+    period: { draft: null, options: [], onOpen: noop, onEdit: noop, onApply: noop, onClose: noop },
     onReload: noop,
     onRelogin: noop,
   };
@@ -361,6 +360,10 @@ describe('#188: 詳細の心理のチップから来た期間の取引（期間�
     const one = radios.find((r) => r.props.value === '1m') as El;
     (one.props.onChange as () => void)();
     expect(keys).toEqual(['1m']);
+    // #142 の AC-3: 日付の欄・取り込みのチェックは画面に無い（期間のシートの中。閉じている間は描かない）
+    expect(all(tree, (e) => e.type === 'input' && e.props.type === 'date')).toEqual([]);
+    expect(all(tree, (e) => e.type === 'input' && e.props.type === 'checkbox')).toEqual([]);
+    expect(all(tree, (e) => e.props['data-sheet'] === 'period-sheet')).toHaveLength(1);
   });
 });
 

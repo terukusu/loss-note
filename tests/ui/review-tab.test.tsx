@@ -93,8 +93,7 @@ function slot(sel: PeriodSelection, state: ReviewState): ReviewSlot {
     }),
     tableHref: reviewTableHref(sel),
     onKey: noop,
-    onDates: noop,
-    onImports: noop,
+    period: { draft: null, options: [], onOpen: noop, onEdit: noop, onApply: noop, onClose: noop },
     onReload: noop,
     onRelogin: noop,
   };
@@ -258,14 +257,15 @@ describe('AC-7: 取り込んだ取引の切り替え（S4）', () => {
     ).toEqual([]);
   });
 
-  it('既定は外して件数の 1 行、含めると 9 件・56%（5 / 9 件）', () => {
+  it('既定は外して件数の 1 行と ［変更］（切り替えは期間のシートの中。#142）、含めると 9 件・56%（5 / 9 件）', () => {
     const off = home(
       slot(SEVEN, { phase: 'ready', range: R7, trades: [...S1, ...S4_IMPORTS], truncated: false }),
     );
-    expect(box(off)).toHaveLength(1);
-    expect(box(off)[0]?.props.checked).toBe(false);
+    expect(box(off)).toEqual([]);
+    const line = all([reviewOf(off)], hasClass('review__change'));
+    expect(line).toHaveLength(1);
+    expect(text(line)).toBe('取り込んだ取引 2 件は集計に含めていません変更');
     const s = text(reviewOf(off));
-    expect(s).toContain('含めて集計する');
     expect(s).toContain('取り込んだ取引 2 件は集計に含めていません');
     expect(s).toContain('4 / 7 件');
     const on = home(
@@ -274,7 +274,9 @@ describe('AC-7: 取り込んだ取引の切り替え（S4）', () => {
         { phase: 'ready', range: R7, trades: [...S1, ...S4_IMPORTS], truncated: false },
       ),
     );
-    expect(box(on)[0]?.props.checked).toBe(true);
+    expect(text(all([reviewOf(on)], hasClass('review__change')))).toContain(
+      '取り込んだ取引 2 件を含めています',
+    );
     const t = text(reviewOf(on));
     expect(t).toContain('· 9 件');
     expect(t).toContain('56%');
@@ -293,7 +295,7 @@ describe('件数が少ない・0 件・期間の誤り', () => {
     expect(all([r], (e) => e.type === 'input' && e.props.type === 'radio')).toHaveLength(5);
   });
 
-  it('P7: 任意の誤りは欄の下に文言、読まない（範囲の行も出さない）', () => {
+  it('P7・#142 の AC-6: URL で開いた任意の誤りは画面に誤りの 1 行と ［変更］、読まない（範囲の行も日付の欄も出さない）', () => {
     const sel: PeriodSelection = {
       key: 'custom',
       from: '2026-11-10',
@@ -302,8 +304,9 @@ describe('件数が少ない・0 件・期間の誤り', () => {
     };
     const tree = home(slot(sel, { phase: 'idle' }));
     const r = reviewOf(tree);
-    expect(all([r], (e) => e.type === 'input' && e.props.type === 'date')).toHaveLength(2);
-    expect(text(all([r], hasClass('field__error')))).toBe('開始日は終了日より前にしてください');
+    expect(all([r], (e) => e.type === 'input' && e.props.type === 'date')).toEqual([]);
+    const err = all([r], (e) => e.props.id === 'review-period-error');
+    expect(text(err)).toBe('開始日は終了日より前にしてください');
     expect(all([r], hasClass('review__meta'))).toEqual([]);
   });
 });
@@ -371,7 +374,7 @@ class FakeEnv implements NavEnv {
 }
 
 describe('AC-8: 期間と取り込みの切り替えは URL の置き換え（履歴を積まない）・開き直すと同じ表示', () => {
-  const keys: readonly PeriodKey[] = ['1d', '7d', '1m', '3m', 'custom'];
+  const keys: readonly PeriodKey[] = ['1d', '7d', 'month', '1m', '3m', 'custom'];
   for (const key of keys) {
     for (const imports of [false, true]) {
       it(`${key} × 取り込み ${imports ? '含める' : '外す'}`, () => {
@@ -384,7 +387,7 @@ describe('AC-8: 期間と取り込みの切り替えは URL の置き換え（�
             (n) => nav.replace(reviewHref(n)),
           );
         if (key !== '7d') act().onKey(key);
-        if (imports) act().onImports(true);
+        if (imports) act().onApply({ ...parsePeriod(nav.current.search), imports: true });
         expect(env.pushes).toEqual([]);
         expect(env.replaces.length).toBe((key !== '7d' ? 1 : 0) + (imports ? 1 : 0));
         expect(nav.current.route).toEqual({ name: 'review' });
@@ -413,7 +416,7 @@ describe('AC-8: 期間と取り込みの切り替えは URL の置き換え（�
       parsePeriod(nav.current.search),
       () => REVIEW_NOW,
       (n) => nav.replace(reviewHref(n)),
-    ).onDates('2026-11-01', '2026-11-10');
+    ).onApply({ key: 'custom', from: '2026-11-01', to: '2026-11-10', imports: false });
     expect(env.url).toBe('/review?period=custom&from=2026-11-01&to=2026-11-10');
     const r = periodRange(parsePeriod(nav.current.search), REVIEW_NOW);
     expect(r.ok && r.label).toBe('11/1〜11/10');

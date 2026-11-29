@@ -112,8 +112,7 @@ function slot(
     ...(trail ? { trailHref: (f) => reviewTradesHref(sel, f) } : {}),
     tableHref: reviewTableHref(sel),
     onKey: noop,
-    onDates: noop,
-    onImports: noop,
+    period: { draft: null, options: [], onOpen: noop, onEdit: noop, onApply: noop, onClose: noop },
     onReload: noop,
     onRelogin: noop,
   };
@@ -421,7 +420,9 @@ describe('行が 0 の期間・読み込み', () => {
     expect(all([r], hasClass('why'))).toEqual([]);
     expect(all([r], hasClass('next'))).toEqual([]);
     expect(text(r)).toContain(REVIEW_ONLY_IMPORTS);
-    expect(all([r], hasClass('review__toggle'))).toHaveLength(1);
+    // 取り込みの切り替えは期間のシートの中（#142）。画面には状態の 1 行と ［変更］
+    expect(all([r], hasClass('review__toggle'))).toHaveLength(0);
+    expect(all([r], hasClass('review__change'))).toHaveLength(1);
   });
 
   it('読み込み中は骨組み・期間の切り替えの途中は前の流れを薄く残す', () => {
@@ -479,7 +480,7 @@ describe('AC-1・AC-4: URL（切り替えの置き換え・期間で保つ・前
     expect(env.url).toBe('/review?period=7d&why=more');
     act().onKey('1m');
     expect(env.url).toBe('/review?period=1m&why=more');
-    act().onImports(true);
+    act().onApply({ key: '1m', imports: true });
     expect(env.url).toBe('/review?period=1m&imports=1&why=more');
     expect(act().tableHref).toBe('/review/table?period=1m&imports=1');
     expect(act().trailHref({ kind: 'off' })).toBe('/review/trades?period=1m&imports=1&tier=off');

@@ -12,8 +12,8 @@ import { useContext, useMemo } from 'preact/hooks';
 import type { AccountRecord, InstrumentRecord } from '../../../core/record';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { Button } from '../components/Button';
-import { PeriodDates, PeriodSegment } from '../components/PeriodPicker';
-import type { ReviewSlot } from '../components/ReviewSummary';
+import { PeriodSegment, PeriodSheet } from '../components/PeriodPicker';
+import { PeriodErrorLine, type ReviewSlot } from '../components/ReviewSummary';
 import { TradeRow } from '../components/TradeRow';
 import { reviewHref } from '../lib/period';
 import {
@@ -108,8 +108,9 @@ export function ReviewTradesView(p: ReviewTradesViewProps) {
   const s = r.state;
   const lead = autoPeriodLead(r.selection, p.fromTrade ?? false);
   let body: JSX.Element;
-  if (!r.range.ok) body = <p class="review__note">{r.range.error}</p>;
-  else if (s.phase === 'failed') {
+  if (!r.range.ok) {
+    body = <PeriodErrorLine error={r.range.error} onChange={() => r.period.onOpen('change')} />;
+  } else if (s.phase === 'failed') {
     body = (
       <section class="card section review__card">
         <LoadState
@@ -159,12 +160,10 @@ export function ReviewTradesView(p: ReviewTradesViewProps) {
         <div class="review__period-bar">
           <PeriodSegment
             selection={r.selection}
-            range={r.range}
             onKey={r.onKey}
-            onDates={r.onDates}
+            onOpenSheet={() => r.period.onOpen('slot')}
           />
         </div>
-        <PeriodDates selection={r.selection} range={r.range} onKey={r.onKey} onDates={r.onDates} />
         {r.range.ok ? (
           <div class="review__trailhead" aria-live="polite">
             <p class="review__meta">{lead ? `${lead} · ${r.range.label}` : r.range.label}</p>
@@ -181,6 +180,10 @@ export function ReviewTradesView(p: ReviewTradesViewProps) {
           </div>
         ) : null}
         {body}
+        <PeriodSheet
+          sheet={r.period}
+          showImports={(m?.importCount ?? 0) > 0 || r.selection.imports}
+        />
       </div>
     </>
   );

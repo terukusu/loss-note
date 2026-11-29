@@ -1945,6 +1945,17 @@ a.chip.chip--selected:active,
   font-variant-numeric: tabular-nums;
 }
 
+/* 振り返りの期間のシートの ［適用］ の帯（#142。シートの中身の下に貼り付く。.gsheet__actions と同じ考え方） */
+.psheet__actions {
+  position: sticky;
+  bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  z-index: 1;
+  margin-bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  padding-block: var(--sp-3) calc(var(--sp-3) + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--s2);
+}
+
 .tzopts {
   display: flex;
   flex-direction: column;
@@ -3026,7 +3037,8 @@ a.chip.chip--selected:active,
    貼り付いた帯を置かない = #172。下へスクロールすれば押せる = #183）。閉じたらすぐ下の端に戻す。ui-guidelines 10.1 */
 :root[data-keyboard] .sheet .setform__actions,
 :root[data-keyboard] .sheet .emotions__actions,
-:root[data-keyboard] .sheet .gsheet__actions {
+:root[data-keyboard] .sheet .gsheet__actions,
+:root[data-keyboard] .sheet .psheet__actions {
   position: static;
   margin-bottom: 0;
   padding-block-end: var(--sp-3);

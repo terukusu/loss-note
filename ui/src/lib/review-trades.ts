@@ -228,6 +228,8 @@ export function trailTitle(filter: TrailFilter | null): string {
 
 export interface ReviewTradesModel {
   readonly title: string;
+  /** 期間の範囲の取り込んだ取引の数（絞り方・取り込みの切り替えの前。期間のシートの切り替えを出すか。#142） */
+  readonly importCount: number;
   /** 押した行と同じ要約（「5 件 · 0%（0 / 5）· 崩れで −1.8R」）。該当なしは null */
   readonly summary: string | null;
   /** 画面に出す名前つきの要約の組（「5 件」「計画どおり率 0%（0 / 5）」「規律コスト 崩れで −1.8R」）。該当なしは空 */
@@ -414,6 +416,7 @@ export function reviewTradesModel(
   const truncatedText = opts.truncated ? TRUNCATED : null;
   const none: ReviewTradesModel = {
     title,
+    importCount: 0,
     summary: null,
     summaryParts: [],
     rows: [],
@@ -425,8 +428,10 @@ export function reviewTradesModel(
   };
   if (opts.filter === null) return none;
   const units = reviewUnits(trades, opts);
-  const picked = pick(insightUnitItems(units), opts.filter, opts.includeImports);
-  if (picked.length === 0) return none;
+  const items = insightUnitItems(units);
+  const importCount = items.filter((i) => i.imported).length;
+  const picked = pick(items, opts.filter, opts.includeImports);
+  if (picked.length === 0) return { ...none, importCount };
   const ids = new Set(picked.map((i) => i.id));
   const filter = opts.filter;
   const shown = units.filter((u) => ids.has(unitId(u))).sort(newestFirst);
@@ -448,6 +453,7 @@ export function reviewTradesModel(
   const reason = filter.kind === 'reason';
   return {
     title,
+    importCount,
     summary: reason ? reasonSummaryOf(v) : summaryOf(v),
     summaryParts: reason ? reasonLabeledSummaryOf(v) : labeledSummaryOf(v),
     rows,

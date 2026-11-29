@@ -119,7 +119,7 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     expect(c.title).toBe('今月の規律');
     expect(c.meta).toBe('11/1〜11/19 · 7 件');
     expect([c.range, c.count]).toEqual(['11/1〜11/19', '7 件']);
-    expect(c.href).toBe('/review?period=custom&from=2026-11-01&to=2026-11-19');
+    expect(c.href).toBe('/review?period=month');
     expect(c.empty).toBeNull();
     expect(c.rate).toEqual({ value: '57', unit: '%' });
     expect(c.rateSub).toBe('4 / 7 件');
@@ -230,9 +230,7 @@ describe('HomeView の並び（K18・9.4）', () => {
     const monthLink = all(
       tree,
       (e) =>
-        e.type === 'a' &&
-        hasClass('homecard__link')(e) &&
-        e.props.href === '/review?period=custom&from=2026-11-01&to=2026-11-19',
+        e.type === 'a' && hasClass('homecard__link')(e) && e.props.href === '/review?period=month',
     );
     expect(monthLink).toHaveLength(1);
     expect(text(monthLink)).toContain('振り返り');

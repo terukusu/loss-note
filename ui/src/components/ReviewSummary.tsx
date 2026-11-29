@@ -4,7 +4,8 @@
 // いくら = 1 枚目（一言の見出し = 規律コスト・守っていれば · 実際 → 規律コストの曲線と凡例。いちばん大きい数字の段はここだけ）→
 // 2 枚目（計画どおり率（2 番目の大きさの数字）・判定の内訳の帯と凡例・運と R が出ない件数）→ なぜ =「何で崩れたか」（WhyCard）・
 // 連勝の後（StreakCard）→ どの取引 =「崩れの取引を見る ›」（期間の取引 `&tier=off`）・「数で見る ›」（次の画面 `/review/table`。表）→
-// 次は =「次はこうする」（NextCard）。指定の日付の欄と取り込みの切り替えは、期間のシート（#142）ができるまで期間の下。
+// 次は =「次はこうする」（NextCard）。期間の指定（日付）と取り込みの切り替えは期間のシート（#142。帯の 5 つ目・［変更］ で開く）の中で、
+// 画面には取り込みの状態の 1 行と ［変更］・URL で開いた誤りの指定の期間の 1 行だけ。
 // 成績は R だけ（円を出さない）。R・% は無色の .num（P3）。色は判定の段（内訳の帯・凡例の記号・差の面・崩れの印）と文字・線だけ（P2）。
 // 図（内訳の帯・曲線）は読み上げから外し、同じ中身を文字（見出しの文・凡例・「数で見る」の表）で読ませる（P5）。
 // 表示の形（model）は hook の層が作って渡す（描画のたびに集計しない。読み終えた範囲が今の期間と違えば null = 読み込み中）
@@ -14,13 +15,14 @@ import type { ReviewState } from '../lib/review-controller';
 import { OFF_LINK, type TrailFilter } from '../lib/review-trades';
 import { NO_CURVE, type ReviewModel, ROWS_CAPTION } from '../lib/review-view';
 import '../styles/review.css';
+import { PERIOD_CHANGE, PERIOD_ERROR_ID } from '../lib/period-sheet';
 import { DENSE_NARROW, DENSE_WIDE } from '../lib/review-chart';
 import { Button, RowLink } from './Button';
 import { CurveLegend, DisciplineCurve } from './DisciplineCurve';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { TierNum } from './Num';
-import { PeriodDates, PeriodSegment } from './PeriodPicker';
+import { PeriodSegment, PeriodSheet, type PeriodSheetSlot } from './PeriodPicker';
 import { StreakCard } from './StreakCard';
 import { NextCard, WhyCard } from './WhyCard';
 
@@ -38,8 +40,8 @@ export interface ReviewSlot {
   /** 「数で見る ›」の行き先（同じ期間の `/review/table?…`） */
   readonly tableHref: string;
   readonly onKey: (key: PeriodKey) => void;
-  readonly onDates: (from: string, to: string) => void;
-  readonly onImports: (include: boolean) => void;
+  /** 期間のシート（#142） */
+  readonly period: PeriodSheetSlot;
   readonly onReload: () => void;
   readonly onRelogin: () => void;
   /** 「何で崩れたか」の切り替え（#228。`&why=`）。無ければ心理 */
@@ -74,55 +76,61 @@ export function ReviewSection(p: ReviewSlot) {
   const m = p.model;
   return (
     <div class="review">
-      {/* 貼り付くのは 5 つの選択肢の行だけ。指定の日付の欄は流れる（デザイン a5） */}
+      {/* 貼り付くのは 5 つの選択肢の行だけ */}
       <div class="review__period-bar">
         <PeriodSegment
           selection={p.selection}
-          range={p.range}
           onKey={p.onKey}
-          onDates={p.onDates}
+          onOpenSheet={() => p.period.onOpen('slot')}
         />
       </div>
-      <PeriodDates selection={p.selection} range={p.range} onKey={p.onKey} onDates={p.onDates} />
       {p.range.ok ? (
         <p class="review__meta" aria-live="polite">
           {p.range.label}
           {m ? ` · ${m.countText}` : ''}
         </p>
+      ) : (
+        <PeriodErrorLine error={p.range.error} onChange={() => p.period.onOpen('change')} />
+      )}
+      {m?.imports ? (
+        <ChangeLine text={m.imports.stateText} onChange={() => p.period.onOpen('change')} />
       ) : null}
-      {m?.imports ? <ImportsToggle m={m} onImports={p.onImports} /> : null}
       {m?.truncatedText ? <p class="review__note">{m.truncatedText}</p> : null}
       <ReviewBody {...p} />
+      <PeriodSheet sheet={p.period} showImports={m?.imports != null || p.selection.imports} />
     </div>
   );
 }
 
-function ImportsToggle({
-  m,
-  onImports,
-}: {
-  readonly m: ReviewModel;
-  readonly onImports: (include: boolean) => void;
-}) {
-  if (!m.imports) return null;
+/** 範囲の行の下の今の状態の 1 行と ［変更］（期間のシートを開く。#142） */
+function ChangeLine({ text, onChange }: { readonly text: string; readonly onChange: () => void }) {
   return (
-    <label class="review__toggle">
-      {/* checkbox は行の全面に透明で重ね（当たり = 行。44px 以上）、見た目は SVG の四角とチェックの記号 */}
-      <input
-        type="checkbox"
-        class="review__check"
-        checked={m.imports.include}
-        onChange={(e) => onImports(e.currentTarget.checked)}
-      />
-      <svg class="review__box" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-        <rect class="review__box-frame" x="1" y="1" width="18" height="18" rx="4" />
-        {m.imports.include ? <path class="review__box-check" d="M5 10.5l3.2 3.2L15 6.8" /> : null}
-      </svg>
-      <span class="review__toggle-text">
-        <span>含めて集計する</span>
-        <span class="review__sub">{m.imports.stateText}</span>
-      </span>
-    </label>
+    <div class="review__change">
+      <p class="review__sub">{text}</p>
+      <Button variant="tonal" size="sm" onClick={onChange} label={`期間を${PERIOD_CHANGE}`}>
+        {PERIOD_CHANGE}
+      </Button>
+    </div>
+  );
+}
+
+/** URL で開いた誤りの指定の期間（集計しない。#142 の R3）: 誤りの 1 行と ［変更］ */
+export function PeriodErrorLine({
+  error,
+  onChange,
+}: {
+  readonly error: string;
+  readonly onChange: () => void;
+}) {
+  return (
+    <div class="review__change">
+      <p class="notice notice--error" id={PERIOD_ERROR_ID}>
+        {error}
+      </p>
+      <Button variant="tonal" size="sm" onClick={onChange} label={`期間を${PERIOD_CHANGE}`}>
+        {PERIOD_CHANGE}
+      </Button>
+    </div>
   );
 }
 

@@ -176,8 +176,7 @@ function renderTree(
     tableHref: reviewTableHref(SEVEN),
     trailHref: (f: TrailFilter) => reviewTradesHref(SEVEN, f),
     onKey: noop,
-    onDates: noop,
-    onImports: noop,
+    period: { draft: null, options: [], onOpen: noop, onEdit: noop, onApply: noop, onClose: noop },
     onReload: noop,
     onRelogin: noop,
   };

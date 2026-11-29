@@ -47,7 +47,7 @@ export interface MonthCard {
   /** meta の範囲（「11/1〜11/19」）と件数（「7 件」。0 件なら null）。狭いカードでは範囲を外す（今月と分かるため） */
   readonly range: string;
   readonly count: string | null;
-  /** 押すと振り返りのタブを今月で（`/review?period=custom&from=<1 日>&to=<今日>`） */
+  /** 押すと振り返りのタブを今月で（`/review?period=month`。#142） */
   readonly href: string;
   /** 今月の取引が無い（取り込みだけを含む）ときの文。あれば数を出さない */
   readonly empty: string | null;

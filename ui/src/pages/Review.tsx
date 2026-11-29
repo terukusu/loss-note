@@ -14,6 +14,7 @@ import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { EmptyState } from '../components/EmptyState';
 import { PageHeader } from '../components/PageHeader';
+import type { PeriodSheetSlot } from '../components/PeriodPicker';
 import { ReviewSection, type ReviewSlot, ReviewTable } from '../components/ReviewSummary';
 import { type InsightModel, insightModelFor } from '../lib/insight-view';
 import {
@@ -26,6 +27,13 @@ import {
   reviewTableHref,
   type WhyKey,
 } from '../lib/period';
+import {
+  applyDraft,
+  editDraft,
+  openDraft,
+  type PeriodDraft,
+  sheetOptions,
+} from '../lib/period-sheet';
 import { createReviewController, type ReviewState } from '../lib/review-controller';
 import { reviewNavActions } from '../lib/review-nav';
 import { NO_CURVE, type ReviewModel, reviewModelFor } from '../lib/review-view';
@@ -134,6 +142,7 @@ export function useReview(
   );
   const lastInsight = useRef<InsightModel | null>(null);
   if (insight) lastInsight.current = insight;
+  const period = usePeriodSheet(selection, actions.onApply);
   return {
     selection,
     range,
@@ -147,14 +156,49 @@ export function useReview(
     tableHref: actions.tableHref,
     trailHref: actions.trailHref,
     onKey: actions.onKey,
-    onDates: actions.onDates,
-    onImports: actions.onImports,
+    period,
     onReload: () => {
       void controller.reload();
     },
     onRelogin: () => {
       void signOutActive();
     },
+  };
+}
+
+/**
+ * 期間のシートの下書き（#142）。開いた時点の今日で範囲の文字と日付の最初の値を決める。［適用］ は誤りならシートの中に出して閉じず、
+ * 正しければ閉じて URL を置き換える（今と同じなら置き換えない = periodActions）。期間（URL）が替わったら閉じる
+ */
+function usePeriodSheet(
+  selection: PeriodSelection,
+  apply: (next: PeriodSelection) => void,
+): PeriodSheetSlot {
+  const [sheet, setSheet] = useState<{ readonly draft: PeriodDraft; readonly now: number } | null>(
+    null,
+  );
+  const key = periodSearch(selection);
+  useEffect(() => setSheet(null), [key]);
+  const options = useMemo(() => (sheet ? sheetOptions(sheet.now) : []), [sheet?.now]);
+  return {
+    draft: sheet?.draft ?? null,
+    options,
+    onOpen: (via) => {
+      const now = Date.now();
+      setSheet({ draft: openDraft(selection, now, via), now });
+    },
+    onEdit: (patch) => setSheet((s) => (s ? { ...s, draft: editDraft(s.draft, patch) } : s)),
+    onApply: () => {
+      if (!sheet) return;
+      const r = applyDraft(sheet.draft, Date.now());
+      if (!r.ok) {
+        setSheet({ ...sheet, draft: r.draft });
+        return;
+      }
+      setSheet(null);
+      apply(r.selection);
+    },
+    onClose: () => setSheet(null),
   };
 }
 

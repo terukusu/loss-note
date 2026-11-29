@@ -162,6 +162,7 @@ describe('AC-8: 該当なし', () => {
     const m = model(null);
     expect(m).toEqual({
       title: '期間の取引',
+      importCount: 0,
       summary: null,
       summaryParts: [],
       rows: [],

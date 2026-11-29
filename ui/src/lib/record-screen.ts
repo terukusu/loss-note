@@ -542,6 +542,30 @@ export function stageOf(s: { readonly stage?: RecordStage | undefined }): Record
   return s.stage ?? 'review';
 }
 
+/** 入力中の段（読み込み・保存中・保存の後・失敗は null = 段の戻るの層を持たない。#327） */
+export function editingStageOf(s: {
+  readonly phase: string;
+  readonly stage?: RecordStage | undefined;
+}): RecordStage | null {
+  return s.phase === 'editing' ? stageOf(s) : null;
+}
+
+/**
+ * 2 段目の戻るの層を持つか（#327・ui-guidelines 9.4・9.7 の 4・設計書 K17）。1 段目から 2 段目へ進んだ（明細を選ぶ・
+ * ［振り返りへ進む］・［明細なしで手入力］）ときだけ層を 1 段積み、戻る = 上の帯の ［スクショ］ = 1 段目へ。開いたときに 2 段目
+ * （書きかけを借り直した）・保存に失敗して 2 段目へ戻ったときは積まない（戻るは今のまま書きかけを残して離れる）。1 段目へ
+ * 戻った・［記録する］ を押した（保存中・保存の後）・読み込み中は外す。before / after は前と今の入力中の段（editingStageOf）
+ */
+export function stageLayerNext(
+  layered: boolean,
+  before: RecordStage | null,
+  after: RecordStage | null,
+): boolean {
+  if (after !== 'review') return false;
+  if (before === 'input') return true;
+  return layered;
+}
+
 /**
  * 2 段目の明細の行の状態: 読み取り中 / 要約 / やり直し（失敗・キャンセルで取引の値が無い。選ぶ枠は 1 段目だけなので、
  * 理由と ［スクショを選ぶ］・［手入力で続ける］ を出す。要約を通らずに記録できる経路は作らない = 7.5）

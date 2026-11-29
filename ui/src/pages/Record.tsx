@@ -125,6 +125,7 @@ import {
 } from '../lib/record-controller';
 import { type DraftAction, FIELD_LABEL, OPTIONAL_FIELDS, summarize } from '../lib/record-form';
 import {
+  editingStageOf,
   FIELD_INPUT_ID,
   FIELDS_SHEET_TITLE,
   focusLcAfterRead,
@@ -142,6 +143,7 @@ import {
   showProceed,
   stage1Reading,
   stage1Statement,
+  stageLayerNext,
   stageOf,
   statementRow,
   statementStatus,
@@ -653,6 +655,37 @@ export function RecordScreen() {
     }
   });
 
+  // 2 段目の戻るの層（#327・ui-guidelines 9.4・9.7 の 4）: 1 段目から進んだ 2 段目の間だけ 1 段積み、戻るで 1 段目へ（［スクショ］ と
+  // 同じ。入力は保つ）。開いたときに 2 段目（書きかけを借り直した）なら積まない。controller の購読の中で開け閉めする = 段を進めた
+  // 操作の中で積む（利用者の操作の外で開いた層は履歴に積まない）。［明細なしで手入力］ は取引の欄のシートと同時に開くので、
+  // 描画の後に開くシートより先に積み、戻るはシート → 1 段目の順になる
+  const [stageLayered, setStageLayered] = useState(false);
+  useEffect(() => {
+    const at = { layered: false, stage: editingStageOf(controller.getState()) };
+    const toInput = () => {
+      at.layered = false;
+      setStageLayered(false);
+      controller.setStage('input');
+    };
+    const off = controller.subscribe((s) => {
+      const after = editingStageOf(s);
+      const next = stageLayerNext(at.layered, at.stage, after);
+      at.stage = after;
+      if (next === at.layered) return;
+      at.layered = next;
+      // 印は履歴に積む層（利用者の操作の中で開いた = back-layers と同じ見方）のときだけ
+      setStageLayered(next && (navigator.userActivation?.isActive ?? false));
+      const layers = backLayers();
+      if (next) layers?.open(STAGE_LAYER, toInput);
+      else layers?.close(STAGE_LAYER);
+    });
+    return () => {
+      off();
+      // 画面を離れた（戻る・タブ・✕）: router が層の記録を捨てた後なので、閉じても履歴は動かない
+      if (at.layered) backLayers()?.close(STAGE_LAYER);
+    };
+  }, [controller]);
+
   /** シートを開く・替える・閉じる。名指した欄から開いたら、開いた後にその欄へフォーカスを移す */
   const onSheet = (next: RecordSheet | null) => {
     setSheet(next);
@@ -716,6 +749,7 @@ export function RecordScreen() {
   return (
     <RecordView
       state={state}
+      stageLayer={stageLayered}
       {...(aiMarks ? { aiMarks } : {})}
       sheet={sheet}
       onSheet={onSheet}
@@ -958,6 +992,8 @@ export interface RecordViewProps {
   readonly onManual?: () => void;
   /** 段を替える（［振り返りへ進む］・［スクショを選ぶ］。2026-11-21） */
   readonly onStage?: (stage: RecordStage) => void;
+  /** 2 段目の戻るの層を履歴に積んでいる（#327。印 data-stage-layer を付けるだけ。画面の検査が層の段の数を待つのに使う） */
+  readonly stageLayer?: boolean;
   readonly onUpdate: (action: DraftAction) => void;
   readonly onSave: () => void;
   /**
@@ -1077,6 +1113,8 @@ const TZ_MARK_ID = 'record-tz-mark';
 const VERDICT_LINE_ID = 'record-verdict-line';
 /** 取引の欄のシートの段 2（ほかの欄）の戻るの層 */
 const MORE_LAYER = `${SHEET_ID.fields}~more`;
+/** 2 段目の戻るの層（#327） */
+const STAGE_LAYER = 'record~stage';
 /** 借り直した書きかけの 1 行（#75） */
 export const RESUMED_ID = 'record-resumed';
 const SUBMIT_ID = 'record-submit';
@@ -1377,6 +1415,7 @@ function RecordForm(p: RecordViewProps) {
     <form
       class={`record record--one record--${stage}`}
       data-stage={stage}
+      {...(p.stageLayer ? { 'data-stage-layer': '' } : {})}
       noValidate
       onPointerDown={notePress}
       onPointerUp={notePress}

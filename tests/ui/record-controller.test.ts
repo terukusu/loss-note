@@ -34,7 +34,12 @@ import {
   type ZoneMemory,
 } from '../../ui/src/lib/record-controller';
 import { applyDraft, type Draft, EMPTY_DRAFT, summarize } from '../../ui/src/lib/record-form';
-import { statementArea, statementStatus } from '../../ui/src/lib/record-screen';
+import {
+  editingStageOf,
+  stageLayerNext,
+  statementArea,
+  statementStatus,
+} from '../../ui/src/lib/record-screen';
 import {
   READ_FIELDS,
   READ_MSG,
@@ -2419,6 +2424,95 @@ describe('記録する画面の 2 段（入れる → 振り返る。設計書 K
     const c = await opened(fake);
     c.setStage('review');
     expect(recordDraftStatus(c.getState())).toBe('empty');
+  });
+});
+
+/**
+ * 画面の hook の層（pages/Record.tsx）と同じつなぎ方で、controller の購読から 2 段目の戻るの層の開け閉めを記録する（#327）
+ */
+function trackStageLayer(c: RecordController) {
+  const log: string[] = [];
+  const at = { layered: false, stage: editingStageOf(c.getState()) };
+  c.subscribe((s) => {
+    const after = editingStageOf(s);
+    const next = stageLayerNext(at.layered, at.stage, after);
+    at.stage = after;
+    if (next === at.layered) return;
+    at.layered = next;
+    log.push(next ? 'open' : 'close');
+  });
+  return log;
+}
+
+describe('2 段目の戻るの層（#327・規則 B3）', () => {
+  it('例 #1: 明細を選ぶと積み、［スクショ］（戻ると同じ）で外す。もう一度 ［振り返りへ進む］ で積む', async () => {
+    const { c } = await openedForRead([ok([ROW_E1])]);
+    const log = trackStageLayer(c);
+    await c.readImage(img());
+    expect(log).toEqual(['open']);
+    c.update({ type: 'set', field: 'lc', value: '100.5' });
+    c.setStage('input');
+    expect(log).toEqual(['open', 'close']);
+    expect(c.getState().draft.lc).toBe('100.5');
+    c.setStage('review');
+    expect(log).toEqual(['open', 'close', 'open']);
+  });
+
+  it('例 #2: ［明細なしで手入力］ で積む', async () => {
+    const fake = createFakeApi({ instruments: [US30] });
+    const c = await opened(fake);
+    const log = trackStageLayer(c);
+    c.startManual();
+    expect(log).toEqual(['open']);
+  });
+
+  it('例 #4: 2 段目のまま借り直したときは積まない（その後の入力・読み取りでも）', async () => {
+    const { c } = await openedForRead([ok([ROW_E1])]);
+    await c.readImage(img());
+    const log = trackStageLayer(c);
+    c.update({ type: 'set', field: 'lc', value: '100.5' });
+    await c.readImage(img());
+    expect(log).toEqual([]);
+    // 1 段目へ戻ってから進めば積む
+    c.setStage('input');
+    c.setStage('review');
+    expect(log).toEqual(['open']);
+  });
+
+  it('例 #7: 保存を押すと外し、保存の後・次の取引では積まない', async () => {
+    const fake = createFakeApi({ instruments: [US30] });
+    const c = await opened(fake);
+    const log = trackStageLayer(c);
+    c.startManual();
+    fillFrom(c, E1);
+    await c.save();
+    expect(c.getState().phase).toBe('saved');
+    expect(log).toEqual(['open', 'close']);
+    c.next();
+    expect(log).toEqual(['open', 'close']);
+  });
+
+  it('保存に失敗して 2 段目へ戻ったときは積み直さない（操作の外）', async () => {
+    const fake = createFakeApi({ instruments: [US30], fail: { 'POST /api/trades': 503 } });
+    const c = await opened(fake);
+    const log = trackStageLayer(c);
+    c.startManual();
+    fillFrom(c, E1);
+    await c.save();
+    expect(c.getState().phase).toBe('editing');
+    expect(c.getState().stage).toBe('review');
+    expect(log).toEqual(['open', 'close']);
+  });
+
+  it('最後の行を飛ばして 1 段目へ戻ったら外す。1 段目のまま（例 #9）は積まない', async () => {
+    const { c } = await openedForRead([ok([ROW_E1])]);
+    const log = trackStageLayer(c);
+    await c.setChart('entry', img());
+    expect(log).toEqual([]);
+    await c.readImage(img());
+    c.skipRow();
+    expect(c.getState().stage).toBe('input');
+    expect(log).toEqual(['open', 'close']);
   });
 });
 

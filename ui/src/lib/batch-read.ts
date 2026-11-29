@@ -33,7 +33,19 @@ export interface BatchState {
    * charts = チャートの枠の選び直し・追加（チャートだけ。#301）
    */
   readonly source: 'pick' | 'legs' | 'charts';
+  /** 送り始める前に、ほかの読み取りが終わるのを待っている（シートの先頭の 1 行。#301 の再レビュー R2） */
+  readonly wait?: BatchWait;
   readonly rows: readonly BatchRow[];
+}
+
+/** 待っている先: 明細の読み取り / 足の明細の読み取り（［明細を追加］・［明細から追加］ の 1 枚）/ チャートの 1 枚の読み取り */
+export type BatchWait = 'statement' | 'legs' | 'chart';
+
+/** 待っている間の先頭の 1 行（読み上げの領域にも入れる = 待ち始めと終わりの変わり目だけ知らせる） */
+export function batchWaitText(wait: BatchWait): string {
+  if (wait === 'statement') return '明細の読み取りが終わってから読みます（明細を読み取り中…）';
+  if (wait === 'legs') return '足の明細の読み取りが終わってから読みます（明細を読み取り中…）';
+  return '読み取り中のチャートが終わってから読みます（チャートを読み取り中…）';
 }
 
 /** シートの題（ui-guidelines 9.3） */

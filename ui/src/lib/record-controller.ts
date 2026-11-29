@@ -61,6 +61,7 @@ import {
   type BatchRow,
   type BatchState,
   type BatchSummary,
+  type BatchWait,
   batchLegsNotice,
   chartDoneText,
   type LegSheetOutcome,
@@ -1466,6 +1467,13 @@ export function createRecordController(deps: {
     return run;
   };
 
+  /** シートの先頭の待っている先の 1 行（#301 の再レビュー R2） */
+  const setBatchWait = (run: BatchRun, wait: BatchWait | null) => {
+    if (batchRun !== run || !state.batch || (state.batch.wait ?? null) === wait) return;
+    const { wait: _w, ...rest } = state.batch;
+    set({ batch: wait === null ? rest : { ...rest, wait } });
+  };
+
   /** シートの行を書き換える（そのまとまりがまだ読んでいる間だけ） */
   const batchRow = (run: BatchRun, i: number, patch: Partial<BatchRow>) => {
     if (batchRun !== run || !state.batch) return;
@@ -2297,10 +2305,16 @@ export function createRecordController(deps: {
       'charts',
       sent.map((): BatchRow => ({ kind: 'chart', phase: 'waiting', result: null })),
     );
-    // 明細・足の読み取りとチャートの 1 枚の読み取りが終わるまで、行は「待っています」のまま（同時は全体で 2 本まで）
-    await othersIdle();
+    // 明細・足の読み取りとチャートの 1 枚の読み取りが終わるまで、行は「待っています」のまま（同時は全体で 2 本まで）。待っている間は
+    // シートの先頭に待っている先の 1 行（止まって見えないように。#301 の再レビュー R2）
+    if (othersReading()) {
+      setBatchWait(run, statementBusy() ? 'statement' : 'legs');
+      await othersIdle();
+    }
+    if (slots.reading()) setBatchWait(run, 'chart');
     await chartIdle();
     if (batchRun !== run || disposed) return;
+    setBatchWait(run, null);
     const items = await readChartBatch({
       files: sent,
       prepare: deps.prepare,
@@ -2662,6 +2676,7 @@ export function createRecordController(deps: {
           if (action.field !== CHART_TIMEFRAME_FIELD[slot]) continue;
           slots.touch(slot, action.value as Timeframe | null);
           state = { ...state, ...slots.view() };
+          dropChartNotes();
         }
       }
       const st = state.statement;

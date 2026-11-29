@@ -262,8 +262,15 @@ describe('チャートの枠で複数枚を選ぶ（#301）', () => {
       '2 枚目 · チャート · 待っています',
     ]);
     expect(chartCalls(fake)).toEqual([]);
+    // R2: 待っている先の 1 行（止まって見えない）。送り始めたら消える
+    expect(c.getState().batch?.wait).toBe('statement');
+    fake.holdChartReads();
     fake.releaseReads();
     await st;
+    await tick();
+    expect(c.getState().batch?.wait).toBeUndefined();
+    expect(rowsText(c)[0]).toBe('1 枚目 · チャート · 読み取り中…');
+    fake.releaseChartReads();
     await p;
     expect(chartCalls(fake)).toEqual([P, Q]);
     expect(peak()).toBeLessThanOrEqual(2);
@@ -286,6 +293,14 @@ describe('チャートの枠で複数枚を選ぶ（#301）', () => {
     await c.setCharts('entry', [img(P), img(Q), img(R), img(S), img(T), img(P), img(Q), img(R)]);
     expect(c.getState().chartDropped).toBe(1);
     c.setExtraTimeframe('x1', '1d');
+    expect(c.getState().chartDropped).toBe(0);
+  });
+
+  it('R1: 主の 2 枠の時間足を選んでも入れなかった枚数の 1 行は消える', async () => {
+    const { c } = await opened([]);
+    await c.setCharts('entry', [img(P), img(Q), img(R), img(S), img(T), img(P), img(Q), img(R)]);
+    expect(c.getState().chartDropped).toBe(1);
+    c.update({ type: 'set', field: 'exitChartTimeframe', value: '1d' });
     expect(c.getState().chartDropped).toBe(0);
   });
 });

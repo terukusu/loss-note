@@ -592,6 +592,7 @@ describe('#301 B1: ［明細から追加］ の 1 枚の読み取りの途中に
     const charts = c.setCharts('entry', [file(), file()]);
     for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
     expect(c.getState().batch?.rows.map((r) => r.phase)).toEqual(['waiting', 'waiting']);
+    expect(c.getState().batch?.wait).toBe('legs');
     expect(fake.calls.filter((x) => x.path === '/api/chart-reads')).toHaveLength(0);
     fake.releaseReads();
     await legs;

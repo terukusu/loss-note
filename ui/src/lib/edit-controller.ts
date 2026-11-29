@@ -39,6 +39,7 @@ import {
   BATCH_SAVE_NOTICE,
   type BatchRow,
   type BatchState,
+  type BatchWait,
   batchLegsNotice,
   type LegSheetOutcome,
   statementDoneText,
@@ -960,10 +961,21 @@ export function createEditController(deps: {
       },
     };
     redraw(state.draft);
-    // ［明細から追加］ の 1 枚とチャートの 1 枚の読み取りが終わるまで、行は「待っています」のまま
-    await legIdle();
+    // ［明細から追加］ の 1 枚とチャートの 1 枚の読み取りが終わるまで、行は「待っています」のまま。待っている間はシートの先頭に
+    // 待っている先の 1 行（#301 の再レビュー R2）
+    const setWait = (wait: BatchWait | null) => {
+      if (batchRun !== run || !state.batch || (state.batch.wait ?? null) === wait) return;
+      const { wait: _w, ...rest } = state.batch;
+      set({ batch: wait === null ? rest : { ...rest, wait } });
+    };
+    if (legReading()) {
+      setWait('legs');
+      await legIdle();
+    }
+    if (slots.reading()) setWait('chart');
     await slots.idle();
     if (batchRun !== run || disposed) return;
+    setWait(null);
     const items = await readChartBatch({
       files: sent,
       prepare,
@@ -1150,6 +1162,7 @@ export function createEditController(deps: {
           if (action.field !== CHART_TIMEFRAME_FIELD[slot]) continue;
           slots.touch(slot, action.value as Timeframe | null);
           state = { ...state, charts: slots.view().charts };
+          dropChartNotes();
         }
       }
       if (action.type === 'set') {

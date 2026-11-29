@@ -14,7 +14,8 @@ import { installFakeApi } from '../fixtures.mjs';
 
 /**
  * 画面の検査の単位「AI に聞く」（#303・設計書 C88）: 会話のシートの同意の段・答えの出た会話の段を幅 × テーマで測る状態と、
- * 入口 AI1・同意 AI2・答えと読み上げ AI3・戻る AI4・文脈 AI5・同意なしの 403 AI6・広い形 AI7・入口と帯の操作の重なり AI8・発言の欄の打鍵と変換 AI9。
+ * 入口 AI1・同意 AI2・答えと読み上げ AI3・戻る AI4・文脈 AI5・同意なしの 403 AI6・広い形 AI7・入口と帯の操作の重なり AI8・発言の欄の打鍵と変換 AI9・
+ * 入力の案のカード AI10（#306）。
  * 実際の AI は呼ばない（偽の API が SSE を返す）
  */
 export const id = 'chat';
@@ -95,7 +96,7 @@ export async function states(vp) {
   }
 }
 
-/** 手順（AI1〜AI9） */
+/** 手順（AI1〜AI10） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, path } = kit;
   const open = async (o = {}, size = [390, 844]) => {
@@ -354,6 +355,89 @@ export async function flows(kit) {
       await c.close();
     }
     return '理由の後に打っても戻らない・IME の変換が続く・打った直後の Enter で打った文のまま送る';
+  });
+
+  // AI10（#306 の AC-1・AC-6・AC-7）: 記録する画面（幅 360）で聞くと文脈に下書き（LC の価格・一言の値なし）。AI の案は答えの下の
+  // カードになり、押すまで下書きは変わらない。［入れる］ で「入れました」と ［元に戻す］、［元に戻す］ で ［入れる］ に戻る。
+  // 当たり 44px・横スクロール 0。ホームで聞いた要求には下書きが無い
+  await check('AI10', async () => {
+    const fee = { field: 'feeYen', value: '220', reason: '架空の理由: 手数料は 220 円' };
+    const suggest = [
+      ['accepted', { counted: true }],
+      [
+        'done',
+        {
+          stop_reason: 'tool_use',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_f1',
+              name: 'suggest_fields',
+              input: { suggestions: [fee] },
+            },
+          ],
+        },
+      ],
+    ];
+    const said = '手数料の案を出しました。';
+    const after = [
+      ['accepted', { counted: false }],
+      ['text', { text: said }],
+      ['done', { stop_reason: 'end_turn', content: [{ type: 'text', text: said }] }],
+    ];
+    const { c, p, fake, errors } = await open(
+      { chats: [{ events: suggest }, { events: after }] },
+      [360, 780],
+    );
+    try {
+      await p.goto(`${base}/record`);
+      await waitReady(p, '記録する');
+      await openChat(p);
+      await p.locator(`#chat-input`).fill('手数料は 220 円でした');
+      await p.locator(`${SHEET} .chat__send`).click();
+      const card = p.locator(`${SHEET} .chat__fill-item`);
+      await card.first().waitFor({ timeout: 10000 });
+      await settle(p);
+      const ctx = fake.chatBodies[0]?.context ?? {};
+      expectEq(ctx.screen, 'record', '文脈の画面');
+      expectEq(ctx.draft?.form, 'record', '文脈の下書きの形');
+      const own = (ctx.draft?.fields ?? []).filter((f) =>
+        ['lc', 'brokenCondition', 'lcMove', 'timeframeChange'].includes(f.field),
+      );
+      expectEq(own.length, 4, '本人の欄の数');
+      expectEq(
+        own.some((f) => 'value' in f),
+        false,
+        '本人の欄の値',
+      );
+      const second = fake.chatBodies[1]?.messages?.[2]?.content?.[0];
+      expectEq(JSON.parse(second?.content ?? '{}').shown_count, 1, '道具の結果の案の数');
+      expectEq(await card.count(), 1, 'カードの数');
+      const m = await measure(p, true, TAP);
+      expectEq(m.small.length, 0, '当たり<44');
+      expectEq(await overflowOf(p), 0, '横スクロール');
+      if (opts.shots) await p.screenshot({ path: join(opts.shots, '360x780-dark-chat-fill.png') });
+      await p.getByRole('button', { name: '手数料 に 220 を入れる' }).click();
+      await p.locator(`${SHEET} .chat__fill-done`).waitFor({ timeout: 5000 });
+      const undo = p.locator(`${SHEET} .chat__fill-actions button`, { hasText: '元に戻す' });
+      expectEq(await undo.count(), 1, '［元に戻す］');
+      await undo.click();
+      await p.getByRole('button', { name: '手数料 に 220 を入れる' }).waitFor({ timeout: 5000 });
+      // ホームで聞いた要求には下書きを添えない
+      await p.keyboard.press('Escape');
+      await p.waitForFunction((sel) => !document.querySelector(sel)?.open, SHEET);
+      await gotoAcrossUnload(p, `${base}/`);
+      await waitReady(p, 'ホーム');
+      await openChat(p);
+      await p.locator(`#chat-input`).fill('こんにちは');
+      await p.locator(`${SHEET} .chat__send`).click();
+      await p.locator(`${SHEET} .chat__msg--ai .chat__answer`).last().waitFor({ timeout: 10000 });
+      expectEq('draft' in (fake.chatBodies.at(-1)?.context ?? {}), false, 'ホームの文脈の下書き');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '幅 360 の記録する画面: 文脈に下書き（本人の欄は値なし）・案のカード 1・押すと入れました と ［元に戻す］・戻すと ［入れる］・当たり 44・横スクロール 0・ホームは下書きなし';
   });
 
   // AI8（KEEP-5）: 幅 360 / 390 / 768 / 1440 で、固定の入口が画面ごとの上の帯の操作・題・ホームの日付・殻の行き先と重ならない

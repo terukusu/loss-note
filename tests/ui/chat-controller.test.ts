@@ -65,7 +65,7 @@ async function opened(c: ChatController) {
 const SCREEN = { screen: 'home' } as const;
 
 describe('同意（AC-2・例 #1・#2）', () => {
-  it('同意が無ければ同意の段、同意の入口へ版 2 を送ってから会話の段。同意の前に会話の要求 0 件', async () => {
+  it('同意が無ければ同意の段、同意の入口へ版 3 を送ってから会話の段。同意の前に会話の要求 0 件', async () => {
     const { fake, c } = setup({ consented: false });
     await opened(c);
     expect(c.getState().consent).toBe('needed');

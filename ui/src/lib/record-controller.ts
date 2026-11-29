@@ -475,6 +475,11 @@ export interface RecordController {
   subscribe(fn: (s: RecordState) => void): () => void;
   load(): Promise<void>;
   update(action: DraftAction): void;
+  /**
+   * 更新したら下書きがどう読まれるか（下書きは変えない。AI の入力の案を押した時点で欄の検査を通るかを見る。#306）。
+   * 欄の誤り・足りない欄は readDraft のまま（保存の門の知らせは足さない）
+   */
+  readAfter(action: DraftAction): DraftReading;
   save(): Promise<void>;
   /** [次の取引を記録]: 空の入力に戻す（既定は今保存した取引から。API は読み直さない） */
   next(): void;
@@ -756,6 +761,29 @@ export function createRecordController(deps: {
   /** 明細が無い間に本人が触った欄（#260 の R6「触っていなければ」。明細がある間は touched が持つ） */
   let manualTouched = new Set<DraftField>();
 
+  /** 下書きの読み取りの文脈（今の状態の銘柄・口座・チャート・明細の印から。set と readAfter が同じものを使う） */
+  const draftCtxOf = (base: Omit<RecordState, 'read'>): DraftContext => ({
+    instruments: base.instruments,
+    accounts: base.accounts,
+    charts: {
+      entry: base.charts?.entry?.phase === 'ready',
+      exit: base.charts?.exit?.phase === 'ready',
+    },
+    // 損益の欄を本人が打った・直したら、手で追加した足・足した明細の足の損益を加えない（#118 のレビュー 3・#260）。
+    // 明細が無い（手入力）なら欄が空のときだけ加える
+    statementPnl: base.statement
+      ? base.statement.marks.pnlYen === 'read'
+      : base.draft.pnlYen.trim() === '',
+    // 手数料の欄を本人が打った・直したら、足した明細の足の手数料を加えない（#260）
+    statementFee: base.draft.feeYen.trim() === '' || base.statement?.marks.feeYen === 'read',
+    // 明細の損益の通貨（その場で足すオプションの銘柄の価格の通貨。#118 の見直し 2）
+    ...(() => {
+      const st = base.statement;
+      const c = st?.phase === 'ready' ? st.rows[st.index]?.pnlCurrency : undefined;
+      return c !== undefined && /^[A-Z]{3}$/.test(c) ? { statementCurrency: c } : {};
+    })(),
+  });
+
   const set = (patch: Partial<Omit<RecordState, 'read'>>, clearSaved = false) => {
     const merged = { ...state, ...patch };
     const { saved, errorKind, ...rest } = merged;
@@ -764,27 +792,7 @@ export function createRecordController(deps: {
       ...(clearSaved || saved === undefined ? {} : { saved }),
       ...(merged.error === null || errorKind === undefined ? {} : { errorKind }),
     };
-    const ctx: DraftContext = {
-      instruments: base.instruments,
-      accounts: base.accounts,
-      charts: {
-        entry: base.charts?.entry?.phase === 'ready',
-        exit: base.charts?.exit?.phase === 'ready',
-      },
-      // 損益の欄を本人が打った・直したら、手で追加した足・足した明細の足の損益を加えない（#118 のレビュー 3・#260）。
-      // 明細が無い（手入力）なら欄が空のときだけ加える
-      statementPnl: base.statement
-        ? base.statement.marks.pnlYen === 'read'
-        : base.draft.pnlYen.trim() === '',
-      // 手数料の欄を本人が打った・直したら、足した明細の足の手数料を加えない（#260）
-      statementFee: base.draft.feeYen.trim() === '' || base.statement?.marks.feeYen === 'read',
-      // 明細の損益の通貨（その場で足すオプションの銘柄の価格の通貨。#118 の見直し 2）
-      ...(() => {
-        const st = base.statement;
-        const c = st?.phase === 'ready' ? st.rows[st.index]?.pnlCurrency : undefined;
-        return c !== undefined && /^[A-Z]{3}$/.test(c) ? { statementCurrency: c } : {};
-      })(),
-    };
+    const ctx = draftCtxOf(base);
     // 明細から作ったポジション（#118）: 決済の時点が SQ かで、明細の逆指値の既定と決済の時刻を合わせる（C54）
     const st0 = base.statement;
     const unitRow0 = st0?.phase === 'ready' ? st0.rows[st0.index] : undefined;
@@ -2631,6 +2639,10 @@ export function createRecordController(deps: {
 
   return {
     getState: () => state,
+    readAfter(action) {
+      const next = { ...state, draft: applyDraft(state.draft, action) };
+      return readDraft(next.draft, draftCtxOf(next));
+    },
     subscribe(fn) {
       listeners.add(fn);
       fn(state);

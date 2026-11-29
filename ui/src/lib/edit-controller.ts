@@ -215,6 +215,8 @@ export interface EditController {
   subscribe(fn: (s: EditState) => void): () => void;
   load(): Promise<void>;
   update(action: DraftAction): void;
+  /** 更新したら下書きがどう読まれるか（下書きは変えない。記録する画面の controller と同じ。#306） */
+  readAfter(action: DraftAction): DraftReading;
   /** 計算に使う値: true = 今の値、false = 記録したとき（#31。違いが無ければ何もしない） */
   setRefresh(on: boolean): void;
   save(): Promise<void>;
@@ -348,6 +350,23 @@ export function createEditController(deps: {
     }
   };
 
+  /** 下書きの読み取りの文脈（withDraft と readAfter が同じものを使う） */
+  const editCtxOf = (
+    trade: StoredTrade,
+    instruments: readonly InstrumentRecord[],
+    accounts: readonly AccountRecord[],
+    draft0: Draft,
+    initial: Draft,
+  ): DraftContext => ({
+    ...editContext(trade, instruments, accounts, {
+      entry: slots.has('entry'),
+      exit: slots.has('exit'),
+    }),
+    // 損益・手数料の欄を本人が直したら、明細から追加した行の分を足さない（#263・C82）
+    statementPnl: draft0.pnlYen === initial.pnlYen,
+    statementFee: draft0.feeYen === initial.feeYen,
+  });
+
   /** 下書きを読み直して状態を置く（「窓・滑りでしたか」の問いが消えたら答えも消す。記録する画面と同じ） */
   const withDraft = (
     trade: StoredTrade,
@@ -357,15 +376,7 @@ export function createEditController(deps: {
     initial: Draft,
     refresh: boolean,
   ) => {
-    const ctx: DraftContext = {
-      ...editContext(trade, instruments, accounts, {
-        entry: slots.has('entry'),
-        exit: slots.has('exit'),
-      }),
-      // 損益・手数料の欄を本人が直したら、明細から追加した行の分を足さない（#263・C82）
-      statementPnl: draft0.pnlYen === initial.pnlYen,
-      statementFee: draft0.feeYen === initial.feeYen,
-    };
+    const ctx = editCtxOf(trade, instruments, accounts, draft0, initial);
     let draft = draft0;
     let read = readDraft(draft, ctx);
     // ただし開いたときのまま（触っていない）答えは残す（保存で書き換えない。mergeEdit）
@@ -1145,6 +1156,14 @@ export function createEditController(deps: {
 
   return {
     getState: () => state,
+    readAfter(action) {
+      const draft = applyDraft(state.draft, action);
+      if (state.trade === null) return readDraft(draft, EMPTY_CTX);
+      return readDraft(
+        draft,
+        editCtxOf(state.trade, state.instruments, state.accounts, draft, state.initial),
+      );
+    },
     subscribe(fn) {
       listeners.add(fn);
       fn(state);

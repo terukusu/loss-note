@@ -39,7 +39,7 @@
 // - 明細の特徴の覚え（#66）: PUT /api/statement-profiles/<鍵> 本文 { accountId } = 204。鍵が 16 進 32 文字でなければ 404、
 //   口座が無ければ 400 notFound。覚えは profiles（鍵 → 口座の ID）に残す
 // - GET / PUT /api/settings/emotion-tags（#163）: 選択肢に出さないタグ { hidden }。本物と同じ検査の要点で 400
-// - AI に聞く（#303）: GET / PUT /api/chat/consent（版 2。#305）・POST /api/chat（同意が無ければ 403 consent_required。本文は本物の
+// - AI に聞く（#303）: GET / PUT /api/chat/consent（版 3。#306）・POST /api/chat（同意が無ければ 403 consent_required。本文は本物の
 //   chat_request.parse_chat の要点で検査して 400。応答は opts.chats の台本を順に SSE で返す = 事象の並びを塊に分けて流す・
 //   hang なら流した後に止めるまで待つ）。送った本文は chatBodies に残す。GET /api/ai-usage は opts.aiUsage（無ければ架空の既定）
 // 本物との形のずれは api/tests/test_manual_entry_fixture.py・test_statement_entry_fixture.py（画面が作った本文を本物に通す）で塞ぐ
@@ -249,6 +249,20 @@ export function chatBodyOk(b: unknown): boolean {
         )
           continue;
       }
+      // #306: 記録する・編集の画面の今の下書き（形は画面ごとに決まる。中身の検査は API の chat_fill.check_draft）
+      if (k === 'draft') {
+        const d = c.draft as { form?: unknown; fields?: unknown; missing?: unknown } | null;
+        const form = c.screen === 'record' ? 'record' : c.screen === 'tradeEdit' ? 'edit' : null;
+        if (
+          d !== null &&
+          typeof d === 'object' &&
+          form !== null &&
+          d.form === form &&
+          Array.isArray(d.fields) &&
+          Array.isArray(d.missing)
+        )
+          continue;
+      }
       return false;
     }
     if ('tradeId' in c && !CHAT_ID.test(String(c.tradeId))) return false;
@@ -444,12 +458,12 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     const method = (init.method ?? 'GET').toUpperCase();
     const key = `${method} ${path}`;
     if (key === 'GET /api/ai-usage') return json(200, opts.aiUsage ?? FAKE_USAGE);
-    if (key === 'GET /api/chat/consent') return json(200, { version: 2, consented: chatConsent });
+    if (key === 'GET /api/chat/consent') return json(200, { version: 3, consented: chatConsent });
     if (key === 'PUT /api/chat/consent') {
       const b = JSON.parse(String(init.body)) as unknown;
-      if (JSON.stringify(b) !== '{"version":2}') return json(400, { error: 'invalid' });
+      if (JSON.stringify(b) !== '{"version":3}') return json(400, { error: 'invalid' });
       chatConsent = true;
-      return json(200, { version: 2, consented: true });
+      return json(200, { version: 3, consented: true });
     }
     if (key === 'POST /api/chat') {
       const b = JSON.parse(String(init.body)) as unknown;

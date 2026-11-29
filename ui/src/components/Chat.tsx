@@ -42,6 +42,17 @@ import { ChatContext } from '../lib/chat-context';
 import type { ChatController, ChatEntry, ChatState } from '../lib/chat-controller';
 import { refsMap } from '../lib/chat-controller';
 import {
+  FILL_APPLIED,
+  FILL_APPLY,
+  FILL_APPLY_ALL,
+  FILL_SAVE_NOTE,
+  FILL_TITLE,
+  FILL_UNDO,
+  type FillSet,
+  type SuggestField,
+  unavailableText,
+} from '../lib/chat-fill';
+import {
   collectSources,
   type NumSources,
   UNVERIFIED_NOTE,
@@ -222,9 +233,101 @@ export interface ChatBodyProps {
   readonly onUndoNew: () => void;
   readonly onTerm?: (() => void) | undefined;
   readonly onRelogin?: (() => void) | undefined;
+  /** 入力の案のカードの ［入れる］（fields = 1 つ）・［全部入れる］（省く）。#306 */
+  readonly onApplyFill?: ((entryId: number, fields?: readonly SuggestField[]) => void) | undefined;
+  /** 入力の案のカードの ［元に戻す］ */
+  readonly onUndoFill?: ((entryId: number) => void) | undefined;
 }
 
 const REASON_ID = 'chat-reason';
+
+export interface FillCardsProps {
+  readonly entryId: number;
+  readonly fill: FillSet;
+  /** 案を出した下書きの画面にいる（押せる） */
+  readonly available: boolean;
+  readonly onApply?: ((entryId: number, fields?: readonly SuggestField[]) => void) | undefined;
+  readonly onUndo?: ((entryId: number) => void) | undefined;
+}
+
+/**
+ * 答えの下の入力の案のカード（#306。hook なし）。欄の名前・今の値 → 案の値・理由と ［入れる］。2 つ以上まだ入れていなければ
+ * ［全部入れる］、入れた後は ［元に戻す］。案を出した下書きの画面にいないときは押せない形と理由の 1 行
+ */
+export function FillCards(p: FillCardsProps) {
+  const { fill, available, entryId } = p;
+  const pending = fill.items.filter((i) => i.status === 'pending');
+  const noteId = `chat-fill-${entryId}-note`;
+  const canPress = available && p.onApply !== undefined;
+  return (
+    <section class="chat__fill" aria-label={FILL_TITLE}>
+      <ul class="chat__fill-list">
+        {fill.items.map((i) => (
+          <li key={i.field} class="chat__fill-item" data-status={i.status}>
+            <p class="chat__fill-head">
+              <span class="chat__fill-label">{i.label}</span>
+              <span class="chat__fill-values">
+                <span class="chat__fill-before">{i.before}</span>
+                <span aria-hidden="true"> → </span>
+                <span class="sr-only">から</span>
+                <strong class="chat__fill-after">{i.after}</strong>
+              </span>
+            </p>
+            <p class="chat__fill-reason">{i.reason}</p>
+            {i.status === 'pending' ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canPress}
+                {...(available ? {} : { describedBy: noteId })}
+                label={`${i.label} に ${i.after} を入れる`}
+                onClick={() => p.onApply?.(entryId, [i.field])}
+              >
+                {FILL_APPLY}
+              </Button>
+            ) : i.status === 'applied' ? (
+              <p class="chat__fill-done">{FILL_APPLIED}</p>
+            ) : (
+              <p class="chat__fill-failed">{i.note}</p>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div class="chat__fill-actions">
+        {pending.length >= 2 ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={!canPress}
+            {...(available ? {} : { describedBy: noteId })}
+            onClick={() => p.onApply?.(entryId)}
+          >
+            {FILL_APPLY_ALL}
+          </Button>
+        ) : null}
+        {fill.undo && fill.undo.length > 0 ? (
+          <Button
+            variant="tonal"
+            size="sm"
+            icon="undo"
+            disabled={!available || p.onUndo === undefined}
+            {...(available ? {} : { describedBy: noteId })}
+            onClick={() => p.onUndo?.(entryId)}
+          >
+            {FILL_UNDO}
+          </Button>
+        ) : null}
+      </div>
+      {!available ? (
+        <p class="chat__note" id={noteId}>
+          {unavailableText(fill.form)}
+        </p>
+      ) : fill.undo && fill.undo.length > 0 ? (
+        <p class="chat__note">{FILL_SAVE_NOTE}</p>
+      ) : null}
+    </section>
+  );
+}
 
 function UserBubble({ text, id }: { readonly text: string; readonly id?: string }) {
   return (
@@ -403,7 +506,17 @@ export function ChatBody(p: ChatBodyProps) {
               from={p.from}
               onTerm={p.onTerm}
               marks={entryMarks(e, marks)}
-            />
+            >
+              {e.fill ? (
+                <FillCards
+                  entryId={e.id}
+                  fill={e.fill}
+                  available={s.fillTarget === e.fill.target}
+                  onApply={p.onApplyFill}
+                  onUndo={p.onUndoFill}
+                />
+              ) : null}
+            </AiMessage>
           ),
         )}
         {t ? (
@@ -602,6 +715,8 @@ export function ChatHost(p: ChatHostProps) {
           onUndoNew={() => controller.undoNew()}
           onTerm={() => setOpen(false)}
           onRelogin={() => void signOutActive()}
+          onApplyFill={(id, fields) => controller.applyFill(id, fields)}
+          onUndoFill={(id) => controller.undoFill(id)}
         />
       </Sheet>
     </ChatContext.Provider>

@@ -65,6 +65,8 @@ export const TOOL_ERRORS = [
   'bad_period',
   'unavailable',
   'tool_limit',
+  /** 入力の案の道具（chat-fill.ts。#306）を下書きの無い画面で呼んだ */
+  'no_draft',
 ] as const;
 export type ToolError = (typeof TOOL_ERRORS)[number];
 

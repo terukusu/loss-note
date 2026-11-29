@@ -52,7 +52,7 @@
       "bargain"
     ],
     "rulerKinds": ["entry", "plannedLc", "movedLc", "exit", "tp", "noLc"],
-    "errors": ["not_found", "bad_input", "bad_period", "unavailable", "tool_limit"]
+    "errors": ["not_found", "bad_input", "bad_period", "unavailable", "tool_limit", "no_draft"]
   },
   "names": {
     "emotions": {

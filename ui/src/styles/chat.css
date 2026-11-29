@@ -358,3 +358,70 @@
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
+
+/* 入力の案のカード（#306）: 答えの下。欄の名前・今の値 → 案の値・理由と ［入れる］。狭い幅では値を折り返す */
+.chat__fill {
+  display: grid;
+  gap: var(--sp-2);
+  margin-block-start: var(--sp-2);
+}
+
+.chat__fill-list {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat__fill-item {
+  display: grid;
+  gap: var(--sp-1);
+  justify-items: start;
+  min-inline-size: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--s2);
+}
+
+.chat__fill-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  align-items: baseline;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat__fill-label {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.chat__fill-after {
+  font-weight: var(--fw-bold);
+}
+
+.chat__fill-reason,
+.chat__fill-done,
+.chat__fill-failed {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.chat__fill-failed {
+  color: var(--danger);
+}
+
+.chat__fill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.chat__fill-actions:empty {
+  display: none;
+}

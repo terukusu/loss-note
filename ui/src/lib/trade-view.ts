@@ -294,7 +294,8 @@ const TIMEFRAME_CHANGE_TEXT = {
   longer: '長い足へ',
   shorter: '短い足へ',
 } as const;
-const EXIT_REASON_TEXT = {
+/** 決済の理由の名前（すべての欄・AI の入力の案のカード。#306） */
+export const EXIT_REASON_TEXT = {
   lc: 'LC（根拠が崩れる条件に達した）',
   gapSlip: '窓・滑り',
   tp: 'TP',

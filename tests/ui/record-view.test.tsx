@@ -3598,3 +3598,58 @@ describe('#251 AC-7: 欄の読み上げの説明は画面にある要素だけ�
     }
   });
 });
+
+describe('#301 チャートの枠で複数枚を選ぶ（AC-11）', () => {
+  const ready = () => ({ phase: 'ready' as const, preview: fakePreview(1200, 800), message: null });
+  const chartInputs = (tree: Node[]) =>
+    all(
+      tree,
+      (e) =>
+        e.type === 'input' &&
+        e.props.type === 'file' &&
+        /のチャートを(選ぶ|差し替える)$/.test(String(e.props['aria-label'] ?? '')),
+    );
+  it('1 段目・2 段目・チャートのシートの画像を選ぶ欄はすべて複数を受け、受ける形式は今のまま', () => {
+    const many: unknown[] = [];
+    const one: unknown[] = [];
+    const over: Partial<RecordViewProps> = {
+      onPickChart: (slot, f) => one.push([slot, f]),
+      onPickCharts: (slot, fs) => many.push([slot, fs]),
+    };
+    const trees = [
+      view(stateFor(E1, NO_CAPITAL, { stage: 'input' }), over),
+      view(stateFor(E1, NO_CAPITAL, { stage: 'input', charts: { entry: ready() } }), over),
+      view(stateFor(E1, NO_CAPITAL), over),
+      view(
+        stateFor(E1, NO_CAPITAL, {
+          charts: { entry: ready() },
+          extras: [{ slot: 'x1', timeframe: null, note: '' }],
+        }),
+        over,
+      ),
+    ];
+    for (const tree of trees) {
+      const inputs = chartInputs(tree);
+      expect(inputs.length).toBeGreaterThan(0);
+      for (const input of inputs) {
+        expect(input.props.multiple).toBe(true);
+        expect(input.props.accept).toBe('image/png,image/jpeg,image/*');
+      }
+    }
+    // 2 枚なら選んだ順のまま onPickCharts、1 枚なら onPickChart（今のまま）
+    const input = chartInputs(trees[2] as Node[])[0] as El;
+    const fire = (files: string[]) =>
+      (input.props.onChange as (e: unknown) => void)({ currentTarget: { files, value: 'x' } });
+    fire(['架空 1', '架空 2']);
+    fire(['架空 3']);
+    expect(many).toEqual([['entry', ['架空 1', '架空 2']]]);
+    expect(one).toEqual([['entry', '架空 3']]);
+  });
+
+  it('入れなかった枚数はチャートの場所に 1 行で出す', () => {
+    const tree = view(stateFor(E1, NO_CAPITAL, { chartDropped: 2 }));
+    expect(text(tree)).toContain(
+      '選んだ画像のうち 2 枚は入れていません（チャートは 7 枚までです）。',
+    );
+  });
+});

@@ -118,6 +118,8 @@ curl -s -H 'Authorization: Bearer owner' \
 
 選んだ方式の変数だけが AI を呼ぶ子のプロセスに渡ります（ほかの方式の変数が環境にあっても渡しません）。
 
+**資格情報の選び方**: Anthropic の規約は、製品・サービスを作る開発者に API キーの認証を求め、Claude のサブスク（Free / Pro / Max）の資格情報で利用者の代わりに要求を送ることを認めていません。`oauth_token` は自分ひとりで使う間だけにし、ほかの人に使ってもらうなら `api_key` か `federation` を選んでください。迷うなら `api_key` か `federation` です（[`docs/adr-0029-ai-chat-api.md`](docs/adr-0029-ai-chat-api.md) の「規約の注意」）。
+
 端末 2 の `npm run dev:api` の代わりに、資格情報を環境変数に置いた端末で次を起動します（値は表示しないでください）。
 
 ```sh
@@ -135,6 +137,19 @@ curl -s -X POST -H "$AUTH" -H 'Content-Type: image/png' \
 ```
 
 応答の行の `pnl`・`feesTotal` は明細に書かれた通貨のままの損益・手数料の合計で、`pnlCurrency` がその通貨（英字 3 文字か `unknown`）です。明細の上部に会社の名前が写っていれば、応答の `profile.key` はその名前から作った短い鍵です（名前そのものは返しません）。記録する画面は、その明細から作った取引を記録したあと `PUT /api/statement-profiles/<鍵>`（本文 `{"accountId": "<口座の ID>"}`）で鍵と口座を覚え、次に同じ会社の明細を貼ったとき `profile.accountId` の口座を選びます（[`docs/adr-0017-statement-profile.md`](docs/adr-0017-statement-profile.md)）。
+
+### AI チャットの API を試す（実際の AI を呼びます）
+
+`POST /api/chat` は、画面が持つ会話（発言の配列）と今いる画面の名前を受け取り、AI の答えを SSE（`text/event-stream`）で少しずつ返します。会話はサーバーに保存しません（画面が毎回全部送ります）。資格情報は明細の読み取りと同じもの（上の表）で、回数と費用も明細の読み取りと同じ 1 日の上限に数えます。初めて使う前に、本人の同意を `PUT /api/chat/consent`（本文 `{"version": 1}`）で残します。同意が無いと 403 `consent_required` です（[`docs/adr-0029-ai-chat-api.md`](docs/adr-0029-ai-chat-api.md)）。
+
+```sh
+curl -s -X PUT -H "$AUTH" -H 'Content-Type: application/json' -d '{"version": 1}' "$API/chat/consent"
+curl -sN -X POST -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"messages": [{"role": "user", "content": [{"type": "text", "text": "LC とは何ですか"}]}], "context": {"screen": "home"}}' \
+  "$API/chat"
+```
+
+事象は `accepted` → `progress`・`text` → `done`（失敗は `error`）の順に届きます。
 
 終わったら `(cd api && uv sync --locked)` で AI の SDK を外し、確認コマンドと同じ状態に戻します。
 

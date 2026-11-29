@@ -84,7 +84,7 @@ variable "ai_limit_bypass" {
   default     = false
 }
 
-# 上限の値（#51）。"" = 載せない（API のコードの既定: 利用者ごと 30 回・1.00 USD、全体 2.00 USD）。
+# 上限の値（#51）。"" = 載せない（API のコードの既定: 利用者ごと 30 回・3.00 USD、全体 5.00 USD。#302）。
 # 形は API と同じ（回数は 0〜999999 の整数、USD は整数部 6 桁・小数 6 桁まで）。形の誤りは plan で止める
 # （API も形の誤りは読み取りを 503 にする = 閉じる側）。CI は repository variables AI_USER_DAILY_COUNT・AI_USER_DAILY_USD・
 # AI_DAILY_USD を渡す（値を伏せる必要の無い数。未設定なら空）

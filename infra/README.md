@@ -376,7 +376,7 @@ gcloud storage rm --recursive "gs://$P-firestore-restore"
 
 `STATEMENT_READ_CREDENTIAL`・`STATEMENT_READ_KEY`（と下の AI の上限の切り替え・数）だけは secrets でなく variables に置きます。CI が読む値は secrets に置く決まりですが、値を伏せる必要の無い切り替えは例外です（secrets にすると Actions のログの方式の名前・`true` がすべて伏せ字になり、plan・検査のログが読めなくなるため）。
 
-上限（設計書 8.2・下の「AI の上限とバイパス」）: 既定は利用者ごとに 1 日 30 回・1.00 USD、全利用者の合計で 1 日 2.00 USD（日本時間の 0:00 で区切る）。越えると 429 `read_limited`（画面は「今日の読み取りの上限に達しました。手で入れてください。」）。日ごとの計上は Firestore の `statement_read_spend/{YYYY-MM-DD}`（`count`・`microUsd`。1 USD = 1,000,000）と `users/{uid}/statement_read_days/{YYYY-MM-DD}`（`count`・`microUsd`。`microUsd` は #51 から）にあり、所有者の資格情報で読めます（中身は日付・回数・金額だけ）。利用者は自分の分だけを設定の画面の「AI の利用状況」で見られます（#62。今日・今月の回数と金額）。そこに出る今月の額は日の計上の合計で、Anthropic Console の月の上限（使った額）とは別の数字です。
+上限（設計書 8.2・下の「AI の上限とバイパス」）: 既定は利用者ごとに 1 日 30 回・3.00 USD、全利用者の合計で 1 日 5.00 USD（#302 で会話の分だけ上げた。明細・チャートの読み取りと会話が同じ財布）（日本時間の 0:00 で区切る）。越えると 429 `read_limited`（画面は「今日の読み取りの上限に達しました。手で入れてください。」）。日ごとの計上は Firestore の `statement_read_spend/{YYYY-MM-DD}`（`count`・`microUsd`。1 USD = 1,000,000）と `users/{uid}/statement_read_days/{YYYY-MM-DD}`（`count`・`microUsd`。`microUsd` は #51 から）にあり、所有者の資格情報で読めます（中身は日付・回数・金額だけ）。利用者は自分の分だけを設定の画面の「AI の利用状況」で見られます（#62。今日・今月の回数と金額）。そこに出る今月の額は日の計上の合計で、Anthropic Console の月の上限（使った額）とは別の数字です。
 
 ```sh
 D=$(TZ=Asia/Tokyo date +%F)
@@ -387,6 +387,8 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 ```
 
 `per_read_within_reserve` は、その日の 1 回あたりの実額が予約額（278,736 µUSD。`packages/statement-read` の `pricing.reserve_micro_usd`）以下か。false なら CLI が最大出力の上限を守っていない・続きの要求（最大出力で止まった後の回復。ADR-0010）が出たなどで、予約額が上界になっていない
+
+会話（#302・ADR-0029）も同じ日の文書に数えます。会話は道具の結果の続きを回数に数えず（金額だけ）、1 要求の予約額も本文の大きさで変わる（最大 0.5 USD）ので、会話を使った日は `per_read_within_reserve` が false になりえます。そのときは会話のログ（`jsonPayload.event="chat"` の `reason`・`settled`）で、精算できなかった要求があるかを見ます。
 
 止める・戻す:
 
@@ -400,13 +402,13 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 
 ## AI の上限とバイパス（#51・ADR-0014）
 
-AI（いまは明細の読み取り）の 1 日の上限は 3 つです。判定の順は 回数（利用者）→ 費用（利用者）→ 費用（全体）で、どれかを越える要求は AI を呼ばずに 429 `read_limited`（どれで止まったかはログの理由 `limited_user` / `limited_user_spend` / `limited_spend` だけ）。
+AI（明細・チャートの読み取りと会話。#302）の 1 日の上限は 3 つです。判定の順は 回数（利用者）→ 費用（利用者）→ 費用（全体）で、どれかを越える要求は AI を呼ばずに 429 `read_limited`（どれで止まったかはログの理由 `limited_user` / `limited_user_spend` / `limited_spend` だけ）。
 
 | 上限 | 既定 | Cloud Run の環境変数 | repository variable |
 |---|---|---|---|
 | 利用者ごとの回数 | 30 回 | `LOSS_NOTE_AI_USER_DAILY_COUNT`（0〜999999 の整数） | `AI_USER_DAILY_COUNT` |
-| 利用者ごとの費用 | 1.00 USD | `LOSS_NOTE_AI_USER_DAILY_USD`（整数部 6 桁・小数 6 桁まで） | `AI_USER_DAILY_USD` |
-| 全利用者の合計の費用（ブレーカー） | 2.00 USD | `LOSS_NOTE_AI_DAILY_USD`（同上） | `AI_DAILY_USD` |
+| 利用者ごとの費用 | 3.00 USD | `LOSS_NOTE_AI_USER_DAILY_USD`（整数部 6 桁・小数 6 桁まで） | `AI_USER_DAILY_USD` |
+| 全利用者の合計の費用（ブレーカー） | 5.00 USD | `LOSS_NOTE_AI_DAILY_USD`（同上） | `AI_DAILY_USD` |
 
 - 値を変える: `gh variable set AI_DAILY_USD -R "$REPO" -b 3.00` → deploy を承認（未設定・空なら既定）。形の誤りは plan で止まり、API に届いても読み取りは 503 `read_unavailable`（既定値に戻さない = 閉じる側。ログの理由 `limit_config` と変数の名前 `var`）。空白だけの値も形の誤りです。上の天井はコードで設けません（最後の歯止めは提供元の Console の月の上限）。予約額（約 0.28 USD）より小さい費用の上限では 1 回も送れません
 - **バイパス**: リストの利用者（確かめ済みのメール。照らし方は許可リストと同じ）は、利用者ごとの回数と費用の上限を受けません。全体の上限は受けます（足りなければ全体の上限を上げる。最後の歯止めは提供元の Console の月の上限）。バイパスの利用者の回数・金額も計上には残ります。バイパスは使えるかどうか（許可リスト）には影響しません

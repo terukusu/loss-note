@@ -12,6 +12,13 @@
   color: var(--ink);
 }
 
+/* 送り始める前にほかの読み取りを待っている間の 1 行（#301。止まって見えないように） */
+.batch__wait {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
 .batch__bar {
   width: 100%;
   height: 6px;

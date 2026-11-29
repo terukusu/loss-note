@@ -50,6 +50,8 @@ export interface ChartPanelProps {
   /** 編集の画面: 変えた枠の印と、削除した保存済みの枠の [元に戻す] を出す */
   readonly markChanges?: boolean;
   readonly onPick?: (slot: AnySlot, file: File) => void;
+  /** 2 枚以上選んだ（選んだ順。#301）。渡すと画像を選ぶ欄が複数を受ける */
+  readonly onPickMany?: (slot: AnySlot, files: File[]) => void;
   readonly onRemove?: (slot: AnySlot) => void;
   readonly onRestore?: (slot: AnySlot) => void;
   readonly onAccept?: (slot: AnySlot) => void;
@@ -172,6 +174,7 @@ function FilePick(p: {
   readonly ariaLabel: string;
   readonly variant: 'secondary' | 'tonal';
   readonly onFile: (file: File) => void;
+  readonly onFiles?: ((files: File[]) => void) | undefined;
 }) {
   return (
     <label class={`btn btn--${p.variant} statement__file`} for={p.id}>
@@ -183,11 +186,14 @@ function FilePick(p: {
         type="file"
         aria-label={p.ariaLabel}
         accept="image/png,image/jpeg,image/*"
+        multiple={p.onFiles !== undefined}
         onChange={(ev) => {
           const input = ev.currentTarget;
-          const file = input.files?.[0];
+          // 選んだ順のまま。2 枚以上なら進み具合のシートでまとめて読む（#301）
+          const files = Array.from(input.files ?? []);
           input.value = '';
-          if (file) p.onFile(file);
+          if (files.length >= 2 && p.onFiles) p.onFiles(files);
+          else if (files[0]) p.onFile(files[0]);
         }}
       />
     </label>
@@ -217,6 +223,7 @@ function ChartBox(
   const noteTooLong = p.extra !== undefined && [...p.extra.note.trim()].length > EXTRA_NOTE_MAX;
   const mark = p.markChanges ? changeMark(c) : null;
   const pick = (file: File) => p.onPick?.(slot, file);
+  const pickMany = p.onPickMany ? (files: File[]) => p.onPickMany?.(slot, files) : undefined;
   return (
     <fieldset
       class={p.extra ? 'chart chart--extra' : 'chart'}
@@ -361,6 +368,7 @@ function ChartBox(
               ariaLabel={`${p.name}のチャートを差し替える`}
               variant="secondary"
               onFile={pick}
+              onFiles={pickMany}
             />
           </div>
         </>
@@ -373,6 +381,7 @@ function ChartBox(
             ariaLabel={`${p.name}のチャートを選ぶ`}
             variant="secondary"
             onFile={pick}
+            onFiles={pickMany}
           />
           <p class="field__hint chart__pastehint">PC はこの欄を選んで貼り付けできます。</p>
         </div>

@@ -58,6 +58,7 @@ import {
 } from '../components/TradeFields';
 import { Verdict } from '../components/Verdict';
 import { accountChoiceKind, findAccount, selectedAccountId, switchHint } from '../lib/accounts';
+import { chartNoticeOf } from '../lib/chart-batch';
 import { chartChangeCount, keptReadingSlots, keptReadingText } from '../lib/chart-slots';
 import {
   type AnySlot,
@@ -96,7 +97,12 @@ import {
 } from '../lib/legs-form';
 import { TIMEFRAME_NAME } from '../lib/reasons';
 import { type DraftAction, FIELD_LABEL } from '../lib/record-form';
-import { FIELD_INPUT_ID, FIELDS_SHEET_TITLE, tradeSummary } from '../lib/record-screen';
+import {
+  FIELD_INPUT_ID,
+  FIELDS_SHEET_TITLE,
+  miniChartId,
+  tradeSummary,
+} from '../lib/record-screen';
 import {
   CHOICE_NAME,
   COMPARE_ROW_LABEL,
@@ -202,11 +208,25 @@ function TradeEditScreen({
   const prev = useRef(state.phase);
   // ［明細から追加］ を 2 枚以上で読み終えた（進み具合のシートが閉じた）: 1 枚のときと同じく ［元に戻す］（追加できなければ
   // ［明細から追加］）へ。シートが開いたボタンへフォーカスを戻した後に移す（#299 のレビュー N2）
-  const hadBatch = useRef(state.batch !== undefined);
+  const hadBatch = useRef(state.batch?.source);
+  /** チャートの枠で 2 枚以上を選んだ枠（読み終えたらそこへフォーカスを戻す。#301 のレビュー N1・N2） */
+  const chartsPick = useRef<{ readonly slot: AnySlot; readonly inSheet: boolean } | null>(null);
   useEffect(() => {
-    const ended = hadBatch.current && state.batch === undefined;
-    hadBatch.current = state.batch !== undefined;
-    if (ended) focusLater(state.legAdd?.undo ? LEG_ADD_UNDO_ID : LEG_ADD_FROM_ID);
+    const ended = state.batch === undefined ? hadBatch.current : undefined;
+    hadBatch.current = state.batch?.source;
+    // ［明細から追加］ を 2 枚以上で読み終えたときだけ足のカードへ（チャートのときは足へ飛ばさない。#301 のレビュー N1）
+    if (ended === 'legs') focusLater(state.legAdd?.undo ? LEG_ADD_UNDO_ID : LEG_ADD_FROM_ID);
+    if (ended === 'charts') {
+      const pick = chartsPick.current;
+      chartsPick.current = null;
+      if (pick) {
+        focusLater(
+          pick.inSheet || !isMainSlot(pick.slot)
+            ? chartBoxId('edit', pick.slot)
+            : miniChartId(pick.slot, 'edit'),
+        );
+      }
+    }
   });
   useEffect(() => {
     const off = controller.subscribe(setState);
@@ -247,6 +267,8 @@ function TradeEditScreen({
       const file = imageFileFromClipboard(e.clipboardData?.items, e.target as PasteTarget | null);
       if (!file) return;
       e.preventDefault();
+      // まとめて読んでいる間（進み具合のシートが開いている間）の貼り付けは受けない（記録する画面と同じ。#301）
+      if (controller.getState().batch) return;
       void controller.setChart(slot, file);
     };
     document.addEventListener('paste', onPaste);
@@ -382,6 +404,10 @@ function TradeEditScreen({
       onPickChart={(slot, file) => {
         void controller.setChart(slot, file);
       }}
+      onPickCharts={(slot, files) => {
+        chartsPick.current = { slot, inSheet: sheet?.kind === 'chart' };
+        void controller.setCharts(slot, files);
+      }}
       onRemoveChart={(slot) => {
         controller.removeChart(slot);
         // [削除] の後: 保存済みのチャートは枠が残るので [元に戻す] へ。新しく足した追加の枠は枠ごと消えるので [＋ 追加] へ
@@ -456,6 +482,8 @@ export interface TradeEditViewProps {
   readonly onSheet?: (sheet: EditSheet | null) => void;
   /** チャートの枠（#89。省けば何もしない） */
   readonly onPickChart?: (slot: AnySlot, file: File) => void;
+  /** チャートの枠で 2 枚以上選んだ（選んだ順。#301） */
+  readonly onPickCharts?: (slot: AnySlot, files: File[]) => void;
   readonly onRemoveChart?: (slot: AnySlot) => void;
   readonly onRestoreChart?: (slot: AnySlot) => void;
   readonly onAddExtraChart?: () => void;
@@ -716,7 +744,9 @@ function TradeEditBody(p: TradeEditViewProps) {
           timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
           markChanges
           visibleTitle
+          blocked={chartNoticeOf(null, state.chartDropped, state.chartUnread)}
           onPick={(slot, f) => p.onPickChart?.(slot, f)}
+          onPickMany={p.onPickCharts}
           onOpen={() => openSheet({ kind: 'chart' })}
         />
         {notice ? (
@@ -808,7 +838,9 @@ function TradeEditBody(p: TradeEditViewProps) {
             extras={state.extras}
             markChanges
             timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
+            blocked={chartNoticeOf(null, state.chartDropped, state.chartUnread)}
             {...(p.onPickChart ? { onPick: p.onPickChart } : {})}
+            {...(p.onPickCharts ? { onPickMany: p.onPickCharts } : {})}
             {...(p.onRemoveChart ? { onRemove: p.onRemoveChart } : {})}
             {...(p.onRestoreChart ? { onRestore: p.onRestoreChart } : {})}
             {...(p.onAcceptChartTimeframe ? { onAccept: p.onAcceptChartTimeframe } : {})}

@@ -244,6 +244,8 @@ export interface MiniChartsProps {
   /** 注意の下の知らせ（記録する画面: チャートを差し替えた知らせ） */
   readonly children?: ComponentChildren;
   readonly onPick: (slot: ChartSlot, file: File) => void;
+  /** 2 枚以上選んだ（選んだ順。#301）。渡すと空の枠の画像を選ぶ欄が複数を受ける */
+  readonly onPickMany?: ((slot: ChartSlot, files: File[]) => void) | undefined;
   /** チャートのある枠（・削除した保存済みの枠・読み戻せなかった枠）を押した: チャートのシート */
   readonly onOpen: () => void;
 }
@@ -266,6 +268,7 @@ export function MiniCharts(p: MiniChartsProps) {
             timeframe={p.timeframes[slot]}
             markChanges={p.markChanges === true}
             onPick={(f) => p.onPick(slot, f)}
+            onPickMany={p.onPickMany ? (fs) => p.onPickMany?.(slot, fs) : undefined}
             onOpen={p.onOpen}
           />
         ))}
@@ -305,6 +308,8 @@ export function MiniChart(p: {
   readonly timeframe: Timeframe | null;
   readonly markChanges: boolean;
   readonly onPick: (file: File) => void;
+  /** 2 枚以上選んだ（選んだ順。#301） */
+  readonly onPickMany?: ((files: File[]) => void) | undefined;
   readonly onOpen: () => void;
 }) {
   const c = p.chart;
@@ -381,11 +386,14 @@ export function MiniChart(p: {
         aria-label={`${name}のチャートを選ぶ`}
         aria-describedby={partIds(p.prefix).chartsNotice}
         accept="image/png,image/jpeg,image/*"
+        multiple={p.onPickMany !== undefined}
         onChange={(ev) => {
           const input = ev.currentTarget;
-          const file = input.files?.[0];
+          // 選んだ順のまま。2 枚以上なら進み具合のシートでまとめて読む（#301）
+          const files = Array.from(input.files ?? []);
           input.value = '';
-          if (file) p.onPick(file);
+          if (files.length >= 2 && p.onPickMany) p.onPickMany(files);
+          else if (files[0]) p.onPick(files[0]);
         }}
       />
     </label>

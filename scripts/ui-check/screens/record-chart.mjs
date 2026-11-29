@@ -18,7 +18,7 @@ import {
 
 /**
  * 画面の検査の単位「記録する（チャート）」: チャートの枠・時間足の読み取り・付属のチャートの状態と、CR1・C1〜C3・
- * まとめて選ぶ BP1・BP2・BP3（#232）
+ * まとめて選ぶ BP1・BP2・BP3（#232）・チャートの枠で複数枚を選ぶ BP4（#301）
  */
 export const id = 'record-chart';
 export const title = '記録する（チャート）';
@@ -33,7 +33,7 @@ export async function zoom(vp) {
   await zoomRecordGroup(vp, id);
 }
 
-/** 手順（CR1・C1・C2・C3・BP1・BP2・BP3） */
+/** 手順（CR1・C1・C2・C3・BP1・BP2・BP3・BP4） */
 export async function flows(kit) {
   const { base, check, expectEq, recordContext, synthetic } = kit;
   // ── チャートの時間足の読み取り（CR1。Issue #27）。偽の記録の API が 4 時間足・日足を返す
@@ -322,8 +322,11 @@ export async function flows(kit) {
         async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-lc',
         '読み終えた後のフォーカス（LC）',
       );
-      await p.locator('#record-mini-exit', { hasText: '日足' }).waitFor({ timeout: 10000 });
-      await p.locator('#record-mini-entry', { hasText: '4 時間足' }).waitFor();
+      // 2 本は同時に送るので、偽の API の答え（4 時間足・日足）がどちらの枠に入るかは届いた順で決まる（#301 で揺れを直した）
+      await expectPollAsync(async () => {
+        const t = `${await p.locator('#record-mini-entry').textContent()}|${await p.locator('#record-mini-exit').textContent()}`;
+        return t.includes('4 時間足') && t.includes('日足');
+      }, '2 枠の時間足');
       expectEq(fake.reads.length, 1, '明細の読み取りの要求');
       expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
       expectEq(await p.locator('#record-bulk-swap').count(), 0, '入れ替えの案内（明細が読めた）');
@@ -337,6 +340,96 @@ export async function flows(kit) {
       expectEq(choosers.n, 1, '写真の選択の画面を開いた回数');
       expectEq(errors.length, 0, 'ページのエラー');
       return `1 段目の ［スクショを選ぶ］ で 3 枚 → 進み具合のシート（3 行）→ 閉じて明細・エントリー時・決済時・LC へ。選択の画面 ${choosers.n} 回・明細の要求 1・時間足の要求 2`;
+    } finally {
+      await c.close();
+    }
+  });
+
+  // ── チャートの枠で複数枚を選ぶ（BP4。#301・C87）: 明細を入れて 2 段目へ → 2 段目のチャートの枠で 2 枚 → 進み具合のシート（2 行。
+  // 読んでいる間は枠を変えない）→ 閉じて一度にエントリー時・決済時へ・フォーカスは押した枠。チャートのシートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・
+  // 2 枚目は追加 1 へ。もう一度 2 枚 → Esc で ［キャンセル］ = 枠は変わらない
+  await check('BP4', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      fake.chartTimeframes = ['4h', '1d'];
+      fake.chartRead = { status: 200, kind: 'chart', holdMs: 1200 };
+      await openRecord(p, base);
+      const chart = Buffer.from(await makeChart(p, 'bytes'));
+      const two = [1, 2].map((i) => ({
+        name: `${CHART_MARKER}-${i}.png`,
+        mimeType: 'image/png',
+        buffer: chart,
+      }));
+      // 明細を 1 枚入れて 2 段目へ（明細の読み取りが終わってから 2 段目のチャートの枠に渡す）
+      await p.locator('#record-statement-file').setInputFiles({
+        name: 's05.png',
+        mimeType: 'image/png',
+        buffer: synthetic,
+      });
+      await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+      await p.locator('#record-mini-entry-file').setInputFiles(two);
+      const batch = p.locator('#record-batch-sheet');
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      expectEq(await batch.locator('.batch__row').count(), 2, '進み具合のシートの行');
+      expectEq(
+        (await batch.locator('.batch__lead').textContent())?.trim(),
+        '2 枚を読み取っています',
+        '進み具合のシートの先頭の 1 行',
+      );
+      expectEq(
+        await p.locator('#record-mini-exit canvas').count(),
+        0,
+        '読んでいる間の決済時の枠のチャート',
+      );
+      await batch.waitFor({ state: 'hidden', timeout: 10000 });
+      // 2 本は同時に送るので、偽の API の答え（4 時間足・日足）がどちらの枠に入るかは届いた順で決まる
+      await p.locator('#record-mini-exit').waitFor({ timeout: 10000 });
+      const minis = `${await p.locator('#record-mini-entry').textContent()}|${await p.locator('#record-mini-exit').textContent()}`;
+      if (!minis.includes('4 時間足') || !minis.includes('日足')) throw new Error(`2 枠: ${minis}`);
+      expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
+      expectEq(fake.reads.length, 1, '明細の読み取りの要求');
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-mini-entry',
+        '読み終えた後のフォーカス（押した枠）',
+      );
+      // チャートのシートの決済時の ［差し替え］ で 2 枚: 決済時を差し替え、2 枚目は追加 1
+      fake.chartTimeframes = ['1h', '1w'];
+      await openChartSheet(p);
+      await p.locator('#record-chart-exit-file').setInputFiles(two);
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      await batch.waitFor({ state: 'hidden', timeout: 10000 });
+      await expectPoll(() => fake.chartReads === 4, '差し替えの後の時間足の読み取りの要求');
+      await p.locator('#record-chart-x1 canvas.chart__preview').waitFor({ timeout: 5000 });
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-chart-exit',
+        '差し替えを読み終えた後のフォーカス（シートの決済時の枠）',
+      );
+      const exitTf = await p.locator('#record-chart-exit-tf').inputValue();
+      const x1Tf = await p.locator('#record-chart-x1-tf').inputValue();
+      expectEq([exitTf, x1Tf].sort().join(','), '1h,1w', '差し替えた決済時と追加 1 の時間足');
+      expectEq(await p.locator('canvas.chart__preview').count(), 3, 'シートのチャートの枚数');
+      // もう一度 2 枚（追加 2 の行を足して選ぶ）→ 読んでいる間に Esc = ［キャンセル］。枠は変わらない
+      await p
+        .getByRole('button', { name: /チャートを追加/ })
+        .first()
+        .click();
+      await p.locator('#record-chart-x2-file').setInputFiles(two);
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      await p.keyboard.press('Escape');
+      await batch.waitFor({ state: 'hidden', timeout: 5000 });
+      await p.waitForTimeout(1500);
+      expectEq(
+        await p.locator('canvas.chart__preview').count(),
+        3,
+        'キャンセルの後のチャートの枚数',
+      );
+      expectEq(
+        await p.locator('#record-chart-exit-tf').inputValue(),
+        exitTf,
+        'キャンセルの後の決済時',
+      );
+      expectEq(errors.length, 0, 'ページのエラー');
+      return '明細 → 2 段目の枠で 2 枚 → シート 2 行 → 閉じてエントリー時・決済時・押した枠へフォーカス。シートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・追加 1。追加 2 で 2 枚 → Esc で枠は変わらない';
     } finally {
       await c.close();
     }

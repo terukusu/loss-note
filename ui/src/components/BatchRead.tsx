@@ -11,6 +11,7 @@ import {
   batchLead,
   batchProgress,
   batchRowView,
+  batchWaitText,
 } from '../lib/batch-read';
 import { Button } from './Button';
 import { Sheet } from './Sheet';
@@ -27,9 +28,11 @@ export function BatchReadBody(p: {
   return (
     <div class="batch">
       <p class="batch__lead">{batchLead(rows.length)}</p>
+      {p.batch.wait ? <p class="batch__wait">{batchWaitText(p.batch.wait)}</p> : null}
       <progress class="batch__bar" value={finished} max={rows.length} aria-hidden="true" />
+      {/* 読み上げは状態の変わり目だけ: 待っている間は待っている先、送り始めたら終わった枚数 */}
       <p class="sr-only" role="status">
-        {batchProgress(rows)}
+        {p.batch.wait ? batchWaitText(p.batch.wait) : batchProgress(rows)}
       </p>
       <ol class="batch__rows">
         {rows.map((r, i) => {

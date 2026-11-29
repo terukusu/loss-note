@@ -61,6 +61,7 @@ import {
   type BatchRow,
   type BatchState,
   type BatchSummary,
+  type BatchWait,
   batchLegsNotice,
   chartDoneText,
   type LegSheetOutcome,
@@ -69,6 +70,7 @@ import {
 } from './batch-read';
 import { type BatchRunner, createBatchRunner, STOPPED } from './batch-runner';
 import { planPicks, swapTargetOf } from './bulk-pick';
+import { chartFillTargets, placeable, readChartBatch, splitByCapacity } from './chart-batch';
 import { CHART_READ_MSG } from './chart-read';
 import {
   CHART_MSG,
@@ -458,6 +460,13 @@ export interface RecordState {
   readonly legAdd?: LegAddState;
   /** まとめて読んでいる間の進み具合のシート（#299・C87。開いている間だけ） */
   readonly batch?: BatchState;
+  /**
+   * チャートの枠で複数枚を選んで、枠が足りずに入れなかった枚数（#301。チャートの場所の 1 行。0 = 出さない）。次のチャートの
+   * 操作・次の取引で 0
+   */
+  readonly chartDropped?: number;
+  /** チャートの枠で複数枚を選んで、上限・ログイン切れで読まずに入れなかった枚数（#301 のレビュー N4。消え方は chartDropped と同じ） */
+  readonly chartUnread?: number;
 }
 
 export interface RecordController {
@@ -528,6 +537,11 @@ export interface RecordController {
   setStage(stage: RecordStage): void;
   /** チャートを 1 枚、枠に入れる（描き直してプレビューを出すだけ。送るのは [記録する]。同じ枠なら置き換え） */
   setChart(slot: AnySlot, file: Blob): Promise<void>;
+  /**
+   * チャートの枠で選んだ画像（選んだ順。#301）: 1 枚なら setChart と同じ。2 枚以上なら進み具合のシートで時間足を読み、終わってから
+   * 1 枚目を押した枠、2 枚目からを空いている枠（chart-batch.ts の chartFillTargets）へ一度に入れる
+   */
+  setCharts(slot: AnySlot, files: readonly Blob[]): Promise<void>;
   /** [削除]: 枠の画像と時間足を消す（付属の枠は行ごと） */
   removeChart(slot: AnySlot): void;
   /** [＋ チャートを追加]: 付属の枠を末尾に足す（足した枠。5 枚なら null） */
@@ -723,6 +737,8 @@ export function createRecordController(deps: {
   let legPlace: LegAddPlace | null = null;
   /** まとめて読んでいる読み取り（#299・C87。進み具合のシートが開いている間だけ。画像のプレビューは反映するか捨てるまで持つ） */
   let batchRun: BatchRun | null = null;
+  /** ほかの読み取りが終わるのを待っている（set のたびに確かめる。#301 のレビュー B1） */
+  let idleWaiters: (() => void)[] = [];
   /** 足した直後の ［元に戻す］ の戻り先（足す前と足した直後の足・時刻・注文の種類・決済の理由と印） */
   let legUndo: {
     readonly before: Partial<Draft>;
@@ -819,7 +835,18 @@ export function createRecordController(deps: {
     }
     state = { ...base, read };
     for (const fn of listeners) fn(state);
+    // ほかの読み取りが終わるのを待っているまとめて読むチャート（#301 のレビュー B1）
+    if (idleWaiters.length > 0 && !othersReading()) {
+      const ws = idleWaiters;
+      idleWaiters = [];
+      for (const w of ws) w();
+    }
   };
+
+  /** 明細・足の追加の 1 枚の読み取りが走っている（まとめて読むチャートは終わるのを待つ。#301 のレビュー B1） */
+  const othersReading = () => statementBusy() || state.legAdd?.phase === 'reading';
+  const othersIdle = () =>
+    othersReading() ? new Promise<void>((ok) => idleWaiters.push(ok)) : Promise.resolve();
 
   const statementBusy = () =>
     state.statement?.phase === 'preparing' || state.statement?.phase === 'reading';
@@ -862,6 +889,7 @@ export function createRecordController(deps: {
   const clearCharts = () => {
     slots.clear();
     dropBulk();
+    dropChartNotes();
     if (state.charts || state.extras) {
       const { charts: _gone, extras: _x, ...rest } = state;
       state = rest;
@@ -873,6 +901,13 @@ export function createRecordController(deps: {
     bulk = null;
     if ((state.bulkSlots?.length ?? 0) > 0 || (state.bulkDropped ?? 0) > 0) {
       state = { ...state, bulkSlots: [], bulkDropped: 0 };
+    }
+  };
+
+  /** チャートの場所の入れなかった枚数の 1 行を消す（次のチャートの操作。#301 のレビュー N5。次の set で写る） */
+  const dropChartNotes = () => {
+    if ((state.chartDropped ?? 0) > 0 || (state.chartUnread ?? 0) > 0) {
+      state = { ...state, chartDropped: 0, chartUnread: 0 };
     }
   };
 
@@ -1363,6 +1398,7 @@ export function createRecordController(deps: {
   };
 
   const pickMany = async (files: readonly Blob[]) => {
+    dropChartNotes();
     if (files.length <= 1) {
       if (files[0]) await readImage(files[0]);
       return;
@@ -1429,6 +1465,13 @@ export function createRecordController(deps: {
     batchRun = run;
     set({ batch: { source, rows }, error: null, readBlocked: null, chartBlocked: null });
     return run;
+  };
+
+  /** シートの先頭の待っている先の 1 行（#301 の再レビュー R2） */
+  const setBatchWait = (run: BatchRun, wait: BatchWait | null) => {
+    if (batchRun !== run || !state.batch || (state.batch.wait ?? null) === wait) return;
+    const { wait: _w, ...rest } = state.batch;
+    set({ batch: wait === null ? rest : { ...rest, wait } });
   };
 
   /** シートの行を書き換える（そのまとまりがまだ読んでいる間だけ） */
@@ -1806,6 +1849,7 @@ export function createRecordController(deps: {
   const swapBulk = async () => {
     const b = bulk;
     if (!b || state.phase !== 'editing') return;
+    dropChartNotes();
     const target = swapTargetOf({
       statement: state.statement,
       charts: state.charts,
@@ -2206,22 +2250,114 @@ export function createRecordController(deps: {
     });
   };
 
-  const setChart = async (slot: AnySlot, file: Blob) => {
+  /** チャートの枠を変えてよいか（保存の後なら次の取引へ。変えられなければ知らせて false） */
+  const chartsEditable = (): boolean => {
     if (state.phase === 'saved') next();
-    if (!deps.prepare) return;
+    if (!deps.prepare) return false;
     if (state.phase !== 'editing') {
       set({ readBlocked: state.phase === 'saving' ? READ_BLOCKED.saving : READ_BLOCKED.notReady });
-      return;
+      return false;
     }
     if (uncertain !== null) {
       set({ chartBlocked: CHART_LOCKED });
-      return;
+      return false;
     }
+    return true;
+  };
+
+  const setChart = async (slot: AnySlot, file: Blob, dropped = 0) => {
+    if (!chartsEditable()) return;
     cancelBatch();
     // 差し替えたらその枠の時間足は選び直し（前のチャートの足が残って、誤って「時間足を変えた」にしない）
     unbulkSlot(slot);
-    state = { ...state, error: null, readBlocked: null, chartBlocked: null };
+    state = {
+      ...state,
+      error: null,
+      readBlocked: null,
+      chartBlocked: null,
+      chartDropped: dropped,
+      chartUnread: 0,
+    };
     await slots.setChart(slot, file);
+  };
+
+  /**
+   * チャートの枠で 2 枚以上選んだ（#301・C87）: 入れられる枚数だけ時間足を同時に（BATCH_PARALLEL 本まで）読み、全部終わってから
+   * 1 枚目を押した枠、2 枚目からを空いている枠へ一度に置く（途中は枠も時間足も変えない）。描き直せなかった画像は枠を取らない
+   */
+  const setCharts = async (slot: AnySlot, files: readonly Blob[]) => {
+    const [one] = files;
+    if (files.length <= 1) {
+      if (one) await setChart(slot, one);
+      return;
+    }
+    if (!chartsEditable() || !deps.prepare) return;
+    cancelBatch();
+    const fill = () => ({ charts: state.charts ?? {}, extras: state.extras ?? [] });
+    const { sent, dropped } = splitByCapacity(files, chartFillTargets(slot, fill()));
+    const [only] = sent;
+    if (sent.length <= 1) {
+      if (only) await setChart(slot, only, dropped);
+      return;
+    }
+    state = { ...state, chartDropped: 0, chartUnread: 0 };
+    const run = startBatch(
+      'charts',
+      sent.map((): BatchRow => ({ kind: 'chart', phase: 'waiting', result: null })),
+    );
+    // 明細・足の読み取りとチャートの 1 枚の読み取りが終わるまで、行は「待っています」のまま（同時は全体で 2 本まで）。待っている間は
+    // シートの先頭に待っている先の 1 行（止まって見えないように。#301 の再レビュー R2）
+    if (othersReading()) {
+      setBatchWait(run, statementBusy() ? 'statement' : 'legs');
+      await othersIdle();
+    }
+    if (slots.reading()) setBatchWait(run, 'chart');
+    await chartIdle();
+    if (batchRun !== run || disposed) return;
+    setBatchWait(run, null);
+    const items = await readChartBatch({
+      files: sent,
+      prepare: deps.prepare,
+      request,
+      readTimeoutMs,
+      runner: run.runner,
+      row: (i, patch) => batchRow(run, i, patch),
+      hold: (prepared) => holdPrepared(run, prepared),
+    });
+    if (batchRun !== run || disposed) return;
+    endBatch(run);
+    if (state.phase !== 'editing' || uncertain !== null) {
+      for (const p of run.previews) p.close();
+      run.previews.clear();
+      set({});
+      return;
+    }
+    // ここから同じ 1 回で置く（押した枠 → 空いている枠。#301 の R3）
+    const targets = chartFillTargets(slot, fill());
+    const { items: live, unread } = placeable(items);
+    let lost = dropped;
+    let auth = false;
+    for (const [i, item] of live.entries()) {
+      const target = targets[i];
+      const to = target?.kind === 'slot' ? target.slot : target ? slots.addExtra() : null;
+      if (!to) {
+        lost++;
+        continue;
+      }
+      unbulkSlot(to);
+      run.previews.delete(item.image.preview);
+      slots.place(to, item.image, item.read);
+      if (item.read?.kind === 'auth') auth = true;
+    }
+    for (const p of run.previews) p.close();
+    run.previews.clear();
+    if (items.some((x) => x?.read?.kind === 'auth')) auth = true;
+    set({
+      chartDropped: lost,
+      chartUnread: unread,
+      ...(auth ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : {}),
+    });
+    pump();
   };
 
   const removeChart = (slot: AnySlot) => {
@@ -2233,7 +2369,7 @@ export function createRecordController(deps: {
       return;
     }
     unbulkSlot(slot);
-    state = { ...state, error: null };
+    state = { ...state, error: null, chartDropped: 0, chartUnread: 0 };
     slots.remove(slot);
   };
 
@@ -2251,6 +2387,8 @@ export function createRecordController(deps: {
         error: null,
         manual: false,
         readCancelled: false,
+        chartDropped: 0,
+        chartUnread: 0,
         ...withBaseline(
           applyDraft(EMPTY_DRAFT, {
             type: 'reset',
@@ -2538,6 +2676,7 @@ export function createRecordController(deps: {
           if (action.field !== CHART_TIMEFRAME_FIELD[slot]) continue;
           slots.touch(slot, action.value as Timeframe | null);
           state = { ...state, ...slots.view() };
+          dropChartNotes();
         }
       }
       const st = state.statement;
@@ -2611,6 +2750,7 @@ export function createRecordController(deps: {
     next,
     readImage,
     pickMany,
+    setCharts,
     swapBulk,
     setChart,
     removeChart,
@@ -2622,10 +2762,12 @@ export function createRecordController(deps: {
         return null;
       }
       state = { ...state, error: null, chartBlocked: null };
+      dropChartNotes();
       return slots.addExtra();
     },
     setExtraTimeframe(slot, value) {
       if (state.phase !== 'editing') return;
+      dropChartNotes();
       slots.setExtraTimeframe(slot, value);
     },
     setExtraNote(slot, note) {

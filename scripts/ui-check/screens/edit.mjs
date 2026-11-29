@@ -1,8 +1,10 @@
 import { expectPollAsync, waitDetail, waitReady } from '../base.mjs';
 import { accountsGroup, chartsGroup, fxGroup, pagesGroup, zoomPagesGroup } from '../groups.mjs';
 import {
+  CHART_MARKER,
   closeSheets,
   expectSheetInWindow,
+  makeChart,
   openEditFields,
   openVerdict,
   seg,
@@ -11,7 +13,7 @@ import {
 } from '../helpers.mjs';
 
 /**
- * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E8
+ * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E9
  */
 export const id = 'edit';
 export const title = '取引の編集';
@@ -29,7 +31,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7・T-E8） */
+/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7・T-E8・T-E9） */
 export async function flows(kit) {
   const {
     base,
@@ -456,6 +458,61 @@ export async function flows(kit) {
 
   // T-E8（#283・C83 の段階 E）: 詳細の部分の ［編集］（答えの札の後ろ = 計画と実行・チャート）→ 編集の画面がその部分のカードへスクロールし、
   // 見出しへフォーカス（見出しは上の帯の下に見える）→ 戻るで詳細。?part=action を直接開くと実行のカード。知らない ?part=・足を持たない取引の ?part=legs は先頭のまま。幅 360 で横 0・当たり 44px
+  // T-E9（#301・C87）: 編集の画面のチャートのカードのエントリー時の枠で 2 枚 → 進み具合のシート（2 行。読んでいる間は保存しない）→
+  // 閉じて一度にエントリー時・決済時へ（追加の印）→ 保存は PUT 1 回で 2 枚
+  await check('T-E9', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      fake.chartTimeframes = ['4h', '1d'];
+      fake.chartRead = { status: 200, kind: 'chart', holdMs: 1200 };
+      await p.goto(`${base}/trades/x-e1/edit`);
+      await waitReady(p, '取引を編集');
+      await p.locator('#edit-submit').waitFor();
+      const chart = Buffer.from(await makeChart(p, 'bytes'));
+      await p.locator('#edit-mini-entry-file').setInputFiles(
+        [1, 2].map((i) => ({
+          name: `${CHART_MARKER}-${i}.png`,
+          mimeType: 'image/png',
+          buffer: chart,
+        })),
+      );
+      const batch = p.locator('#edit-batch-sheet');
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      expectEq(await batch.locator('.batch__row').count(), 2, '進み具合のシートの行');
+      expectEq(
+        await p.locator('#edit-mini-exit', { hasText: '日足' }).count(),
+        0,
+        '読んでいる間の決済時',
+      );
+      await batch.waitFor({ state: 'hidden', timeout: 10000 });
+      // 変えた枠は 2 行目が変更の印（追加（未保存））。時間足は保存の本文で見る
+      await p.locator('#edit-mini-entry', { hasText: '追加' }).waitFor({ timeout: 10000 });
+      await p.locator('#edit-mini-exit', { hasText: '追加' }).waitFor();
+      expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'edit-mini-entry',
+        '読み終えた後のフォーカス（押した枠）',
+      );
+      await p.locator('#edit-submit').click();
+      await waitReady(p, 'US30 · L');
+      expectEq(fake.puts.length, 1, 'PUT の数');
+      // 2 本は同時に送るので、偽の API の答えがどちらの枠に入るかは届いた順で決まる
+      const tfs = [fake.puts[0].body.entryChartTimeframe, fake.puts[0].body.exitChartTimeframe];
+      expectEq(tfs.sort().join(','), '1d,4h', '保存した時間足');
+      expectEq(
+        Object.keys(fake.trades.find((t) => t.id === 'x-e1').charts ?? {})
+          .sort()
+          .join(','),
+        'entry,exit',
+        '保存したチャート',
+      );
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return 'チャートのカードのエントリー時で 2 枚 → シート 2 行 → 閉じてエントリー時・決済時に追加の印 → 保存 PUT 1 回で 2 枚（4 時間足・日足）';
+  });
+
   await check('T-E8', async () => {
     const { c, p, errors } = await recordContext();
     try {

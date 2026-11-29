@@ -96,3 +96,26 @@ describe('進み具合のシートの閉じ方（#299 のレビュー N1）', ()
     expect(n).toBe(4);
   });
 });
+
+describe('#301 R2: ほかの読み取りを待っている間の 1 行', () => {
+  it('先頭の下に待っている先と読み取り中を出し、読み上げの領域もその 1 行（変わり目だけ）', () => {
+    const waiting: BatchState = {
+      source: 'charts',
+      wait: 'statement',
+      rows: [
+        { kind: 'chart', phase: 'waiting', result: null },
+        { kind: 'chart', phase: 'waiting', result: null },
+      ],
+    };
+    const tree = expand(<BatchReadBody id="t" batch={waiting} onCancel={() => {}} />);
+    const line = '明細の読み取りが終わってから読みます（明細を読み取り中…）';
+    expect(text(all(tree, (e) => e.props.class === 'batch__wait'))).toBe(line);
+    const status = all(tree, (e) => e.props.role === 'status');
+    expect(status).toHaveLength(1);
+    expect(text(status)).toBe(line);
+    const { wait: _w, ...started } = waiting;
+    const sent = expand(<BatchReadBody id="t" batch={started} onCancel={() => {}} />);
+    expect(all(sent, (e) => e.props.class === 'batch__wait')).toEqual([]);
+    expect(text(all(sent, (e) => e.props.role === 'status'))).toBe('0 / 2 枚が終わりました');
+  });
+});

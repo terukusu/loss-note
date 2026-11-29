@@ -36,14 +36,17 @@ import type { Timeframe } from '../../../core/trade';
 import { sortAccounts } from './accounts';
 import {
   BATCH_RESULT,
+  BATCH_SAVE_NOTICE,
   type BatchRow,
   type BatchState,
+  type BatchWait,
   batchLegsNotice,
   type LegSheetOutcome,
   statementDoneText,
   statementFailText,
 } from './batch-read';
 import { type BatchRunner, createBatchRunner, STOPPED } from './batch-runner';
+import { chartFillTargets, placeable, readChartBatch, splitByCapacity } from './chart-batch';
 import { CHART_READ_TIMEOUT_MS } from './chart-read';
 import {
   type ChartSlots,
@@ -197,8 +200,14 @@ export interface EditState {
   readonly sendingCharts?: true;
   /** ［明細から追加］ の状態（#263。足の一覧の中の 1 行。次の足の操作・シートを閉じる・保存で消す） */
   readonly legAdd?: LegAddState;
-  /** ［明細から追加］ で 2 枚以上をまとめて読んでいる間の進み具合のシート（#299・C87。開いている間だけ） */
+  /**
+   * ［明細から追加］・チャートの枠（#301）で 2 枚以上をまとめて読んでいる間の進み具合のシート（#299・C87。開いている間だけ）
+   */
   readonly batch?: BatchState;
+  /** チャートの枠で複数枚を選んで、枠が足りずに入れなかった枚数（#301。0 = 出さない。次のチャートの操作で 0） */
+  readonly chartDropped?: number;
+  /** チャートの枠で複数枚を選んで、上限・ログイン切れで読まずに入れなかった枚数（#301 のレビュー N4） */
+  readonly chartUnread?: number;
 }
 
 export interface EditController {
@@ -211,6 +220,11 @@ export interface EditController {
   save(): Promise<void>;
   /** チャートを枠に入れる（描き直してプレビュー・時間足の読み取り。送るのは [保存する]。#89） */
   setChart(slot: AnySlot, file: Blob): Promise<void>;
+  /**
+   * チャートの枠で選んだ画像（選んだ順。#301）: 1 枚なら setChart と同じ。2 枚以上なら進み具合のシートで時間足を読み、終わってから
+   * 1 枚目を押した枠（差し替え）、2 枚目からを空いている枠へ一度に入れる。送るのは今どおり [保存する] の 1 回
+   */
+  setCharts(slot: AnySlot, files: readonly Blob[]): Promise<void>;
   /** [削除]: 枠のチャートと時間足を消す（付属の枠は行ごと。保存済みのチャートは [保存する] で消える） */
   removeChart(slot: AnySlot): void;
   /** [＋ チャートを追加] */
@@ -315,8 +329,23 @@ export function createEditController(deps: {
   /** R5: 決済の理由は保存した値（本人の答え）のまま。ほかは触った欄だけ変えない */
   const touchedNow = (): ReadonlySet<DraftField> => new Set([...touched, 'exitReason']);
 
+  /** ［明細から追加］ の 1 枚の読み取りが終わるのを待っているまとめて読むチャート（同時は全体で 2 本まで。#301 のレビュー B1） */
+  let idleWaiters: (() => void)[] = [];
   const emit = () => {
     for (const fn of listeners) fn(state);
+    if (idleWaiters.length > 0 && !legReading()) {
+      const ws = idleWaiters;
+      idleWaiters = [];
+      for (const w of ws) w();
+    }
+  };
+  const legIdle = () =>
+    legReading() ? new Promise<void>((ok) => idleWaiters.push(ok)) : Promise.resolve();
+  /** チャートの場所の入れなかった枚数の 1 行を消す（次のチャートの操作。#301 のレビュー N5） */
+  const dropChartNotes = () => {
+    if ((state.chartDropped ?? 0) > 0 || (state.chartUnread ?? 0) > 0) {
+      state = { ...state, chartDropped: 0, chartUnread: 0 };
+    }
   };
 
   /** 下書きを読み直して状態を置く（「窓・滑りでしたか」の問いが消えたら答えも消す。記録する画面と同じ） */
@@ -368,7 +397,8 @@ export function createEditController(deps: {
     }
     // 明細の足の読み取り中は保存しない（足りない足のまま保存しない。#263 の R1。まとめて読んでいる間も。#299）
     if (legReading() || batchRun !== null) {
-      gated = { ...gated, canSave: false, notice: gated.notice ?? ADD_LEGS_MSG.reading };
+      const notice = state.batch?.source === 'charts' ? BATCH_SAVE_NOTICE : ADD_LEGS_MSG.reading;
+      gated = { ...gated, canSave: false, notice: gated.notice ?? notice };
     }
     return {
       draft,
@@ -892,6 +922,115 @@ export function createEditController(deps: {
     };
   };
 
+  const setOneChart = async (slot: AnySlot, file: Blob, dropped = 0) => {
+    if (!editing()) return;
+    state = { ...state, error: null, chartDropped: dropped, chartUnread: 0 };
+    await slots.setChart(slot, file);
+  };
+
+  /**
+   * チャートの枠で 2 枚以上選んだ（#301・C87）: 入れられる枚数だけ時間足を同時に（BATCH_PARALLEL 本まで）読み、全部終わってから
+   * 1 枚目を押した枠（差し替え）、2 枚目からを空いている枠へ一度に置く（途中は枠も時間足も変えない。保存しない）
+   */
+  const setCharts = async (slot: AnySlot, files: readonly Blob[]) => {
+    const [one] = files;
+    if (files.length <= 1) {
+      if (one) await setOneChart(slot, one);
+      return;
+    }
+    const prepare = deps.prepare;
+    if (!prepare || !editing() || batchRun) return;
+    const fill = () => ({ charts: state.charts ?? {}, extras: state.extras });
+    const { sent, dropped } = splitByCapacity(files, chartFillTargets(slot, fill()));
+    const [only] = sent;
+    if (sent.length <= 1) {
+      if (only) await setOneChart(slot, only, dropped);
+      return;
+    }
+    const run = createBatchRunner();
+    batchRun = run;
+    const held = new Set<PreviewHandle>();
+    state = {
+      ...state,
+      error: null,
+      chartDropped: 0,
+      chartUnread: 0,
+      batch: {
+        source: 'charts',
+        rows: sent.map((): BatchRow => ({ kind: 'chart', phase: 'waiting', result: null })),
+      },
+    };
+    redraw(state.draft);
+    // ［明細から追加］ の 1 枚とチャートの 1 枚の読み取りが終わるまで、行は「待っています」のまま。待っている間はシートの先頭に
+    // 待っている先の 1 行（#301 の再レビュー R2）
+    const setWait = (wait: BatchWait | null) => {
+      if (batchRun !== run || !state.batch || (state.batch.wait ?? null) === wait) return;
+      const { wait: _w, ...rest } = state.batch;
+      set({ batch: wait === null ? rest : { ...rest, wait } });
+    };
+    if (legReading()) {
+      setWait('legs');
+      await legIdle();
+    }
+    if (slots.reading()) setWait('chart');
+    await slots.idle();
+    if (batchRun !== run || disposed) return;
+    setWait(null);
+    const items = await readChartBatch({
+      files: sent,
+      prepare,
+      request,
+      readTimeoutMs: deps.readTimeoutMs ?? CHART_READ_TIMEOUT_MS,
+      runner: run,
+      row: (i, patch) => batchRow(run, i, patch),
+      hold: (prepared) => {
+        if (batchRun !== run) {
+          if (prepared.ok) prepared.image.preview.close();
+          return false;
+        }
+        if (prepared.ok) held.add(prepared.image.preview);
+        return true;
+      },
+    });
+    const closeHeld = () => {
+      for (const p of held) p.close();
+      held.clear();
+    };
+    if (batchRun !== run || disposed) {
+      closeHeld();
+      return;
+    }
+    endBatch(run);
+    if (!editing()) {
+      closeHeld();
+      return;
+    }
+    // ここから同じ 1 回で置く（押した枠 → 空いている枠。#301 の R3）
+    const targets = chartFillTargets(slot, fill());
+    let lost = dropped;
+    let auth = items.some((x) => x?.read?.kind === 'auth');
+    const { items: live, unread } = placeable(items);
+    let at = 0;
+    for (const item of live) {
+      const target = targets[at++];
+      const to = target?.kind === 'slot' ? target.slot : target ? slots.addExtra() : null;
+      if (!to) {
+        lost++;
+        continue;
+      }
+      held.delete(item.image.preview);
+      slots.place(to, item.image, item.read);
+      if (item.read?.kind === 'auth') auth = true;
+    }
+    closeHeld();
+    redraw(state.draft, {
+      chartDropped: lost,
+      chartUnread: unread,
+      ...(auth ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : {}),
+    });
+    slots.pump();
+  };
+
   const addLegsFromStatement = async (files: Blob | readonly Blob[]) => {
     const list: readonly Blob[] = files instanceof Blob ? [files] : files;
     const [one] = list;
@@ -1023,6 +1162,7 @@ export function createEditController(deps: {
           if (action.field !== CHART_TIMEFRAME_FIELD[slot]) continue;
           slots.touch(slot, action.value as Timeframe | null);
           state = { ...state, charts: slots.view().charts };
+          dropChartNotes();
         }
       }
       if (action.type === 'set') {
@@ -1117,22 +1257,23 @@ export function createEditController(deps: {
       inflight = p;
       return p;
     },
-    async setChart(slot, file) {
-      if (!editing()) return;
-      state = { ...state, error: null };
-      await slots.setChart(slot, file);
-    },
+    setChart: setOneChart,
+    setCharts,
     removeChart(slot) {
       if (!editing()) return;
       state = { ...state, error: null };
+      dropChartNotes();
       slots.remove(slot);
     },
     addExtraChart() {
       if (!editing()) return null;
+      dropChartNotes();
       return slots.addExtra();
     },
     setExtraTimeframe(slot, value) {
-      if (editing()) slots.setExtraTimeframe(slot, value);
+      if (!editing()) return;
+      dropChartNotes();
+      slots.setExtraTimeframe(slot, value);
     },
     setExtraNote(slot, note) {
       if (editing()) slots.setExtraNote(slot, note);
@@ -1143,6 +1284,7 @@ export function createEditController(deps: {
     restoreChart(slot) {
       if (!editing()) return;
       state = { ...state, error: null };
+      dropChartNotes();
       slots.restore(slot);
     },
     addLegsFromStatement,

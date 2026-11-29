@@ -193,3 +193,26 @@ describe('チャートの枠の部品（Issue #89）', () => {
     expect(all(rec, hasClass('chart__mark'))).toEqual([]);
   });
 });
+
+describe('#301 複数枚を選ぶ（AC-11）', () => {
+  it('onPickMany を渡すと、空の枠・差し替え・追加の行の画像を選ぶ欄が複数を受ける（渡さなければ 1 枚のまま）', () => {
+    const p: Partial<ChartPanelProps> = {
+      charts: { entry: { phase: 'ready', preview: fakePreview(1200, 800), message: null } },
+      extras: [{ slot: 'x1', timeframe: null, note: '' }],
+    };
+    const files = (tree: Node[]) => all(tree, (e) => e.type === 'input' && e.props.type === 'file');
+    const many: unknown[] = [];
+    const on = view({ ...p, onPickMany: (slot, fs) => many.push([slot, fs]) });
+    expect(files(on)).toHaveLength(3);
+    for (const input of files(on)) {
+      expect(input.props.multiple).toBe(true);
+      expect(input.props.accept).toBe('image/png,image/jpeg,image/*');
+    }
+    const x1 = files(on).find((e) => String(e.props.id).includes('x1')) as El;
+    (x1.props.onChange as (e: unknown) => void)({
+      currentTarget: { files: ['架空 1', '架空 2'], value: 'x' },
+    });
+    expect(many).toEqual([['x1', ['架空 1', '架空 2']]]);
+    for (const input of files(view(p))) expect(input.props.multiple).toBe(false);
+  });
+});

@@ -1,8 +1,13 @@
 """AI の 1 日の上限（Issue #44・ADR-0010、Issue #51・ADR-0014）の純関数。I/O・時刻・乱数を持たない（時刻は引数）。
 
 - 日の区切りは日本時間の 0:00（UTC+9 の固定。日本に夏時間は無い）。日付は文書の ID（``YYYY-MM-DD``）
-- 上限は 3 つ: 利用者ごとの回数（既定 30 回）・利用者ごとの費用（既定 1,000,000 µUSD = 1.00 USD。#51）・全利用者の
-  合計の費用（既定 2,000,000 µUSD = 2.00 USD）。判定の順は 回数 → 利用者の費用 → 全体の費用
+- 上限は 3 つ: 利用者ごとの回数（既定 30 回）・利用者ごとの費用（既定 3,000,000 µUSD = 3.00 USD。#51・#302）・全利用者の
+  合計の費用（既定 5,000,000 µUSD = 5.00 USD。#302）。判定の順は 回数 → 利用者の費用 → 全体の費用。明細・チャートの
+  読み取りと会話（#302）が同じ財布で数える（会話の分だけ上げた。EPIC #307 のオーナーの決定）
+- 回数は種類ごと（#302 の決定）: 明細・チャートの読み取りは利用者ごとに 30 回を共有し（日の文書の ``count``）、会話は
+  別に 50 回（``chatCount``。``count_limit``）。費用の 2 つ（利用者・全体）は種類によらず共有する。会話が明細の
+  読み取りの回数を食わないため。会話の続きの要求（画面で実行した道具の結果を付けた要求）は回数に数えず、回数の上限でも止めない
+  （``count_turn=False``。費用の 2 つは見る）
 - 送る前に、その要求の費用の上界（予約額）を足して上限の内側のときだけ送る（等しいときは送る）
 - 送った後は実額に直す（料金表の額と SDK の合計額の大きい方。どちらも無ければ予約額のまま = 多めに数える側）
 - バイパスのリスト（#51）の利用者は、利用者ごとの回数・費用の上限を受けない。全体の上限（ブレーカー）は受ける。
@@ -30,11 +35,13 @@ from loss_note_api import allowlist
 
 JST = timezone(timedelta(hours=9))
 PER_USER_DEFAULT = 30
-PER_USER_MICRO_USD_DEFAULT = 1_000_000
-DAILY_MICRO_USD_DEFAULT = 2_000_000
+PER_USER_CHAT_DEFAULT = 50
+PER_USER_MICRO_USD_DEFAULT = 3_000_000
+DAILY_MICRO_USD_DEFAULT = 5_000_000
 
 # 環境変数の名前（#51。後の AI の振り返りも同じ財布で数える前提で AI と呼ぶ）
 USER_COUNT_VAR = "LOSS_NOTE_AI_USER_DAILY_COUNT"
+USER_CHAT_COUNT_VAR = "LOSS_NOTE_AI_USER_DAILY_CHAT_COUNT"
 USER_USD_VAR = "LOSS_NOTE_AI_USER_DAILY_USD"
 DAILY_USD_VAR = "LOSS_NOTE_AI_DAILY_USD"
 BYPASS_EMAILS_VAR = "LOSS_NOTE_AI_BYPASS_EMAILS"
@@ -72,10 +79,16 @@ class ReadLimits:
     config_error: str | None = None
     # チャートの時間足の読み取りの予約額（#27。明細と同じ財布で、予約額だけ種類ごと）
     chart_reserve_micro_usd: int = field(default_factory=_chart_reserve)
+    # 会話の利用者ごとの 1 日の回数（#302。読み取りの回数とは別。費用は共有）
+    per_user_chat: int = PER_USER_CHAT_DEFAULT
 
     def for_chart(self) -> "ReadLimits":
         """チャートの時間足の読み取りの判定に使う上限（予約額だけをチャートの額に置き換えたもの）"""
         return replace(self, reserve_micro_usd=self.chart_reserve_micro_usd)
+
+    def with_reserve(self, reserve_micro_usd: int) -> "ReadLimits":
+        """予約額だけを置き換えた上限（会話の予約額は本文の大きさで要求ごとに変わる。#302）"""
+        return replace(self, reserve_micro_usd=reserve_micro_usd)
 
 
 def parse_count(raw: str) -> int | None:
@@ -98,6 +111,7 @@ def limits_from_env(env: Mapping[str, str]) -> ReadLimits:
     values: dict[str, int] = {}
     for var, key, parse in (
         (USER_COUNT_VAR, "per_user", parse_count),
+        (USER_CHAT_COUNT_VAR, "per_user_chat", parse_count),
         (USER_USD_VAR, "per_user_micro_usd", parse_usd),
         (DAILY_USD_VAR, "daily_micro_usd", parse_usd),
     ):
@@ -140,13 +154,17 @@ def decide(
     *,
     user_spent_micro: int = 0,
     bypass: bool = False,
+    count_turn: bool = True,
+    count_limit: int | None = None,
 ) -> Decision:
     """その日の利用者の回数・全体の計上額（と利用者の計上額）→ 送るか。順は 回数（"user"）→ 利用者の費用
     （"user_spend"）→ 全体の費用（"spend"）。費用は 計上額 + 予約額 が上限を超えると止める（等しいときは送る）。
-    bypass なら利用者の 2 つを飛ばす（全体は見る）"""
+    bypass なら利用者の 2 つを飛ばす（全体は見る）。count_turn = False（会話の続きの要求。#302）は回数を見ない。
+    count_limit は回数の上限（None = 読み取りの per_user。会話は per_user_chat を渡す）"""
     reserve = limits.reserve_micro_usd
+    per_user = limits.per_user if count_limit is None else count_limit
     if not bypass:
-        if user_count >= limits.per_user:
+        if count_turn and user_count >= per_user:
             return "user"
         if user_spent_micro + reserve > limits.per_user_micro_usd:
             return "user_spend"

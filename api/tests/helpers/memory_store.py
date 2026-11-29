@@ -27,6 +27,7 @@ from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
 from loss_note_api.read_limits import USAGE_MAX_DAYS, effective_user_micro
 from loss_note_api.store import (
+    CHAT_SETTINGS_DOC,
     EMOTION_SETTINGS_DOC,
     Conflict,
     MissingAccount,
@@ -414,7 +415,8 @@ class MemoryStore:
             return True
 
     # ── 明細の読み取りの計上（#44）──
-    def reserve_read(self, uid, day, decide, reserve_micro):
+    def reserve_read(self, uid, day, decide, reserve_micro, count=1, counter="count"):
+        step = 1 if count else 0
         with self._lock:
             if self.fail_limits:
                 raise StoreUnavailable("test")
@@ -425,14 +427,15 @@ class MemoryStore:
             days = self.read_days.setdefault(uid, {})
             user = days.get(day, {})
             spend = self.spend.get(day, {})
-            count = int(user.get("count", 0))
-            # 本物と同じ: 欠け・負は「数えられない」として回数 × 予約額に見積もる（#51。多めに数える側）
-            user_spent = effective_user_micro(count, user.get("microUsd"), reserve_micro)
+            n = int(user.get(counter, 0))
+            # 本物と同じ: 欠け・負は「数えられない」として読み取りの回数 × 予約額に見積もる（#51。多めに数える側）
+            user_spent = effective_user_micro(int(user.get("count", 0)), user.get("microUsd"), reserve_micro)
             spent = int(spend.get("microUsd", 0))
-            decision = decide(count, user_spent, spent)
+            decision = decide(n, user_spent, spent)
             if decision == "ok":
-                days[day] = {"count": count + 1, "microUsd": user_spent + reserve_micro}
-                self.spend[day] = {"count": int(spend.get("count", 0)) + 1, "microUsd": spent + reserve_micro}
+                days[day] = {**user, counter: n + step, "microUsd": user_spent + reserve_micro}
+                self.spend[day] = {**spend, counter: int(spend.get(counter, 0)) + step,
+                                   "microUsd": spent + reserve_micro}
             return decision
 
     def settle_read(self, uid, day, delta_micro):
@@ -504,3 +507,12 @@ class MemoryStore:
     def put_emotion_settings(self, uid, doc):
         with self._lock:
             self._col(uid, "settings")[EMOTION_SETTINGS_DOC] = copy.deepcopy(doc)
+
+    # ── 会話の同意（#302）──
+    def get_chat_settings(self, uid):
+        with self._lock:
+            return copy.deepcopy(self._col(uid, "settings").get(CHAT_SETTINGS_DOC))
+
+    def put_chat_settings(self, uid, doc):
+        with self._lock:
+            self._col(uid, "settings")[CHAT_SETTINGS_DOC] = copy.deepcopy(doc)

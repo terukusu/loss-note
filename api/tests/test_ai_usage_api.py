@@ -36,11 +36,11 @@ PATH = "/api/ai-usage"
 BYPASS = "fictional.usage.bypass@example.com"
 OTHER = "fictional.usage.normal@example.com"
 P = ReadLimits().reserve_micro_usd
-# 例の表の境界（P の式。#66 で予約額が変わっても表の意味を保つ）: 計上額 + P がちょうど利用者の上限 1.00 USD /
-# 1 µUSD 越える / 全体の上限 2.00 USD を 1 µUSD 越える
-AT_USER = 1_000_000 - P
+# 例の表の境界（P の式。#66 で予約額が変わっても表の意味を保つ）: 計上額 + P がちょうど利用者の上限 3.00 USD /
+# 1 µUSD 越える / 全体の上限 5.00 USD を 1 µUSD 越える（#302 で既定を 1.00 / 2.00 USD から上げた）
+AT_USER = 3_000_000 - P
 OVER_USER = AT_USER + 1
-OVER_DAILY = 2_000_000 - P + 1
+OVER_DAILY = 5_000_000 - P + 1
 
 
 def _ms(y: int, mo: int, d: int, h: int, mi: int = 0) -> int:
@@ -50,15 +50,15 @@ def _ms(y: int, mo: int, d: int, h: int, mi: int = 0) -> int:
 
 NOON_1118 = _ms(2026, 11, 18, 12)
 EARLY_1201 = _ms(2026, 12, 1, 0, 30)  # 日本時間 12-01 の 0:30（UTC では 11-30 の 15:30）
-DEFAULT_LIMITS = {"count": 30, "userMicroUsd": 1_000_000, "dailyMicroUsd": 2_000_000}
+DEFAULT_LIMITS = {"count": 30, "userMicroUsd": 3_000_000, "dailyMicroUsd": 5_000_000}
 KEYS = {"today", "month", "limits", "bypass", "blocked"}
 
 
 def test_reserve_is_the_issue_value():
     # 例の表の前提: 予約額は pricing の式から（値を固定するのは packages の test_pricing.py の 1 か所。#66 AC-9）。
-    # 例の表の境界は P の式で書き、利用者 1.00 USD に 3 回分・全体 2.00 USD に 7 回分が入る形は変わらない
+    # 例の表の境界は P の式で書く。既定（#302 から利用者 3.00 USD・全体 5.00 USD）に 10 回分・17 回分が入る
     assert P == pricing.reserve_micro_usd(app_settings.APP_MODEL, app_settings.APP_MAX_OUTPUT_TOKENS)
-    assert 3 * P <= 1_000_000 < 4 * P and 7 * P <= 2_000_000 < 8 * P
+    assert 10 * P <= 3_000_000 < 11 * P and 17 * P <= 5_000_000 < 18 * P
 
 
 class Ledger:
@@ -185,7 +185,7 @@ def test_issue62_example_table(make, sdk, capfd, row, email, today_doc, others, 
     assert body["bypass"] is bypass, row
     assert body["blocked"] == {"count": blocked[0], "microUsd": blocked[1]}, row
     if bypass:
-        assert body["limits"] == {"count": None, "userMicroUsd": None, "dailyMicroUsd": 2_000_000}
+        assert body["limits"] == {"count": None, "userMicroUsd": None, "dailyMicroUsd": 5_000_000}
     elif extra:
         assert body["limits"] == {**DEFAULT_LIMITS, "count": 0}
     else:

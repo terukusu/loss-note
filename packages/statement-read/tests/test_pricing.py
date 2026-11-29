@@ -7,6 +7,7 @@ import json
 import math
 import random
 import sys
+from decimal import Decimal
 
 import pytest
 
@@ -158,3 +159,66 @@ def test_reader_passes_max_output(monkeypatch, tmp_path):
                             max_output_tokens=16_000)
     r.read(b"\x89PNG\r\n\x1a\n", "image/png")
     assert seen["env"][agent_reader.MAX_OUTPUT_ENV] == "16000"
+
+
+# ---- 会話の予約額（#302・ADR-0029。AC-8）----
+
+
+def test_chat_reserve_one_turn_formula():
+    """t = 1: (本文のバイト数 + CLI の上乗せ 20,000) × 入力 2 × 2（1 時間の cache 作成）+ 最大出力 × 出力 10"""
+    assert pricing.chat_reserve_micro_usd(SONNET, 0, 6_000) == 20_000 * 4 + 6_000 * 10 == 140_000
+    assert pricing.chat_reserve_micro_usd(SONNET, 10_000, 6_000, 1) == 30_000 * 4 + 60_000
+    # 負のバイト数は 0 に（上乗せは必ず足す）
+    assert pricing.chat_reserve_micro_usd(SONNET, -5, 6_000) == 140_000
+    with pytest.raises(KeyError):
+        pricing.chat_reserve_micro_usd("claude-unknown", 0, 1)
+
+
+def test_chat_reserve_multi_turn_formula():
+    """t 回の上界（option-simulator の式で S = D = 0）を独立に組み立てて比べる"""
+    inp, out, read = 2, 10, Decimal("0.10")
+    for e_bytes, m, t in ((1_000, 6_000, 2), (40_000, 4_000, 3), (0, 1, 5)):
+        e = e_bytes + 20_000
+        written = e + (t - 1) * m
+        reads = (t - 1) * e + m * (t - 1) * (t - 2) // 2
+        want = math.ceil(written * inp * 2 + reads * read + t * m * out)
+        assert pricing.chat_reserve_micro_usd(SONNET, e_bytes, m, t) == want
+    # turn が増えるほど上界は増える
+    vals = [pricing.chat_reserve_micro_usd(SONNET, 30_000, 6_000, t) for t in range(1, 5)]
+    assert vals == sorted(vals) and len(set(vals)) == 4
+
+
+def test_chat_reserve_covers_any_usage_within_bounds():
+    """性質: 入力の合計が上界以内・出力が上限以内のどんな使用量（1 turn）でも、料金表の額 ≤ 予約額"""
+    rng = random.Random(302)
+    for _ in range(2_000):
+        nbytes = rng.randint(0, 60_000)
+        cap = rng.randint(1, 8_000)
+        reserve = pricing.chat_reserve_micro_usd(SONNET, nbytes, cap)
+        bound = nbytes + pricing.CLI_OVERHEAD_TOKENS
+        a = rng.randint(0, bound)
+        b = rng.randint(0, bound - a)
+        c = bound - a - b
+        u = Usage(input_tokens=a, cache_creation_input_tokens=b, cache_read_input_tokens=c,
+                  output_tokens=rng.randint(0, cap))
+        assert pricing.cost_micro_usd(SONNET, u) <= reserve
+
+
+# 会話の予約額の値を固定する箇所（本文 0 バイトのときの下限。本文の上限いっぱいの値は api/tests/test_chat_request.py）。
+# 式の turn は 1 + CLI の続きの要求 3 回 = 4（レビューの指摘 1）・最大出力 3,000
+CHAT_FLOOR_MICRO_USD = 242_900
+
+
+def test_chat_settings_reserve_within_ceiling():
+    assert app_settings.APP_CHAT_RESERVE_TURNS == 4 and app_settings.APP_CHAT_MAX_OUTPUT_TOKENS == 3_000
+    assert pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 0, app_settings.APP_CHAT_MAX_OUTPUT_TOKENS,
+                                          app_settings.APP_CHAT_RESERVE_TURNS) == CHAT_FLOOR_MICRO_USD
+    # 本文の上限 48 KiB + 指示などの余裕 8 KiB でも天井 0.5 USD の内側
+    worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 48 * 1024 + 8 * 1024,
+                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS)
+    assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
+
+
+def test_chat_deadline_fits_cloud_run():
+    # 締め切り + 後始末の待ち + 精算の余裕 5 秒 < Cloud Run の 60 秒（レビューの指摘 3・8）
+    assert app_settings.APP_CHAT_DEADLINE_SECONDS + app_settings.APP_CHAT_CLOSE_SECONDS + 5 < 60

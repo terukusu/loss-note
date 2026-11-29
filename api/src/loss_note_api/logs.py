@@ -23,12 +23,18 @@ logger = logging.getLogger("loss_note_api")
 # 語だけ）、warm_from = 先立ての出どころ（startup / prepare）、warm_age_ms・warm_ready_ms・warm_end_ms = 先立てを作って
 # から今・立ち上がるまで・終わるまで（ミリ秒の数だけ。#99 の続き）、warm_late_ms = 先立ての起動の上限を過ぎてから
 # 処理するまでの遅れ（ミリ秒の数だけ。startup_idle の境界。ADR-0013 の追記）
+# 会話（event=chat。#302・ADR-0029）: turn = new / continue、messages = 発言の数、chars = 本人の文の字数の合計、
+# rounds = 本人の文の後の道具の往復の数、tool_uses = 返した道具の呼び出しの数、stop = stop_reason（決まった語）、
+# accepted_ms・spawn_ms・first_text_ms = 受け付け・子の起動から最初の事象・最初の文までのミリ秒、settled = reserve
+# （精算できず予約額のまま）。会話の本文・道具の入出力は出さない
 _ALLOWED_KEYS = frozenset(
     {"event", "method", "route", "status", "ms", "exc", "reason", "rows",
      "store_ms", "auth_ms", "sdk_ms", "cli_ms", "limit_ms", "token_ms", "read_ms", "api_ms", "cli",
      "wait_ms", "first_ms", "result_ms", "turn_ms", "close_ms", "settle_ms",
      "var", "fromSettings", "history", "profile",
-     "warm", "warm_from", "warm_age_ms", "warm_ready_ms", "warm_end_ms", "warm_late_ms"}
+     "warm", "warm_from", "warm_age_ms", "warm_ready_ms", "warm_end_ms", "warm_late_ms",
+     "turn", "messages", "chars", "rounds", "tool_uses", "stop", "accepted_ms", "spawn_ms", "first_text_ms",
+     "settled"}
 )
 
 

@@ -110,3 +110,31 @@ def test_real_sdk_child_env_warm(captured, tmp_path, method):
     assert all(env[k] for k in names)
     assert env["GH_TOKEN"] == ""
     assert list((tmp_path / "t").iterdir()) == []
+
+
+@pytest.mark.parametrize("method", ["api_key", "oauth_token", "federation"])
+def test_real_sdk_child_env_chat(captured, tmp_path, method):
+    # #302: 会話の送り口も同じ許可リスト（本物の SDK の connect に渡る env=）。親に全方式の資格情報があっても、子の
+    # 資格情報の名前は選んだ方式の変数だけ。子は起動しない
+    from statement_read.chat import ChatSender
+
+    secret, names, kw = METHOD[method]
+    s = ChatSender(method, secret, model="claude-sonnet-5-5", effort="low", system="架空の指示",
+                   max_output_tokens=1000, tmp_parent=str(tmp_path / "t"), **kw)
+    evs = list(s.stream([{"role": "user", "content": [{"type": "text", "text": "架空の問い"}]}]))
+    assert evs[-1]["type"] == "error" and "env" in captured
+    env = captured["env"]
+    family = {k for k in env if agent_reader.is_credential_name(k)}
+    allowed_cli = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR", "CLAUDE_CODE_MAX_RETRIES",
+                   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+                   "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"}
+    creds = {k for k in family if k not in allowed_cli and not k.startswith("CLAUDE_AGENT_SDK")
+             and not k.startswith("CLAUDE_CODE_SDK") and not k.startswith("CLAUDE_CODE_EMIT")}
+    assert creds == names
+    assert all(env[k] for k in names)
+    for k in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
+              "AWS_BEARER_TOKEN_BEDROCK", "CLAUDECODE", "ANTHROPIC_API_KEY" if method != "api_key" else "_"):
+        assert k not in env
+    assert "--no-session-persistence" in captured["cmd"]
+    assert env["GH_TOKEN"] == ""
+    assert list((tmp_path / "t").iterdir()) == []

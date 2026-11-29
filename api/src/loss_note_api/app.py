@@ -87,6 +87,7 @@ def create_app(
     read_limits: ReadLimits | None = None,
     identity_token: Callable[[], str] | None = None,
     warm: bool | None = None,
+    chat_options: dict | None = None,
 ) -> Flask:
     """env は環境変数（既定は os.environ）。明細の読み取りの資格情報もここから読む（ADR-0005）。
     read_timeout は読み取りの締め切りの秒数（テスト用。既定は statement_read.app_settings.APP_TIMEOUT_SECONDS）。
@@ -95,7 +96,8 @@ def create_app(
     env を渡さない起動（本番・手元の起動）では、読み取りの資格情報を読んだ後に、この process の環境から
     資格情報・送り先の系統の名前を外す（明細の読み取りの子の CLI に選ばなかった方式の変数を引き継がせない。
     #55・ADR-0011）。
-    warm は起動の準備をするか（#60。None = env を渡さない起動のときだけ。テストは env を渡すので既定ではしない）"""
+    warm は起動の準備をするか（#60。None = env を渡さない起動のときだけ。テストは env を渡すので既定ではしない）。
+    chat_options は会話の入口のテスト用の引数（試しの道具・偽の上流・締め切り・同時の本数。#302。本番は渡さない）"""
     from_process = env is None
     env = os.environ if env is None else env
     runtime = decide_runtime(env)
@@ -130,7 +132,7 @@ def create_app(
         app.register_blueprint(
             make_blueprint(records, verifier, clock, read_config,
                            allowed=allowlist.policy_for(runtime.mode, env),
-                           read_limits=read_limits or limits_from_env(env))
+                           read_limits=read_limits or limits_from_env(env), chat_options=chat_options)
         )
         # 起動の準備（#60）: 資格情報の名前を外した後（背後のスレッドを起こすのはここから）。準備は裏のスレッドで進め、
         # 返るのを待たない（待つと眠っていたインスタンスの最初の HTML が準備の約 3.4 秒ぶん遅れ、スマホのホーム画面から

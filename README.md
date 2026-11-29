@@ -153,7 +153,7 @@ curl -sN -X POST -H "$AUTH" -H 'Content-Type: application/json' \
 
 事象は `accepted` → `progress`・`text` → `done`（失敗は `error`）の順に届きます。
 
-AI は、使い方・判定の決まり・用語集（`docs/user-guide/`）の目次を受け取り、要る節だけを API の中の道具 `read_doc` で読んで答えます（呼び出しは事象に出ません。進み具合は `progress` の `tool`）。文書を直したら、用語集の写し `docs/user-guide/glossary.json` は画面の用語集（`ui/src/lib/glossary.ts`）から `UPDATE_FIXTURES=1 npx vitest run tests/ui/user-guide.test.ts` で作り直します。自分の取引と集計は、画面で実行する読むだけの道具（`review_period`・`find_trades`・`trade_detail`。#305）で読みます（AI が道具を呼ぶと `done` の `stop_reason` が `tool_use` になり、画面が結果を付けて続きを送ります。結果のキーは許可リストで、金額は送りません）。答えの質は、合成の質問 30 問と振り返りの場面 10 問を実際の AI に送る評価の道具で測れます（資格情報の環境変数が要ります。答えの本文は `data/local/` の下にだけ書きます）:
+AI は、使い方・判定の決まり・用語集（`docs/user-guide/`）の目次を受け取り、要る節だけを API の中の道具 `read_doc` で読んで答えます（呼び出しは事象に出ません。進み具合は `progress` の `tool`）。文書を直したら、用語集の写し `docs/user-guide/glossary.json` は画面の用語集（`ui/src/lib/glossary.ts`）から `UPDATE_FIXTURES=1 npx vitest run tests/ui/user-guide.test.ts` で作り直します。自分の取引と集計は、画面で実行する読むだけの道具（`review_period`・`find_trades`・`trade_detail`。#305）で読みます（AI が道具を呼ぶと `done` の `stop_reason` が `tool_use` になり、画面が結果を付けて続きを送ります。結果のキーは許可リストで、金額は送りません）。記録する・編集の画面では、今の下書きを文脈の `draft` に添え、AI は入力の案の道具 `suggest_fields`（#306）で欄の値の案を出します（案は画面のカードになり、本人が ［入れる］ を押したときだけ下書きに入ります。LC・2 つの質問など判定に効く本人の欄の案は API と画面が断ります）。答えの質は、合成の質問 30 問と振り返りの場面 10 問と入力の場面 8 問を実際の AI に送る評価の道具で測れます（資格情報の環境変数が要ります。答えの本文は `data/local/` の下にだけ書きます）:
 
 ```sh
 cd tools/statement-eval

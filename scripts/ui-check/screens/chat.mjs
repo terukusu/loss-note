@@ -604,7 +604,8 @@ export async function flows(kit) {
             );
             if (!r || r.l < 0 || r.t < 0 || r.r > r.w || r.b > r.h)
               throw new Error(`説明の枠が窓の外 ${JSON.stringify(r)}`);
-            anchored = r.near ? 'リンクの吹き出し' : '中央';
+            // 広い形の吹き出し（data-form = wide。#134 が入るまでは付かない）か、下のシート・中央か
+            anchored = r.near ? 'リンクの吹き出し' : '下のシート / 中央';
           }
           if (how === 'back') {
             // 説明の中の言葉をたどる → 戻るで LC（「i」と同じ規則。例 5）

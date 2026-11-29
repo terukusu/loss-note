@@ -751,9 +751,16 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       // 比較のシートの中（閉じている。KEEP-1）
       ['/trades/d1/edit?values=current', '編集で今の値にする'],
     ]);
-    // 札と同じ流れ（判定のカードの答えの一覧の最後）。見える文字は「編集」
+    // 札と同じ流れ（判定のカードの答えの札の後ろ）。見える文字は「編集」
     const taps = all(all(tree, hasClass('taps')), hasClass('taps__edit'))[0] as El;
     expect(all([taps], (e) => e.type === 'a').map(text)).toEqual(['編集']);
+    // 答えの一覧（ul）の外（読み上げの「答え N 項目」に数えない。#283 のレビュー 4）
+    const list = all(
+      tree,
+      (e) => e.type === 'ul' && e.props['aria-label'] === '決済までの行動の答え',
+    )[0] as El;
+    expect(all([list], hasClass('taps__edit'))).toEqual([]);
+    expect(taps.type).toBe('div');
     // チャートの ［編集］ はチャートの並びの後ろ（チャートの上に行を足さない。#131 の D131）
     const charts = all(tree, hasClass('dcharts'))[0] as El;
     const last = charts.children[charts.children.length - 1] as El;

@@ -385,11 +385,13 @@ describe('AC-7: 詳細の 決済までの行動の答え（判定の枠の中、
     const v = verdictOf(tree);
     // 判定の枠の中、理由（あれば）の後に名前つきの一覧
     const ul = one([v], (e) => e.type === 'ul' && e.props['aria-label'] === '決済までの行動の答え');
-    expect(hasClass('taps')(ul)).toBe(true);
+    expect(hasClass('taps__list')(ul)).toBe(true);
+    // 一覧の中は札だけ（札の後ろの ［編集］ は一覧の外 = 読み上げの「答え N 項目」に数えない。#283 のレビュー 4）
+    expect(all([ul], hasClass('taps__edit'))).toEqual([]);
+    expect(all([ul], (e) => e.type === 'li').every(hasClass('taps__item'))).toBe(true);
     const at = childIndex(v, 'taps');
     expect(at).toBeGreaterThan(childIndex(v, 'reasons'));
     expect(at).toBeGreaterThan(childIndex(v, 'ruler'));
-    // 札（札の後ろの ［編集］〔読み上げ「計画と実行を編集」〕の li = taps__edit は数えない。#283）
     return all([ul], (e) => e.type === 'li' && hasClass('taps__item')(e));
   }
   /** 札に見える文字（短い問い。#131 のデザインレビュー a1）と、読み上げの文字（問いの全文 + 外れの印） */

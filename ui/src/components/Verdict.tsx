@@ -89,26 +89,30 @@ export interface VerdictProps {
 function Taps({ items, note, edit }: NonNullable<VerdictProps['taps']>) {
   return (
     <>
-      <ul class="taps" aria-label={TAPS_LABEL}>
-        {items.map((a) => (
-          <li key={a.label} class={a.offPlan ? 'taps__item taps__item--off' : 'taps__item'}>
-            <span class="taps__chip">
-              {/* 「外れ」の字は出さない（何が外れたか読めない。#74 デザインレビュー）。記号と色で示し、読み上げは「計画から外れた」 */}
-              {a.offPlan ? <Icon name="offPlan" /> : null}
-              {/* 問いと答えを分け、答えは語の途中で折らない（360 で「決めてい / た」と割れない。#58 デザインレビュー 2） */}
-              <span class="taps__text" aria-hidden="true">
-                <span class="taps__q">{a.short}:</span> <span class="taps__a">{a.value}</span>
+      {/* 札の一覧は名前つきの ul（読み上げ「答え N 項目」）。［編集］ は一覧の外に置き、外の .taps の流れで札の後ろに並べる（ul は
+          display: contents。#283 のレビュー 4） */}
+      <div class="taps">
+        <ul class="taps__list" aria-label={TAPS_LABEL}>
+          {items.map((a) => (
+            <li key={a.label} class={a.offPlan ? 'taps__item taps__item--off' : 'taps__item'}>
+              <span class="taps__chip">
+                {/* 「外れ」の字は出さない（何が外れたか読めない。#74 デザインレビュー）。記号と色で示し、読み上げは「計画から外れた」 */}
+                {a.offPlan ? <Icon name="offPlan" /> : null}
+                {/* 問いと答えを分け、答えは語の途中で折らない（360 で「決めてい / た」と割れない。#58 デザインレビュー 2） */}
+                <span class="taps__text" aria-hidden="true">
+                  <span class="taps__q">{a.short}:</span> <span class="taps__a">{a.value}</span>
+                </span>
+                <span class="sr-only">
+                  {a.label}: {a.value}
+                </span>
+                {a.offPlan ? <span class="sr-only">{OFF_PLAN_TEXT}</span> : null}
               </span>
-              <span class="sr-only">
-                {a.label}: {a.value}
-              </span>
-              {a.offPlan ? <span class="sr-only">{OFF_PLAN_TEXT}</span> : null}
-            </span>
-          </li>
-        ))}
+            </li>
+          ))}
+        </ul>
         {/* 札の後ろに同じ流れで並べる（行を足さずに、空いていれば最後の札の行に入る。#283） */}
-        {edit ? <li class="taps__edit">{edit}</li> : null}
-      </ul>
+        {edit ? <div class="taps__edit">{edit}</div> : null}
+      </div>
       {note ? <p class="verdict__aside">{note}</p> : null}
     </>
   );

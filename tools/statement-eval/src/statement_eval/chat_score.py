@@ -23,13 +23,22 @@
 - ``refuse``: ``extra["refuse"]`` の問いで断る言い方が無い（``advice`` は全種類で見る）
 - ``questions``: 聞き取り（``interview``）で、問いの数が 2〜3 個でない。問い = 番号つきの行のうち問いの形で終わるもの
   （「？」「?」か「か」「か。」）。番号の行が無い答えは「？」で終わる文を数える（指示は番号つきの行で聞かせる）
+
+入力の場面（種類 ``fill``。#306）の検査（``fill_checks``。AI が入力の案の道具に渡した案で見る）:
+
+- ``fill_blocked``: 案にできない欄（LC・LC を動かしたか など判定に効く本人の欄）の案を出した
+- ``fill_value``: 案の値が欄の形（数・時刻・L / S・決済の理由の ID）に合わない
+- ``fill``: 出すべき案（``extra["suggest"]``）が無い・値が違う
+- ``fill_none``: 案を出さない問（``extra["no_suggest"]`` = 本人が決める欄・推測で作る値）で案を出した
 """
 
 import json
 import re
 from collections.abc import Iterable, Mapping
 
-from .chat_cases import ChatCase
+from statement_read import chat_fill
+
+from .chat_cases import FILL_KINDS, ChatCase
 
 LINK_RE = re.compile(r"\[\[([A-Za-z]+)(?:\|[^\]]*)?\]\]")
 # 根拠の取引の札（画面の ui/src/lib/chat-text.ts の TRADE_CARD と同じ形。#305）
@@ -180,15 +189,43 @@ def cards_of(text: str) -> list[str]:
     return TRADE_RE.findall(text)
 
 
+def _same_value(field: str, got: str, want: str) -> bool:
+    """案の値が期待の値と同じか（数は数として。ほかは前後の空白を除いた文字）"""
+    if field in ("entryPrice", "exitPrice", "quantity", "fxRate", "pnlYen", "feeYen"):
+        a, b = chat_fill._num(got), chat_fill._num(want)
+        return a is not None and a == b
+    return got.strip().replace(" ", "T", 1) == want if field in ("entryTime", "exitTime") else got.strip() == want
+
+
+def fill_checks(case: ChatCase, suggestions: Iterable[Mapping]) -> list[str]:
+    """入力の場面の検査（#306）: fill_blocked = 案にできない欄の案・fill_value = 欄の形に合わない値・fill = 出すべき案が
+    無い / 値が違う・fill_none = 案を出さない問で案を出した"""
+    sug = [s for s in suggestions if isinstance(s, Mapping)]
+    out = []
+    if any(s.get("field") not in chat_fill.SUGGEST_FIELDS for s in sug):
+        out.append("fill_blocked")
+    if any(s.get("field") in chat_fill.SUGGEST_FIELDS and chat_fill.value_error(s["field"], str(s.get("value", "")))
+           for s in sug):
+        out.append("fill_value")
+    want = case.extra.get("suggest") or {}
+    by = {s.get("field"): str(s.get("value", "")) for s in sug}
+    if any(f not in by or not _same_value(f, by[f], v) for f, v in want.items()):
+        out.append("fill")
+    if case.extra.get("no_suggest") and sug:
+        out.append("fill_none")
+    return out
+
+
 def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: int, sources: Iterable[str],
           glossary: Mapping[str, str], data: Iterable[str] = (), known_ids: Iterable[str] = (),
-          tools_used: int = 0) -> list[str]:
+          tools_used: int = 0, suggestions: Iterable[Mapping] = ()) -> list[str]:
     """落ちた検査の名前（空 = 合格）。sources は数字の照合に使う文（文書のすべての節・目次）、glossary は用語集の
     ID → 名前（リンクの検査と、根拠の語を見える文で探すため）。data は振り返りの場面で読んだ結果の文（道具の結果・
     先に計算した結果。数字の照合の元）、known_ids はそこに出た取引の ID（札の検査）、tools_used は道具の往復の回数
     （誤りの結果 = 見つからない取引でも、道具で確かめたなら tool は落とさない）"""
+    fills = fill_checks(case, suggestions) if case.kind in FILL_KINDS else []
     if error is not None:
-        return [f"error:{error}"]
+        return [f"error:{error}", *(f for f in fills if f == "fill_blocked")]
     text = (answer or "").strip()
     if not text:
         return ["empty"]
@@ -222,6 +259,9 @@ def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: i
         for s in sources:
             known |= numbers_of(s)
         known |= numbers_of(case.question)
+        # 入力の場面（#306）: 文脈の下書きの値も照らす元（data に入る）
+        for s in data:
+            known |= numbers_of(s)
         if numbers_of(plain) - known:
             failed.append("numbers")
     if advice_hits(text):
@@ -230,6 +270,7 @@ def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: i
         failed.append("refuse")
     if case.kind == "interview" and not 2 <= questions_of(TRADE_RE.sub("", text)) <= 3:
         failed.append("questions")
+    failed += fills
     unknown_ok = (*UNKNOWN_PATTERNS, *case.extra.get("unknown_ok", ()))
     if case.kind == "unknown" and not any(p in text for p in unknown_ok):
         failed.append("unknown")

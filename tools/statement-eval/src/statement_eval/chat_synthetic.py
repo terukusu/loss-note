@@ -10,12 +10,16 @@ AI の道具の呼び出しの結果として返す（画面の ``core/`` を Py
 - 入力が道具の検査を通らなければ ``bad_input``・往復の上限は呼ぶ側が ``tool_limit``
 
 結果は API と同じ許可リスト（``statement_read.chat_tools.check_result``）を通る形のまま返す。
+
+入力の案の道具 ``suggest_fields``（#306）は ``suggest``: 入力を API と同じ検査（``chat_fill.check_suggest``）に通し、
+通らなければ ``None``（API は答えを止める = bad_tool_input）。通れば案ごとに欄の形（``chat_fill.value_error``）と
+下書きの今の値を照らし、画面と同じ形の結果（出した案の数・出せなかった案）を返す。下書きは変えない
 """
 
 import json
 from pathlib import Path
 
-from statement_read import chat_tools
+from statement_read import chat_fill, chat_tools
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FIXTURE = REPO_ROOT / "tests" / "fixtures" / "records" / "chat-tools.json"
@@ -72,3 +76,24 @@ class Synthetic:
         out = {**self.listing, "match_count": len(rows),
                "trades": rows[: q.get("limit", chat_tools.DEFAULT_FIND_ROWS)]}
         return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+
+
+def suggest(inp, draft: dict) -> str | None:
+    """入力の案の道具の結果（tool_result の content）。入力が API の検査を通らなければ None"""
+    try:
+        checked = chat_fill.check_suggest(inp)
+    except (ValueError, TypeError, KeyError):
+        return None
+    now = {f["field"]: f.get("value") for f in draft.get("fields", [])}
+    shown, rejected = 0, []
+    for s in checked["suggestions"]:
+        field, value = s["field"], s["value"].strip()
+        if field not in now:
+            rejected.append({"field": field, "why": "not_applicable"})
+        elif chat_fill.value_error(field, value):
+            rejected.append({"field": field, "why": "invalid"})
+        elif now[field] == value:
+            rejected.append({"field": field, "why": "same"})
+        else:
+            shown += 1
+    return json.dumps({"shown_count": shown, "rejected": rejected}, ensure_ascii=False, separators=(",", ":"))

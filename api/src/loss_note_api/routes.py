@@ -59,6 +59,7 @@ from loss_note_api import (
     allowlist,
     chart_read,
     charts,
+    chat,
     emotion_tags,
     export,
     position_groups,
@@ -296,8 +297,10 @@ def make_blueprint(
     *,
     allowed: frozenset[str] | None = None,
     read_limits: ReadLimits | None = None,
+    chat_options: dict | None = None,
 ) -> Blueprint:
-    """allowed は許可リスト（``allowlist.policy_for`` の結果。None = 制限しない）"""
+    """allowed は許可リスト（``allowlist.policy_for`` の結果。None = 制限しない）。chat_options は会話の入口の
+    テスト用の引数（``chat.register`` の tools・extra_env・deadline_seconds・max_concurrent。本番は渡さない）"""
     bp = Blueprint("records", __name__, url_prefix="/api")
 
     def build_default(settings: dict | None) -> dict:
@@ -1008,6 +1011,8 @@ def make_blueprint(
     chart_read.register(bp, read_config or statement_read.ReadConfig(None), store, clock, limits)
     # ── AI の利用状況（#62。同じ計上を読むだけ）──
     ai_usage.register(bp, store, clock, limits)
+    # ── 会話（AI チャット。#302・ADR-0029。明細と同じ資格情報の設定・同じ上限 = 同じ財布）──
+    chat.register(bp, read_config or statement_read.ReadConfig(None), store, clock, limits, **(chat_options or {}))
 
     @bp.errorhandler(StoreUnavailable)
     def store_unavailable(e: StoreUnavailable):
@@ -1036,6 +1041,8 @@ def make_unconfigured_blueprint() -> Blueprint:
     @bp.route(statement_read.PATH, methods=["POST"])
     @bp.route(chart_read.PATH, methods=["POST"])
     @bp.route(ai_usage.PATH, methods=["GET"])
+    @bp.route(chat.PATH, methods=["POST"])
+    @bp.route(chat.CONSENT_PATH, methods=["GET", "PUT"])
     @bp.route(export.PATH, methods=["GET"])
     def unavailable(_id: str | None = None, _slot: str | None = None):
         return error(503, "unavailable")

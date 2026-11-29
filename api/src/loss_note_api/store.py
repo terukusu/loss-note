@@ -35,6 +35,8 @@ from loss_note_api.read_limits import USAGE_MAX_DAYS, effective_user_micro
 Doc = dict
 # 心理のタグの選択肢の設定の文書の ID（users/{uid}/settings/ の下。#163）
 EMOTION_SETTINGS_DOC = "emotionTags"
+# 会話（AI チャット）の同意の文書の ID（users/{uid}/settings/ の下。#302・ADR-0029）= {consentVersion, consentedAt}
+CHAT_SETTINGS_DOC = "aiChat"
 Mutate = Callable[[Doc], Doc]
 
 
@@ -210,10 +212,15 @@ class Store(Protocol):
     def get_statement_profile(self, uid: str, key: str) -> Doc | None: ...
     def put_statement_profile(self, uid: str, key: str, doc: Doc, build_default: BuildDefault) -> None: ...
 
-    # 明細の読み取りの 1 日の計上（#44・#51）。利用者の日の文書と全体の日の文書を 1 つのトランザクションで読み、
-    # decide が "ok" のときだけ利用者の回数 + 1・利用者の金額 + reserve_micro・全体の回数 + 1・
-    # 全体の金額 + reserve_micro を書く。decide の結果を返す（同時の要求でも上限を越えて "ok" を返さない）
-    def reserve_read(self, uid: str, day: str, decide: DecideRead, reserve_micro: int) -> str: ...
+    # 会話の同意（#302・ADR-0029）。users/{uid}/settings/aiChat を丸ごと置き換える（会話の中身は持たない）
+    def get_chat_settings(self, uid: str) -> Doc | None: ...
+    def put_chat_settings(self, uid: str, doc: Doc) -> None: ...
+
+    # AI の 1 日の計上（#44・#51。明細・チャートの読み取りと会話 #302 が共有）。利用者の日の文書と全体の日の文書を
+    # 1 つのトランザクションで読み、decide が "ok" のときだけ利用者の回数 + count・利用者の金額 + reserve_micro・
+    # 全体の回数 + count・全体の金額 + reserve_micro を書く。count は 1（既定）か 0（会話の続きの要求。#302）。
+    # decide の結果を返す（同時の要求でも上限を越えて "ok" を返さない）
+    def reserve_read(self, uid: str, day: str, decide: DecideRead, reserve_micro: int, count: int = 1) -> str: ...
     # 送った後に利用者と全体の金額を delta_micro だけ直す（実額 − 予約額。負もある。2 つを 1 回の書き込みで）
     def settle_read(self, uid: str, day: str, delta_micro: int) -> None: ...
     # 使った量（#62）: 利用者の日の文書のうち、日付（文書の ID）が first〜last（両端を含む）のものを日付の順に
@@ -769,7 +776,8 @@ class FirestoreStore:
 
     # ── 明細の読み取りの計上（#44）──
     @_guard
-    def reserve_read(self, uid, day, decide, reserve_micro):
+    def reserve_read(self, uid, day, decide, reserve_micro, count=1):
+        step = 1 if count else 0
         user_ref = self._user(uid).collection(READ_DAYS).document(day)
         spend_ref = self._db().collection(READ_SPEND).document(day)
 
@@ -778,14 +786,14 @@ class FirestoreStore:
             spend_snap = spend_ref.get(transaction=tx)
             user = user_snap.to_dict() if user_snap.exists else {}
             spend = spend_snap.to_dict() if spend_snap.exists else {}
-            count = int(user.get("count", 0))
+            n = int(user.get("count", 0))
             # 欠け・負は「数えられない」として回数 × 予約額に見積もる（#51。多めに数える側）
-            user_spent = effective_user_micro(count, user.get("microUsd"), reserve_micro)
+            user_spent = effective_user_micro(n, user.get("microUsd"), reserve_micro)
             spent = int(spend.get("microUsd", 0))
-            decision = decide(count, user_spent, spent)
+            decision = decide(n, user_spent, spent)
             if decision == "ok":
-                tx.set(user_ref, {"count": count + 1, "microUsd": user_spent + reserve_micro})
-                tx.set(spend_ref, {"count": int(spend.get("count", 0)) + 1, "microUsd": spent + reserve_micro})
+                tx.set(user_ref, {"count": n + step, "microUsd": user_spent + reserve_micro})
+                tx.set(spend_ref, {"count": int(spend.get("count", 0)) + step, "microUsd": spent + reserve_micro})
             return decision
 
         return self._transaction(body)
@@ -863,3 +871,13 @@ class FirestoreStore:
     @_guard
     def put_emotion_settings(self, uid, doc):
         self._user(uid).collection("settings").document(EMOTION_SETTINGS_DOC).set(doc)
+
+    # ── 会話の同意（#302・ADR-0029。設定の文書 current とは別の文書）──
+    @_guard
+    def get_chat_settings(self, uid):
+        snap = self._user(uid).collection("settings").document(CHAT_SETTINGS_DOC).get()
+        return snap.to_dict() if snap.exists else None
+
+    @_guard
+    def put_chat_settings(self, uid, doc):
+        self._user(uid).collection("settings").document(CHAT_SETTINGS_DOC).set(doc)

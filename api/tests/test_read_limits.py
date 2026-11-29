@@ -129,9 +129,11 @@ def test_settled_at_least_each_source():
 
 def test_default_limits():
     d = ReadLimits()
-    assert (d.per_user, d.daily_micro_usd, d.model) == (30, 2_000_000, app_settings.APP_MODEL)
+    # #302（AC-14）: 会話の分だけ上げた既定（EPIC #307 のオーナーの決定。利用者ごと 3.00 USD・全体 5.00 USD）
+    assert (d.per_user, d.daily_micro_usd, d.model) == (30, 5_000_000, app_settings.APP_MODEL)
+    assert d.per_user_micro_usd == 3_000_000
     assert d.reserve_micro_usd == pricing.reserve_micro_usd(app_settings.APP_MODEL, app_settings.APP_MAX_OUTPUT_TOKENS)
-    # 同時の 2 枚目が費用の側で止まらない（2 × 予約額 ≤ 2.00 USD）
+    # 同時の 2 枚目が費用の側で止まらない（2 × 予約額 ≤ 全体の上限）
     assert 2 * d.reserve_micro_usd <= d.daily_micro_usd
 
 
@@ -150,11 +152,12 @@ BYPASS = "bypass.owner@example.com"
 
 
 def test_default_per_user_spend():
-    # 既定 1.00 USD: 全体 2.00 USD の半分で、予約額の 3 回分が入る（同時に 3 枚まで）
+    # 既定 3.00 USD（#302）: 全体 5.00 USD より小さく（1 人の連打・盗まれたトークンで全体を使い切れない）、明細の
+    # 予約額の 10 回分が入る
     d = ReadLimits()
-    assert d.per_user_micro_usd == 1_000_000
-    assert 2 * d.per_user_micro_usd <= d.daily_micro_usd
-    assert 3 * d.reserve_micro_usd <= d.per_user_micro_usd < 4 * d.reserve_micro_usd
+    assert d.per_user_micro_usd == 3_000_000
+    assert d.per_user_micro_usd < d.daily_micro_usd
+    assert 10 * d.reserve_micro_usd <= d.per_user_micro_usd < 11 * d.reserve_micro_usd
     assert d.bypass == frozenset() and d.config_error is None
 
 
@@ -217,8 +220,8 @@ def test_parse_usd(raw, want):
         ({USER_COUNT_VAR: "0"}, "per_user", 0),
         ({USER_COUNT_VAR: "45"}, "per_user", 45),
         ({}, "per_user", 30),
-        ({USER_COUNT_VAR: "", USER_USD_VAR: "", DAILY_USD_VAR: ""}, "daily_micro_usd", 2_000_000),
-        ({}, "per_user_micro_usd", 1_000_000),
+        ({USER_COUNT_VAR: "", USER_USD_VAR: "", DAILY_USD_VAR: ""}, "daily_micro_usd", 5_000_000),
+        ({}, "per_user_micro_usd", 3_000_000),
     ],
 )
 def test_limits_from_env_values(env, field, want):

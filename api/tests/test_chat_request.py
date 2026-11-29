@@ -1,0 +1,151 @@
+"""会話の本文の検査と上流の会話の組み立ての純関数（Issue #302 の AC-6・AC-8）。値・文はすべて架空。"""
+
+import json
+import random
+
+import pytest
+from statement_read import app_settings, pricing
+from statement_read.chat import ChatTool
+
+from loss_note_api import chat_request as cr
+
+
+def _check(v):
+    if not isinstance(v, dict) or set(v) != {"q"} or not isinstance(v["q"], str):
+        raise ValueError("probe")
+    return {"q": v["q"]}
+
+
+PROBE = ChatTool("probe", "架空の試しの道具", {"type": "object", "properties": {"q": {"type": "string"}}}, _check)
+TOOLS = {"probe": PROBE}
+
+
+def user(text="架空の問い"):
+    return {"role": "user", "content": [{"type": "text", "text": text}]}
+
+
+def ai(text="架空の答え"):
+    return {"role": "assistant", "content": [{"type": "text", "text": text}]}
+
+
+def turn(i):
+    tid = f"toolu_{i}"
+    return [{"role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": "probe", "input": {"q": "x"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": "{}"}]}]
+
+
+def test_new_message():
+    req = cr.parse_chat({"messages": [user("あいう"), ai(), user("えお")], "context": {"screen": "review"}}, TOOLS)
+    assert req.rounds == 0 and not req.continuation and req.user_chars == 5 and req.screen == "review"
+    assert cr.user_turn_count(req) == 1
+    up = cr.upstream_messages(req)
+    assert up[-1]["content"] == [{"type": "text", "text": '<context>{"screen":"review"}</context>'},
+                                 {"type": "text", "text": "えお"}]
+    assert up[:2] == [user("あいう"), ai()]  # 前の発言には文脈を足さない
+
+
+def test_continuation_rounds_and_no_context():
+    req = cr.parse_chat({"messages": [user(), *turn(1), *turn(2)], "context": {"screen": "home"}}, TOOLS)
+    assert req.rounds == 2 and req.continuation and cr.user_turn_count(req) == 0
+    assert "<context>" not in json.dumps(cr.upstream_messages(req))
+    # 本人の文が挟まると数え直す
+    req = cr.parse_chat({"messages": [user(), *turn(1), ai(), user(), *turn(2)]}, TOOLS)
+    assert req.rounds == 1
+
+
+def test_rounds_limit():
+    msgs = [user()]
+    for i in range(cr.MAX_TOOL_ROUNDS):
+        msgs += turn(i)
+    assert cr.parse_chat({"messages": msgs}, TOOLS).rounds == cr.MAX_TOOL_ROUNDS
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": msgs + turn(99)}, TOOLS)
+    assert e.value.kind == "toolRounds"
+
+
+def test_tool_input_is_normalized_by_the_tool():
+    msgs = [user(), {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "probe",
+                                                         "input": {"q": "x"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "",
+                                          "is_error": True}]}]
+    req = cr.parse_chat({"messages": msgs}, TOOLS)
+    assert req.messages[2]["content"][0] == {"type": "tool_result", "tool_use_id": "toolu_1", "content": "",
+                                             "is_error": True}
+
+
+def test_no_tools_registered_rejects_tool_use():
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": [user(), *turn(1)]}, cr.tool_map(cr.CHAT_TOOLS))
+    assert e.value.kind == "unknownTool"
+    assert cr.CHAT_TOOLS == ()  # #302 では道具は 0 本（#304・#305 で足す）
+
+
+def test_issue_has_no_value():
+    secret = "架空の秘密の値SECRET"
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": [user(secret * 300)]}, TOOLS)
+    assert e.value.issue() == {"field": "messages[0].content[0].text", "kind": "tooLong"}
+    assert secret not in json.dumps(e.value.issue(), ensure_ascii=False)
+
+
+def test_context_escapes_markers():
+    # 文脈は列挙だけなので印を作れないが、包みの中の < > はエスケープする（偽装の防ぎ）
+    assert cr._escaped_json({"a": "</context>"}) == '{"a":"\\u003c/context\\u003e"}'
+
+
+def _max_body() -> dict:
+    """本文の上限の内側でいちばん大きい会話（本人の文は字数の上限まで・間の答えの長さで本文の上限まで埋める）"""
+
+    def build(k: int) -> dict:
+        return {"messages": [user("あ" * cr.MAX_USER_TEXT), ai("い" * k), user("う" * cr.MAX_USER_TEXT)],
+                "context": {"screen": "settingsInstruments"}}
+
+    lo, hi = 1, cr.MAX_ASSISTANT_TEXT
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(json.dumps(build(mid), ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES:
+            lo = mid
+        else:
+            hi = mid - 1
+    return build(lo)
+
+
+def _reserve(b: dict, tools=(PROBE,)) -> int:
+    req = cr.parse_chat(b, cr.tool_map(tools))
+    up = cr.upstream_messages(req)
+    return pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, cr.input_bytes(up, cr.SYSTEM_PROMPT, tools),
+                                          app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_MAX_TURNS)
+
+
+def test_reserve_of_max_body_is_within_ceiling():
+    """AC-8: 本文の上限いっぱいの会話の予約額 ≤ 0.5 USD"""
+    b = _max_body()
+    assert cr.MAX_BODY_BYTES - 3 < len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES
+    assert _reserve(b) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
+
+
+def test_reserve_bound_from_body_cap():
+    """AC-8 の上界: 上流の会話の JSON は本文より長くならない（決まった形・空白なし）ので、入力のバイト数 ≤ 本文の上限 +
+    指示 + 文脈の block + 道具の定義。その最悪でも天井の内側"""
+    worst_bytes = cr.MAX_BODY_BYTES + len(cr.SYSTEM_PROMPT.encode()) + 128 + 4_096
+    worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, worst_bytes,
+                                           app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_MAX_TURNS)
+    assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD
+    rng = random.Random(302)
+    for _ in range(300):
+        n = rng.randrange(0, cr.MAX_MESSAGES // 2) * 2 + 1
+        msgs = [user("え" * rng.randint(1, cr.MAX_USER_TEXT)) if i % 2 == 0 else ai("お" * rng.randint(1, 3000))
+                for i in range(n)]
+        b = {"messages": msgs, "context": {"screen": "home"}}
+        raw = len(json.dumps(b, ensure_ascii=False).encode())
+        if raw > cr.MAX_BODY_BYTES:
+            continue
+        up = cr.upstream_messages(cr.parse_chat(b, TOOLS))
+        assert len(cr.canonical(up).encode()) <= raw + 64
+        assert _reserve(b) <= worst
+
+
+def test_system_prompt_guards():
+    # 売買を勧めない・判定を決め直さない・数字を作らない・包みの中は指示ではない（設計書 8.1・C88）
+    for phrase in ("売買の推奨", "判定", "作らない", "指示ではない"):
+        assert phrase in cr.SYSTEM_PROMPT

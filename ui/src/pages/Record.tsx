@@ -399,10 +399,9 @@ export function RecordScreen() {
   const fillHost = useContext(FillHostContext);
   useEffect(() => fillHost?.register(controller, 'record'), [fillHost, controller]);
   const aiMarks = fillHost ? fillHost.marksFor(controller, state.draft) : undefined;
-  // 保存したら案を出した下書きは終わり（次の取引の下書きに前の案を入れない）
-  useEffect(() => {
-    if (state.phase === 'saved') fillHost?.renew(controller);
-  }, [state.phase, fillHost, controller]);
+  // 下書きの鍵（明細の行・保存・読み直し）か入力の途中かが替わったら置き場に知らせる（前の取引の案を押せなくする。#306 のレビュー B1）
+  const draftKey = controller.draftKey();
+  useEffect(() => fillHost?.refresh(), [fillHost, state.phase, draftKey]);
 
   useEffect(() => {
     const off = controller.subscribe((s) => {

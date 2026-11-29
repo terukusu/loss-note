@@ -21,7 +21,7 @@ import {
   SUGGEST_TOOL,
   suggestResultText,
   unavailableText,
-  undoActions,
+  undoable,
   wireDraftOf,
 } from '../../ui/src/lib/chat-fill';
 import { createFillHost, type FillTarget } from '../../ui/src/lib/chat-fill-host';
@@ -78,16 +78,40 @@ const viewOf = (d: Draft, ctx: DraftContext = CAPITAL_1M): FillView => ({
 /** 偽の入れ先（readDraft はそのまま。update を数える） */
 function fakeTarget(d0: Draft, ctx: DraftContext = CAPITAL_1M) {
   let d = d0;
+  let key = 0;
+  let phase = 'editing';
   const updates: DraftAction[] = [];
   const target: FillTarget = {
-    getState: () => ({ phase: 'editing', draft: d, read: readDraft(d, ctx) }),
+    getState: () => ({ phase, draft: d, read: readDraft(d, ctx) }),
     update(a) {
       updates.push(a);
       d = applyDraft(d, a);
     },
     readAfter: (a) => readDraft(applyDraft(d, a), ctx),
+    draftKey: () => String(key),
+    fillMemo: (fields) => ({
+      draft: Object.fromEntries(fields.map((f) => [f, d[f]])),
+      marks: null,
+      touched: [],
+      manualTouched: [],
+      gapSlip: d.gapSlip,
+    }),
+    restoreFill(memo, fields) {
+      for (const f of fields)
+        target.update({ type: 'set', field: f, value: memo.draft[f] } as DraftAction);
+    },
   };
-  return { target, updates, draft: () => d };
+  return {
+    target,
+    updates,
+    draft: () => d,
+    nextDraft: () => {
+      key += 1;
+    },
+    setPhase: (p: string) => {
+      phase = p;
+    },
+  };
 }
 
 const OPTION_INST: InstrumentRecord = {
@@ -302,7 +326,7 @@ describe('カード・戻し・印（AC-4・AC-5）', () => {
     ]);
   });
 
-  it('［元に戻す］ は入れた値のままの欄だけ戻す（例 #3・#4）', () => {
+  it('［元に戻す］ は入れた値のままの欄だけ・入れた順の逆に戻す（例 #3・#4）', () => {
     const undo = [
       { field: 'feeYen', before: '', value: '220' },
       { field: 'pnlYen', before: '-100', value: '-5000' },
@@ -312,10 +336,7 @@ describe('カード・戻し・印（AC-4・AC-5）', () => {
       type: 'fill',
       values: { feeYen: '220', pnlYen: '-4999', side: 'S' },
     });
-    expect(undoActions(d, undo)).toEqual([
-      { type: 'set', field: 'feeYen', value: '' },
-      { type: 'set', field: 'side', value: null },
-    ]);
+    expect(undoable(d, undo).map((u) => u.field)).toEqual(['side', 'feeYen']);
   });
 
   it('印「AI の案」は入れた値のままの欄だけ（AC-5）', () => {
@@ -407,7 +428,7 @@ describe('会話の controller の入力の案', () => {
     expect(host.marksFor(t.target, t.draft())).toEqual({ feeYen: 'ai' });
     const after = c.getState().entries.find((e) => e.fill)?.fill;
     expect(after?.items.map((i) => i.status)).toEqual(['applied', 'pending']);
-    expect(after?.undo).toEqual([{ field: 'feeYen', before: '', value: '220' }]);
+    expect(after?.undo).toMatchObject([{ field: 'feeYen', before: '', value: '220' }]);
     expect(c.getState().announce?.text).toContain('手数料 に AI の案を入れました');
 
     c.undoFill(entry?.id ?? -1);
@@ -503,17 +524,23 @@ describe('会話の controller の入力の案', () => {
     expect(t.updates).toEqual([]);
   });
 
-  it('保存して下書きを作り直したら（renew）前の案は押しても入らない', async () => {
+  it('下書きの鍵が替わったら（明細の次の行・保存）前の案は押しても入らない・保存中も押せない（B1・N2）', async () => {
     const { t, c, host } = setup([toolUse('toolu_1', { suggestions: [FEE] }), answer('案です')]);
     c.open();
     await flush();
     c.send('手伝って', { screen: 'record' });
     await flush(80);
     const id = c.getState().entries.find((e) => e.fill)?.id ?? -1;
-    host.renew(t.target);
-    expect(c.getState().fillTarget).not.toBe(
-      c.getState().entries.find((e) => e.fill)?.fill?.target,
-    );
+    const slot = c.getState().entries.find((e) => e.fill)?.fill?.target;
+    t.setPhase('saving');
+    host.refresh();
+    expect(c.getState().fillTarget).toBeNull();
+    c.applyFill(id);
+    expect(t.updates).toEqual([]);
+    t.setPhase('editing');
+    t.nextDraft();
+    host.refresh();
+    expect(c.getState().fillTarget).not.toBe(slot);
     c.applyFill(id);
     expect(t.updates).toEqual([]);
   });
@@ -587,6 +614,32 @@ describe('記録する・編集の画面の controller の readAfter', () => {
     expect(JSON.stringify(viaAi.c.getState().read.body)).not.toContain('"ai"');
     viaAi.c.update({ type: 'set', field: 'feeYen', value: '230' });
     expect(host.marksFor(viaAi.c, viaAi.c.getState().draft)).toEqual({});
+  });
+
+  it('編集の画面: 案を入れて ［元に戻す］ と、本文・判定が入れる前と同じ（B2）', async () => {
+    const fake = createFakeApi({
+      trades: [STORED_E1],
+      instruments: [US30],
+      chatConsented: true,
+      chats: [toolUse('toolu_1', { suggestions: [{ ...FEE, value: '330' }] }), answer('案です')],
+    });
+    const c = createEditController({ api: fake.api, id: STORED_E1.id });
+    await c.load();
+    const before = c.getState();
+    const host = createFillHost();
+    host.register(c, 'edit');
+    const chat = createChatController({ api: fake.api, now: () => 1_800_000_000_000, fill: host });
+    chat.open();
+    await flush();
+    chat.send('手数料は 330 円', { screen: 'tradeEdit', tradeId: STORED_E1.id });
+    await flush(80);
+    const id = chat.getState().entries.find((e) => e.fill)?.id ?? -1;
+    chat.applyFill(id);
+    expect(c.getState().draft.feeYen).toBe('330');
+    chat.undoFill(id);
+    expect(c.getState().draft.feeYen).toBe(before.draft.feeYen);
+    expect(c.getState().read.body).toEqual(before.read.body);
+    expect(c.getState().preview).toEqual(before.preview);
   });
 
   it('編集の画面: 読むだけで下書きは変わらない', async () => {

@@ -64,7 +64,10 @@ class Synthetic:
         rows = []
         for row in self.listing["trades"]:
             detail = json.loads(self.details[row["id"]])
-            if "grade" in q and (row["grade"] or "none") != q["grade"]:
+            if q.get("grade") == "off":
+                if row["grade"] not in ("B", "riskyWin", "C"):
+                    continue
+            elif "grade" in q and (row["grade"] or "none") != q["grade"]:
                 continue
             if "breach" in q and q["breach"] not in {r["kind"] for r in detail["reasons"]}:
                 continue

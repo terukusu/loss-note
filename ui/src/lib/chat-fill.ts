@@ -200,6 +200,8 @@ export function parseSuggestInput(input: unknown): SuggestInput | null {
   for (const s of items as unknown[]) {
     if (typeof s !== 'object' || s === null) return null;
     const o = s as Record<string, unknown>;
+    // 鍵は 3 つちょうど（API の check_suggest と同じ。#306 のレビュー N3）
+    if (Object.keys(o).sort().join() !== 'field,reason,value') return null;
     const field = o.field;
     const value = text(o.value, MAX_VALUE);
     const reason = text(o.reason, MAX_REASON);
@@ -322,8 +324,8 @@ export interface FillItem {
 
 /** 答えの下のカードの組（どの下書きの案か） */
 export interface FillSet {
-  /** 案を出した下書き（記録する・編集の画面の controller ごとの番号） */
-  readonly target: number;
+  /** 案を出した下書きの場所（controller ごとの番号と下書きの鍵。chat-fill-host.ts の slotOf） */
+  readonly target: string;
   readonly form: FillForm;
   readonly items: readonly FillItem[];
   /** 直前に入れた欄（［元に戻す］ の戻し先。入れる前の値と入れた値） */
@@ -334,6 +336,8 @@ export interface UndoEntry {
   readonly field: SuggestField;
   readonly before: string;
   readonly value: string;
+  /** 入れる前の欄の値・明細の印・触った印（controller の fillMemo。［元に戻す］ で印ごと戻す。#306 のレビュー B2） */
+  readonly memo?: unknown;
 }
 
 /** 検査を通った案 → カードの 1 件 */
@@ -366,18 +370,9 @@ export function mergeItems(
   return [...out, ...next].slice(0, MAX_SUGGESTIONS);
 }
 
-/** ［元に戻す］ の更新（入れた値のままの欄だけ、入れる前の値に。本人がその後に直した欄は戻さない） */
-export function undoActions(draft: Draft, undo: readonly UndoEntry[]): DraftAction[] {
-  const out: DraftAction[] = [];
-  for (const u of undo) {
-    if (rawOf(draft, u.field) !== u.value) continue;
-    if (u.field === 'side') {
-      out.push({ type: 'set', field: 'side', value: u.before === '' ? null : (u.before as Side) });
-    } else if (u.field === 'exitReason') {
-      out.push({ type: 'set', field: 'exitReason', value: u.before as ExitReason });
-    } else out.push({ type: 'set', field: u.field, value: u.before } as DraftAction);
-  }
-  return out;
+/** ［元に戻す］ で戻す欄（入れた値のままの欄だけ。本人がその後に書き換えた欄は戻さない）。入れた順の逆 */
+export function undoable(draft: Draft, undo: readonly UndoEntry[]): UndoEntry[] {
+  return undo.filter((u) => rawOf(draft, u.field) === u.value).reverse();
 }
 
 /** 印「AI の案」（入れた値のままの欄だけ。保存の本文・判定には入らない） */

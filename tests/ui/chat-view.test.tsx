@@ -367,7 +367,7 @@ describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
 
 describe('入力の案のカード（#306）', () => {
   const fill = {
-    target: 7,
+    target: '7:0:0',
     form: 'record' as const,
     items: [
       {
@@ -397,7 +397,7 @@ describe('入力の案のカード（#306）', () => {
 
   it('答えの下に 欄の名前・今の値 → 案の値・理由と ［入れる］・［全部入れる］。押すと entry と欄を渡す', () => {
     const onApplyFill = vi.fn();
-    const tree = expand(ChatBody(props({ entries, fillTarget: 7 }, { onApplyFill })));
+    const tree = expand(ChatBody(props({ entries, fillTarget: '7:0:0' }, { onApplyFill })));
     const [sec] = all(tree, (e) => e.props['aria-label'] === '入力の案');
     expect(text(sec ?? [])).toContain('手数料— → から220');
     expect(text(sec ?? [])).toContain('架空の理由');
@@ -431,7 +431,10 @@ describe('入力の案のカード（#306）', () => {
     const tree = expand(
       ChatBody(
         props(
-          { entries: [entries[0] as never, { ...entries[1], fill: done } as never], fillTarget: 7 },
+          {
+            entries: [entries[0] as never, { ...entries[1], fill: done } as never],
+            fillTarget: '7:0:0',
+          },
           { onUndoFill },
         ),
       ),

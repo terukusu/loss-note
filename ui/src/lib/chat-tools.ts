@@ -24,6 +24,7 @@ import {
   reviewByReason,
   reviewByReflection,
   reviewPeriod,
+  runKindOf,
 } from '../../../core/review';
 import type { StoredPositionGroup } from '../../../core/review-group';
 import { badgeModel } from './badge';
@@ -58,6 +59,12 @@ export const MAX_TOOL_ROUNDS = 4;
 
 export const GRADE_KEYS = ['A', 'safeWin', 'B', 'riskyWin', 'C', 'none'] as const;
 export type GradeFilter = (typeof GRADE_KEYS)[number];
+/**
+ * find_trades の判定の絞り込み（判定のほかに off = 崩れの取引 = 計画どおりでない判定（B・危ない勝ち・C）。振り返りの
+ * 「崩れの取引」と同じ runKindOf。件数を AI に数えさせない。2 回目の評価の v04）
+ */
+export const FIND_GRADES = [...GRADE_KEYS, 'off'] as const;
+export type FindGrade = (typeof FIND_GRADES)[number];
 export const RULER_KINDS = ['entry', 'plannedLc', 'movedLc', 'exit', 'tp', 'noLc'] as const;
 export const TOOL_ERRORS = [
   'not_found',
@@ -90,7 +97,7 @@ export interface PeriodInput {
   readonly include_imports?: boolean;
 }
 export interface FindInput extends PeriodInput {
-  readonly grade?: GradeFilter;
+  readonly grade?: FindGrade;
   readonly breach?: BreachKind;
   readonly emotion?: EmotionTagId;
   readonly instrument?: string;
@@ -142,8 +149,8 @@ export function parseToolCall(name: string, input: unknown): ToolCall | null {
       if (!p) return null;
       const out: { -readonly [K in keyof FindInput]: FindInput[K] } = { ...p };
       if ('grade' in input) {
-        if (!(GRADE_KEYS as readonly unknown[]).includes(input.grade)) return null;
-        out.grade = input.grade as GradeFilter;
+        if (!(FIND_GRADES as readonly unknown[]).includes(input.grade)) return null;
+        out.grade = input.grade as FindGrade;
       }
       if ('breach' in input) {
         if (!(BREACH_KINDS as readonly unknown[]).includes(input.breach)) return null;
@@ -436,7 +443,12 @@ export function findTradesResult(
     const item = items[i];
     if (!item) return;
     if (item.imported && !includeImports) return;
-    if (p.grade !== undefined && (item.grade ?? 'none') !== p.grade) return;
+    if (
+      p.grade === 'off'
+        ? runKindOf(item.grade ?? null) !== 'off'
+        : p.grade !== undefined && (item.grade ?? 'none') !== p.grade
+    )
+      return;
     if (p.breach !== undefined && !(item.reasons ?? []).includes(p.breach)) return;
     if (p.emotion !== undefined && !(item.emotions ?? []).includes(p.emotion)) return;
     const trade = unitTrade(u);

@@ -232,6 +232,8 @@ function TradeEditScreen({
   // 入力の案（#306）: 画面にいる間だけ下書きを会話の置き場に登録する（AI の案を押したときだけ update で入る）
   const fillHost = useContext(FillHostContext);
   useEffect(() => fillHost?.register(controller, 'edit'), [fillHost, controller]);
+  // 入力の途中か（保存中は押せない）が替わったら置き場に知らせる
+  useEffect(() => fillHost?.refresh(), [fillHost, state.phase]);
   const aiMarks = fillHost ? fillHost.marksFor(controller, state.draft) : undefined;
   useEffect(() => {
     const off = controller.subscribe(setState);

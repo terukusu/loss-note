@@ -37,6 +37,9 @@ PERIOD_KEYS = ("1d", "7d", "1m", "3m", "custom")
 # 判定（core/judge.ts の Grade）と判定なし
 GRADES = ("A", "safeWin", "B", "riskyWin", "C")
 GRADE_KEYS = (*GRADES, "none")
+# find_trades の判定の絞り込み（off = 崩れの取引 = B・危ない勝ち・C。振り返りの「崩れの取引」と同じ。件数を AI に
+# 数えさせない）
+FIND_GRADES = (*GRADE_KEYS, "off")
 # 崩れ方（core/review.ts の BREACH_KINDS。5.3 の表の順）
 BREACH_KINDS = ("noLc", "lcCancelled", "lcWidened", "timeframeLonger", "heldPastLc", "overRisk", "amountBasedLc",
                 "averagingDown")
@@ -108,7 +111,7 @@ def check_review_period(v: Any) -> dict:
 def check_find_trades(v: Any) -> dict:
     v = _keys(v, ("period", "from", "to", "include_imports", "grade", "breach", "emotion", "instrument", "limit"))
     out = _period(v)
-    for key, allowed in (("grade", GRADE_KEYS), ("breach", BREACH_KINDS), ("emotion", EMOTION_IDS)):
+    for key, allowed in (("grade", FIND_GRADES), ("breach", BREACH_KINDS), ("emotion", EMOTION_IDS)):
         if key in v:
             if v[key] not in allowed:
                 raise _bad()
@@ -148,9 +151,9 @@ FIND_TRADES = ChatTool(
     "答えで取引を挙げるときは行の id を [[trade:id]] で書く",
     {"type": "object", "properties": {
         **_PERIOD_PROPS,
-        "grade": {"type": "string", "enum": list(GRADE_KEYS),
+        "grade": {"type": "string", "enum": list(FIND_GRADES),
                   "description": "判定で絞る（A = いい損失・safeWin = 計画どおりの勝ち・B = 悪い損失・"
-                                 "riskyWin = 危ない勝ち・C = 極悪な損失・none = 判定なし）"},
+                                 "riskyWin = 危ない勝ち・C = 極悪な損失・none = 判定なし・off = 崩れの取引すべて）"},
         "breach": {"type": "string", "enum": list(BREACH_KINDS), "description": "崩れ方で絞る"},
         "emotion": {"type": "string", "enum": list(EMOTION_IDS), "description": "心理のタグで絞る"},
         "instrument": {"type": "string", "description": "銘柄の名前に含む文字で絞る"},

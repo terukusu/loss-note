@@ -469,6 +469,15 @@ export interface RecordState {
   readonly chartUnread?: number;
 }
 
+/** AI の入力の案の ［元に戻す］ の戻し先（欄の値・明細の印・触った印・窓・滑りの答え。#306 のレビュー B2） */
+export interface FillMemo {
+  readonly draft: Partial<Draft>;
+  readonly marks: Partial<Record<DraftField, FieldMark | undefined>> | null;
+  readonly touched: readonly DraftField[];
+  readonly manualTouched: readonly DraftField[];
+  readonly gapSlip: Draft['gapSlip'];
+}
+
 export interface RecordController {
   getState(): RecordState;
   /** 購読（すぐに今の状態を 1 回知らせる）。やめる関数を返す */
@@ -480,6 +489,12 @@ export interface RecordController {
    * 欄の誤り・足りない欄は readDraft のまま（保存の門の知らせは足さない）
    */
   readAfter(action: DraftAction): DraftReading;
+  /** 下書きの鍵（取引・明細の行・世代。AI の入力の案を作った下書きと今の下書きが同じか。#306 のレビュー B1） */
+  draftKey(): string;
+  /** 欄の値・印・触った印を覚える（AI の案を入れる直前。［元に戻す］ の戻し先。#306 のレビュー B2） */
+  fillMemo(fields: readonly DraftField[]): FillMemo;
+  /** 覚えた値・印・触った印に戻す（AI の案の ［元に戻す］）。明細の時間帯の確かめの門・損益の出どころも入れる前に戻る */
+  restoreFill(memo: FillMemo, fields: readonly DraftField[]): void;
   save(): Promise<void>;
   /** [次の取引を記録]: 空の入力に戻す（既定は今保存した取引から。API は読み直さない） */
   next(): void;
@@ -692,6 +707,11 @@ export function createRecordController(deps: {
   let uncertain: TradeRecord | null = null;
   /** 読み取りの世代（新しい読み取り・やめた・離れたで進め、古い応答を捨てる） */
   let readGen = 0;
+  /**
+   * 下書きの世代（AI の入力の案の鍵。#306 のレビュー B1）。明細の次の行・保存・次の取引・手入力・ポジションの分け直しで進める
+   * （明細の読み直し・削除・戻しは readGen が進む）。案を作ったときの鍵と今の鍵が違えば、前の案のカードは押せない
+   */
+  let draftGen = 0;
   let readAbort: AbortController | null = null;
   /** 貼った後に利用者が触った欄（応答で上書きしない） */
   let touched = new Set<DraftField>();
@@ -1296,6 +1316,7 @@ export function createRecordController(deps: {
   const showRow = (st: StatementState, index: number, notice: string | null) => {
     const row = st.rows[index];
     if (!row) return;
+    draftGen++;
     touched = new Set();
     // 足した明細の足は今の件のもの（次の件へ持ち越さない。#260）
     endLegAdd();
@@ -2384,6 +2405,7 @@ export function createRecordController(deps: {
   const next = () => {
     const saved = state.saved;
     if (state.phase !== 'saved' || !saved) return;
+    draftGen++;
     dropBulk();
     endLegAdd();
     legSheets = 0;
@@ -2486,7 +2508,8 @@ export function createRecordController(deps: {
       };
       // 保存したチャートは捨てる（次の取引・次の行の枠は空。1 取引 = その取引のチャート）
       clearCharts();
-      // 明細の残りの行があれば、次の行で下書きを作り直す（C20。R7）
+      // 明細の残りの行があれば、次の行で下書きを作り直す（C20。R7）。保存した取引の下書きは終わり（#306 のレビュー B1）
+      draftGen++;
       const st = state.statement;
       if (st && st.phase === 'ready' && st.index + 1 < st.rows.length) {
         const saved = st.index;
@@ -2642,6 +2665,48 @@ export function createRecordController(deps: {
     readAfter(action) {
       const next = { ...state, draft: applyDraft(state.draft, action) };
       return readDraft(next.draft, draftCtxOf(next));
+    },
+    draftKey: () => `${readGen}:${draftGen}`,
+    fillMemo(fields) {
+      const st = state.statement;
+      return {
+        draft: Object.fromEntries(fields.map((f) => [f, state.draft[f]])) as Partial<Draft>,
+        marks: st ? Object.fromEntries(fields.map((f) => [f, st.marks[f]])) : null,
+        touched: fields.filter((f) => touched.has(f)),
+        manualTouched: fields.filter((f) => manualTouched.has(f)),
+        gapSlip: state.draft.gapSlip,
+      };
+    },
+    restoreFill(memo, fields) {
+      if (state.phase !== 'editing') return;
+      const values: Partial<Record<DraftField, unknown>> = {};
+      for (const f of fields) values[f] = memo.draft[f];
+      // 案を入れて「窓・滑りでしたか」の問いが消え、答えが消えた: 問いが戻れば答えも戻す（#306 のレビュー N1）
+      if (state.draft.gapSlip === 'unanswered' && memo.gapSlip !== 'unanswered') {
+        values.gapSlip = memo.gapSlip;
+      }
+      for (const f of fields) {
+        if (memo.touched.includes(f)) touched.add(f);
+        else touched.delete(f);
+        if (memo.manualTouched.includes(f)) manualTouched.add(f);
+        else manualTouched.delete(f);
+      }
+      const st = state.statement;
+      let marks = st?.marks;
+      if (st && memo.marks) {
+        const m: Partial<Record<DraftField, FieldMark>> = { ...st.marks };
+        for (const f of fields) {
+          const was = memo.marks[f];
+          if (was === undefined) delete m[f];
+          else m[f] = was;
+        }
+        marks = m;
+      }
+      set({
+        draft: { ...state.draft, ...(values as Partial<Draft>) },
+        ...(st && marks ? { statement: { ...st, marks } } : {}),
+        error: null,
+      });
     },
     subscribe(fn) {
       listeners.add(fn);
@@ -2954,6 +3019,7 @@ export function createRecordController(deps: {
     startManual() {
       if (state.phase !== 'editing') return;
       if (state.manual === true && state.stage === 'review') return;
+      draftGen++;
       dropBulk();
       // キャンセルの文は手入力の要約に持ち込まない（#166）
       set({ manual: true, stage: 'review', readCancelled: false });

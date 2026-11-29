@@ -67,11 +67,11 @@ import {
   type SuggestField,
   suggestResultText,
   type UndoEntry,
-  undoActions,
+  undoable,
   type WireDraft,
   wireDraftOf,
 } from './chat-fill';
-import type { CurrentTarget, FillHost } from './chat-fill-host';
+import { type CurrentTarget, type FillHost, slotOf } from './chat-fill-host';
 import { type AssistantBlock, isAbort, readChatStream } from './chat-stream';
 import { chatPlainText } from './chat-text';
 import { createToolRunner, type ToolOutcome, type ToolRunner } from './chat-tool-runner';
@@ -142,8 +142,11 @@ export interface ChatState {
   readonly usage: AiUsageBody | null;
   /** 発言の欄の書きかけ（記憶の中だけ。閉じても残し、ログアウトで捨てる） */
   readonly draft: string;
-  /** 今開いている下書き（記録する・編集の画面）の番号（案のカードを押せるのは、案を出した下書きと同じときだけ。#306） */
-  readonly fillTarget: number | null;
+  /**
+   * 今開いている下書き（記録する・編集の画面）の場所（chat-fill-host.ts の slotOf。入力の途中でなければ null）。案のカードを
+   * 押せるのは、案を出した下書きの場所と同じときだけ（#306。明細の次の行・保存・読み直しで替わる = レビュー B1）
+   */
+  readonly fillTarget: string | null;
 }
 
 export const INITIAL_CHAT: ChatState = {
@@ -263,7 +266,7 @@ export function createChatController(deps: ChatDeps): ChatController {
 
   // 入力の案（#306）: 今開いている下書き
   const fillHost = deps.fill;
-  const fillNow = () => fillHost?.current()?.id ?? null;
+  const fillNow = () => slotOf(fillHost?.current() ?? null);
   state = { ...state, fillTarget: fillNow() };
   fillHost?.subscribe(() => {
     const id = fillNow();
@@ -305,11 +308,10 @@ export function createChatController(deps: ChatDeps): ChatController {
   /** 案の組を替える（答えの entry の fill） */
   const setFill = (entryId: number, fill: FillSet) =>
     set({ entries: state.entries.map((e) => (e.id === entryId ? { ...e, fill } : e)) });
-  /** 案を出した下書きが今開いていて、入力の途中か */
+  /** 案を出した下書きが今開いていて、入力の途中か（場所が同じ = 同じ取引・同じ行・同じ世代） */
   const fillTargetOf = (fill: FillSet): CurrentTarget | null => {
     const cur = fillHost?.current() ?? null;
-    if (!cur || cur.id !== fill.target || cur.target.getState().phase !== 'editing') return null;
-    return cur;
+    return slotOf(cur) === fill.target ? cur : null;
   };
   const announce = (text: string) => {
     seq += 1;
@@ -479,6 +481,7 @@ export function createChatController(deps: ChatDeps): ChatController {
     runner.begin();
     // 記録する・編集の画面の今の下書き（#306。送る前に 1 回組む。道具の往復の間はシートが開いていて下書きは変わらない）
     const cur = fillFor(ctx);
+    const curSlot = slotOf(cur);
     const wdraft: WireDraft | undefined = cur
       ? wireDraftOf(cur.form, cur.target.getState().draft, cur.target.getState().read)
       : undefined;
@@ -616,8 +619,8 @@ export function createChatController(deps: ChatDeps): ChatController {
         text: shown,
         ...(facts.length > 0 ? { facts } : {}),
         ...(refs.length > 0 ? { refs } : {}),
-        ...(cur && fillItems.length > 0
-          ? { fill: { target: cur.id, form: cur.form, items: fillItems } }
+        ...(cur && curSlot !== null && fillItems.length > 0
+          ? { fill: { target: curSlot, form: cur.form, items: fillItems } }
           : {}),
       };
       set({ entries: [...state.entries, ...added, ai], turn: null, failed: null });
@@ -726,10 +729,12 @@ export function createChatController(deps: ChatDeps): ChatController {
           return { ...item, status: 'failed', note: rejectText(why ?? 'invalid', err) };
         }
         const before = rawOf(view.draft, item.field);
+        // 入れる前の値・明細の印・触った印を覚える（［元に戻す］ で印ごと戻す。#306 のレビュー B2）
+        const memo = cur.target.fillMemo([item.field]);
         // 印の値を先に覚える（update の知らせで描き直す画面が同じ値を読む）
-        fillHost?.remember(cur.id, item.field, item.value);
+        fillHost?.remember(fill.target, item.field, item.value);
         cur.target.update(action);
-        undo.push({ field: item.field, before, value: item.value });
+        undo.push({ field: item.field, before, value: item.value, memo });
         return { ...item, status: 'applied' };
       });
       setFill(entryId, {
@@ -761,9 +766,15 @@ export function createChatController(deps: ChatDeps): ChatController {
       if (!fill?.undo) return;
       const cur = fillTargetOf(fill);
       if (!cur) return;
-      const acts = undoActions(cur.target.getState().draft, fill.undo);
-      for (const u of fill.undo) fillHost?.forget(cur.id, u.field);
-      for (const a of acts) cur.target.update(a);
+      // 入れた値のままの欄だけ、入れる前の値・明細の印・触った印へ（入れた順の逆）
+      for (const u of undoable(cur.target.getState().draft, fill.undo)) {
+        fillHost?.forget(fill.target, u.field, u.value);
+        if (u.memo) cur.target.restoreFill(u.memo as never, [u.field]);
+        else {
+          const a = fillAction(u.field, u.before);
+          if (a) cur.target.update(a);
+        }
+      }
       const back = new Set(fill.undo.map((u) => u.field));
       const { undo: _gone, ...rest } = fill;
       setFill(entryId, {

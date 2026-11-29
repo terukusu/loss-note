@@ -88,7 +88,7 @@ import { resolveInstrument } from './instrument-resolve';
 import { fromAddedStatement, MAX_LEGS } from './legs-form';
 import { conflictReason, SIDE_LOCKED } from './position-group';
 import { fatalRead, fetchStatementRead, type StatementFetch } from './read-fetch';
-import { READ_PATH, READ_TIMEOUT_MS, type ZoneMemory } from './record-controller';
+import { type FillMemo, READ_PATH, READ_TIMEOUT_MS, type ZoneMemory } from './record-controller';
 import {
   applyDraft,
   type Draft,
@@ -217,6 +217,11 @@ export interface EditController {
   update(action: DraftAction): void;
   /** 更新したら下書きがどう読まれるか（下書きは変えない。記録する画面の controller と同じ。#306） */
   readAfter(action: DraftAction): DraftReading;
+  /** 下書きの鍵（編集の画面は取引 1 件。#306） */
+  draftKey(): string;
+  /** 欄の値・触った印を覚える / 戻す（AI の案の ［元に戻す］。記録する画面の controller と同じ。#306 のレビュー B2） */
+  fillMemo(fields: readonly DraftField[]): FillMemo;
+  restoreFill(memo: FillMemo, fields: readonly DraftField[]): void;
   /** 計算に使う値: true = 今の値、false = 記録したとき（#31。違いが無ければ何もしない） */
   setRefresh(on: boolean): void;
   save(): Promise<void>;
@@ -1156,6 +1161,39 @@ export function createEditController(deps: {
 
   return {
     getState: () => state,
+    draftKey: () => `edit:${deps.id}`,
+    fillMemo(fields) {
+      return {
+        draft: Object.fromEntries(fields.map((f) => [f, state.draft[f]])) as Partial<Draft>,
+        marks: null,
+        touched: fields.filter((f) => touched.has(f)),
+        manualTouched: [],
+        gapSlip: state.draft.gapSlip,
+      };
+    },
+    restoreFill(memo, fields) {
+      const trade = state.trade;
+      if (state.phase !== 'editing' || trade === null) return;
+      const values: Partial<Record<DraftField, unknown>> = {};
+      for (const f of fields) values[f] = memo.draft[f];
+      if (state.draft.gapSlip === 'unanswered' && memo.gapSlip !== 'unanswered') {
+        values.gapSlip = memo.gapSlip;
+      }
+      for (const f of fields) {
+        if (memo.touched.includes(f)) touched.add(f);
+        else touched.delete(f);
+      }
+      const draft = { ...state.draft, ...(values as Partial<Draft>) };
+      const next = withDraft(
+        trade,
+        state.instruments,
+        state.accounts,
+        draft,
+        state.initial,
+        state.refresh,
+      );
+      set({ ...next, ...(next.offer === null ? { refresh: false } : {}), error: null });
+    },
     readAfter(action) {
       const draft = applyDraft(state.draft, action);
       if (state.trade === null) return readDraft(draft, EMPTY_CTX);

@@ -111,6 +111,9 @@ def test_fill_checks():
     data = [json.dumps(f01.extra["draft"], ensure_ascii=False)]
     assert "numbers" not in _score(f01, "イン 100 の取引の手数料の案です。", [fee], data)
     assert "numbers" in _score(f01, "LC は 98.7 がよいでしょう。", [fee], data)
+    # 案の理由の 1 行の数字も照らす（N4）
+    assert "numbers" in _score(f01, "案を出しました。", [{**fee, "reason": "LC 98.7 から"}], data)
+    assert "numbers" not in _score(f01, "案を出しました。", [{**fee, "reason": "利用者の文「220 円」"}], data)
 
 
 def test_prompt_and_tool_guard_judgment_fields():
@@ -118,3 +121,20 @@ def test_prompt_and_tool_guard_judgment_fields():
     assert "suggest_fields" in system and "本人が決める欄" in system and "推測で作らない" in system
     assert "lc" not in chat_fill.SUGGEST.input_schema["properties"]["suggestions"]["items"]["properties"]["field"][
         "enum"]
+
+
+def test_find_trades_off_filter_and_prompt():
+    """2 回目の評価の v04: 崩れの取引は grade: off で絞り、件数は match_count（行を数えさせない）。
+    u03: 自分のモデル・版を書かない"""
+    from statement_read import chat_tools
+
+    from statement_eval.chat_synthetic import Synthetic
+
+    syn = Synthetic.load()
+    text, is_error = syn.run("find_trades", {"period": "7d", "grade": "off"})
+    got = json.loads(text)
+    assert not is_error and got["match_count"] == len(got["trades"]) >= 1
+    assert all(t["grade"] in ("B", "riskyWin", "C") for t in got["trades"])
+    chat_tools.check_result("find_trades", text)
+    assert "grade: off の match_count" in chat_prompt.SYSTEM_PROMPT
+    assert "モデルの名前・版" in chat_prompt.SYSTEM_PROMPT

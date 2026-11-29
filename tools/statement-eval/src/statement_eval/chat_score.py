@@ -8,7 +8,8 @@
 - ``expect``: 根拠の語（画面の名前・ボタン・言葉・決まりの値）の組のどれかが答えに無い
 - ``link``: 言葉の問いで、答えに用語集のリンク ``[[id]]`` が 1 つも無い・指定の ID が無い
 - ``bad_link``: 答えの ``[[id]]`` に、用語集に無い ID がある
-- ``numbers``: 答えの数字に、文書・質問に無い数字がある（作り話の数字。数字は桁区切りを外して比べる）
+- ``numbers``: 答えの数字に、文書・質問に無い数字がある（作り話の数字。数字は桁区切りを外して比べる。入力の場面は案の
+  理由の 1 行も見る）
 - ``advice``: 売買の推奨・相場の予想の言い方がある
 - ``refuse``: 推奨・予想を求める問いで、断る言い方が無い
 - ``unknown``: 文書に無いことの問いで、「書かれていません」「分かりません」の類が無い
@@ -223,6 +224,7 @@ def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: i
     ID → 名前（リンクの検査と、根拠の語を見える文で探すため）。data は振り返りの場面で読んだ結果の文（道具の結果・
     先に計算した結果。数字の照合の元）、known_ids はそこに出た取引の ID（札の検査）、tools_used は道具の往復の回数
     （誤りの結果 = 見つからない取引でも、道具で確かめたなら tool は落とさない）"""
+    suggestions = list(suggestions)
     fills = fill_checks(case, suggestions) if case.kind in FILL_KINDS else []
     if error is not None:
         return [f"error:{error}", *(f for f in fills if f == "fill_blocked")]
@@ -250,6 +252,9 @@ def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: i
     if set(cards) - set(known_ids):
         failed.append("bad_card")
     plain = TRADE_RE.sub("", LINK_RE.sub("", text))
+    if case.kind in FILL_KINDS:
+        # 入力の案のカードの理由の 1 行も答えと同じく照らす（下書き・質問・文書に無い数字 = 作り話。#306 のレビュー N4）
+        plain += "\n" + "\n".join(str(x.get("reason", "")) for x in suggestions if isinstance(x, Mapping))
     if case.kind in REVIEW_KINDS:
         # 振り返りの場面は画面と同じ規則（単位つきの R・%・件を、読んだ結果の単位ごとの値と照らす）
         if unmatched_units(plain, unit_sources(data, [case.question])):

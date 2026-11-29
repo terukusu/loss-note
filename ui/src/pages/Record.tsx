@@ -513,6 +513,11 @@ export function RecordScreen() {
   const prevBatch = useRef(state.batch?.source);
   /** チャートの枠で 2 枚以上を選んだ枠（読み終えたらそこへフォーカスを戻す。#301 のレビュー N2） */
   const chartsPick = useRef<{ readonly slot: AnySlot; readonly inSheet: boolean } | null>(null);
+  /**
+   * ［明細を追加］（1 段目の明細の枠 = statement）か ［明細から追加］（足の一覧 = legs）のどちらから読み始めたか。まとめて読んで
+   * ［キャンセル］ したときは知らせ（legAdd）が無いので、始めた場所のボタンへ戻す（#299 の再レビュー R2）
+   */
+  const legsPick = useRef<'statement' | 'legs' | null>(null);
   const batchEnded = prevBatch.current === 'pick' && state.batch === undefined;
   const legsBatchEnded = prevBatch.current === 'legs' && state.batch === undefined;
   const chartsBatchEnded = prevBatch.current === 'charts' && state.batch === undefined;
@@ -534,7 +539,9 @@ export function RecordScreen() {
     // （シートが開いたボタンへフォーカスを戻した後に移す。#299 のレビュー N2）
     if (legsBatchEnded) {
       const add = state.legAdd;
-      const statementPlace = add?.place === 'statement';
+      const from = legsPick.current;
+      legsPick.current = null;
+      const statementPlace = add ? add.place === 'statement' : from === 'statement';
       focusSoonId(
         add?.undo
           ? statementPlace
@@ -745,6 +752,7 @@ export function RecordScreen() {
         setLegNotice(null);
         // 押したボタンは読み取り中は押せないので ［キャンセル］ へ、終わったら ［元に戻す］ か ［明細から追加］ へ（レビュー N4）
         focusSoon(LEG_ADD_CANCEL_ID);
+        legsPick.current = 'legs';
         void controller.addLegsFromStatement(f).then(() => {
           const a = document.activeElement;
           if (a !== null && a !== document.body && a.id !== LEG_ADD_CANCEL_ID) return;
@@ -754,6 +762,7 @@ export function RecordScreen() {
       onAddStatementLegs={(f) => {
         // 1 段目の ［明細を追加］（#288）: 読み取り中は ［キャンセル］ へ、終わったら ［元に戻す］ か ［明細を追加］ へ
         focusSoon(STATEMENT_LEGS_CANCEL_ID);
+        legsPick.current = 'statement';
         void controller.addStatementLegs(f).then(() => {
           const a = document.activeElement;
           if (a !== null && a !== document.body && a.id !== STATEMENT_LEGS_CANCEL_ID) return;
@@ -1713,8 +1722,9 @@ function StatementArea(
   const sum = area === 'summary' ? summaryOf(state) : null;
   // 状態の文（読み取り中… / 完了の文 / キャンセル。#166）。読み上げは下の領域が持ち、見える文は読み上げから外す
   const cancelled = state.readCancelled === true;
-  // まとめて読んだ後の完了の 1 行の「足 N 本」は今の足から数える（［元に戻す］・足の削除の後もずれない。#299 のレビュー B1）
-  const legsNow = optionStatement(st) ? state.draft.legs.length : null;
+  // まとめて読んだ後の完了の 1 行の「足 N 本」「明細 N 枚」は今の足から数える（［元に戻す］・足の削除・1 枚の追加の後もずれない。
+  // Issue 299 のレビュー B1・R1）
+  const legsNow = optionStatement(st) ? state.draft.legs : null;
   const status = statementStatus(st, sum?.named.length ?? 0, cancelled, legsNow);
   // 読み上げは終わった時点の文で止める（欄を埋めて数が減っても読み上げ直さない。10.2「1 つの出来事に知らせは 1 つ」。
   // 同じ Issue のコードレビュー 2）。見える文は今の数

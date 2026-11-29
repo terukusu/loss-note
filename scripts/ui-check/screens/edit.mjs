@@ -489,11 +489,16 @@ export async function flows(kit) {
       await p.locator('#edit-mini-entry', { hasText: '追加' }).waitFor({ timeout: 10000 });
       await p.locator('#edit-mini-exit', { hasText: '追加' }).waitFor();
       expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'edit-mini-entry',
+        '読み終えた後のフォーカス（押した枠）',
+      );
       await p.locator('#edit-submit').click();
       await waitReady(p, 'US30 · L');
       expectEq(fake.puts.length, 1, 'PUT の数');
-      expectEq(fake.puts[0].body.entryChartTimeframe, '4h', '保存したエントリー時の時間足');
-      expectEq(fake.puts[0].body.exitChartTimeframe, '1d', '保存した決済時の時間足');
+      // 2 本は同時に送るので、偽の API の答えがどちらの枠に入るかは届いた順で決まる
+      const tfs = [fake.puts[0].body.entryChartTimeframe, fake.puts[0].body.exitChartTimeframe];
+      expectEq(tfs.sort().join(','), '1d,4h', '保存した時間足');
       expectEq(
         Object.keys(fake.trades.find((t) => t.id === 'x-e1').charts ?? {})
           .sort()

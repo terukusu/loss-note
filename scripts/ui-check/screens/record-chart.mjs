@@ -322,8 +322,11 @@ export async function flows(kit) {
         async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-lc',
         '読み終えた後のフォーカス（LC）',
       );
-      await p.locator('#record-mini-exit', { hasText: '日足' }).waitFor({ timeout: 10000 });
-      await p.locator('#record-mini-entry', { hasText: '4 時間足' }).waitFor();
+      // 2 本は同時に送るので、偽の API の答え（4 時間足・日足）がどちらの枠に入るかは届いた順で決まる（#301 で揺れを直した）
+      await expectPollAsync(async () => {
+        const t = `${await p.locator('#record-mini-entry').textContent()}|${await p.locator('#record-mini-exit').textContent()}`;
+        return t.includes('4 時間足') && t.includes('日足');
+      }, '2 枠の時間足');
       expectEq(fake.reads.length, 1, '明細の読み取りの要求');
       expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
       expectEq(await p.locator('#record-bulk-swap').count(), 0, '入れ替えの案内（明細が読めた）');
@@ -342,8 +345,8 @@ export async function flows(kit) {
     }
   });
 
-  // ── チャートの枠で複数枚を選ぶ（BP4。#301・C87）: 1 段目のチャートの枠で 2 枚 → 進み具合のシート（2 行。読んでいる間は枠を
-  // 変えない）→ 閉じて一度にエントリー時・決済時へ。チャートのシートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・
+  // ── チャートの枠で複数枚を選ぶ（BP4。#301・C87）: 明細を入れて 2 段目へ → 2 段目のチャートの枠で 2 枚 → 進み具合のシート（2 行。
+  // 読んでいる間は枠を変えない）→ 閉じて一度にエントリー時・決済時へ・フォーカスは押した枠。チャートのシートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・
   // 2 枚目は追加 1 へ。もう一度 2 枚 → Esc で ［キャンセル］ = 枠は変わらない
   await check('BP4', async () => {
     const { c, p, fake, errors } = await recordContext();
@@ -357,6 +360,13 @@ export async function flows(kit) {
         mimeType: 'image/png',
         buffer: chart,
       }));
+      // 明細を 1 枚入れて 2 段目へ（明細の読み取りが終わってから 2 段目のチャートの枠に渡す）
+      await p.locator('#record-statement-file').setInputFiles({
+        name: 's05.png',
+        mimeType: 'image/png',
+        buffer: synthetic,
+      });
+      await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
       await p.locator('#record-mini-entry-file').setInputFiles(two);
       const batch = p.locator('#record-batch-sheet');
       await batch.waitFor({ state: 'visible', timeout: 5000 });
@@ -366,14 +376,22 @@ export async function flows(kit) {
         '2 枚を読み取っています',
         '進み具合のシートの先頭の 1 行',
       );
-      expectEq(await p.locator('#record-mini-exit').count(), 0, '読んでいる間の決済時の枠');
+      expectEq(
+        await p.locator('#record-mini-exit canvas').count(),
+        0,
+        '読んでいる間の決済時の枠のチャート',
+      );
       await batch.waitFor({ state: 'hidden', timeout: 10000 });
       // 2 本は同時に送るので、偽の API の答え（4 時間足・日足）がどちらの枠に入るかは届いた順で決まる
       await p.locator('#record-mini-exit').waitFor({ timeout: 10000 });
       const minis = `${await p.locator('#record-mini-entry').textContent()}|${await p.locator('#record-mini-exit').textContent()}`;
       if (!minis.includes('4 時間足') || !minis.includes('日足')) throw new Error(`2 枠: ${minis}`);
       expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
-      expectEq(fake.reads.length, 0, '明細の読み取りの要求');
+      expectEq(fake.reads.length, 1, '明細の読み取りの要求');
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-mini-entry',
+        '読み終えた後のフォーカス（押した枠）',
+      );
       // チャートのシートの決済時の ［差し替え］ で 2 枚: 決済時を差し替え、2 枚目は追加 1
       fake.chartTimeframes = ['1h', '1w'];
       await openChartSheet(p);
@@ -382,6 +400,10 @@ export async function flows(kit) {
       await batch.waitFor({ state: 'hidden', timeout: 10000 });
       await expectPoll(() => fake.chartReads === 4, '差し替えの後の時間足の読み取りの要求');
       await p.locator('#record-chart-x1 canvas.chart__preview').waitFor({ timeout: 5000 });
+      await expectPollAsync(
+        async () => (await p.evaluate(() => document.activeElement?.id)) === 'record-chart-exit',
+        '差し替えを読み終えた後のフォーカス（シートの決済時の枠）',
+      );
       const exitTf = await p.locator('#record-chart-exit-tf').inputValue();
       const x1Tf = await p.locator('#record-chart-x1-tf').inputValue();
       expectEq([exitTf, x1Tf].sort().join(','), '1h,1w', '差し替えた決済時と追加 1 の時間足');
@@ -407,7 +429,7 @@ export async function flows(kit) {
         'キャンセルの後の決済時',
       );
       expectEq(errors.length, 0, 'ページのエラー');
-      return '1 段目の枠で 2 枚 → シート 2 行 → 閉じてエントリー時・決済時。シートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・追加 1。追加 2 で 2 枚 → Esc で枠は変わらない';
+      return '明細 → 2 段目の枠で 2 枚 → シート 2 行 → 閉じてエントリー時・決済時・押した枠へフォーカス。シートの決済時の ［差し替え］ で 2 枚 → 決済時を差し替え・追加 1。追加 2 で 2 枚 → Esc で枠は変わらない';
     } finally {
       await c.close();
     }

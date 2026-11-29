@@ -100,3 +100,17 @@ describe('画面の検査の単位', () => {
     }
   });
 });
+
+describe('戻るの仕組みの変更で流す単位（#323）', () => {
+  it('back-stack・back-layers・router・tab-nav は shell・chat・sheets', () => {
+    for (const f of [
+      'ui/src/lib/back-stack.ts',
+      'ui/src/lib/back-layers.ts',
+      'ui/src/lib/router.tsx',
+      'ui/src/lib/tab-nav.ts',
+    ]) {
+      const units = new Set(unitsForChanges([f]).units);
+      for (const u of ['shell', 'chat', 'sheets']) expect(units.has(u)).toBe(true);
+    }
+  });
+});

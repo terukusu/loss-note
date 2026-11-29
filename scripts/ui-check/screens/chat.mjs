@@ -668,6 +668,7 @@ export async function flows(kit) {
           await p.goto(`${base}/trades/x-d1`);
           await waitReady(p, 'US30 · L');
           const tip = p.locator('main button.info').first();
+          const tipName = await tip.getAttribute('aria-label');
           await tip.scrollIntoViewIfNeeded();
           await tip.click();
           await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
@@ -722,6 +723,14 @@ export async function flows(kit) {
           await p.waitForFunction((sel) => !document.querySelector(`${sel}[open]`), INFO);
           await waitBack(p, 0);
           expectEq(path(p), '/trades/x-d1', '説明を閉じた後の URL');
+          // 開き直した説明を閉じたら、開いた「i」へ（body に落とさない。レビュー N2）
+          const back = await p.evaluate(
+            (name) =>
+              document.activeElement?.matches('main button.info') === true &&
+              document.activeElement.getAttribute('aria-label') === name,
+            tipName,
+          );
+          expectEq(back, true, '閉じた後のフォーカスが開いた「i」');
           expectEq(errors.length, 0, 'ページのエラー');
           done.push(`${size[0]}/${how}`);
         } catch (e) {
@@ -734,6 +743,39 @@ export async function flows(kit) {
       }
     }
     return `「i」→ たどる → ［用語集で見る］（‹ 用語の説明）→ 戻ると説明（たどった言葉・位置 ±1px・ボタンにフォーカス）→ 前の言葉 → 閉じる（${done.join('・')}）`;
+  });
+
+  // IG1-R（#325 の R4・レビュー N5）: 詳細の「i」→ ［用語集で見る］ → 用語集で再読み込み → ‹ は来た画面の名前（開き直せない）→
+  // 戻る 1 回で詳細（説明は開かない・段 0。空振りしない）
+  await check('IG1-R', async () => {
+    const { c, p, errors } = await open();
+    try {
+      await p.goto(`${base}/trades/x-d1`);
+      await waitReady(p, 'US30 · L');
+      const tip = p.locator('main button.info').first();
+      await tip.scrollIntoViewIfNeeded();
+      await tip.click();
+      await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
+      await waitBack(p, 1);
+      await p.locator(`${INFO}[open] .info__glossary`).click();
+      await waitReady(p, '用語集');
+      await p.reload();
+      await waitReady(p, '用語集');
+      const label = (
+        await p.locator('.appbar__back .appbar__backlabel').first().textContent()
+      )?.trim();
+      if (label === '用語の説明') throw new Error('再読み込みの後も ‹ が「用語の説明」');
+      await p.goBack();
+      await waitReady(p, 'US30 · L');
+      await waitBack(p, 0);
+      await settle(p);
+      expectEq(await p.locator(`${INFO}[open]`).count(), 0, '再読み込みの後に戻った説明');
+      expectEq(path(p), '/trades/x-d1', '戻った先の URL');
+      expectEq(errors.length, 0, 'ページのエラー');
+      return `再読み込みの後の ‹ は「${label}」・戻る 1 回で詳細（説明なし・段 0）`;
+    } finally {
+      await c.close();
+    }
   });
 
   // AI-B7（#325 の例 4・5）: 会話 → 用語（説明を重ねる）→ 説明の中でたどる → ［用語集で見る］ → 用語集（会話も説明も見えない）→

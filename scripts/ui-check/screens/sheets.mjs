@@ -737,6 +737,44 @@ export async function flows(kit) {
     return '判定 → LC → 1R → R と 3 段たどる（履歴 +4）→ 戻るで 1R → LC → 判定 → 閉じる（記録する画面・下書きのまま）→ 次の戻るでホーム。[‹ 前の説明]・Esc でも 1 つずつ。記録する画面にも「用語集で見る」がある。詳細の「用語集で見る」で用語集の項目（‹ は「用語の説明」）→ 戻るで詳細の上に説明が開き直す → もう 1 回で閉じる（auto）、用語集の中で 2 回たどってから「‹ 用語の説明」で 1 回で詳細の説明（#325）';
   });
 
+  // IG2（#325 の例 8・レビュー N5）: その場で終わるシート（記録する画面の判定のシート）の中の「i」→ ［用語集で見る］ → 戻る →
+  // 説明は開き直さない（層の段を巻き戻してから進む今の道。判定のシートも閉じている）・段 0・書きかけは残る
+  await check('IG2', async () => {
+    const { c, p, errors } = await recordContext();
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/`);
+      await waitReady(p, 'ホーム');
+      await p.locator('.appnav a[href="/record"]').click();
+      await waitReady(p, '記録する');
+      await toReview(p);
+      await fillRecord(p, EX_E1);
+      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await openVerdict(p);
+      await openInfo(p, '「判定」の説明');
+      await p.locator(`${OPEN_SHEET} .info__glossary`).click();
+      await waitReady(p, '用語集');
+      expectEq(
+        (await p.locator('.appbar__back .appbar__backlabel').first().textContent())?.trim() ===
+          '用語の説明',
+        false,
+        '用語集の ‹ が「用語の説明」でない',
+      );
+      await p.goBack();
+      await waitReady(p, '記録する');
+      await waitBack(p, 0);
+      await settle(p);
+      expectEq(await p.locator('dialog.sheet[open]').count(), 0, '戻った後のシート（説明・判定）');
+      expectEq(new URL(p.url()).pathname, '/record', '戻った先の URL');
+      await toReview(p);
+      expectEq(await p.locator('#record-entry').inputValue(), '100.00', '書きかけ');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '判定のシートの中の「i」→ ［用語集で見る］ → 戻ると /record・シートなし・段 0・書きかけのまま（今の道）';
+  });
+
   // DR1（#75）: 記録する画面の書きかけ。入力 → 「用語集で見る」で用語集へ（説明の段を残すので「残っています」は出さない。#325）→ 戻ると同じ値。
   // [キャンセル] は見出しの右・360 で横スクロール 0・当たり 44 以上。押すと前の画面（一覧）+「記録の入力を破棄しました」と
   // [元に戻す]（フォーカス）→ 押すと記録する画面に同じ値。入力が無い [キャンセル] はトーストなしで一覧へ。

@@ -326,6 +326,60 @@ describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
     expect(marks.map((m) => text(m))).toEqual(['75%（読んだ値と合わない数字）']);
     expect(all(tree, (e) => String(e.props.class) === 'chat__note')).toHaveLength(1);
   });
+  it('#323: 札は会話の段を残して進む（Link の keep が会話の id と札を返す）・会話は閉じない', () => {
+    let closed = 0;
+    const kept: string[] = [];
+    const tree = expand(
+      <ChatAnswer
+        text="[[trade:c3]] を見る"
+        marks={{ refs: new Map([['c3', ref]]) }}
+        onTerm={() => closed++}
+        onTrade={{
+          here: '/trades',
+          keep: () => {
+            kept.push('c3');
+            return { ids: ['chat-sheet'], token: 'chat-1', from: 'chat' };
+          },
+          close: () => closed++,
+        }}
+      />,
+    );
+    const link = all(tree, (e) => e.type === 'a')[0] as El;
+    expect(link.props.href).toBe('/trades/c3');
+    (link.props.onClick as (e: unknown) => void)({ currentTarget: {} });
+    expect(closed).toBe(0);
+    expect((link.props.keep as () => unknown)()).toEqual({
+      ids: ['chat-sheet'],
+      token: 'chat-1',
+      from: 'chat',
+    });
+    expect(kept).toEqual(['c3']);
+  });
+  it('#323: 今いる取引の札は会話を閉じるだけ（進まない・アプリのリンクでない）', () => {
+    let closed = 0;
+    let prevented = 0;
+    const tree = expand(
+      <ChatAnswer
+        text="[[trade:c3]] を見る"
+        marks={{ refs: new Map([['c3', ref]]) }}
+        onTrade={{ here: '/trades/c3', keep: () => undefined, close: () => closed++ }}
+      />,
+    );
+    const link = all(tree, (e) => e.type === 'a')[0] as El;
+    expect(link.props.keep).toBeUndefined();
+    expect(link.props.href).toBe('/trades/c3');
+    (link.props.onClick as (e: unknown) => void)({
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      preventDefault: () => prevented++,
+    });
+    expect(closed).toBe(1);
+    expect(prevented).toBe(1);
+  });
   it('道具の往復の発言（hidden）は描かない・道具を読んでいない答えは照らさない', () => {
     const state: ChatState = {
       ...INITIAL_CHAT,

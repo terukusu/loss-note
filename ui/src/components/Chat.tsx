@@ -4,6 +4,9 @@
 // - ChatHost: アプリに 1 つの会話のシート（下のシートの部品 Sheet の見せ方 chat）。戻る・Esc・✕ で閉じる（会話は残る）。
 //   画面が替わったら閉じる（用語のリンクで用語集へ移った）。描き直しは 1 フレームに 1 回にまとめる（流れの途中の text ごとに
 //   描かない）
+// - 答えの取引の札（#323）: 会話の段を履歴に残したまま取引の詳細へ進む（router の push の keep）。押したときの会話の枠の位置と
+//   札を控え（lib/chat-resume.ts）、戻るで会話の段に着いたら（current.resume が控えの札）動かさずに開き直し、位置とフォーカスを
+//   戻す。今いる取引の札は会話を閉じるだけ
 // - ChatBody・ChatAnswer・ChatButtonView は hook を持たない（テストは関数として呼ぶ）
 // - 答えの文はテキストのノードと部品だけで組む（HTML として入れない。P11）。会話の枠は読み上げの領域にせず、答えが終わった
 //   とき・失敗のときだけ読み上げの領域の文を替える
@@ -59,10 +62,20 @@ import {
   UNVERIFIED_SR,
   unmatchedTokens,
 } from '../lib/chat-numbers';
+import {
+  addParked,
+  type ChatParked,
+  conversationOf,
+  isHereTrade,
+  parkedFor,
+  parkToken,
+  tradeHref,
+} from '../lib/chat-resume';
 import { type AnswerMarks, chatBlocks, type Inline, withoutCards } from '../lib/chat-text';
 import type { TradeRef } from '../lib/chat-tools';
 import { glossaryHref } from '../lib/glossary-text';
-import { Link } from '../lib/router';
+import { Link, type PushKeep } from '../lib/router';
+import { shouldInterceptClick } from '../lib/routes';
 import '../styles/chat.css';
 import { Button } from './Button';
 import { Icon } from './Icon';
@@ -100,14 +113,70 @@ export function ChatButton() {
 
 // ── 答えの文 ──
 
+/** 取引の札の押し方（#323。ChatHost が渡す。無ければ札は詳細へ進むだけ = 会話を閉じる onTerm） */
+export interface TradeCardHooks {
+  /** 今の画面のパス（今いる取引の札は閉じるだけ） */
+  readonly here: string;
+  /** 押した札の要素 → 会話の段を残す指定（位置と札を控える） */
+  readonly keep: (card: HTMLElement) => PushKeep | undefined;
+  /** 今いる取引の札: 会話を閉じる */
+  readonly close: () => void;
+}
+
+function TradeCard({
+  part,
+  onTerm,
+  trade,
+}: {
+  readonly part: Extract<Inline, { kind: 'trade' }>;
+  readonly onTerm?: (() => void) | undefined;
+  readonly trade?: TradeCardHooks | undefined;
+}) {
+  const href = tradeHref(part.ref.id);
+  const label = `取引の詳細: ${part.text}`;
+  if (trade && isHereTrade(part.ref.id, trade.here)) {
+    return (
+      <a
+        class="chat__trade"
+        href={href}
+        aria-label={label}
+        onClick={(e) => {
+          if (!shouldInterceptClick(e)) return;
+          e.preventDefault();
+          trade.close();
+        }}
+      >
+        {part.text}
+      </a>
+    );
+  }
+  let card: HTMLElement | null = null;
+  return (
+    <Link
+      class="chat__trade"
+      href={href}
+      aria-label={label}
+      onClick={(e) => {
+        card = (e?.currentTarget as HTMLElement | null | undefined) ?? null;
+        if (!trade) onTerm?.();
+      }}
+      keep={trade ? () => (card ? trade.keep(card) : undefined) : undefined}
+    >
+      {part.text}
+    </Link>
+  );
+}
+
 function InlineText({
   parts,
   from,
   onTerm,
+  onTrade,
 }: {
   readonly parts: readonly Inline[];
   readonly from?: string | undefined;
   readonly onTerm?: (() => void) | undefined;
+  readonly onTrade?: TradeCardHooks | undefined;
 }) {
   return (
     <>
@@ -118,15 +187,7 @@ function InlineText({
               {x.text}
             </Link>
           ) : x.kind === 'trade' ? (
-            <Link
-              key={i}
-              class="chat__trade"
-              href={`/trades/${encodeURIComponent(x.ref.id)}`}
-              aria-label={`取引の詳細: ${x.text}`}
-              onClick={() => onTerm?.()}
-            >
-              {x.text}
-            </Link>
+            <TradeCard key={i} part={x} onTerm={onTerm} trade={onTrade} />
           ) : x.unverified ? (
             <span key={i} class="chat__unverified">
               {x.text}
@@ -149,6 +210,8 @@ export interface ChatAnswerProps {
   readonly from?: string | undefined;
   /** 用語のリンクを押した（会話のシートを閉じる） */
   readonly onTerm?: (() => void) | undefined;
+  /** 取引の札の押し方（#323） */
+  readonly onTrade?: TradeCardHooks | undefined;
 }
 
 /** AI の答えの文（段落・箇条書き・強調・用語のリンク。hook なし） */
@@ -165,7 +228,7 @@ export function ChatAnswer(p: ChatAnswerProps) {
             {b.lines.map((l, j) => (
               <Fragment key={j}>
                 {j > 0 ? <br /> : null}
-                <InlineText parts={l} from={p.from} onTerm={p.onTerm} />
+                <InlineText parts={l} from={p.from} onTerm={p.onTerm} onTrade={p.onTrade} />
               </Fragment>
             ))}
           </p>
@@ -173,7 +236,7 @@ export function ChatAnswer(p: ChatAnswerProps) {
           <ul key={i}>
             {b.items.map((l, j) => (
               <li key={j}>
-                <InlineText parts={l} from={p.from} onTerm={p.onTerm} />
+                <InlineText parts={l} from={p.from} onTerm={p.onTerm} onTrade={p.onTrade} />
               </li>
             ))}
           </ul>
@@ -181,7 +244,7 @@ export function ChatAnswer(p: ChatAnswerProps) {
           <ol key={i}>
             {b.items.map((l, j) => (
               <li key={j}>
-                <InlineText parts={l} from={p.from} onTerm={p.onTerm} />
+                <InlineText parts={l} from={p.from} onTerm={p.onTerm} onTrade={p.onTrade} />
               </li>
             ))}
           </ol>
@@ -232,6 +295,8 @@ export interface ChatBodyProps {
   readonly onReloadConsent: () => void;
   readonly onUndoNew: () => void;
   readonly onTerm?: (() => void) | undefined;
+  /** 取引の札の押し方（#323。省けば札は会話を閉じて詳細へ） */
+  readonly onTrade?: TradeCardHooks | undefined;
   readonly onRelogin?: (() => void) | undefined;
   /** 入力の案のカードの ［入れる］（fields = 1 つ）・［全部入れる］（省く）。#306 */
   readonly onApplyFill?: ((entryId: number, fields?: readonly SuggestField[]) => void) | undefined;
@@ -342,13 +407,22 @@ function AiMessage(p: {
   readonly text: string;
   readonly from?: string | undefined;
   readonly onTerm?: (() => void) | undefined;
+  readonly onTrade?: TradeCardHooks | undefined;
   readonly marks?: AnswerMarks | undefined;
   readonly children?: ComponentChildren;
 }) {
   return (
     <div class="chat__msg chat__msg--ai">
       <span class="sr-only">AI: </span>
-      {p.text ? <ChatAnswer text={p.text} from={p.from} onTerm={p.onTerm} marks={p.marks} /> : null}
+      {p.text ? (
+        <ChatAnswer
+          text={p.text}
+          from={p.from}
+          onTerm={p.onTerm}
+          onTrade={p.onTrade}
+          marks={p.marks}
+        />
+      ) : null}
       {p.children ?? null}
     </div>
   );
@@ -505,6 +579,7 @@ export function ChatBody(p: ChatBodyProps) {
               text={e.text}
               from={p.from}
               onTerm={p.onTerm}
+              onTrade={p.onTrade}
               marks={entryMarks(e, marks)}
             >
               {e.fill ? (
@@ -526,6 +601,7 @@ export function ChatBody(p: ChatBodyProps) {
               text={t.partial}
               from={p.from}
               onTerm={p.onTerm}
+              onTrade={p.onTrade}
               marks={{ refs: marks.refs }}
             >
               <p class="chat__progress">
@@ -543,6 +619,7 @@ export function ChatBody(p: ChatBodyProps) {
               text={f.partial}
               from={p.from}
               onTerm={p.onTerm}
+              onTrade={p.onTrade}
               marks={{ refs: marks.refs }}
             >
               <div class="chat__failed">
@@ -574,6 +651,8 @@ export interface ChatHostProps {
   readonly context: ChatRequestContext | null;
   /** 今の画面のパス（替わったらシートを閉じる・用語のリンクの ?from=） */
   readonly pathKey: string;
+  /** 戻るで会話の残した段に着いた: その段の札（router の current.resume。#323）。ほかは null */
+  readonly resume?: string | null;
   readonly children: ComponentChildren;
 }
 
@@ -633,13 +712,49 @@ export function ChatHost(p: ChatHostProps) {
     [open, controller, p.context],
   );
 
-  // 画面が替わったら閉じる（用語のリンクで用語集へ移った。router が先に層の記録を捨てている）
+  // 取引の札で進んだときの控え（#323。札ごと・最大 8）と、開き直すときの控え・動かさずに開くか
+  const parked = useRef<ChatParked[]>([]);
+  const parkSeq = useRef(0);
+  const reopening = useRef<ChatParked | null>(null);
+  const [instant, setInstant] = useState(false);
+  const trade = useMemo(
+    () => ({
+      here: p.pathKey,
+      keep: (card: HTMLElement): PushKeep | undefined => {
+        const body = document.querySelector(`#${CHAT_SHEET_ID} .sheet__body`);
+        const cards = body ? Array.from(body.querySelectorAll('.chat__trade')) : [];
+        parkSeq.current += 1;
+        const entry: ChatParked = {
+          token: parkToken(parkSeq.current),
+          scrollTop: body?.scrollTop ?? 0,
+          card: Math.max(0, cards.indexOf(card)),
+          conversation: conversationOf(controller.getState()),
+        };
+        parked.current = addParked(parked.current, entry);
+        return { ids: [CHAT_SHEET_ID], token: entry.token, from: 'chat' };
+      },
+      close: () => setOpen(false),
+    }),
+    [p.pathKey, controller],
+  );
+
+  // 画面が替わったら閉じる（用語のリンクで用語集へ移った・札で進んだ。router が先に層の記録を捨てている）。戻るで会話の残した段に
+  // 着き、札が控えと今の会話に合えば開き直す（#323。合わなければ閉じたまま = 糊が画面の段へ戻す）
   const lastPath = useRef(p.pathKey);
   useLayoutEffect(() => {
     if (lastPath.current === p.pathKey) return;
     lastPath.current = p.pathKey;
+    const back = parkedFor(parked.current, p.resume ?? null, conversationOf(controller.getState()));
+    if (back) {
+      reopening.current = back;
+      setInstant(true);
+      controller.open();
+      setOpen(true);
+      return;
+    }
+    setInstant(false);
     setOpen(false);
-  }, [p.pathKey]);
+  }, [p.pathKey, p.resume, controller]);
 
   // 送っている間は経過秒を 1 秒ごとに描き直す
   const turnAt = state.turn?.startedAt ?? null;
@@ -655,10 +770,21 @@ export function ChatHost(p: ChatHostProps) {
     document.getElementById('chat-turn')?.scrollIntoView({ block: 'start' });
   }, [turnAt]);
 
-  // 開いたら最後の発言が見える所へ
+  // 開いたら最後の発言が見える所へ。札から戻って開き直したときは、押したときの位置と押した札へ（#323）
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setInstant(false);
+      return;
+    }
     const body = document.querySelector(`#${CHAT_SHEET_ID} .sheet__body`);
+    const back = reopening.current;
+    reopening.current = null;
+    if (back) {
+      if (body) body.scrollTop = back.scrollTop;
+      const card = body?.querySelectorAll<HTMLElement>('.chat__trade')[back.card];
+      card?.focus({ preventScroll: true });
+      return;
+    }
     if (body) body.scrollTop = body.scrollHeight;
   }, [open]);
 
@@ -679,6 +805,7 @@ export function ChatHost(p: ChatHostProps) {
         open={open}
         title={CHAT_TITLE}
         kind="chat"
+        instant={instant && open}
         actions={
           state.consent === 'granted' ? (
             <Button
@@ -714,6 +841,7 @@ export function ChatHost(p: ChatHostProps) {
           onReloadConsent={() => void controller.reloadConsent()}
           onUndoNew={() => controller.undoNew()}
           onTerm={() => setOpen(false)}
+          onTrade={trade}
           onRelogin={() => void signOutActive()}
           onApplyFill={(id, fields) => controller.applyFill(id, fields)}
           onUndoFill={(id) => controller.undoFill(id)}

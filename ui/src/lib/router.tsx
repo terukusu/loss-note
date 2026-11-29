@@ -19,10 +19,12 @@ import {
   MARK_KEYS,
   markState,
   memoryOf,
+  type NavFrom,
   type NavMark,
   planRetap,
   planTabSwitch,
   pushMark,
+  pushMarkOver,
   readMark,
   replaceMark,
   type TabMemory,
@@ -77,9 +79,16 @@ export interface Navigator {
     readonly mark: NavMark;
     /** via が tab のとき、殻が戻すスクロールの位置 */
     readonly scroll: number;
+    /**
+     * 戻るで場所のシートの残した段に着いた（#323）: その段の開き直しの札（場所のシートが自分の札と照らして開き直す）。ほかは null
+     */
+    readonly resume: string | null;
   };
-  /** 進む。行き先がほかのタブの根なら、そのタブへ根で替える（ホームの「すべて」など）。今のタブの根なら根まで戻る */
-  push(href: string): void;
+  /**
+   * 進む。行き先がほかのタブの根なら、そのタブへ根で替える（ホームの「すべて」など）。今のタブの根なら根まで戻る。
+   * keep = 場所のシート（AI に聞く）から進む: 開いている層がその場所だけなら、層の段を残したまま積む（#323。戻るで場所が開き直す）
+   */
+  push(href: string, opts?: { readonly keep?: PushKeep | undefined }): void;
   replace(href: string): void;
   /**
    * 前の画面へ（#75 の [キャンセル]・上の帯の「‹」）: 開いて閉じる層の段を巻き戻してから、アプリの中に前の画面があれば戻る、
@@ -90,6 +99,16 @@ export interface Navigator {
   tab(tab: Tab): void;
   subscribe(fn: () => void): () => void;
   dispose(): void;
+}
+
+/** 場所のシートの段を残して進む指定（#323） */
+export interface PushKeep {
+  /** 残してよい層の id（たどった段 `<id>~k` も含む） */
+  readonly ids: readonly string[];
+  /** 開き直しの札（場所のシートが持つ） */
+  readonly token: string;
+  /** 来た場所（行き先の上の帯の ‹ の名前） */
+  readonly from: NavFrom;
 }
 
 /** history.state のアプリの中の深さ（印の appDepth。無い・壊れた値は 0） */
@@ -152,6 +171,10 @@ export interface NavHooks {
    * 中で呼ぶ。target は移った後の current（描き終わりの照合に使う）。無ければすぐ知らせる
    */
   readonly transition?: (change: ScreenChange, update: () => void, target: object) => void;
+  /** 場所のシートの段を残す（#323。back-layers.ts の park）。残す段の数（0 = 残せない） */
+  readonly park?: (ids: readonly string[], token: string) => number;
+  /** 戻るで着いた段が残した段なら引き取りを始めて札を返す（back-layers.ts の resume。onNavigate の後に呼ぶ） */
+  readonly resume?: () => string | null;
 }
 
 /** go の popstate が来ないときに、待ちを解いて続けるまでの時間（ms） */
@@ -166,6 +189,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     via: 'init',
     mark: homeMark,
     scroll: 0,
+    resume: null,
   };
   /** 今の画面の URL（パス + 検索）。URL の変わらない popstate（層の段の出入り）を見分ける */
   let at = '';
@@ -189,7 +213,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
   const readMarkNow = (): NavMark | null => readMark(env.readState?.(), here(), opts);
 
   /** 今の URL から画面を決める。知らない URL は履歴を置き換えてホーム */
-  const sync = (via: NavVia, scroll = 0) => {
+  const sync = (via: NavVia, scroll = 0, resume: string | null = null) => {
     const loc = env.location();
     const r = resolveNavigation(loc.pathname, opts);
     mark = readMarkNow() ??
@@ -197,9 +221,9 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     if (r.replace !== undefined) {
       mark = replaceMark(mark, r.replace);
       env.replaceState(r.replace, mark);
-      current = { route: r.route, search: '', via, mark, scroll };
+      current = { route: r.route, search: '', via, mark, scroll, resume };
     } else {
-      current = { route: r.route, search: loc.search, via, mark, scroll };
+      current = { route: r.route, search: loc.search, via, mark, scroll, resume };
     }
     at = here();
     // 今のタブの記憶は今の並び（戻る・進むでも、そのタブにいる間は今の並びが記憶）
@@ -320,18 +344,21 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
       const m = readMarkNow();
       if (m) {
         mark = m;
-        current = { ...current, mark };
+        current = { ...current, mark, resume: null };
       }
       return;
     }
     // 積み直した段（タブの切り替え）へ戻った: ブラウザは位置を正しく覚えていないので、覚えていた位置を殻が戻す（#127 N1）
     const landed = readMarkNow();
     const from = before();
+    hooks.onNavigate?.();
+    // 場所のシートの残した段に着いた（#323）: 札を画面に渡し、窓の位置は進む前に覚えた位置を殻が戻す（残した段は manual だった）
+    const token = hooks.resume?.() ?? null;
     if (landed && repushed.has(landed.depth)) {
       repushed.delete(landed.depth);
-      sync('pop', scrolls[landed.depth] ?? 0);
-    } else sync('pop');
-    hooks.onNavigate?.();
+      sync('pop', scrolls[landed.depth] ?? 0, token);
+    } else if (token !== null && landed) sync('pop', scrolls[landed.depth] ?? 0, token);
+    else sync('pop');
     announce(from, cause);
   });
 
@@ -346,6 +373,22 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
       mark = m;
       current = { ...current, mark };
     }
+  };
+
+  /** 場所のシートの段を残して積む（#323）。残せなければ false（呼ぶ側は今の道） */
+  const pushKept = (href: string, keep: PushKeep): boolean => {
+    const n = hooks.park?.(keep.ids, keep.token) ?? 0;
+    if (n <= 0) return false;
+    const next = pushMarkOver(mark, href, n, keep.from);
+    if (!next) return false;
+    const from = before();
+    // 層の記録を捨てる（残した段は履歴に残る。戻ったら resume で引き取る）
+    hooks.onNavigate?.();
+    keepScroll();
+    env.pushState(href, next);
+    sync('push');
+    announce(from);
+    return true;
   };
 
   /** 層の段を巻き戻してから run（段が無ければすぐ） */
@@ -408,7 +451,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     get current() {
       return current;
     },
-    push(href) {
+    push(href, pushOpts) {
       runBoot();
       refresh();
       const path = href.split(/[?#]/)[0] ?? '';
@@ -439,6 +482,8 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
         });
         return;
       }
+      // 場所のシート（AI に聞く）から知っている画面へ: 層の段を残したまま積む（#323）
+      if (pushOpts?.keep && r.replace === undefined && pushKept(href, pushOpts.keep)) return;
       // 知らない画面へは積まずに置き換える（戻るで知らない URL に戻らない）。開いて閉じる層の段（説明のシートの中の ［用語集で
       // 見る］ で移る）があれば巻き戻してから積む（層の段の上に積むと、履歴が印の深さより多くなり、タブの切り替えの go がホームの
       // 段に届かない。#129 のレビュー N6）
@@ -555,10 +600,12 @@ type AnchorProps = JSX.HTMLAttributes<HTMLAnchorElement> & {
    * 無ければ href へ。新しいタブ等（横取りしない押し方）は描いたときの href のまま
    */
   hrefAtClick?: () => string;
+  /** 場所のシートから進む（#323。押した時点で決める。router の push の keep） */
+  keep?: (() => PushKeep | undefined) | undefined;
 };
 
 /** アプリの中のリンク。左クリックだけを横取りして push（タブなら nav.tab）し、新しいタブ等はブラウザに任せる */
-export function Link({ href, onClick, tab, hrefAtClick, ...rest }: AnchorProps) {
+export function Link({ href, onClick, tab, hrefAtClick, keep, ...rest }: AnchorProps) {
   const nav = useContext(NavigatorContext);
   return (
     <a
@@ -569,7 +616,7 @@ export function Link({ href, onClick, tab, hrefAtClick, ...rest }: AnchorProps) 
         if (!nav || !shouldInterceptClick(e)) return;
         e.preventDefault();
         if (tab) nav.tab(tab);
-        else nav.push(hrefAtClick ? hrefAtClick() : href);
+        else nav.push(hrefAtClick ? hrefAtClick() : href, { keep: keep?.() });
       }}
     />
   );

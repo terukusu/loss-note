@@ -50,6 +50,9 @@ const nav = createNavigator(
   {
     onNavigate: () => layers.reset(),
     unwind: (done) => layers.unwind(done),
+    // 場所のシート（AI に聞く）の段を残して進み、戻ったら引き取る（#323）
+    park: (ids, token) => layers.park(ids, token),
+    resume: () => layers.resume(),
     transition: (change, update, target) => motion.run(change, update, target),
   },
 );

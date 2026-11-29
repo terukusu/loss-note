@@ -24,13 +24,27 @@ export interface NavMark {
   readonly tab: Tab;
   /** ホームの段からこの項目までの URL（パス + 検索） */
   readonly stack: readonly string[];
+  /**
+   * 場所のシートの段を残して進んだ画面の、来た場所（#323。chat = AI に聞く）。上の帯の ‹ の名前に使う。無ければ普通の画面
+   */
+  readonly from?: NavFrom;
 }
 
+/** 場所のシート（段を残して進む元。#323） */
+export type NavFrom = 'chat';
+
+const FROMS: readonly NavFrom[] = ['chat'];
+
 /** history.state の鍵（back-layers.ts は state を写して層の段を積むので、層の段にも残る） */
-export const MARK_KEYS = { depth: 'appDepth', tab: 'appTab', stack: 'appStack' } as const;
+export const MARK_KEYS = {
+  depth: 'appDepth',
+  tab: 'appTab',
+  stack: 'appStack',
+  from: 'appFrom',
+} as const;
 
 const TABS: readonly Tab[] = ['home', 'trades', 'review', 'settings'];
-const MAX_STACK = 64;
+export const MAX_STACK = 64;
 
 function pathOf(href: string): string {
   return href.split(/[?#]/)[0] ?? '';
@@ -47,6 +61,7 @@ export function markState(mark: NavMark): Record<string, unknown> {
     [MARK_KEYS.depth]: mark.depth,
     [MARK_KEYS.tab]: mark.tab,
     [MARK_KEYS.stack]: [...mark.stack],
+    ...(mark.from ? { [MARK_KEYS.from]: mark.from } : {}),
   };
 }
 
@@ -69,7 +84,13 @@ export function readMark(state: unknown, href: string, opts: RouteOptions): NavM
     stack.length <= MAX_STACK &&
     stack.every((h) => typeof h === 'string' && h.startsWith('/') && !h.startsWith('//'))
   ) {
-    return { depth, tab: tab as Tab, stack: stack as string[] };
+    const from = s[MARK_KEYS.from];
+    return {
+      depth,
+      tab: tab as Tab,
+      stack: stack as string[],
+      ...((FROMS as readonly unknown[]).includes(from) ? { from: from as NavFrom } : {}),
+    };
   }
   const route = parseRoute(pathOf(href), opts);
   // 深さだけの古い印: URL から組み直した並びで補い、深さ = 段の数 − 1 を保つ（足りない下の段はホーム）
@@ -163,6 +184,17 @@ export function inPageStepState(
 /** 進んだ画面の印（今のタブのまま 1 段深く） */
 export function pushMark(cur: NavMark, href: string): NavMark {
   return { depth: cur.depth + 1, tab: cur.tab, stack: [...cur.stack, href] };
+}
+
+/**
+ * 場所のシートの段を n 段残して進んだ画面の印（#323）: 残した段（今の URL のまま）の数だけ深く、並びにも今の URL を n 回足す
+ * （実際の履歴の段の数と深さを揃え、タブの切り替えの go がホームの段に届く）。並びが上限を超えるなら null（呼ぶ側は今の道）
+ */
+export function pushMarkOver(cur: NavMark, href: string, n: number, from: NavFrom): NavMark | null {
+  const here = cur.stack.at(-1) ?? '/';
+  const stack = [...cur.stack, ...new Array<string>(n).fill(here), href];
+  if (n <= 0 || stack.length > MAX_STACK) return null;
+  return { depth: cur.depth + n + 1, tab: cur.tab, stack, from };
 }
 
 /** 置き換えた画面の印（深さ・タブはそのまま） */

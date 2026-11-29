@@ -107,7 +107,7 @@ import {
 } from '../lib/resnapshot';
 import { tradeEmotionHref } from '../lib/review-trades';
 import { type Navigator, NavigatorContext } from '../lib/router';
-import { screenLabel, titleOf } from '../lib/routes';
+import { FROM_LABEL, screenLabel, titleOf } from '../lib/routes';
 import { browserCodec } from '../lib/statement-image';
 import {
   type ChartView,
@@ -352,7 +352,11 @@ export function backTargetOf(nav: Navigator | null, fallback: string): BackTarge
   const opts = { dev: import.meta.env.DEV };
   const stack = nav?.current.mark.stack ?? [];
   const prev = stack.length >= 2 ? stack[stack.length - 2] : undefined;
-  const label = screenLabel(prev ?? fallback, opts) ?? screenLabel(fallback, opts) ?? '';
+  // 場所のシート（AI に聞く）から段を残して進んだ: 戻ると場所が開き直すので、場所の名前（#323）
+  const from = nav?.current.mark.from;
+  const label = from
+    ? FROM_LABEL[from]
+    : (screenLabel(prev ?? fallback, opts) ?? screenLabel(fallback, opts) ?? '');
   return nav ? { label, onBack: () => nav.back(fallback) } : { label, href: fallback };
 }
 

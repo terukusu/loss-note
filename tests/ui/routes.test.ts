@@ -2,8 +2,10 @@
 // 履歴は偽物を差して window を使わない
 import { describe, expect, it } from 'vitest';
 import { Shell } from '../../ui/src/layout/Shell';
-import { createNavigator, depthOf, type NavEnv } from '../../ui/src/lib/router';
+import { CHAT_TITLE } from '../../ui/src/lib/chat';
+import { createNavigator, depthOf, type NavEnv, type Navigator } from '../../ui/src/lib/router';
 import {
+  FROM_LABEL,
   hrefOf,
   isSheetRoute,
   parseRoute,
@@ -26,9 +28,10 @@ import {
   type NavMark,
   planRetap,
   planTabSwitch,
+  pushMarkOver,
   readMark,
 } from '../../ui/src/lib/tab-nav';
-import { TradeDetail } from '../../ui/src/pages/TradeDetail';
+import { backTargetOf, TradeDetail } from '../../ui/src/pages/TradeDetail';
 
 /** ブラウザの履歴の偽物（項目の列と今の位置。戻るで popstate を出す） */
 class FakeBrowser implements NavEnv {
@@ -1207,5 +1210,77 @@ describe('#185 の道からチップへ（#188 コードレビュー 4）', () =
     expect(nav.current.route).toEqual({ name: 'reviewTrades' });
     expect(nav.current.search).toBe('?period=7d&emotion=recoup');
     expect(nav.current.mark.tab).toBe('review');
+  });
+});
+
+describe('場所のシートの段を残して進んだ印（#323。ui-guidelines 9.7）', () => {
+  const cur: NavMark = { depth: 1, tab: 'trades', stack: ['/', '/trades'] };
+
+  it('pushMarkOver: 残した段の数だけ深く、並びに今の URL を足す。from を持つ', () => {
+    expect(pushMarkOver(cur, '/trades/x', 1, 'chat')).toEqual({
+      depth: 3,
+      tab: 'trades',
+      stack: ['/', '/trades', '/trades', '/trades/x'],
+      from: 'chat',
+    });
+    expect(pushMarkOver(cur, '/trades/x', 0, 'chat')).toBeNull();
+    const deep: NavMark = { depth: 62, tab: 'trades', stack: new Array(63).fill('/trades') };
+    expect(pushMarkOver(deep, '/trades/x', 1, 'chat')).toBeNull();
+  });
+
+  it('markState / readMark: from を書いて読む・知らない値は無いものとして読む', () => {
+    const m = pushMarkOver(cur, '/trades/x', 1, 'chat') as NavMark;
+    expect(readMark(markState(m), '/trades/x', PROD)).toEqual(m);
+    expect(readMark({ ...markState(m), appFrom: 'evil' }, '/trades/x', PROD)).toEqual({
+      depth: 3,
+      tab: 'trades',
+      stack: ['/', '/trades', '/trades', '/trades/x'],
+    });
+    expect('appFrom' in markState(cur)).toBe(false);
+  });
+
+  it('memoryOf: 残した段（同じ URL の続き）は 1 段にまとめる → [/trades, /trades/x]', () => {
+    const m = pushMarkOver(cur, '/trades/x', 1, 'chat') as NavMark;
+    expect(memoryOf(m, [0, 300, 300, 0], PROD)).toEqual({
+      hrefs: ['/trades', '/trades/x'],
+      scrolls: [300, 0],
+    });
+  });
+
+  it('上の帯の ‹ の名前は「AI に聞く」（会話のシートの題と同じ）。普通に進んだ詳細は前の画面の名前', () => {
+    expect(FROM_LABEL.chat).toBe(CHAT_TITLE);
+    const kept = {
+      current: { mark: pushMarkOver(cur, '/trades/x', 1, 'chat') },
+      back: () => {},
+    } as unknown as Navigator;
+    expect(backTargetOf(kept, '/trades').label).toBe('AI に聞く');
+    const plain = {
+      current: { mark: { depth: 2, tab: 'trades', stack: ['/', '/trades', '/trades/x'] } },
+      back: () => {},
+    } as unknown as Navigator;
+    expect(backTargetOf(plain, '/trades').label).toBe('取引');
+  });
+
+  it('push の keep: 残せない（park が 0）なら今の道（印に from が付かない）', () => {
+    const b = new MarkBrowser('/trades');
+    const nav = createNavigator(b, PROD, { park: () => 0 });
+    nav.push('/trades/x', { keep: { ids: ['chat-sheet'], token: 't', from: 'chat' } });
+    expect(b.stack).toEqual(['/', '/trades', '/trades/x']);
+    expect(nav.current.mark.from).toBeUndefined();
+    expect(nav.current.resume).toBeNull();
+  });
+
+  it('push の keep: 知らない URL は残さずに置き換える', () => {
+    const b = new MarkBrowser('/trades');
+    let parked = 0;
+    const nav = createNavigator(b, PROD, {
+      park: () => {
+        parked++;
+        return 1;
+      },
+    });
+    nav.push('/nope', { keep: { ids: ['chat-sheet'], token: 't', from: 'chat' } });
+    expect(parked).toBe(0);
+    expect(nav.current.route).toEqual({ name: 'home' });
   });
 });

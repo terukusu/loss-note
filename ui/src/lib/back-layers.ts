@@ -5,6 +5,9 @@
 // - 履歴の操作は後始末（defer 0 で 1 回）にまとめる
 // - 画面の行き来（router.tsx の push / replace・ほかの URL への戻る）では reset で層の記録を捨てる（閉じた層の段を
 //   go で戻さない = 画面を戻さない）。router は URL の変わらない popstate（層の段の出入り）では画面を変えない
+// - 場所のシート（AI に聞く）から画面へ進む（#323）: park で層の段に開き直しの札（history.state の resume）を付けて残し、router が
+//   その上に画面を積む。戻るでその段に着いたら resume で引き取りを始め、開き直した層は新しく積まずに段に乗る。resumeDone で
+//   引き取られなかった段（会話が再読み込みで消えた・札が合わない）を go で戻す（空振りしない）
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import {
   BACK_INITIAL,
@@ -52,6 +55,19 @@ export interface BackLayers {
    * 履歴に残るのを防ぐ（#57 再レビュー B3）
    */
   unwind(done: () => void): boolean;
+  /**
+   * 場所のシートの段を残して画面へ進む前（#323）: 開いている層がすべて keep の id で始まり、積んだ段が揃っていれば、今の段の
+   * state に開き直しの札 token を足して、残す段の数を返す（記録は呼ぶ側が reset で捨てる）。そうでなければ 0（呼ぶ側は今の道 =
+   * 巻き戻してから進む）
+   */
+  park(keep: readonly string[], token: string): number;
+  /**
+   * 画面の行き来の戻るで着いた段が残した段なら、引き取りを始めて札を返す（router が URL の変わった popstate で reset の後に
+   * 呼ぶ）。そうでなければ null
+   */
+  resume(): string | null;
+  /** 引き取りの終わり（殻が描き終えた後）: 引き取られなかった段を go で戻す */
+  resumeDone(): void;
   /** 一番上の層の id */
   top(): string | null;
   /** 履歴に積んでいる段の数（テスト・検査用） */
@@ -61,6 +77,21 @@ export interface BackLayers {
 
 /** go の popstate が来ないときに保留を解くまでの時間（ms） */
 const UNSTICK_MS = 1000;
+
+/** 1 回の進みで残す段の上限（#323。超えたら今の規則 = 巻き戻してから進む） */
+const MAX_PARK = 8;
+
+/** history.state の開き直しの札の鍵（#323） */
+export const RESUME_KEY = 'resume';
+
+/** history.state から開き直しの札を読む（無い・壊れた値は null） */
+export function resumeOf(state: unknown): string | null {
+  const raw =
+    typeof state === 'object' && state !== null
+      ? (state as Record<string, unknown>)[RESUME_KEY]
+      : undefined;
+  return typeof raw === 'string' && raw.length > 0 && raw.length <= 64 ? raw : null;
+}
 
 export function createBackLayers(env: BackEnv): BackLayers {
   let state = BACK_INITIAL;
@@ -150,6 +181,30 @@ export function createBackLayers(env: BackEnv): BackLayers {
     f?.();
   };
 
+  const onPop = (back: number) => {
+    if (cancelUnstick && state.awaiting !== null && back === state.awaiting) {
+      cancelUnstick();
+      cancelUnstick = null;
+    }
+    dispatch({ type: 'popstate', back });
+    settleScroll();
+    scheduleSettle();
+  };
+  /** 残した段に着いた popstate の後回し（router の resume を待つ。reset では取り消さない） */
+  let cancelResumePop: (() => void) | null = null;
+  /** resume を呼んだ回数（後回しの popstate が、その間に引き取りが始まったかを見る） */
+  let resumes = 0;
+  /** 引き取りの保険（resumeDone が来ないとき） */
+  let cancelResumeGuard: (() => void) | null = null;
+
+  const resumeDone = () => {
+    if (state.adopt === 0) return;
+    cancelResumeGuard?.();
+    cancelResumeGuard = null;
+    dispatch({ type: 'resumeDone' });
+    settleScroll();
+  };
+
   const off = env.onPopState((s) => {
     const back = backOf(s);
     if (pendingUnwind) {
@@ -158,13 +213,21 @@ export function createBackLayers(env: BackEnv): BackLayers {
       else finishUnwind();
       return;
     }
-    if (cancelUnstick && state.awaiting !== null && back === state.awaiting) {
-      cancelUnstick();
-      cancelUnstick = null;
+    // 残した段（開き直しの札つき）に着いた: router が画面を替えて resume を呼ぶかもしれない（popstate の聞き手の順に依らない
+    // ように、router が先なら引き取りはもう始まっている・後なら後回しの後で見る）。始まっていなければ今の規則（開いていない層の段
+    // = 画面の段へ戻す。進むで入った・URL が同じ）
+    if (back > 0 && resumeOf(s) !== null && state.adopt === 0) {
+      cancelResumePop?.();
+      const seq = resumes;
+      cancelResumePop = env.defer(() => {
+        cancelResumePop = null;
+        // その間に resume が呼ばれた: この popstate は引き取りが受けた（数え直すと go を重ねる）
+        if (resumes !== seq) return;
+        onPop(backOf(env.readState()));
+      }, 0);
+      return;
     }
-    dispatch({ type: 'popstate', back });
-    settleScroll();
-    scheduleSettle();
+    onPop(back);
   });
 
   // 起動・再読み込みの直後: 前に開いていた層の段（back = n > 0）の項目にいたら、層は開き直さず、画面に出さずに n 段戻って
@@ -172,7 +235,7 @@ export function createBackLayers(env: BackEnv): BackLayers {
   // 積むときに消える。ui-guidelines 9.7 の 5・#127。router は URL の変わらない popstate で画面を変えない）
   const atBoot = backOf(env.readState());
   if (atBoot > 0) {
-    state = { layers: [], hist: 0, awaiting: 0 };
+    state = { layers: [], hist: 0, awaiting: 0, adopt: 0 };
     env.go(-atBoot);
     cancelUnstick = env.defer(() => {
       cancelUnstick = null;
@@ -200,10 +263,42 @@ export function createBackLayers(env: BackEnv): BackLayers {
       cancelSettle = null;
       cancelUnstick?.();
       cancelUnstick = null;
+      cancelResumeGuard?.();
+      cancelResumeGuard = null;
       closers.clear();
       state = BACK_INITIAL;
       setMode('auto');
     },
+    park(keep, token) {
+      if (state.awaiting !== null || state.adopt > 0 || pendingUnwind) return 0;
+      const n = state.hist;
+      if (n <= 0 || n > MAX_PARK || backOf(env.readState()) !== n) return 0;
+      if (state.layers.length !== n) return 0;
+      for (const l of state.layers) {
+        if (!l.entry || !keep.some((k) => l.id === k || l.id.startsWith(`${k}~`))) return 0;
+      }
+      try {
+        env.replaceState({ ...baseState(), [RESUME_KEY]: token });
+      } catch {
+        return 0;
+      }
+      return n;
+    },
+    resume() {
+      const s = env.readState();
+      const back = backOf(s);
+      const token = resumeOf(s);
+      if (back <= 0 || token === null) return null;
+      cancelResumeGuard?.();
+      resumes++;
+      dispatch({ type: 'resume', back });
+      cancelResumeGuard = env.defer(() => {
+        cancelResumeGuard = null;
+        if (state.adopt > 0) resumeDone();
+      }, UNSTICK_MS);
+      return token;
+    },
+    resumeDone,
     unwind(done) {
       cancelSettle?.();
       cancelSettle = null;
@@ -216,7 +311,7 @@ export function createBackLayers(env: BackEnv): BackLayers {
         return false;
       }
       pendingUnwind = done;
-      state = { layers: [], hist: 0, awaiting: 0 };
+      state = { layers: [], hist: 0, awaiting: 0, adopt: 0 };
       // 自分の go の着地を待っている間は重ねて go しない（着いた項目で残りを戻す）
       if (!waiting) env.go(-at);
       cancelUnstick?.();
@@ -233,6 +328,8 @@ export function createBackLayers(env: BackEnv): BackLayers {
       off();
       cancelSettle?.();
       cancelUnstick?.();
+      cancelResumePop?.();
+      cancelResumeGuard?.();
       closers.clear();
     },
   };

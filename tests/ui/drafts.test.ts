@@ -773,3 +773,23 @@ describe('再レビュー後の修正（#75 R1〜R3）', () => {
     expect(resumed).toBeNull();
   });
 });
+
+describe('AI に聞くの段を残して離れた（#323）', () => {
+  it('quiet のときは「残っています」を出さずに残す（印の点は付く）。借り直すと同じ書きかけ', () => {
+    const t = fakeTimers();
+    let quiet = true;
+    const d = createDrafts({ setTimer: t.setTimer, clearTimer: t.clearTimer, quiet: () => quiet });
+    const f = fakeEntry('record', '/record', 'input');
+    d.acquire(recordKey(), () => f.entry);
+    d.release(recordKey(), f.entry.controller);
+    expect(d.getState().toast).toBeNull();
+    expect(d.getState().kept.has(recordKey())).toBe(true);
+    expect(d.keys()).toEqual([recordKey()]);
+    const again = d.acquire(recordKey(), () => fakeEntry('record', '/record').entry);
+    expect(again).toMatchObject({ controller: f.entry.controller, restored: true });
+    // quiet でなければ今までどおり知らせる
+    quiet = false;
+    d.release(recordKey(), f.entry.controller);
+    expect(d.getState().toast?.type).toBe('kept');
+  });
+});

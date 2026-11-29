@@ -43,6 +43,8 @@ export interface SheetViewProps {
   readonly closeLabel?: string;
   /** 見出しの行の ✕ の前に置く小さな操作（会話の ［新しい会話］。#303） */
   readonly actions?: ComponentChildren;
+  /** 動かさずに開く（戻るで場所のシートを開き直す。戻るの画面の動きと重ねない。#323） */
+  readonly instant?: boolean | undefined;
   readonly onClose: () => void;
   readonly dialogRef?: Ref<HTMLDialogElement> | null;
   readonly titleRef?: Ref<HTMLHeadingElement> | null;
@@ -50,8 +52,12 @@ export interface SheetViewProps {
   readonly children: ComponentChildren;
 }
 
-export function sheetClass(kind: SheetKind, prefer: 'above' | 'below' | undefined): string {
-  return `sheet sheet--${kind}${prefer === 'above' ? ' sheet--above' : ''}`;
+export function sheetClass(
+  kind: SheetKind,
+  prefer: 'above' | 'below' | undefined,
+  instant = false,
+): string {
+  return `sheet sheet--${kind}${prefer === 'above' ? ' sheet--above' : ''}${instant ? ' sheet--instant' : ''}`;
 }
 
 /** シートの木（hook なし）。つまみ・見出しの行（前に置くもの・題・✕）・中身（スクロールする段） */
@@ -61,7 +67,7 @@ export function SheetView(p: SheetViewProps) {
     <dialog
       id={p.id}
       ref={p.dialogRef ?? null}
-      class={sheetClass(p.kind ?? 'info', p.prefer)}
+      class={sheetClass(p.kind ?? 'info', p.prefer, p.instant === true)}
       aria-labelledby={titleId}
     >
       <div class="sheet__panel">
@@ -246,6 +252,7 @@ export function Sheet(p: SheetProps) {
       lead={p.lead}
       {...(p.closeLabel ? { closeLabel: p.closeLabel } : {})}
       actions={p.actions}
+      instant={p.instant}
       onClose={() => dismiss.current('button')}
       dialogRef={dialog}
       titleRef={title}

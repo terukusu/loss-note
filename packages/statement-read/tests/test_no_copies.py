@@ -37,3 +37,21 @@ def test_shared_package_has_the_definitions():
     src = Path(result.__file__).read_text(encoding="utf-8")
     assert f'TOOL_NAME = "{result.TOOL_NAME}"' in src
     assert prompt.READ_USER_TEXT in Path(prompt.__file__).read_text(encoding="utf-8")
+
+
+def _chat_needles():
+    # 会話の指示・文書の決まりの各行（短い行・見出しは除く）と文書の道具の説明
+    # （#304。chat_prompt・chat_docs だけに書く）
+    from statement_read import chat_docs, chat_prompt
+
+    text = chat_prompt.SYSTEM_PROMPT + chat_prompt.DOCS_PROMPT
+    lines = [ln.strip() for ln in text.splitlines() if len(ln.strip()) >= 20 and not ln.startswith("- ")]
+    lines += [ln.strip()[2:] for ln in text.splitlines() if ln.startswith("- ") and len(ln.strip()) >= 22]
+    assert len(lines) >= 10
+    return [*lines, chat_docs.TOOL_DESCRIPTION]
+
+
+@pytest.mark.parametrize("needle", _chat_needles())
+def test_no_chat_prompt_copy_outside_shared_package(needle):
+    hits = [str(p.relative_to(REPO)) for p in _sources() if needle in p.read_text(encoding="utf-8")]
+    assert hits == []

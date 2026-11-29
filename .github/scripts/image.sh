@@ -56,6 +56,7 @@ case "$IMAGE_NAME" in
       packages/statement-read/pyproject.toml
       packages/statement-read/src
       .github/uv-requirements.txt
+      docs/user-guide
     )
     # 画面のビルドの変数（Dockerfile の ARG）。値が変われば別のイメージになる
     BUILD_VARS=(VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN)

@@ -52,6 +52,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from . import agent_reader as ar
+from . import chat_docs
 from .values import Usage
 
 SERVER = "chat"  # SDK MCP の server 名（CLI から見たツールの名前は mcp__chat__<名>）
@@ -61,6 +62,10 @@ RESUME_PROMPT = "Continue from the tool results."
 RESUME_TURN_ENV = "CLAUDE_CODE_RESUME_INTERRUPTED_TURN"
 RESUME_PROMPT_ENV = "CLAUDE_CODE_RESUME_PROMPT"
 DENY_REASON = "The app runs this tool and returns tool_result in the next request."
+DOC_ALLOW_REASON = "read_doc runs in the API."
+DOC_LIMIT_REASON = "read_doc limit reached."
+# 文書を読もうとしたまま turn の上限・読みの上限で終わった final の stop_reason（API の done にそのまま出る）
+DOCS_STOP = "docs_limit"
 CANCEL_POLL_SECONDS = 0.05
 # 終わりの事象の後、子の後始末（stdin を閉じ → 待って SIGTERM → SIGKILL）と一時ディレクトリの削除を待つ上限の既定（秒。
 # 読み捨てと join の合計。API は app_settings.APP_CHAT_CLOSE_SECONDS を渡す）
@@ -195,15 +200,17 @@ class BadToolJson(Exception):
 class Assembler:
     """StreamEvent.event（生の API の SSE 事象）→ 事象（text / tool_use）と final の content。
 
-    1 要求で上流の message は複数ありうる（API の中で実行する道具を足したとき）。message ごとに block を作り直し、
-    final の content と stop_reason は最後の message のもの。usage は全 message の合計。考える過程の block は content に
-    そのまま入れ（署名ごと）、事象には中身の無い ``thinking`` の印だけ出す。知らない block は事象にも content にも
-    出さない"""
+    1 要求で上流の message は複数ありうる（API の中で実行する文書の道具 read_doc の turn の後に答えの turn。#304）。
+    message ごとに block を作り直し、final の content と stop_reason は最後の message のもの。usage は全 message の
+    合計。考える過程の block は content にそのまま入れ（署名ごと）、事象には中身の無い ``thinking`` の印だけ出す。
+    read_doc の tool_use は事象（tool_use）にも content にも出さず、始まりに中身の無い ``doc`` の印だけ出す（画面・
+    履歴に出さない）。知らない block は事象にも content にも出さない"""
 
     def __init__(self):
         self.blocks: dict[int, dict] = {}
         self.order: list[int] = []
         self.partial: dict[int, list[str]] = {}
+        self.hidden: set[int] = set()  # 事象・content に出さない tool_use（read_doc）
         self.stop_reason: str | None = None
         self.usage: dict = {}
         self.current_usage: dict = {}
@@ -221,7 +228,7 @@ class Assembler:
         if t == "message_start":
             self._close_message()  # message_stop が来ないまま次が始まっても usage は落とさない
             self.messages += 1
-            self.blocks, self.order, self.partial = {}, [], {}
+            self.blocks, self.order, self.partial, self.hidden = {}, [], {}, set()
             self.stop_reason = None
             self.stopped = False
             self.current_usage = dict((ev.get("message") or {}).get("usage") or {})
@@ -241,6 +248,9 @@ class Assembler:
                 self.order.append(i)
                 out.append({"type": "thinking"})
             elif cb.get("type") == "tool_use":
+                if cb.get("name") == chat_docs.CLI_TOOL_NAME:
+                    self.hidden.add(i)
+                    out.append({"type": "doc"})
                 self.blocks[i] = {"type": "tool_use", "id": cb.get("id"), "name": from_cli_name(cb.get("name")),
                                   "input": {}}
                 self.partial[i] = []
@@ -270,8 +280,11 @@ class Assembler:
                 try:
                     b["input"] = json.loads(raw) if raw else {}
                 except ValueError:
+                    if i in self.hidden:
+                        return out  # read_doc の入力の誤りは CLI が道具の誤りとして AI に返す（画面には出さない）
                     raise BadToolJson() from None
-                out.append({"type": "tool_use", "id": b["id"], "name": b["name"], "input": b["input"]})
+                if i not in self.hidden:
+                    out.append({"type": "tool_use", "id": b["id"], "name": b["name"], "input": b["input"]})
         elif t == "message_delta":
             self.stop_reason = (ev.get("delta") or {}).get("stop_reason") or self.stop_reason
             self.current_usage.update(ev.get("usage") or {})
@@ -292,7 +305,7 @@ class Assembler:
         out = []
         for i in self.order:
             b = self.blocks[i]
-            if b["type"] == "text" and not b["text"]:
+            if i in self.hidden or (b["type"] == "text" and not b["text"]):
                 continue
             out.append(dict(b))
         return out
@@ -337,12 +350,22 @@ def option_kwargs(*, model: str, effort: str, system: str, credential: str, valu
     }
 
 
-def make_hook(seen: list):
-    """PreToolUse: どのツールも deny + continue_=False（画面が実行する。組み込みのツールは無い）。呼ばれた名前だけ
-    seen に残す（入力は持たない）"""
+def make_hook(seen: list, reader: chat_docs.Reader | None = None):
+    """PreToolUse: 文書の read_doc（``mcp__docs__read_doc`` ちょうど。reader があるときだけ）は 1 要求で
+    ``DOC_MAX_READS`` 回目まで allow（API の中の関数が節を返す。入力の検査は関数の側）、超えたら deny +
+    continue_=False（要求を終える。予約額の上界の前提）。それ以外のツールは deny + continue_=False（画面が実行する。
+    組み込みのツールは無い）。呼ばれた名前だけ seen に残す（入力は持たない）"""
 
     async def pre_tool_use(input_data, tool_use_id, context):
-        seen.append(str(input_data.get("tool_name")))
+        name = str(input_data.get("tool_name"))
+        seen.append(name)
+        if name == chat_docs.CLI_TOOL_NAME and reader is not None:
+            if reader.permit():
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                               "permissionDecisionReason": DOC_ALLOW_REASON}}
+            return {"continue_": False,
+                    "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                           "permissionDecisionReason": DOC_LIMIT_REASON}}
         return {
             "continue_": False,
             "hookSpecificOutput": {
@@ -360,7 +383,11 @@ class ChatSender:
     identity_token は federation の ID トークン（この 1 要求の間だけ一時ディレクトリのファイルに置く）。
     query_fn はテスト用（claude_agent_sdk.query と同じ形。渡したときは options に option_kwargs の dict に
     ``hook``・``chat_tools``（道具の定義）・``session_store``・``resume`` を足したものを渡し、SDK を import しない）。
-    extra_env はテスト用（偽の上流）。tool_calls は SDK のツールの関数が呼ばれた回数（0 のはず）"""
+    extra_env はテスト用（偽の上流）。tool_calls は SDK のツールの関数が呼ばれた回数（0 のはず）。
+    docs は AI が読める文書の索引（``chat_docs.load``。#304）。あれば文書の道具 read_doc を in-process の SDK MCP の
+    ツール（server ``docs``）として CLI に見せ、要求ごとの ``chat_docs.Reader`` が節を返す（フックが回数を守る）。
+    read_doc の往復は事象・final の content に出さない（``Assembler``）。終わりの前に ``meta`` で読んだ回数と
+    バイト数を返す"""
 
     def __init__(
         self,
@@ -371,6 +398,7 @@ class ChatSender:
         effort: str,
         system: str,
         tools: Sequence[ChatTool] = (),
+        docs: chat_docs.Docs | None = None,
         max_output_tokens: int,
         max_turns: int = 1,
         identity_token: str | None = None,
@@ -387,6 +415,7 @@ class ChatSender:
         self.effort = effort
         self.system = system
         self.tools = tuple(tools)
+        self.docs = docs
         self.max_output_tokens = max_output_tokens
         self.max_turns = max_turns
         self._tmp_parent = tmp_parent
@@ -464,11 +493,14 @@ class ChatSender:
             shutil.rmtree(base, ignore_errors=True)
             q.put(_DONE)
 
-    def _resolve(self, kwargs: dict, hook, store, session_id):
-        """送る関数と options。query_fn（テスト用）があれば dict のまま（SDK を import しない）。無ければ SDK を
-        import し、親の環境に資格情報の系統の名前が残っていれば送らない"""
+    def _resolve(self, kwargs: dict, hook, store, session_id, reader: chat_docs.Reader | None = None):
+        """送る関数と options。query_fn（テスト用）があれば dict のまま（SDK を import しない。文書があれば
+        ``doc_reader`` に要求ごとの Reader を渡す）。無ければ SDK を import し、親の環境に資格情報の系統の名前が
+        残っていれば送らない"""
         if self._query_fn is not None:
             opts = {**kwargs, "hook": hook, "chat_tools": [t.definition() for t in self.tools]}
+            if reader is not None:
+                opts.update(doc_tool=dict(chat_docs.TOOL_DEFINITION), doc_reader=reader)
             if store is not None:
                 opts.update(session_store=store, resume=session_id)
             return self._query_fn, opts
@@ -489,10 +521,23 @@ class ChatSender:
 
             return sdk_tool(t.name, t.description, t.input_schema)(handler)
 
-        extra: dict = {}
+        servers: dict = {}
         if self.tools:
-            extra["mcp_servers"] = {SERVER: create_sdk_mcp_server(name=SERVER, version="1.0.0",
-                                                                  tools=[make(t) for t in self.tools])}
+            servers[SERVER] = create_sdk_mcp_server(name=SERVER, version="1.0.0", tools=[make(t) for t in self.tools])
+        if reader is not None:
+            d = chat_docs.TOOL_DEFINITION
+
+            async def read_doc(args):  # API の中で実行する（入力の検査と上限は reader）。返すのは文字だけ
+                text, is_error = reader(args)
+                out = {"content": [{"type": "text", "text": text}]}
+                if is_error:
+                    out["is_error"] = True
+                return out
+
+            servers[chat_docs.SERVER] = create_sdk_mcp_server(
+                name=chat_docs.SERVER, version="1.0.0",
+                tools=[sdk_tool(d["name"], d["description"], d["input_schema"])(read_doc)])
+        extra: dict = {"mcp_servers": servers} if servers else {}
         if store is not None:
             extra.update(session_store=store, resume=session_id)
         opts = ClaudeAgentOptions(**kwargs, hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[hook])]}, **extra)
@@ -533,13 +578,17 @@ class ChatSender:
         kwargs = option_kwargs(model=self.model, effort=self.effort, system=self.system, credential=self._credential,
                                values=values, base=base, max_output_tokens=self.max_output_tokens,
                                max_turns=self.max_turns, resume_turn=prompt is None, extra_env=self._extra_env)
-        hook = make_hook(self.hooked)
+        reader = chat_docs.Reader(self.docs) if self.docs is not None else None
+        hook = make_hook(self.hooked, reader)
         reported = False
 
         def report(item: dict) -> None:
             nonlocal reported
             if not reported:
                 reported = True
+                if reader is not None:  # 読んだ回数とバイト数だけ（ログ用。節の ID・本文は出さない）
+                    q.put({"type": "meta", "doc_reads": reader.reads, "doc_calls": reader.calls,
+                           "doc_bytes": reader.used_bytes})
                 q.put(item)
             input_done.set()
 
@@ -554,7 +603,7 @@ class ChatSender:
             await input_done.wait()
 
         try:
-            query_fn, opts = self._resolve(kwargs, hook, store, session_id)
+            query_fn, opts = self._resolve(kwargs, hook, store, session_id, reader)
         except ar.SdkMissing:
             report(error_event("sdk_missing"))
             return
@@ -604,7 +653,12 @@ class ChatSender:
                     elif content is None:
                         report({**error_event("upstream_incomplete"), "usage": usage, "sdk_cost_usd": cost})
                     else:
-                        report({"type": "final", "content": content, "usage": usage, "stop_reason": asm.stop_reason,
+                        stop = asm.stop_reason
+                        if stop == "tool_use" and asm.hidden and not any(b["type"] == "tool_use" for b in content):
+                            # 文書を読もうとしたまま turn の上限で終わった（画面で実行する道具は無い）。画面が道具を
+                            # 待たないように、道具の終わり方と分ける（見える文が無ければ画面は「答えられませんでした」）
+                            stop = DOCS_STOP
+                        report({"type": "final", "content": content, "usage": usage, "stop_reason": stop,
                                 "sdk_cost_usd": cost, "turns": asm.messages})
         except Exception as e:  # noqa: BLE001 - 型と状態だけ（例外の文言は CLI の標準エラーを含みうる）
             status = getattr(e, "api_error_status", None)

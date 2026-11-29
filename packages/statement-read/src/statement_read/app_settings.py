@@ -34,15 +34,16 @@ APP_WARM_SETTLE_SECONDS = 5
 APP_CHAT_MODEL = "claude-sonnet-5-5"
 APP_CHAT_EFFORT = "low"
 # 最大出力（トークン）。子の CLI に CLAUDE_CODE_MAX_OUTPUT_TOKENS で渡す（上流の max_tokens）。考える過程・答えの文・
-# 道具の呼び出しの合計。締め切り（下）の中で書き終わる量に抑える（出力の速さを毎秒 70〜100 トークンとして 30〜43 秒。
-# #303 で first_text_ms・出力のトークン数を本番で測って見直す）
-APP_CHAT_MAX_OUTPUT_TOKENS = 3_000
-# 1 要求で上流を呼ぶ回数の上限（turn）。画面で実行する道具はフックが止める（deny + continue_=False）ので 1 回で
-# 足りる。API の中で実行する道具（#304 の文書を読む道具）を足すときに上げる
-APP_CHAT_MAX_TURNS = 1
+# 道具の呼び出しの合計。締め切り（下）の中で書き終わる量に抑える（出力の速さを毎秒 70〜100 トークンとして 25〜36 秒）。
+# #304 で文書を読む turn が足されて締め切りが近くなり、予約額の天井の内側に文書の読みの分を入れるため 3,000 → 2,500
+# （ADR-0029 の追記。本番の first_text_ms・出力のトークン数を見て見直す）
+APP_CHAT_MAX_OUTPUT_TOKENS = 2_500
+# 1 要求で上流を呼ぶ回数の上限（turn）。画面で実行する道具はフックが止める（deny + continue_=False）。API の中で実行
+# する文書の道具 read_doc（#304）は 1 回の応答でまとめて読ませ、読みの turn + 答えの turn の 2 回
+APP_CHAT_MAX_TURNS = 2
 # 予約額の式に入れる上流の呼び出しの回数。同梱の CLI 2.1.316 は、答えが最大出力に届いて止まる（stop_reason =
-# max_tokens）と「続きを書け」の要求を自分で 3 回まで足す（max_turns = 1 でも。止める変数は無い。#302 のレビューの
-# 指摘 1。api/tests/test_chat_cli.py で回数を固定）ので、1 + 3 回で数える
+# max_tokens）と「続きを書け」の要求を自分で 3 回まで足す（max_turns によらない。止める変数は無い。#302 のレビューの
+# 指摘 1。api/tests/test_chat_cli.py で回数を固定）ので、turn の上限 + 3 回で数える
 APP_CHAT_RESERVE_TURNS = APP_CHAT_MAX_TURNS + 3
 # 締め切り（秒。要求を受けてから）。締め切りの後の後始末（子を止めて一時ディレクトリを消すのを待つ上限
 # APP_CHAT_CLOSE_SECONDS）と精算（Firestore の書き込み数秒）を足しても Cloud Run の 60 秒の内側（40 + 8 + 数秒）

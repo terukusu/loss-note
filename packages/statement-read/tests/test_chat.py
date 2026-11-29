@@ -6,6 +6,7 @@
 """
 
 import asyncio
+import json
 import os
 import time
 from pathlib import Path
@@ -13,7 +14,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from statement_read import agent_reader, chat
+from statement_read import agent_reader, chat, chat_docs
 from statement_read.values import Usage
 
 TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl"
@@ -195,6 +196,18 @@ class FakeQuery:
             raise ConnectionError("SECRET 送り先の文言")
         if self.script == "tool":
             await options["hook"]({"tool_name": "mcp__chat__probe", "tool_input": {"q": "x"}}, "toolu_1", None)
+        if self.script == "doc_only":
+            for ev in doc_turn():
+                yield StreamEvent(ev)
+            yield ResultMessage(is_error=True, subtype="error_max_turns", usage={"input_tokens": 1})
+            return
+        if self.script == "doc":
+            # 1 つ目の message で read_doc を呼び（フック → API の中の関数）、2 つ目の message で答える
+            args = {"file": "guide", "section": "1"}
+            self.hook_out = await options["hook"]({"tool_name": "mcp__docs__read_doc", "tool_input": args}, "t", None)
+            self.doc_out = options["doc_reader"](args)
+            for ev in doc_turn():
+                yield StreamEvent(ev)
         for ev in self.evs or text_turn(tool=self.script == "tool", stop="tool_use" if self.script == "tool" else
                                         "end_turn"):
             yield StreamEvent(ev)
@@ -202,6 +215,21 @@ class FakeQuery:
             yield ResultMessage(is_error=True, status=429, subtype="error_during_execution")
             return
         yield ResultMessage(usage={"input_tokens": 1, "output_tokens": 1})
+
+
+def doc_turn():
+    """read_doc を呼ぶ 1 つ目の message（前置きの文 + read_doc の tool_use）"""
+    return [{"type": "message_start", "message": {"usage": {"input_tokens": 50}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "読みます"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "content_block_start", "index": 1, "content_block": {
+                "type": "tool_use", "id": "toolu_doc", "name": "mcp__docs__read_doc", "input": {}}},
+            {"type": "content_block_delta", "index": 1,
+             "delta": {"type": "input_json_delta", "partial_json": '{"file":"guide","section":"1"}'}},
+            {"type": "content_block_stop", "index": 1},
+            {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 10}},
+            {"type": "message_stop"}]
 
 
 def sender(q, credential="api_key", secret="KEY-A", tmp=None, **kw):
@@ -360,3 +388,66 @@ def test_close_budget_is_shared(parent, tmp_path):
     out = list(sender(q, tmp=str(tmp_path)).stream([user()], time.monotonic() + 0.1, close_seconds=1.0))
     assert out[-1]["code"] == "timeout"
     assert time.monotonic() - t0 < 0.1 + 1.0 + 0.5
+
+
+# ---- 文書の道具 read_doc（#304）----
+
+DOCS = chat_docs.build({"guide.md": "## 1. 架空の章\n\n架空の本文。\n", "rules.md": "## 1. 架空\n\n架空。\n",
+                        "glossary.json": json.dumps({"terms": [{"id": "lc", "term": "LC", "summary": "架空。"}]})})
+
+
+def test_assembler_hides_read_doc():
+    """例 #6: read_doc の tool_use は事象・content に出さず doc の印だけ。答えの message の content が final"""
+    a = chat.Assembler()
+    out = [e for ev in doc_turn() for e in a.feed(ev)]
+    assert {"type": "doc"} in out and not [e for e in out if e["type"] == "tool_use"]
+    assert a.final_content() == [{"type": "text", "text": "読みます"}]
+    out2 = [e for ev in text_turn() for e in a.feed(ev)]
+    assert a.final_content() == [{"type": "text", "text": "架空の答え"}] and a.messages == 2
+    assert [e["type"] for e in out2] == ["text", "text"]
+
+
+def test_hook_allows_read_doc_within_limit_then_stops():
+    seen: list = []
+    reader = chat_docs.Reader(DOCS)
+    hook = chat.make_hook(seen, reader)
+    call = {"tool_name": chat_docs.CLI_TOOL_NAME, "tool_input": {"file": "guide", "section": "1"}}
+    outs = [asyncio.run(hook(call, "t", None)) for _ in range(chat_docs.DOC_MAX_READS + 1)]
+    assert all(o["hookSpecificOutput"]["permissionDecision"] == "allow" and "continue_" not in o for o in outs[:-1])
+    assert outs[-1]["continue_"] is False and outs[-1]["hookSpecificOutput"]["permissionDecision"] == "deny"
+    # 文書が無い送り口（reader なし）の read_doc は、ほかの道具と同じく止める
+    out = asyncio.run(chat.make_hook([])(call, "t", None))
+    assert out["continue_"] is False
+
+
+def test_stream_with_docs_reads_in_api_and_hides(parent, tmp_path):
+    q = FakeQuery("doc")
+    s = sender(q, tmp=str(tmp_path), docs=DOCS)
+    evs = list(s.stream([user()], time.monotonic() + 10))
+    assert q.hook_out["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert q.doc_out[1] is False and q.doc_out[0].startswith("[使い方 1「架空の章」]")
+    assert {"type": "doc"} in evs and not [e for e in evs if e["type"] == "tool_use"]
+    metas = [e for e in evs if e["type"] == "meta" and "doc_reads" in e]
+    assert metas == [{"type": "meta", "doc_reads": 1, "doc_calls": 1,
+                      "doc_bytes": chat_docs.nbytes(q.doc_out[0])}]
+    final = evs[-1]
+    assert final["type"] == "final" and final["content"] == [{"type": "text", "text": "架空の答え"}]
+    assert final["turns"] == 2
+    opts = q.calls[0]["options"]
+    assert opts["doc_tool"]["name"] == "read_doc"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_stream_without_docs_has_no_doc_tool(parent, tmp_path):
+    q = FakeQuery()
+    evs = list(sender(q, tmp=str(tmp_path)).stream([user()]))
+    assert "doc_tool" not in q.calls[0]["options"]
+    assert not [e for e in evs if e["type"] == "meta" and "doc_reads" in e]
+
+
+def test_turn_limit_while_reading_is_docs_limit(parent, tmp_path):
+    """読もうとしたまま turn の上限で終わった答えは stop_reason docs_limit（画面が道具を待たない）"""
+    evs = list(sender(FakeQuery("doc_only"), tmp=str(tmp_path), docs=DOCS).stream([user()]))
+    final = evs[-1]
+    assert final["type"] == "final" and final["stop_reason"] == chat.DOCS_STOP == "docs_limit"
+    assert final["content"] == [{"type": "text", "text": "読みます"}]

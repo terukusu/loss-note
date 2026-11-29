@@ -25,9 +25,10 @@ import { IconButton } from './Button';
 
 /**
  * info = 説明と小さな操作（広い形は押した所の吹き出し）、form = 入力のあるもの（広い形は中央のダイアログ）、
- * viewer = 画像を全画面で見る層（黒い面・✕。どの形でも窓いっぱい。#131・ui-guidelines 9.3）
+ * viewer = 画像を全画面で見る層（黒い面・✕。どの形でも窓いっぱい。#131・ui-guidelines 9.3）、
+ * chat = AI に聞く会話（縦は窓いっぱいのシート・横と広いは右のパネル。#303・設計書 C88）
  */
-export type SheetKind = 'info' | 'form' | 'viewer';
+export type SheetKind = 'info' | 'form' | 'viewer' | 'chat';
 
 export interface SheetViewProps {
   /** dialog の id（開いたボタンの aria-controls） */
@@ -40,6 +41,8 @@ export interface SheetViewProps {
   readonly lead?: ComponentChildren;
   /** ✕ の読み上げの名前（既定「閉じる」。8.1） */
   readonly closeLabel?: string;
+  /** 見出しの行の ✕ の前に置く小さな操作（会話の ［新しい会話］。#303） */
+  readonly actions?: ComponentChildren;
   readonly onClose: () => void;
   readonly dialogRef?: Ref<HTMLDialogElement> | null;
   readonly titleRef?: Ref<HTMLHeadingElement> | null;
@@ -68,6 +71,7 @@ export function SheetView(p: SheetViewProps) {
           <h2 class="sheet__title" id={titleId} tabIndex={-1} ref={p.titleRef ?? null}>
             {p.title}
           </h2>
+          {p.actions ? <div class="sheet__actions">{p.actions}</div> : null}
           <IconButton
             icon="cross"
             label={p.closeLabel ?? '閉じる'}
@@ -241,6 +245,7 @@ export function Sheet(p: SheetProps) {
       {...(p.prefer ? { prefer: p.prefer } : {})}
       lead={p.lead}
       {...(p.closeLabel ? { closeLabel: p.closeLabel } : {})}
+      actions={p.actions}
       onClose={() => dismiss.current('button')}
       dialogRef={dialog}
       titleRef={title}

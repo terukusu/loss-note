@@ -1,0 +1,517 @@
+// AI に聞く（#303。設計書 C88・ADR-0029・ui-guidelines 9.3）。どの画面からも開ける会話のシート。
+// 3 層: 純関数（lib/chat.ts・chat-stream.ts・chat-text.ts）→ 通信と状態（lib/chat-controller.ts。殻に 1 つ）→ この部品。
+// - ChatButton: 殻の上の帯の右の入口（アイコンのボタン・読み上げ「AI に聞く」）。文脈 ChatContext で開くことを頼む
+// - ChatHost: アプリに 1 つの会話のシート（下のシートの部品 Sheet の見せ方 chat）。戻る・Esc・✕ で閉じる（会話は残る）。
+//   画面が替わったら閉じる（用語のリンクで用語集へ移った）。描き直しは 1 フレームに 1 回にまとめる（流れの途中の text ごとに
+//   描かない）
+// - ChatBody・ChatAnswer・ChatButtonView は hook を持たない（テストは関数として呼ぶ）
+// - 答えの文はテキストのノードと部品だけで組む（HTML として入れない。P11）。会話の枠は読み上げの領域にせず、答えが終わった
+//   とき・失敗のときだけ読み上げの領域の文を替える
+import { type ComponentChildren, Fragment } from 'preact';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { signOutActive } from '../auth/session';
+import {
+  blockText,
+  CHAT_BUTTON_LABEL,
+  CHAT_INPUT_ID,
+  CHAT_SHEET_ID,
+  CHAT_TITLE,
+  type ChatContext as ChatRequestContext,
+  CONSENT_AGREE,
+  CONSENT_ITEMS,
+  CONSENT_LEAD,
+  CONSENT_SAVING,
+  canRetry,
+  chatLimitReached,
+  chatPresets,
+  chatUsageLine,
+  FAILURE_TEXT,
+  isSendKey,
+  MAX_USER_TEXT,
+  NEW_CONVERSATION,
+  PHASE_TEXT,
+  PRESETS_LEAD,
+  type SendBlock,
+} from '../lib/chat';
+import { ChatContext } from '../lib/chat-context';
+import type { ChatController, ChatState } from '../lib/chat-controller';
+import { chatBlocks, type Inline } from '../lib/chat-text';
+import { glossaryHref } from '../lib/glossary-text';
+import { Link } from '../lib/router';
+import '../styles/chat.css';
+import { Button } from './Button';
+import { Icon } from './Icon';
+import { Sheet } from './Sheet';
+
+// ── 入口 ──
+
+export interface ChatButtonViewProps {
+  readonly expanded: boolean;
+  readonly onOpen: () => void;
+}
+
+/** 殻の上の帯の右の入口（hook なし） */
+export function ChatButtonView(p: ChatButtonViewProps) {
+  return (
+    <button
+      type="button"
+      id="chat-open"
+      class="iconbtn chatopen"
+      aria-label={CHAT_BUTTON_LABEL}
+      aria-haspopup="dialog"
+      aria-controls={CHAT_SHEET_ID}
+      aria-expanded={p.expanded ? 'true' : 'false'}
+      onClick={p.onOpen}
+    >
+      <Icon name="sparkle" />
+    </button>
+  );
+}
+
+export function ChatButton() {
+  const host = useContext(ChatContext);
+  return <ChatButtonView expanded={host?.isOpen ?? false} onOpen={() => host?.open()} />;
+}
+
+// ── 答えの文 ──
+
+function InlineText({
+  parts,
+  from,
+  onTerm,
+}: {
+  readonly parts: readonly Inline[];
+  readonly from?: string | undefined;
+  readonly onTerm?: (() => void) | undefined;
+}) {
+  return (
+    <>
+      {parts.map((x, i) => {
+        const body =
+          x.kind === 'link' ? (
+            <Link key={i} class="glink" href={glossaryHref(x.id, from)} onClick={() => onTerm?.()}>
+              {x.text}
+            </Link>
+          ) : (
+            x.text
+          );
+        return x.bold ? <strong key={i}>{body}</strong> : body;
+      })}
+    </>
+  );
+}
+
+export interface ChatAnswerProps {
+  readonly text: string;
+  /** 用語のリンクの ?from=（今の画面のパス） */
+  readonly from?: string | undefined;
+  /** 用語のリンクを押した（会話のシートを閉じる） */
+  readonly onTerm?: (() => void) | undefined;
+}
+
+/** AI の答えの文（段落・箇条書き・強調・用語のリンク。hook なし） */
+export function ChatAnswer(p: ChatAnswerProps) {
+  return (
+    <div class="chat__answer">
+      {chatBlocks(p.text).map((b, i) =>
+        b.kind === 'p' ? (
+          <p key={i}>
+            {b.lines.map((l, j) => (
+              <Fragment key={j}>
+                {j > 0 ? <br /> : null}
+                <InlineText parts={l} from={p.from} onTerm={p.onTerm} />
+              </Fragment>
+            ))}
+          </p>
+        ) : b.kind === 'ul' ? (
+          <ul key={i}>
+            {b.items.map((l, j) => (
+              <li key={j}>
+                <InlineText parts={l} from={p.from} onTerm={p.onTerm} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ol key={i}>
+            {b.items.map((l, j) => (
+              <li key={j}>
+                <InlineText parts={l} from={p.from} onTerm={p.onTerm} />
+              </li>
+            ))}
+          </ol>
+        ),
+      )}
+    </div>
+  );
+}
+
+// ── 中身 ──
+
+export interface ChatBodyProps {
+  readonly state: ChatState;
+  /** 開いた画面の文脈（質問の例を選ぶ） */
+  readonly context: ChatRequestContext | null;
+  /** 押した後の送れない理由（欄の下の 1 行） */
+  readonly attempted: SendBlock | null;
+  /** 送っている間の経過秒 */
+  readonly elapsed: number;
+  readonly from?: string | undefined;
+  readonly onDraft: (text: string) => void;
+  readonly onSend: (text: string) => void;
+  readonly onStop: () => void;
+  readonly onRetry: () => void;
+  readonly onAgree: () => void;
+  readonly onReloadConsent: () => void;
+  readonly onUndoNew: () => void;
+  readonly onTerm?: (() => void) | undefined;
+  readonly onRelogin?: (() => void) | undefined;
+}
+
+const REASON_ID = 'chat-reason';
+
+function UserBubble({ text, id }: { readonly text: string; readonly id?: string }) {
+  return (
+    <div class="chat__msg chat__msg--user" id={id}>
+      <span class="sr-only">あなた: </span>
+      <p class="chat__bubble">{text}</p>
+    </div>
+  );
+}
+
+function AiMessage(p: {
+  readonly text: string;
+  readonly from?: string | undefined;
+  readonly onTerm?: (() => void) | undefined;
+  readonly children?: ComponentChildren;
+}) {
+  return (
+    <div class="chat__msg chat__msg--ai">
+      <span class="sr-only">AI: </span>
+      {p.text ? <ChatAnswer text={p.text} from={p.from} onTerm={p.onTerm} /> : null}
+      {p.children ?? null}
+    </div>
+  );
+}
+
+function Consent(p: ChatBodyProps) {
+  const s = p.state;
+  if (s.consent === 'unknown' || s.consent === 'checking') {
+    return <p class="chat__lead">読み込んでいます…</p>;
+  }
+  if (s.consent === 'failed') {
+    return (
+      <div class="chat__consent">
+        <p class="chat__error">{s.consentError ?? FAILURE_TEXT.other}</p>
+        <Button variant="secondary" onClick={p.onReloadConsent}>
+          再読み込み
+        </Button>
+      </div>
+    );
+  }
+  const saving = s.consent === 'saving';
+  return (
+    <div class="chat__consent">
+      <p class="chat__lead">{CONSENT_LEAD}</p>
+      <ul class="chat__consent-items">
+        {CONSENT_ITEMS.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+      {s.consentError ? <p class="chat__error">{s.consentError}</p> : null}
+      <Button variant="primary" block disabled={saving} onClick={p.onAgree}>
+        {saving ? CONSENT_SAVING : CONSENT_AGREE}
+      </Button>
+    </div>
+  );
+}
+
+function Composer(p: ChatBodyProps) {
+  const s = p.state;
+  const sending = s.turn !== null;
+  // 今日の会話の上限は押す前から見せる（押せない形 + 理由。10.4 の 4）。字数の超えは打った時点から、空の欄は押した後だけ
+  const limit = chatLimitReached(s.usage);
+  const block: SendBlock | null = limit
+    ? { kind: 'limit' }
+    : s.draft.length > MAX_USER_TEXT
+      ? { kind: 'tooLong', length: s.draft.length }
+      : p.attempted;
+  const reason = block ? blockText(block) : null;
+  return (
+    <form
+      class="chat__composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!sending) p.onSend(s.draft);
+      }}
+    >
+      <label class="sr-only" for={CHAT_INPUT_ID}>
+        AI への質問
+      </label>
+      <textarea
+        id={CHAT_INPUT_ID}
+        class="chat__input"
+        rows={1}
+        enterkeyhint="send"
+        placeholder="質問を入力"
+        value={s.draft}
+        aria-invalid={reason && !limit ? 'true' : undefined}
+        aria-describedby={reason ? REASON_ID : undefined}
+        onInput={(e) => p.onDraft((e.currentTarget as HTMLTextAreaElement).value)}
+        onKeyDown={(e) => {
+          if (!isSendKey(e)) return;
+          e.preventDefault();
+          if (!sending) p.onSend(s.draft);
+        }}
+      />
+      {sending ? (
+        <Button variant="secondary" class="chat__send" onClick={p.onStop}>
+          止める
+        </Button>
+      ) : (
+        <Button
+          variant="primary"
+          type="submit"
+          class="chat__send"
+          disabled={limit}
+          {...(reason ? { describedBy: REASON_ID } : {})}
+        >
+          送る
+        </Button>
+      )}
+      {reason ? (
+        <p class="chat__reason" id={REASON_ID}>
+          {reason}
+        </p>
+      ) : null}
+      {s.usage ? <p class="chat__usage">{chatUsageLine(s.usage)}</p> : null}
+    </form>
+  );
+}
+
+/** 会話のシートの中身（同意の段・会話の段。hook なし） */
+export function ChatBody(p: ChatBodyProps) {
+  const s = p.state;
+  const announce = (
+    <p class="sr-only" role="status" aria-live="polite">
+      {s.announce?.text ?? ''}
+    </p>
+  );
+  if (s.consent !== 'granted') {
+    return (
+      <div class="chat">
+        <Consent {...p} />
+        {announce}
+      </div>
+    );
+  }
+  const empty = s.entries.length === 0 && !s.turn && !s.failed;
+  const t = s.turn;
+  const f = s.failed;
+  return (
+    <div class="chat">
+      <div class="chat__log" role="log" aria-live="off" aria-label="会話">
+        {empty ? (
+          <div class="chat__start">
+            {s.undo ? (
+              <p class="chat__undo">
+                新しい会話にしました。
+                <Button variant="tonal" size="sm" onClick={p.onUndoNew}>
+                  元に戻す
+                </Button>
+              </p>
+            ) : null}
+            <p class="chat__lead">{PRESETS_LEAD}</p>
+            <ul class="chat__presets" aria-label="質問の例">
+              {chatPresets(p.context?.screen ?? null).map((q) => (
+                <li key={q}>
+                  <button type="button" class="chat__preset" onClick={() => p.onSend(q)}>
+                    {q}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {s.entries.map((e) =>
+          e.message.role === 'user' ? (
+            <UserBubble key={e.id} text={e.text} />
+          ) : (
+            <AiMessage key={e.id} text={e.text} from={p.from} onTerm={p.onTerm} />
+          ),
+        )}
+        {t ? (
+          <>
+            <UserBubble text={t.text} id="chat-turn" />
+            <AiMessage text={t.partial} from={p.from} onTerm={p.onTerm}>
+              <p class="chat__progress">
+                <span class="chat__dots" aria-hidden="true" />
+                {PHASE_TEXT[t.phase]}
+                <span aria-hidden="true">（{p.elapsed} 秒）</span>
+              </p>
+            </AiMessage>
+          </>
+        ) : null}
+        {f ? (
+          <>
+            <UserBubble text={f.text} id="chat-turn" />
+            <AiMessage text={f.partial} from={p.from} onTerm={p.onTerm}>
+              <div class="chat__failed">
+                <p class="chat__error">{FAILURE_TEXT[f.failure]}</p>
+                {canRetry(f.failure) ? (
+                  <Button variant="secondary" size="sm" icon="undo" onClick={p.onRetry}>
+                    もう一度
+                  </Button>
+                ) : f.failure === 'auth' && p.onRelogin ? (
+                  <Button variant="secondary" size="sm" onClick={p.onRelogin}>
+                    もう一度ログイン
+                  </Button>
+                ) : null}
+              </div>
+            </AiMessage>
+          </>
+        ) : null}
+      </div>
+      <Composer {...p} />
+      {announce}
+    </div>
+  );
+}
+
+// ── 殻に 1 つのシート ──
+
+export interface ChatHostProps {
+  readonly controller: ChatController;
+  /** 今の画面の文脈（質問の例・要求の文脈） */
+  readonly context: ChatRequestContext | null;
+  /** 今の画面のパス（替わったらシートを閉じる・用語のリンクの ?from=） */
+  readonly pathKey: string;
+  readonly children: ComponentChildren;
+}
+
+/** 購読（描き直しは 1 フレームに 1 回にまとめる。流れの途中の text ごとに描かない） */
+function useChatState(controller: ChatController): ChatState {
+  const [state, setState] = useState<ChatState>(controller.getState());
+  useEffect(() => {
+    let frame = 0;
+    const off = controller.subscribe((s) => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        setState(s);
+        return;
+      }
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        setState(controller.getState());
+      });
+    });
+    return () => {
+      off();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [controller]);
+  return state;
+}
+
+export function ChatHost(p: ChatHostProps) {
+  const { controller } = p;
+  const [open, setOpen] = useState(false);
+  const [attempted, setAttempted] = useState<SendBlock | null>(null);
+  const state = useChatState(controller);
+  const [tick, setTick] = useState(0);
+  const value = useMemo(
+    () => ({
+      isOpen: open,
+      open: () => {
+        controller.open();
+        setOpen(true);
+      },
+    }),
+    [open, controller],
+  );
+
+  // 画面が替わったら閉じる（用語のリンクで用語集へ移った。router が先に層の記録を捨てている）
+  const lastPath = useRef(p.pathKey);
+  useLayoutEffect(() => {
+    if (lastPath.current === p.pathKey) return;
+    lastPath.current = p.pathKey;
+    setOpen(false);
+  }, [p.pathKey]);
+
+  // 送っている間は経過秒を 1 秒ごとに描き直す
+  const turnAt = state.turn?.startedAt ?? null;
+  useEffect(() => {
+    if (turnAt === null) return;
+    const id = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(id);
+  }, [turnAt]);
+
+  // 送った発言を会話の枠の上端へ（答えはその下に伸びる。前の発言の位置を揺らさない）
+  useLayoutEffect(() => {
+    if (turnAt === null) return;
+    document.getElementById('chat-turn')?.scrollIntoView({ block: 'start' });
+  }, [turnAt]);
+
+  // 開いたら最後の発言が見える所へ
+  useLayoutEffect(() => {
+    if (!open) return;
+    const body = document.querySelector(`#${CHAT_SHEET_ID} .sheet__body`);
+    if (body) body.scrollTop = body.scrollHeight;
+  }, [open]);
+
+  const elapsed = turnAt === null ? 0 : Math.max(0, Math.floor((Date.now() - turnAt) / 1000));
+  void tick;
+
+  const send = (text: string) => {
+    const b = controller.send(text, p.context);
+    setAttempted(b);
+    if (b) document.getElementById(CHAT_INPUT_ID)?.focus({ preventScroll: true });
+  };
+
+  return (
+    <ChatContext.Provider value={value}>
+      {p.children}
+      <Sheet
+        id={CHAT_SHEET_ID}
+        open={open}
+        title={CHAT_TITLE}
+        kind="chat"
+        actions={
+          state.consent === 'granted' ? (
+            <Button
+              variant="tonal"
+              size="sm"
+              disabled={state.turn !== null || (state.entries.length === 0 && !state.failed)}
+              onClick={() => {
+                setAttempted(null);
+                controller.newConversation();
+              }}
+            >
+              {NEW_CONVERSATION}
+            </Button>
+          ) : null
+        }
+        onDismiss={() => setOpen(false)}
+      >
+        <ChatBody
+          state={state}
+          context={p.context}
+          attempted={attempted}
+          elapsed={elapsed}
+          from={p.pathKey}
+          onDraft={(t) => {
+            controller.setDraft(t);
+            if (attempted && attempted.kind !== 'limit') setAttempted(null);
+          }}
+          onSend={send}
+          onStop={() => controller.stop()}
+          onRetry={() => controller.retry(p.context)}
+          onAgree={() => void controller.agree()}
+          onReloadConsent={() => void controller.reloadConsent()}
+          onUndoNew={() => controller.undoNew()}
+          onTerm={() => setOpen(false)}
+          onRelogin={() => void signOutActive()}
+        />
+      </Sheet>
+    </ChatContext.Provider>
+  );
+}

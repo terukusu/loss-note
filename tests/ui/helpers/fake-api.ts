@@ -39,6 +39,9 @@
 // - 明細の特徴の覚え（#66）: PUT /api/statement-profiles/<鍵> 本文 { accountId } = 204。鍵が 16 進 32 文字でなければ 404、
 //   口座が無ければ 400 notFound。覚えは profiles（鍵 → 口座の ID）に残す
 // - GET / PUT /api/settings/emotion-tags（#163）: 選択肢に出さないタグ { hidden }。本物と同じ検査の要点で 400
+// - AI に聞く（#303）: GET / PUT /api/chat/consent（版 1）・POST /api/chat（同意が無ければ 403 consent_required。本文は本物の
+//   chat_request.parse_chat の要点で検査して 400。応答は opts.chats の台本を順に SSE で返す = 事象の並びを塊に分けて流す・
+//   hang なら流した後に止めるまで待つ）。送った本文は chatBodies に残す。GET /api/ai-usage は opts.aiUsage（無ければ架空の既定）
 // 本物との形のずれは api/tests/test_manual_entry_fixture.py・test_statement_entry_fixture.py（画面が作った本文を本物に通す）で塞ぐ
 
 import {
@@ -98,6 +101,40 @@ export interface FakeChart {
 /** 読み取りの応答の台本（状態と本文、または通信の失敗） */
 export type ReadScript = { readonly status: number; readonly body?: unknown } | 'throw';
 
+/** 会話の応答の台本（#303）。events = SSE の事象の並び（chunk の字数ごとに塊に分けて流す。hang = 流した後に止めるまで待つ） */
+export type ChatScript =
+  | { readonly status: number; readonly body?: unknown }
+  | {
+      readonly events: readonly (readonly [string, unknown])[];
+      readonly chunk?: number;
+      readonly hang?: boolean;
+      /** Content-Type（既定 text/event-stream） */
+      readonly contentType?: string;
+    }
+  | 'throw';
+
+/** 会話の既定の答え（架空） */
+export const CHAT_DEFAULT_EVENTS: readonly (readonly [string, unknown])[] = [
+  ['accepted', { counted: true }],
+  ['progress', { phase: 'writing' }],
+  ['text', { text: 'テストの答え' }],
+  ['done', { stop_reason: 'end_turn', content: [{ type: 'text', text: 'テストの答え' }] }],
+];
+
+/** SSE の本文（事象の並び → 文字） */
+export const sseText = (events: readonly (readonly [string, unknown])[]): string =>
+  events.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
+
+/** AI の利用状況の既定（架空。#62・#303） */
+export const FAKE_USAGE = {
+  today: { date: '2026-11-18', count: 3, microUsd: 120_000 },
+  month: { month: '2026-11', count: 41, microUsd: 960_000 },
+  limits: { count: 30, userMicroUsd: 3_000_000, dailyMicroUsd: 5_000_000 },
+  bypass: false,
+  blocked: { count: false, microUsd: false },
+  chat: { today: 2, month: 9, limit: 50, blocked: false },
+};
+
 export interface FakeOptions {
   readonly instruments?: readonly InstrumentRecord[];
   readonly trades?: readonly StoredTrade[];
@@ -123,6 +160,12 @@ export interface FakeOptions {
   readonly chartReads?: readonly ReadScript[];
   /** 両建てのまとまり（#266・#267。取引の positionGroupId はテストの側でそろえる） */
   readonly groups?: readonly StoredPositionGroup[];
+  /** 会話の同意が済んでいるか（#303。既定 false） */
+  readonly chatConsented?: boolean;
+  /** 会話の応答の台本（#303。無ければ CHAT_DEFAULT_EVENTS） */
+  readonly chats?: readonly ChatScript[];
+  /** GET /api/ai-usage の本文（#303。無ければ FAKE_USAGE） */
+  readonly aiUsage?: unknown;
 }
 
 export interface FakeApi {
@@ -151,6 +194,72 @@ export interface FakeApi {
   /** チャートの時間足の読み取りの応答だけを止める / 進める（#27） */
   holdChartReads(): void;
   releaseChartReads(): void;
+  /** 会話の要求の本文（届いた順。#303） */
+  readonly chatBodies: unknown[];
+  /** 今の会話の同意（#303） */
+  chatConsented(): boolean;
+}
+
+const CHAT_SCREENS = new Set([
+  'home',
+  'record',
+  'trades',
+  'review',
+  'reviewTable',
+  'reviewTrades',
+  'trade',
+  'tradeEdit',
+  'tradeFields',
+  'tradeComment',
+  'tradeGroup',
+  'settings',
+  'settingsAccounts',
+  'settingsInstruments',
+  'settingsAiUsage',
+  'settingsEmotions',
+  'settingsExport',
+  'glossary',
+]);
+const CHAT_TRADE_SCREENS = new Set(['trade', 'tradeEdit', 'tradeFields', 'tradeComment']);
+const CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** 会話の本文の検査（本物の chat_request.parse_chat の要点。#303）。通れば true */
+export function chatBodyOk(b: unknown): boolean {
+  if (typeof b !== 'object' || b === null) return false;
+  const body = b as Record<string, unknown>;
+  if (Object.keys(body).some((k) => k !== 'messages' && k !== 'context')) return false;
+  if ('context' in body) {
+    const c = body.context as Record<string, unknown> | null;
+    if (typeof c !== 'object' || c === null || !CHAT_SCREENS.has(c.screen as string)) return false;
+    for (const k of Object.keys(c)) {
+      if (k === 'screen') continue;
+      if (k === 'tradeId' && CHAT_TRADE_SCREENS.has(c.screen as string)) continue;
+      if (k === 'groupId' && c.screen === 'tradeGroup') continue;
+      return false;
+    }
+    if ('tradeId' in c && !CHAT_ID.test(String(c.tradeId))) return false;
+    if ('groupId' in c && !CHAT_ID.test(String(c.groupId))) return false;
+  }
+  const msgs = body.messages;
+  if (!Array.isArray(msgs) || msgs.length < 1 || msgs.length > 40) return false;
+  return (
+    msgs.every((m, i) => {
+      const r = m as { role?: unknown; content?: unknown };
+      if (r.role !== (i % 2 === 0 ? 'user' : 'assistant')) return false;
+      if (!Array.isArray(r.content) || r.content.length === 0) return false;
+      if (r.role === 'user') {
+        const t = r.content[0] as { type?: unknown; text?: unknown };
+        return (
+          r.content.length === 1 &&
+          t.type === 'text' &&
+          typeof t.text === 'string' &&
+          t.text.trim() !== '' &&
+          t.text.length <= 2000
+        );
+      }
+      return true;
+    }) && msgs.length % 2 === 1
+  );
 }
 
 const cmpId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -289,9 +398,52 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
   const currencyOf = (a: Pick<AccountRecord, 'currency'>) => a.currency || 'JPY';
   const withCurrency = (a: AccountRecord): AccountRecord => ({ ...a, currency: currencyOf(a) });
 
+  let chatConsent = opts.chatConsented ?? false;
+  const chats = [...(opts.chats ?? [])];
+  const chatBodies: unknown[] = [];
+
   const api: ApiFn = async (path, init = {}) => {
     const method = (init.method ?? 'GET').toUpperCase();
     const key = `${method} ${path}`;
+    if (key === 'GET /api/ai-usage') return json(200, opts.aiUsage ?? FAKE_USAGE);
+    if (key === 'GET /api/chat/consent') return json(200, { version: 1, consented: chatConsent });
+    if (key === 'PUT /api/chat/consent') {
+      const b = JSON.parse(String(init.body)) as unknown;
+      if (JSON.stringify(b) !== '{"version":1}') return json(400, { error: 'invalid' });
+      chatConsent = true;
+      return json(200, { version: 1, consented: true });
+    }
+    if (key === 'POST /api/chat') {
+      const b = JSON.parse(String(init.body)) as unknown;
+      chatBodies.push(b);
+      if (!chatBodyOk(b)) return json(400, { error: 'invalid', issues: [] });
+      if (!chatConsent) return json(403, { error: 'consent_required' });
+      const script = chats.shift() ?? { events: CHAT_DEFAULT_EVENTS };
+      if (script === 'throw') throw new TypeError('会話の通信の誤り（偽物。SECRET-本文）');
+      if ('status' in script) return json(script.status, script.body ?? { error: 'x' });
+      const text = sseText(script.events);
+      const size = script.chunk ?? text.length;
+      const bytes = new TextEncoder().encode(text);
+      const signal = init.signal;
+      const stream = new ReadableStream<Uint8Array>({
+        async start(ctl) {
+          for (let i = 0; i < bytes.length; i += size) ctl.enqueue(bytes.slice(i, i + size));
+          if (!script.hang) {
+            ctl.close();
+            return;
+          }
+          await new Promise<void>((ok) => {
+            if (signal?.aborted) ok();
+            signal?.addEventListener('abort', () => ok(), { once: true });
+          });
+          ctl.error(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': script.contentType ?? 'text/event-stream; charset=utf-8' },
+      });
+    }
     if (key === 'POST /api/statement-reads') {
       const raw = init.body;
       calls.push({
@@ -916,6 +1068,8 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     trades,
     groups,
     accounts,
+    chatBodies,
+    chatConsented: () => chatConsent,
 
     charts,
     profiles,

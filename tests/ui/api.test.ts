@@ -132,6 +132,31 @@ describe('apiFetch の 403（使えないアカウント。#43 AC-7）', () => {
     expect(n).toBe(0);
   });
 
+  it('会話の同意が無い 403（consent_required。#303）では onForbidden を呼ばず、本文は呼ぶ側が読める', async () => {
+    let n = 0;
+    const fetch = async () => new Response('{"error":"consent_required"}', { status: 403 });
+    const res = await apiFetch(
+      '/api/chat',
+      { method: 'POST' },
+      { getIdToken: async () => 't', fetch, onForbidden: () => n++ },
+    );
+    expect(n).toBe(0);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'consent_required' });
+  });
+
+  it.each([
+    ['forbidden', '{"error":"forbidden"}'],
+    ['本文が JSON でない', 'not json'],
+    ['本文が空', ''],
+    ['error が別の符号', '{"error":"consent"}'],
+  ])('403 の本文が %s なら onForbidden を呼ぶ（#303 の後も今のまま）', async (_n, raw) => {
+    let n = 0;
+    const fetch = async () => new Response(raw, { status: 403 });
+    await apiFetch('/api/chat', {}, { getIdToken: async () => 't', fetch, onForbidden: () => n++ });
+    expect(n).toBe(1);
+  });
+
   it('onForbidden が無くても 403 を返せる（今の呼び出し側のまま）', async () => {
     const f = statusFetch(403);
     const res = await apiFetch('/api/x', {}, { getIdToken: async () => 't', fetch: f.fetch });

@@ -311,3 +311,61 @@ describe('設定の根の行の添え（#133）', () => {
     expect(usageView(bypass).todayCount).toBe(40);
   });
 });
+
+describe('会話の回数（#303 AC-13）', () => {
+  const chat = (today: number, blocked = false) => ({
+    today,
+    month: today + 4,
+    limit: 50,
+    blocked,
+  });
+
+  it('今日のメーターの 2 番目に会話の回数・今月の行にも会話の回数。まとめの 1 行は読み取りで決める', () => {
+    const v = usageView(body([3, 100_000], [9, 300_000], { chat: chat(41) }));
+    expect(v.today.map((m) => m.label)).toEqual(['回数', '会話の回数', AMOUNT_LABEL]);
+    expect(v.today[1]).toMatchObject({
+      mainText: 'あと 9 回',
+      subText: '41 / 50 回 使用・82%',
+      status: 'near',
+      statusText: NEAR_TEXT,
+    });
+    expect(v.summary).toBeNull();
+    expect(v.month.map((r) => [r.label, r.valueText])).toEqual([
+      ['回数', '9 回'],
+      ['会話の回数', '45 回'],
+      [AMOUNT_LABEL, formatUsedUsd(300_000)],
+    ]);
+    const full = usageView(body([3, 100_000], [9, 300_000], { chat: chat(50, true) }));
+    expect(full.today[1]).toMatchObject({ status: 'reached', statusText: COUNT_REACHED_TEXT });
+    expect(full.summary).toBeNull();
+  });
+
+  it('上限を受けない利用者は使った回数だけ・古い応答（chat の無い本文）は今のまま', () => {
+    const by = usageView(
+      body([3, 100_000], [9, 300_000], {
+        bypass: true,
+        limits: { count: null, userMicroUsd: null, dailyMicroUsd: 2_000_000 },
+        chat: { today: 7, month: 8, limit: null, blocked: false },
+      }),
+    );
+    expect(by.todayPlain.map((r) => r.label)).toEqual(['回数', '会話の回数', AMOUNT_LABEL]);
+    const old = usageView(body([3, 100_000], [9, 300_000]));
+    expect(old.today.map((m) => m.label)).toEqual(['回数', AMOUNT_LABEL]);
+    expect(old.month).toHaveLength(2);
+  });
+
+  it('会話の回数の形の検査', () => {
+    const raw = (c: unknown, bypass = false) => ({
+      ...body([0, 0], [0, 0]),
+      ...(bypass
+        ? { bypass: true, limits: { count: null, userMicroUsd: null, dailyMicroUsd: 2_000_000 } }
+        : {}),
+      chat: c,
+    });
+    expect(parseAiUsage(raw(chat(1)))?.chat).toEqual(chat(1));
+    expect(parseAiUsage(raw({ ...chat(1), limit: null }))).toBeNull();
+    expect(parseAiUsage(raw({ ...chat(1), limit: null }, true))?.chat?.limit).toBeNull();
+    expect(parseAiUsage(raw({ ...chat(1), blocked: 'no' }))).toBeNull();
+    expect(parseAiUsage(raw('x'))).toBeNull();
+  });
+});

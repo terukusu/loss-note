@@ -12,7 +12,10 @@ export interface ApiDeps {
   /** ログイン中の ID トークン（ログインしていなければ null） */
   readonly getIdToken: () => Promise<string | null>;
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
-  /** 応答が 403（このアカウントは使えない。#43）のときに呼ぶ。本文は読まない */
+  /**
+   * 応答が 403（このアカウントは使えない。#43）のときに呼ぶ。会話の同意が無い 403（本文の error が consent_required。
+   * ADR-0029 の決定 11・#303）では呼ばない（本文は写しで読み、応答の本文はそのまま呼ぶ側へ渡す）
+   */
   readonly onForbidden?: () => void;
 }
 
@@ -56,6 +59,20 @@ export async function apiFetch(path: string, init: RequestInit, deps: ApiDeps): 
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
   const res = await deps.fetch(target, { ...init, headers });
-  if (res.status === 403) deps.onForbidden?.();
+  if (res.status === 403 && !(await isConsentRequired(res))) deps.onForbidden?.();
   return res;
+}
+
+/** 403 の本文が会話の同意を求めるものか（写しを読む。読めなければ違う = 使えないアカウントの旗を立てる側） */
+export async function isConsentRequired(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.clone().json()) as unknown;
+    return (
+      typeof body === 'object' &&
+      body !== null &&
+      (body as { error?: unknown }).error === 'consent_required'
+    );
+  } catch {
+    return false;
+  }
 }

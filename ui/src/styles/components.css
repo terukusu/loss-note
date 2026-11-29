@@ -2992,6 +2992,22 @@ a.chip.chip--selected:active,
   justify-self: end;
 }
 
+/* 見出しの行の ✕ の前の小さな操作（SheetView の actions。会話の ［新しい会話］。#303）は題と ✕ の間 */
+.sheet__head:has(.sheet__actions) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.sheet__actions {
+  grid-row: 1;
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+}
+
+.sheet__head:has(.sheet__actions) .sheet__close {
+  grid-column: 3;
+}
+
 /* 中身: 中だけがスクロールする（後ろへ伝えない）。下は安全域の分も空ける */
 .sheet__body {
   flex: 0 1 auto;

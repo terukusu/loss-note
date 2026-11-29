@@ -39,6 +39,8 @@ import { Verdict } from '../components/Verdict';
 import { hasManyAccounts, tradeAccountName, verdictAsideText } from '../lib/accounts';
 import { APP_NAME } from '../lib/app-name';
 import { type AnySlot, isMainSlot } from '../lib/charts';
+import { INTERVIEW_BUTTON, interviewGrade } from '../lib/chat';
+import { ChatContext } from '../lib/chat-context';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
 import {
   ACTIONS_LABEL,
@@ -253,6 +255,8 @@ function TradeDetailScreen({
     }
     setSheet(next);
   };
+  // AI に聞くの会話のシート（#305 の ［この取引を振り返る］。殻に 1 つ。無い = テスト・部品だけの描画）
+  const chatHost = useContext(ChatContext);
   // 取引が読めたら、タブ・履歴の名前も見出しと同じにする
   const heading =
     state.phase === 'ready'
@@ -265,6 +269,7 @@ function TradeDetailScreen({
   return (
     <TradeDetailView
       id={id}
+      onInterview={chatHost ? () => chatHost.interview() : undefined}
       back={backTargetOf(nav, '/trades')}
       state={state}
       sheet={sheet}
@@ -353,6 +358,8 @@ export function backTargetOf(nav: Navigator | null, fallback: string): BackTarge
 
 export interface TradeDetailViewProps {
   readonly id: string;
+  /** ［この取引を振り返る］（#305・8.1 の聞き取り。判定が B・C の取引だけ出す。無ければ出さない） */
+  readonly onInterview?: (() => void) | undefined;
   /** 上の帯の「‹ 前の画面」（無ければ「‹ 取引」で一覧へのリンク） */
   readonly back?: BackTarget;
   readonly state: DetailState;
@@ -591,7 +598,8 @@ function DetailWhy(p: TradeDetailViewProps) {
   const reflection = normalizeReflection(t.reflection);
   const filled = reflectionCardSides(reflection);
   // 両建てのメンバーはまとまりの判定の段（読んでいる間・読めなかったときは中立。#267・C78）
-  const m = whyCardModel(t, shownJudgment(state.summary.judgment, state.group)?.grade ?? null, {
+  const grade = shownJudgment(state.summary.judgment, state.group)?.grade ?? null;
+  const m = whyCardModel(t, grade, {
     emotions: tags.length,
     reflection: filled.length > 0,
   });
@@ -617,6 +625,14 @@ function DetailWhy(p: TradeDetailViewProps) {
         error={p.sheet?.kind === 'reflection' ? null : (p.reflection?.error ?? null)}
         onOpen={() => p.onSheet?.({ kind: 'reflection' })}
       />
+      {/* 8.1 の負けの直後の聞き取り（#305）: 悪い損失・極悪な損失の取引だけ。押すと会話のシートで AI が 2〜3 問だけ聞く */}
+      {p.onInterview && interviewGrade(grade) ? (
+        <div class="dwhy__part dwhy__interview">
+          <Button variant="secondary" size="sm" icon="sparkle" onClick={p.onInterview}>
+            {INTERVIEW_BUTTON}
+          </Button>
+        </div>
+      ) : null}
       {m.comment !== null ? (
         <div class="dwhy__part dwhy__comment">
           <div class="dlist">

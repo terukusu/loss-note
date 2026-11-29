@@ -11,7 +11,10 @@ import {
   createChatController,
 } from '../../ui/src/lib/chat-controller';
 import type { ApiFn } from '../../ui/src/lib/request';
+import { CHAT_TRADES } from './helpers/chat-tool-examples';
 import { type ChatScript, createFakeApi, type FakeApi } from './helpers/fake-api';
+import { REVIEW_NOW } from './helpers/review-examples';
+import { INSTRUMENTS } from './helpers/trade-examples';
 
 const flush = async (n = 20) => {
   for (let i = 0; i < n; i++) await new Promise((ok) => setTimeout(ok, 0));
@@ -61,7 +64,7 @@ async function opened(c: ChatController) {
 const SCREEN = { screen: 'home' } as const;
 
 describe('同意（AC-2・例 #1・#2）', () => {
-  it('同意が無ければ同意の段、同意の入口へ版 1 を送ってから会話の段。同意の前に会話の要求 0 件', async () => {
+  it('同意が無ければ同意の段、同意の入口へ版 2 を送ってから会話の段。同意の前に会話の要求 0 件', async () => {
     const { fake, c } = setup({ consented: false });
     await opened(c);
     expect(c.getState().consent).toBe('needed');
@@ -589,5 +592,171 @@ describe('利用状況（AC-13）', () => {
     expect(reads).toBe(2);
     expect(c.send('二', SCREEN)).toEqual({ kind: 'limit' });
     expect(fake.chatBodies).toHaveLength(1);
+  });
+});
+
+// ── 読むだけの道具（Issue #305 の AC-1・AC-4・AC-7・AC-8）──
+
+const toolUse = (id: string, name: string, input: unknown): ChatScript => ({
+  events: [
+    ['accepted', { counted: true }],
+    ['done', { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name, input }] }],
+  ],
+});
+const answer = (text: string): ChatScript => ({
+  events: [
+    ['accepted', { counted: false }],
+    ['text', { text }],
+    ['done', { stop_reason: 'end_turn', content: [{ type: 'text', text }] }],
+  ],
+});
+
+function toolSetup(chats: ChatScript[], consented = true) {
+  const fake = createFakeApi({
+    chatConsented: consented,
+    chats,
+    trades: CHAT_TRADES,
+    instruments: INSTRUMENTS,
+  });
+  const seen: string[] = [];
+  const api: ApiFn = (p, i) => {
+    seen.push(`${(i?.method ?? 'GET').toUpperCase()} ${p.split('?')[0]}`);
+    return fake.api(p, i);
+  };
+  const c = createChatController({ api, now: () => REVIEW_NOW });
+  return { fake, c, seen };
+}
+
+type Body = {
+  messages: { role: string; content: { type: string; [k: string]: unknown }[] }[];
+  context?: Record<string, unknown>;
+};
+
+describe('読むだけの道具（#305）', () => {
+  it('道具を呼んだら画面が実行して続きを送り、答えの札と照らす元を持つ（AC-8）。読むのは GET だけ（AC-1）', async () => {
+    const { fake, c, seen } = toolSetup([
+      toolUse('toolu_1', 'find_trades', { period: '7d', breach: 'lcWidened' }),
+      answer('広げた取引は [[trade:c3]] で −2.4R です'),
+    ]);
+    await opened(c);
+    c.send('広げた取引は？', SCREEN);
+    await flush(60);
+    const bodies = fake.chatBodies as Body[];
+    expect(bodies).toHaveLength(2);
+    const last = bodies[1]?.messages ?? [];
+    expect(last.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    const result = last[2]?.content[0];
+    expect(result).toMatchObject({ type: 'tool_result', tool_use_id: 'toolu_1' });
+    expect(JSON.parse(String(result?.content)).trades.map((t: { id: string }) => t.id)).toEqual([
+      'c7',
+      'c3',
+    ]);
+    const s = c.getState();
+    expect(s.entries.filter((e) => !e.hidden).map((e) => e.text)).toEqual([
+      '広げた取引は？',
+      '広げた取引は [[trade:c3]] で −2.4R です',
+    ]);
+    expect(s.entries.filter((e) => e.hidden)).toHaveLength(2);
+    const ai = s.entries.at(-1);
+    expect(ai?.refs?.map((r) => r.id)).toEqual(['c7', 'c3']);
+    expect(ai?.facts).toHaveLength(1);
+    expect(seen.filter((x) => !x.startsWith('POST /api/chat') && !x.startsWith('GET'))).toEqual([]);
+    // 次の発言は道具の往復ごと送る（API の本文の検査に通る）
+    c.send('ありがとう', SCREEN);
+    await flush(30);
+    expect((fake.chatBodies as Body[])[2]?.messages).toHaveLength(5);
+  });
+
+  it('取引の画面は trade_detail を先に計算して新しい発言の文脈に入れる（AC-4・例 #1）', async () => {
+    const { fake, c } = toolSetup([answer('B 悪い損失です')]);
+    await opened(c);
+    const ctx = {
+      screen: 'trade',
+      tradeId: 'c3',
+      today: '2026-11-19',
+      precompute: { name: 'trade_detail', input: { trade_id: 'c3' } },
+    } as const;
+    c.send('この取引の判定は？', ctx);
+    await flush(40);
+    const b = (fake.chatBodies as Body[])[0];
+    expect(Object.keys(b?.context ?? {}).sort()).toEqual([
+      'precomputed',
+      'screen',
+      'today',
+      'tradeId',
+    ]);
+    const pre = (b?.context?.precomputed as { name: string; result: string }[] | undefined)?.[0];
+    expect(pre?.name).toBe('trade_detail');
+    expect(JSON.parse(String(pre?.result)).id).toBe('c3');
+    expect(
+      c
+        .getState()
+        .entries.at(-1)
+        ?.refs?.map((r) => r.id),
+    ).toEqual(['c3']);
+  });
+
+  it('続きの要求には先に計算した結果を入れない', async () => {
+    const { fake, c } = toolSetup([
+      toolUse('toolu_1', 'review_period', { period: '7d' }),
+      answer('この期間は 7 件です'),
+    ]);
+    await opened(c);
+    c.send('振り返って', {
+      screen: 'review',
+      precompute: { name: 'review_period', input: { period: '7d' } },
+    });
+    await flush(60);
+    const bodies = fake.chatBodies as Body[];
+    expect(bodies[0]?.context?.precomputed).toBeDefined();
+    expect(bodies[1]?.context?.precomputed).toBeUndefined();
+  });
+
+  it('4 回目の道具は実行せず tool_limit（例 #9）', async () => {
+    const { fake, c } = toolSetup([
+      toolUse('toolu_1', 'review_period', { period: '7d' }),
+      toolUse('toolu_2', 'review_period', { period: '1m' }),
+      toolUse('toolu_3', 'review_period', { period: '3m' }),
+      toolUse('toolu_4', 'review_period', { period: '1d' }),
+      answer('ここまでの結果で答えます'),
+    ]);
+    await opened(c);
+    c.send('何度も調べて', SCREEN);
+    await flush(120);
+    const bodies = fake.chatBodies as Body[];
+    expect(bodies).toHaveLength(5);
+    const last = bodies[4]?.messages.at(-1)?.content[0];
+    expect(last).toMatchObject({ is_error: true, content: '{"error":"tool_limit"}' });
+    expect(c.getState().entries.at(-1)?.text).toBe('ここまでの結果で答えます');
+  });
+
+  it('ほかの利用者・無い取引は not_found（例 #3）', async () => {
+    const { fake, c } = toolSetup([
+      toolUse('toolu_1', 'trade_detail', { trade_id: 'zz' }),
+      answer('見つかりませんでした'),
+    ]);
+    await opened(c);
+    c.send('zz は？', SCREEN);
+    await flush(60);
+    const r = (fake.chatBodies as Body[])[1]?.messages.at(-1)?.content[0];
+    expect(r).toMatchObject({ is_error: true, content: '{"error":"not_found"}' });
+  });
+
+  it('［この取引を振り返る］: 同意がまだなら同意の後に、聞き取りの印つきで送る（AC-7・例 #7）', async () => {
+    const { fake, c } = toolSetup([answer('1. 何を考えていましたか')], false);
+    await opened(c);
+    const ctx = {
+      screen: 'trade',
+      tradeId: 'c3',
+      precompute: { name: 'trade_detail', input: { trade_id: 'c3' } },
+    } as const;
+    c.ask('この取引を振り返ります。', { ...ctx, mode: 'interview' });
+    await flush();
+    expect(fake.chatBodies).toHaveLength(0);
+    await c.agree();
+    await flush(40);
+    const b = (fake.chatBodies as Body[])[0];
+    expect(b?.context?.mode).toBe('interview');
+    expect(b?.messages[0]?.content[0]).toMatchObject({ text: 'この取引を振り返ります。' });
   });
 });

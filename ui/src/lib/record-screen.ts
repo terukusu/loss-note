@@ -11,7 +11,7 @@ import type { Grade } from '../../../core/judge';
 import { type BatchSummary, batchDoneText } from './batch-read';
 import type { AnySlot } from './charts';
 import { formatAmount, formatMoney, formatPrice, formatQuantity } from './format';
-import { hasYearInferred } from './legs-form';
+import { hasYearInferred, type LegDraft } from './legs-form';
 import { directionText, VIEW_TEXT } from './option-view';
 import type { RecordPhase } from './record-controller';
 import {
@@ -689,8 +689,11 @@ export function statementStatus(
   named: number,
   /** 読み取り中に ［キャンセル］ を押した（controller の readCancelled） */
   cancelled = false,
-  /** 今の足の本数（オプションのポジションのとき。完了の 1 行の「足 N 本」は今の足から数える。#299 のレビュー B1） */
-  legs: number | null = null,
+  /**
+   * 今の足（オプションのポジションのとき）。完了の 1 行の「足 N 本」と「明細 N 枚」は今の足から数える（［元に戻す］・足の削除・
+   * まとめて読んだ後の 1 枚の ［明細を追加］ / ［明細から追加］ の後もずれない。#299 のレビュー B1・R1）
+   */
+  legs: readonly LegDraft[] | null = null,
 ): StatementStatus {
   if (!st) return cancelled ? { kind: 'cancelled', text: READ_CANCELLED } : null;
   if (st.phase === 'preparing' || st.phase === 'reading')
@@ -703,12 +706,25 @@ export function statementStatus(
   if (st.index !== 0) return null;
   const s1 = stage1Statement(st);
   if (s1.kind !== 'filled') return null;
-  const text = st.summary ? batchDoneText({ ...st.summary, legs }) : s1.text;
+  const text = st.summary ? batchDoneText(batchNow(st.summary, legs)) : s1.text;
   return {
     kind: 'done',
     text: named > 0 ? `${text} · 入力が必要な欄 ${named}` : text,
     need: named,
   };
+}
+
+/**
+ * まとめて読んだ後の枚数を今の足で数え直す（#299 のレビュー B1・R1）。明細の枚数 = 1 枚目 + 今の足にある足した明細の通し番号の数
+ * （後から 1 枚で足した明細も数え、足をすべて消した明細は数えない）。オプションのポジションでなければ読んだときの枚数のまま
+ */
+function batchNow(
+  summary: BatchSummary,
+  legs: readonly LegDraft[] | null,
+): BatchSummary & { readonly legs: number | null } {
+  if (legs === null) return { ...summary, legs: null };
+  const sheets = new Set(legs.flatMap((l) => (l.read?.sheet !== undefined ? [l.read.sheet] : [])));
+  return { ...summary, statements: 1 + sheets.size, legs: legs.length };
 }
 
 /**

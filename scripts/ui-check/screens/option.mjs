@@ -967,13 +967,28 @@ export async function flows(kit) {
       await batch.waitFor({ state: 'visible', timeout: 5000 });
       await p.keyboard.press('Escape');
       await batch.waitFor({ state: 'hidden', timeout: 5000 });
+      // (4) 1 段目の ［明細を追加］ で 2 枚 → ［キャンセル］ → フォーカスは押した ［明細を追加］（#299 の再レビュー R2）
+      fake.read = { status: 200, holdMs: 4000, rows: second };
+      await p.locator('#record-statement-legs-file').setInputFiles([
+        { name: 'statement-2.png', mimeType: 'image/png', buffer: b },
+        { name: 'statement-1.png', mimeType: 'image/png', buffer: a },
+      ]);
+      await batch.waitFor({ state: 'visible', timeout: 5000 });
+      await p.locator('#record-batch-sheet-cancel').click();
+      await batch.waitFor({ state: 'hidden', timeout: 5000 });
+      await p.waitForTimeout(300);
+      expectEq(
+        await p.evaluate(() => document.activeElement?.id ?? ''),
+        'record-statement-legs',
+        '1 段目の ［明細を追加］ のまとめての ［キャンセル］ の後のフォーカス',
+      );
       await p.locator('#record-proceed').click();
       expectEq(await legsIn(), 3, 'キャンセルの後の足（前のまま）');
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();
     }
-    return '幅 360: まとめて選ぶと進み具合のシート（2 行・横 0・読んでいる間は 2 段目に反映しない）→ 閉じて 2 枚目の明細は足に追加（足 3 本・チャートの枠は空・明細の行に「明細 2 枚を読み取りました · 足 3 本」・知らせと ［元に戻す］・送信は明細 2 回とチャート 1 回）、1 段目の ［明細を追加］ で追加（枠の中の知らせと ［元に戻す］ が窓の中）、［スクショを変更］ で 2 枚 → 後ろの面を押しても閉じず、［キャンセル］・Esc で閉じて前のまま。どれも横 0';
+    return '幅 360: まとめて選ぶと進み具合のシート（2 行・横 0・読んでいる間は 2 段目に反映しない）→ 閉じて 2 枚目の明細は足に追加（足 3 本・チャートの枠は空・明細の行に「明細 2 枚を読み取りました · 足 3 本」・知らせと ［元に戻す］・送信は明細 2 回とチャート 1 回）、1 段目の ［明細を追加］ で追加（枠の中の知らせと ［元に戻す］ が窓の中）、［スクショを変更］ で 2 枚 → 後ろの面を押しても閉じず、［キャンセル］・Esc で閉じて前のまま、1 段目の ［明細を追加］ で 2 枚 → ［キャンセル］ でフォーカスは ［明細を追加］。どれも横 0';
   });
 
   // OPT263（#263・C82）: 編集の画面で明細から足を追加する。幅 360 で、保存済みの足 2 本（架空）の取引を編集で開き、画面の足の

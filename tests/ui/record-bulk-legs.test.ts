@@ -19,6 +19,7 @@ import {
   ADD_C,
   blobOf,
   fakePreview,
+  jst,
   type OptionRowSpec,
   optionRowJson,
   pngBytes,
@@ -118,7 +119,7 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     // 明細 A が最初。チャート B（チャートでない）→ 明細 B（足）・チャート P（同時に 2 本まで）
     expect(aiCalls(fake)[0]).toBe(`S${A}`);
     expect(sorted(aiCalls(fake))).toEqual(sorted([`S${A}`, `C${B}`, `S${B}`, `C${P}`]));
-    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
+    expect(statementStatus(s.statement, 0, false, s.draft.legs)?.text).toBe(
       '明細 2 枚・チャート 1 枚を読み取りました · 足 3 本',
     );
     // 判定の入力にも 3 本（明細の損益は 1 枚目 + 追加した行。#260 の規則のまま）
@@ -151,7 +152,7 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     const s = c.getState();
     expect(strikes(c)).toEqual(['36000', '35000']);
     // #299 のレビュー N5: 足に入れなかった明細は「明細 N 枚」に数えず分ける
-    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
+    expect(statementStatus(s.statement, 0, false, s.draft.legs)?.text).toBe(
       '明細 1 枚を読み取りました · 足 2 本 · 追加できなかった明細 1 枚',
     );
     expect(s.charts?.entry).toBeUndefined();
@@ -195,15 +196,38 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     c.undoAddLegs();
     const s = c.getState();
     expect(strikes(c)).toEqual(['36000', '35000']);
-    // #299 のレビュー B1: 完了の 1 行の足の本数は今の足から数える（［元に戻す］ の後は 2 本）
-    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
-      '明細 2 枚・チャート 1 枚を読み取りました · 足 2 本',
+    // #299 のレビュー B1・R1: 完了の 1 行の足の本数・明細の枚数は今の足から数える（［元に戻す］ の後は 2 本・B の足が無いので 1 枚）
+    expect(statementStatus(s.statement, 0, false, s.draft.legs)?.text).toBe(
+      '明細 1 枚・チャート 1 枚を読み取りました · 足 2 本',
     );
     // B は枠に入らない（P がエントリー時・決済時と追加は空のまま）
     expect(s.bulkSlots).toEqual(['entry']);
     expect(s.charts?.exit).toBeUndefined();
     expect(s.extras ?? []).toEqual([]);
     expect(s.legAdd).toBeUndefined();
+  });
+
+  it('#299 のレビュー R1: まとめて読んだ後に 1 枚の ［明細を追加］ / ［明細から追加］ で足を足すと「明細 3 枚」・足 4 本', async () => {
+    const third: OptionRowSpec = { ...ADD_C, strike: 41_000, opened: jst(2026, 12, 2, 9, 40) };
+    const { c } = await opened(
+      [opt([ADD_A, ADD_B]), opt([ADD_C]), opt([third])],
+      [notChart, tf('1h')],
+    );
+    await c.pickMany([img(A), img(B), img(P)]);
+    await settle();
+    await c.addStatementLegs(img(B2));
+    await settle();
+    const s = c.getState();
+    expect(strikes(c)).toEqual(['36000', '35000', '40000', '41000']);
+    expect(statementStatus(s.statement, 0, false, s.draft.legs)?.text).toBe(
+      '明細 3 枚・チャート 1 枚を読み取りました · 足 4 本',
+    );
+    // 1 枚の追加の ［元に戻す］ の後は前の 2 枚・足 3 本
+    c.undoAddLegs();
+    const u = c.getState();
+    expect(statementStatus(u.statement, 0, false, u.draft.legs)?.text).toBe(
+      '明細 2 枚・チャート 1 枚を読み取りました · 足 3 本',
+    );
   });
 
   it("例 #9: 同じ足の明細 B' は「この明細の足はすべて入っています」で足 3 本のまま", async () => {

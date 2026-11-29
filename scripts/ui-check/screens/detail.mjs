@@ -172,7 +172,7 @@ export async function flows(kit) {
           await p.keyboard.press('Escape');
           // 詳細の答えの札には「i」を置かない（#131 のデザインレビュー a1）。問いの説明は編集の画面の同じ問いの「i」で見る
           expectEq(
-            await p.locator('.verdict ul.taps button.info').count(),
+            await p.locator('.verdict ul.taps__list button.info').count(),
             0,
             `${theme} ${w}: 詳細の札の「i」`,
           );
@@ -401,17 +401,24 @@ export async function flows(kit) {
       if (rulerH > 120) throw new Error(`物差しの段の高さ ${rulerH}px（120px 以下）`);
       // 判定の枠の中、理由の下に 決済までの行動の答えの札
       expectEq(
-        await p.locator('.verdict ul.taps').getAttribute('aria-label'),
+        await p.locator('.verdict ul.taps__list').getAttribute('aria-label'),
         '決済までの行動の答え',
         '札の一覧の名前',
       );
+      // 一覧の中は札の 3 項目だけ（札の後ろの ［編集］ は一覧の外 = 読み上げ「答え 3 項目」。#312）
+      expectEq(await p.locator('.verdict ul.taps__list > li').count(), 3, '札の一覧の項目の数');
+      expectEq(
+        await p.locator('.verdict ul.taps__list .taps__edit').count(),
+        0,
+        '札の一覧の中の ［編集］',
+      );
       // 札は短い問い（見える文字）、読み上げは問いの全文（#131 のデザインレビュー a1）
       const off = await p
-        .locator('.verdict ul.taps li.taps__item--off .taps__text')
+        .locator('.verdict ul.taps__list li.taps__item--off .taps__text')
         .allTextContents();
       expectEq(off.join(' / '), 'LC: 広げた（99.2） / 時間足: 4 時間足 → 日足', '外れた答え');
       const offSpoken = await p
-        .locator('.verdict ul.taps li.taps__item--off')
+        .locator('.verdict ul.taps__list li.taps__item--off')
         .evaluateAll((es) =>
           es.map((e) => [...e.querySelectorAll('.sr-only')].map((x) => x.textContent).join('')),
         );

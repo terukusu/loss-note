@@ -1757,6 +1757,11 @@ a.chip.chip--selected:active,
   color: var(--ink-2);
 }
 
+/* 一覧は外の .taps の流れに札を並べる（［編集］ を一覧の外の同じ流れに置くため。読み上げの一覧は ul の名前つきのまま。#283） */
+.taps__list {
+  display: contents;
+}
+
 .taps__item {
   display: inline-flex;
   align-items: center;

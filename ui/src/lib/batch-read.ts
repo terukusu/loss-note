@@ -118,6 +118,7 @@ export function chartDoneText(tf: Timeframe | null): string {
  */
 export function batchDoneText(p: {
   readonly statements: number;
+  /** 時間足まで読めて枠に入れたチャートの枚数 */
   readonly charts: number;
   /** オプションのポジションなら今の足の本数（そうでなければ null） */
   readonly legs: number | null;

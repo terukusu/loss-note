@@ -210,7 +210,7 @@ describe('止め方（#299 例 #6・#7）', () => {
     expect(s.charts?.entry?.readNote).toBe(CHART_READ_MSG.limited);
     expect(s.charts?.exit?.phase).toBe('ready');
     expect(statementStatus(s.statement, 0)?.text).toBe(
-      '明細 1 枚・チャート 2 枚を読み取りました · 足 2 本 · 読めなかった画像 2 枚',
+      '明細 1 枚を読み取りました · 足 2 本 · 読めなかった画像 2 枚',
     );
   });
 

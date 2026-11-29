@@ -1657,6 +1657,7 @@ export function createRecordController(deps: {
     );
     const plan = planPicks<PlacedChart | null>([null, ...chartItems], freeSlots([]));
     const placed = new Map<AnySlot, Blob>();
+    let chartsRead = 0;
     let dropped = dropped0 + plan.dropped;
     for (const { target, file: item } of plan.charts) {
       if (item === null) continue;
@@ -1668,6 +1669,7 @@ export function createRecordController(deps: {
       run.previews.delete(item.image.preview);
       slots.place(slot, item.image, item.read);
       if (item.read?.kind === 'auth') auth = true;
+      if (item.read?.kind === 'ok') chartsRead++;
       placed.set(slot, item.file);
     }
     // 使わなかった画像（足に入れた・枠に入らなかった）のプレビューは閉じる
@@ -1691,7 +1693,7 @@ export function createRecordController(deps: {
           ...ready,
           summary: batchDoneText({
             statements: read,
-            charts: placed.size,
+            charts: chartsRead,
             legs: optionStatement(ready) ? state.draft.legs.length : null,
             failed,
           }),

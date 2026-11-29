@@ -59,19 +59,25 @@ async function settle() {
 }
 
 describe('まとめて選ぶ（#232）', () => {
-  it('AC-2 #1・AC-3: 3 枚 → 明細 A・エントリー時 P・決済時 R。AI の要求は 明細 → チャート → チャート の 1 つずつ', async () => {
+  // #299（C87）で変えた: まとめて選んだら全部読むまで 1 段目のまま（反映しない）で、明細とチャートを同時に 2 本まで送る
+  // （前は明細を選んだらすぐ 2 段目・明細 → チャート → チャートの 1 つずつ）
+  it('AC-2 #1・AC-3: 3 枚 → 明細 A・エントリー時 P・決済時 R。明細を先に、同時に 2 本まで送る', async () => {
     const { fake, c } = await opened({ reads: [readOk], chartReads: [tf('4h'), tf('1d')] });
     fake.holdReads();
+    fake.holdChartReads();
     const p = c.pickMany([img(A), img(P), img(R)]);
-    // 明細を選んだらすぐ 2 段目（読み取りを待たない。C23）
-    expect(c.getState().stage).toBe('review');
     for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
-    // 明細の読み取り中はチャートを送らない（明細が先）
-    expect(aiCalls(fake)).toEqual([`S${A}`]);
+    // 読み取りの間は 1 段目のまま・何も反映しない
+    expect(c.getState().stage).toBe('input');
+    expect(c.getState().statement).toBeUndefined();
+    expect(c.getState().charts ?? {}).toEqual({});
+    expect(aiCalls(fake)).toEqual([`S${A}`, `C${P}`]);
     fake.releaseReads();
+    fake.releaseChartReads();
     await p;
     await settle();
     expect(aiCalls(fake)).toEqual([`S${A}`, `C${P}`, `C${R}`]);
+    expect(c.getState().stage).toBe('review');
     const s = c.getState();
     expect(s.statement?.phase).toBe('ready');
     expect(s.charts?.entry?.phase).toBe('ready');
@@ -82,7 +88,8 @@ describe('まとめて選ぶ（#232）', () => {
     expect(s.bulkDropped ?? 0).toBe(0);
   });
 
-  it('AC-3: 決済時の描き直しが先に終わっても、時間足の読み取りは枠の順（エントリー時 → 決済時）', async () => {
+  // #299 で変えた: チャートは描き直しが終わった順に送る（同時に 2 本まで）。枠と時間足は送った順によらず選んだ順の画像に付く
+  it('AC-3: 決済時の描き直しが先に終わっても、枠と時間足は選んだ順（エントリー時 = P・決済時 = R）', async () => {
     const fake = createFakeApi({
       instruments: [US30],
       reads: [readOk],
@@ -113,14 +120,16 @@ describe('まとめて選ぶ（#232）', () => {
     await c.load();
     const p = c.pickMany([img(A), img(P), img(R)]);
     await settle();
-    // 明細は読めた・決済時は描き直し済み。エントリー時の描き直しが残っている間はチャートを送らない
-    expect(aiCalls(fake)).toEqual([`S${A}`]);
+    // 明細は読めた・決済時 R は先に送った。エントリー時 P の描き直しが残っている間は反映しない
+    expect(aiCalls(fake)).toEqual([`S${A}`, `C${R}`]);
+    expect(c.getState().statement).toBeUndefined();
     releaseP();
     await p;
     await settle();
-    expect(aiCalls(fake)).toEqual([`S${A}`, `C${P}`, `C${R}`]);
-    expect(c.getState().draft.entryChartTimeframe).toBe('4h');
-    expect(c.getState().draft.exitChartTimeframe).toBe('1d');
+    expect(aiCalls(fake)).toEqual([`S${A}`, `C${R}`, `C${P}`]);
+    // R には 1 本目の応答（4 時間足）、P には 2 本目（日足）
+    expect(c.getState().draft.entryChartTimeframe).toBe('1d');
+    expect(c.getState().draft.exitChartTimeframe).toBe('4h');
   });
 
   it('描き直しに失敗した枠があっても、ほかの枠の読み取りは送る', async () => {
@@ -146,7 +155,12 @@ describe('まとめて選ぶ（#232）', () => {
     await c.pickMany([img(A), img(P), img(R)]);
     await settle();
     expect(aiCalls(fake)).toEqual([`S${A}`, `C${R}`]);
-    expect(c.getState().draft.exitChartTimeframe).toBe('1d');
+    // #299 で変えた: 読めなかった画像は枠を取らない（R が 1 枚目のチャートとしてエントリー時。前は P が枠を取って失敗を出した）
+    expect(c.getState().draft.entryChartTimeframe).toBe('1d');
+    expect(c.getState().charts?.exit).toBeUndefined();
+    expect(c.getState().statement?.summary).toBe(
+      '明細 1 枚・チャート 1 枚を読み取りました · 読めなかった画像 1 枚',
+    );
   });
 
   it('KEEP-1・AC-2 #2: 1 枚だけ → readImage と同じ（明細の読み取り 1 件・チャートなし・組なし）', async () => {

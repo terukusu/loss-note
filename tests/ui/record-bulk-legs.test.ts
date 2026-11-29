@@ -1,6 +1,8 @@
 // 1 段目でオプションの明細を複数受け取ったら足に追加する（#288・設計書 C84）: 偽の API と偽の描き直しで controller を通して、
 // Issue の例の表 #1〜#9 を確かめる。値はすべて架空（原資産 架空XYZ・乗数 1,000・円の口座）。画像は大きさで見分ける
 // （明細 A = 1,001 B・明細 B = 1,002 B・チャート P = 2,002 B・R = 3,003 B …。描き直しは大きさをそのまま送る）
+// #299（C87）から: まとめて選んだ読み取りは同時に 2 本まで送り、全部読んでから反映する。足に入れた画像は枠を取らないので、
+// 残りのチャートは選んだ順にエントリー時から入る。要求の順は同時に送るぶん前後するので、数と最初の 1 本（明細）で見る
 import { describe, expect, it } from 'vitest';
 import type { InstrumentRecord } from '../../core/record';
 import { CHART_READ_MSG } from '../../ui/src/lib/chart-read';
@@ -80,11 +82,12 @@ async function opened(reads: ReadScript[], chartReads: ReadScript[]) {
   return { fake, c };
 }
 
-/** AI の読み取りの要求の並び（明細 = S・チャート = C と送ったバイト数） */
+/** AI の読み取りの要求の並び（明細 = S・チャート = C と送ったバイト数）。sorted = 送った順を問わない並び */
 const aiCalls = (fake: ReturnType<typeof createFakeApi>) =>
   fake.calls
     .filter((x) => x.path === '/api/statement-reads' || x.path === '/api/chart-reads')
     .map((x) => `${x.path === '/api/statement-reads' ? 'S' : 'C'}${x.bytes}`);
+const sorted = (xs: readonly string[]) => [...xs].sort();
 
 async function settle() {
   for (let i = 0; i < 300; i++) await new Promise((r) => setTimeout(r, 0));
@@ -94,24 +97,27 @@ const strikes = (c: ReturnType<typeof createRecordController>) =>
   c.getState().draft.legs.map((l) => l.strike);
 
 describe('まとめて選んだ 2 枚目からのオプションの明細（#288）', () => {
-  it('例 #1・AC-1: [A, B, P] → B は枠から外れて足 3 本、P は決済時のまま。AI は 1 つずつ', async () => {
+  // #299 で変えた: P は 1 枚目のチャートなのでエントリー時に入る（前は B がエントリー時の枠を取ってから外れ、P は決済時のまま）
+  it('例 #1・AC-1: [A, B, P] → B は足に入れて足 3 本、P はエントリー時の枠。AI の数は 1 枚ずつと同じ', async () => {
     const { fake, c } = await opened([opt([ADD_A, ADD_B]), opt([ADD_C])], [notChart, tf('1h')]);
     await c.pickMany([img(A), img(B), img(P)]);
     await settle();
     const s = c.getState();
     expect(strikes(c)).toEqual(['36000', '35000', '40000']);
-    expect(s.charts?.entry).toBeUndefined();
-    expect(s.charts?.exit?.phase).toBe('ready');
-    expect(s.draft.exitChartTimeframe).toBe('1h');
-    expect(s.bulkSlots).toEqual(['exit']);
+    expect(s.charts?.entry?.phase).toBe('ready');
+    expect(s.charts?.exit).toBeUndefined();
+    expect(s.draft.entryChartTimeframe).toBe('1h');
+    expect(s.bulkSlots).toEqual(['entry']);
     expect(s.legAdd).toEqual({
       phase: 'done',
       notice: '明細から足を 1 本追加しました',
       undo: true,
       place: 'statement',
     });
-    // 明細 A → チャート B（チャートでない）→ 明細 B（足）→ チャート P。重ねて送らない
-    expect(aiCalls(fake)).toEqual([`S${A}`, `C${B}`, `S${B}`, `C${P}`]);
+    // 明細 A が最初。チャート B（チャートでない）→ 明細 B（足）・チャート P（同時に 2 本まで）
+    expect(aiCalls(fake)[0]).toBe(`S${A}`);
+    expect(sorted(aiCalls(fake))).toEqual(sorted([`S${A}`, `C${B}`, `S${B}`, `C${P}`]));
+    expect(s.statement?.summary).toBe('明細 2 枚・チャート 1 枚を読み取りました · 足 3 本');
     // 判定の入力にも 3 本（明細の損益は 1 枚目 + 追加した行。#260 の規則のまま）
     expect(s.read.option?.summedPnl).toBeDefined();
   });
@@ -182,7 +188,10 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     c.undoAddLegs();
     const s = c.getState();
     expect(strikes(c)).toEqual(['36000', '35000']);
-    expect(s.charts?.entry).toBeUndefined();
+    // B は枠に入らない（P がエントリー時・決済時と追加は空のまま）
+    expect(s.bulkSlots).toEqual(['entry']);
+    expect(s.charts?.exit).toBeUndefined();
+    expect(s.extras ?? []).toEqual([]);
     expect(s.legAdd).toBeUndefined();
   });
 
@@ -197,8 +206,10 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     expect(strikes(c)).toEqual(['36000', '35000', '40000']);
     expect(s.charts?.entry).toBeUndefined();
     expect(s.charts?.exit).toBeUndefined();
-    expect(s.legAdd?.notice).toBe(ADD_LEGS_MSG.allPresent);
-    expect(aiCalls(fake)).toEqual([`S${A}`, `C${B}`, `S${B}`, `C${B2}`, `S${B2}`]);
+    // #299 で変えた: 2 枚をまとめて読んだ結果を 1 行で（前は最後に読んだ B' の文「この明細の足はすべて入っています」）
+    expect(s.legAdd?.notice).toBe('明細 1 枚から足を 1 本追加しました。1 枚からは追加していません');
+    expect(aiCalls(fake)[0]).toBe(`S${A}`);
+    expect(sorted(aiCalls(fake))).toEqual(sorted([`S${A}`, `C${B}`, `S${B}`, `C${B2}`, `S${B2}`]));
   });
 
   it('追加の枠の画像も「チャートでない」と読めたら足に追加する（追加の枠は知らせを出さないが答えで見る）', async () => {
@@ -214,38 +225,31 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
 });
 
 describe('まとめて選んだ 2 枚目からの止め方（#288 のレビュー 2・3）', () => {
-  it('読み取り中の ［キャンセル］ で残りの足への追加も止める（残りの「チャートでない」画像は枠から外す）', async () => {
+  // #299 で変えた: 途中で反映しないので、［キャンセル］ は進み具合のシートの ［キャンセル］ 1 つで、まとめて選ぶ前に戻す
+  it('例 #5・AC-5: 足の読み取り中の ［キャンセル］ で選ぶ前に戻り、後から届いた応答は何も変えない', async () => {
     const { fake, c } = await opened(
       [opt([ADD_A, ADD_B]), opt([ADD_C]), opt([ADD_C])],
       [notChart, notChart],
     );
-    // 1 枚目の明細が読めるまでチャートの読み取りを止め、読めたら明細の読み取りを止めてからチャートを放す
+    // チャートの読み取りを止めておき、明細 A が読めて 2 枚目からのチャートの読み取りを送ったところで ［キャンセル］
     fake.holdChartReads();
     void c.pickMany([img(A), img(B), img(B2)]);
-    for (let i = 0; i < 300 && c.getState().statement?.phase !== 'ready'; i++) {
+    for (let i = 0; i < 300 && aiCalls(fake).length < 3; i++) {
       await new Promise((r) => setTimeout(r, 0));
     }
-    fake.holdReads();
+    expect(c.getState().batch?.rows.length).toBe(3);
+    c.cancelBatch();
+    expect(c.getState().batch).toBeUndefined();
     fake.releaseChartReads();
-    for (let i = 0; i < 300 && c.getState().legAdd?.phase !== 'reading'; i++) {
-      await new Promise((r) => setTimeout(r, 0));
-    }
-    expect(c.getState().legAdd?.phase).toBe('reading');
-    c.cancelLegRead();
-    fake.releaseReads();
     await settle();
     const s = c.getState();
-    expect(strikes(c)).toEqual(['36000', '35000']);
-    expect(s.legAdd).toEqual({
-      phase: 'failed',
-      notice: ADD_LEGS_MSG.cancelled,
-      undo: false,
-      place: 'statement',
-    });
-    // B' はチャートの読み取りまで（チャートでない）で、明細としては送らない。枠からは外す
-    expect(aiCalls(fake)).toEqual([`S${A}`, `C${B}`, `S${B}`, `C${B2}`]);
-    expect(s.charts?.entry).toBeUndefined();
-    expect(s.charts?.exit).toBeUndefined();
+    expect(s.statement).toBeUndefined();
+    expect(strikes(c)).toEqual([]);
+    expect(s.charts ?? {}).toEqual({});
+    expect(s.legAdd).toBeUndefined();
+    expect(s.stage).toBe('input');
+    // キャンセルの後は何も送らない（B・B' を明細として送らない）
+    expect(sorted(aiCalls(fake))).toEqual(sorted([`S${A}`, `C${B}`, `C${B2}`]));
   });
 
   it('ログインが切れたら次の画像を明細として送らない', async () => {
@@ -258,6 +262,7 @@ describe('まとめて選んだ 2 枚目からの止め方（#288 のレビュ�
     const s = c.getState();
     expect(s.errorKind).toBe('auth');
     expect(strikes(c)).toEqual(['36000', '35000']);
+    // 2 枚目からを明細として読むのは 1 枚ずつ・選んだ順（B のログイン切れで B' を送らない。#299 でも同じ）
     expect(aiCalls(fake).filter((x) => x.startsWith('S'))).toEqual([`S${A}`, `S${B}`]);
   });
 });

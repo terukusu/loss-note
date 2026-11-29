@@ -507,3 +507,52 @@ describe('withAddedFees（レビュー 3）', () => {
     expect(withAddedFees(fees, 0)).toBe(fees);
   });
 });
+
+describe('#299 AC-9: 編集の画面の ［明細から追加］ で 2 枚選ぶ（まとめて読む）', () => {
+  // 架空の 2 枚目の明細 D（同じ原資産・別の足 C 41,000）
+  const ADD_D: OptionRowSpec = { ...ADD_C, strike: 41_000, opened: ADD_C.opened };
+  it('読み終えるまで足を変えず、終わったら選んだ順に足 4 本。［元に戻す］ 1 回で 2 本に戻る', async () => {
+    const { fake, c } = await open([read([ADD_C]), read([ADD_D])]);
+    fake.holdReads();
+    const p = c.addLegsFromStatement([file(), file()]);
+    for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+    // 読んでいる間: 進み具合のシートの 2 行・足は 2 本のまま・保存できない
+    expect(c.getState().batch?.rows.map((r) => r.kind)).toEqual(['statement', 'statement']);
+    expect(strikes(c)).toEqual(['36000', '35000']);
+    expect(c.getState().read.canSave).toBe(false);
+    fake.releaseReads();
+    await p;
+    const s = c.getState();
+    expect(s.batch).toBeUndefined();
+    expect(strikes(c)).toEqual(['36000', '35000', '40000', '41000']);
+    expect(s.legAdd).toEqual({
+      phase: 'done',
+      notice: '明細 2 枚から足を 2 本追加しました',
+      undo: true,
+    });
+    expect(reads(fake)).toBe(2);
+    c.undoAddLegs();
+    expect(strikes(c)).toEqual(['36000', '35000']);
+  });
+
+  it('［キャンセル］ で足を変えずに閉じ、後から届いた応答は捨てる', async () => {
+    const { fake, c } = await open([read([ADD_C]), read([ADD_D])]);
+    fake.holdReads();
+    const p = c.addLegsFromStatement([file(), file()]);
+    for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+    c.cancelBatch();
+    expect(c.getState().batch).toBeUndefined();
+    fake.releaseReads();
+    await p;
+    expect(strikes(c)).toEqual(['36000', '35000']);
+    expect(c.getState().legAdd).toBeUndefined();
+  });
+
+  it('1 枚だけなら今のまま（進み具合のシートを出さない）', async () => {
+    const { c } = await open([read([ADD_C])]);
+    const p = c.addLegsFromStatement([file()]);
+    expect(c.getState().batch).toBeUndefined();
+    await p;
+    expect(strikes(c)).toEqual(['36000', '35000', '40000']);
+  });
+});

@@ -2633,9 +2633,10 @@ describe('言葉の説明の「i」（#57）', () => {
     }
     const n = names(t);
     expect(new Set(n).size).toBe(n.length);
-    // 説明のシートはアプリに 1 つ（#129）。画面の木の dialog は記録する画面のシート 4 つだけ（#130）
+    // 説明のシートはアプリに 1 つ（#129）。画面の木の dialog は記録する画面のシート 5 つだけ（#130。進み具合 = #299）
     expect(all(t, (e) => e.type === 'dialog').map((e) => e.props.id)).toEqual([
       'record-fields-sheet',
+      'record-batch-sheet',
       'record-tz-sheet',
       'record-chart-sheet',
       'record-verdict-sheet',
@@ -2721,7 +2722,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     expect(manual).toBe(1);
   });
 
-  it('まとめて選ぶ（#232）: 明細が入る前の ［スクショを選ぶ］ だけが複数を受け、2 枚以上は onPickFiles（選んだ順）・1 枚は onPickFile', () => {
+  it('まとめて選ぶ（#232）: 明細の枠の ［スクショを選ぶ］ は複数を受け、2 枚以上は onPickFiles（選んだ順）・1 枚は onPickFile', () => {
     const many: unknown[] = [];
     const one: unknown[] = [];
     const tree = view(stateFor(draft({}), NO_CAPITAL, { stage: 'input' }), {
@@ -2749,14 +2750,29 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     }
   });
 
-  it('KEEP-2（#232）: 明細が入った後の ［スクショを変更］ は 1 枚ずつ（複数の印なし）', () => {
+  // #299 で変えた: ［スクショを変更］ も複数を受ける（2 枚以上は 1 段目でまとめて選んだときと同じ流れ。1 枚は今のまま）
+  it('#299 AC-10: 明細が入った後の ［スクショを変更］ も複数を受け、2 枚以上は onPickFiles・1 枚は onPickFile', () => {
     const f = filledE1();
-    const tree = view({
-      ...withStatement(f.draft, { marks: f.marks, preview: fakePreview(1200, 800) }),
-      stage: 'input',
-    });
+    const many: unknown[] = [];
+    const one: unknown[] = [];
+    const tree = view(
+      {
+        ...withStatement(f.draft, { marks: f.marks, preview: fakePreview(1200, 800) }),
+        stage: 'input',
+      },
+      {
+        onPickFiles: (fs) => many.push(fs.map((x) => x.name)),
+        onPickFile: (x) => one.push(x.name),
+      },
+    );
     const input = all(tree, (e) => e.props.id === 'record-statement-file')[0] as El;
-    expect(input.props.multiple).toBe(false);
+    expect(input.props.multiple).toBe(true);
+    for (const names of [['a.png', 'b.png'], ['c.png']]) {
+      const files = names.map((n) => new File([new Uint8Array(1)], n, { type: 'image/png' }));
+      (input.props.onChange as (ev: unknown) => void)({ currentTarget: { files, value: 'x' } });
+    }
+    expect(many).toEqual([['a.png', 'b.png']]);
+    expect(one).toEqual(['c.png']);
   });
 
   it('#288 例 #7・#8・AC-5: 1 段目の ［明細を追加］ はオプションのポジションの明細のときだけ。結果の 1 行と ［元に戻す］ は枠の中', () => {
@@ -2771,7 +2787,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
       stage: 'input' as const,
     };
     const props = {
-      onAddStatementLegs: (x: File) => picked.push(x),
+      onAddStatementLegs: (xs: File[]) => picked.push(...xs),
       onUndoAddLegs: () => undone++,
     };
     const tree = view(opt, props);

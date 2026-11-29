@@ -485,12 +485,15 @@ export async function flows(kit) {
         '読んでいる間の決済時',
       );
       await batch.waitFor({ state: 'hidden', timeout: 10000 });
-      await p.locator('#edit-mini-entry', { hasText: '4 時間足' }).waitFor({ timeout: 10000 });
-      await p.locator('#edit-mini-exit', { hasText: '日足' }).waitFor();
+      // 変えた枠は 2 行目が変更の印（追加（未保存））。時間足は保存の本文で見る
+      await p.locator('#edit-mini-entry', { hasText: '追加' }).waitFor({ timeout: 10000 });
+      await p.locator('#edit-mini-exit', { hasText: '追加' }).waitFor();
       expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
       await p.locator('#edit-submit').click();
       await waitReady(p, 'US30 · L');
       expectEq(fake.puts.length, 1, 'PUT の数');
+      expectEq(fake.puts[0].body.entryChartTimeframe, '4h', '保存したエントリー時の時間足');
+      expectEq(fake.puts[0].body.exitChartTimeframe, '1d', '保存した決済時の時間足');
       expectEq(
         Object.keys(fake.trades.find((t) => t.id === 'x-e1').charts ?? {})
           .sort()
@@ -502,7 +505,7 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return 'チャートのカードのエントリー時で 2 枚 → シート 2 行 → 閉じてエントリー時 4 時間足・決済時 日足 → 保存 PUT 1 回で 2 枚';
+    return 'チャートのカードのエントリー時で 2 枚 → シート 2 行 → 閉じてエントリー時・決済時に追加の印 → 保存 PUT 1 回で 2 枚（4 時間足・日足）';
   });
 
   await check('T-E8', async () => {

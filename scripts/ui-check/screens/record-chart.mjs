@@ -368,8 +368,10 @@ export async function flows(kit) {
       );
       expectEq(await p.locator('#record-mini-exit').count(), 0, '読んでいる間の決済時の枠');
       await batch.waitFor({ state: 'hidden', timeout: 10000 });
-      await p.locator('#record-mini-entry', { hasText: '4 時間足' }).waitFor({ timeout: 10000 });
-      await p.locator('#record-mini-exit', { hasText: '日足' }).waitFor();
+      // 2 本は同時に送るので、偽の API の答え（4 時間足・日足）がどちらの枠に入るかは届いた順で決まる
+      await p.locator('#record-mini-exit').waitFor({ timeout: 10000 });
+      const minis = `${await p.locator('#record-mini-entry').textContent()}|${await p.locator('#record-mini-exit').textContent()}`;
+      if (!minis.includes('4 時間足') || !minis.includes('日足')) throw new Error(`2 枠: ${minis}`);
       expectEq(fake.chartReads, 2, '時間足の読み取りの要求');
       expectEq(fake.reads.length, 0, '明細の読み取りの要求');
       // チャートのシートの決済時の ［差し替え］ で 2 枚: 決済時を差し替え、2 枚目は追加 1
@@ -379,12 +381,10 @@ export async function flows(kit) {
       await batch.waitFor({ state: 'visible', timeout: 5000 });
       await batch.waitFor({ state: 'hidden', timeout: 10000 });
       await expectPoll(() => fake.chartReads === 4, '差し替えの後の時間足の読み取りの要求');
-      expectEq(
-        await p.locator('#record-chart-exit-tf').inputValue(),
-        '1h',
-        '差し替えた決済時の時間足',
-      );
       await p.locator('#record-chart-x1 canvas.chart__preview').waitFor({ timeout: 5000 });
+      const exitTf = await p.locator('#record-chart-exit-tf').inputValue();
+      const x1Tf = await p.locator('#record-chart-x1-tf').inputValue();
+      expectEq([exitTf, x1Tf].sort().join(','), '1h,1w', '差し替えた決済時と追加 1 の時間足');
       expectEq(await p.locator('canvas.chart__preview').count(), 3, 'シートのチャートの枚数');
       // もう一度 2 枚（追加 2 の行を足して選ぶ）→ 読んでいる間に Esc = ［キャンセル］。枠は変わらない
       await p
@@ -403,7 +403,7 @@ export async function flows(kit) {
       );
       expectEq(
         await p.locator('#record-chart-exit-tf').inputValue(),
-        '1h',
+        exitTf,
         'キャンセルの後の決済時',
       );
       expectEq(errors.length, 0, 'ページのエラー');

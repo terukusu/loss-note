@@ -10,7 +10,8 @@ script: ``"text"``（文だけ）/ ``"thinking"``（考える過程の block（�
 無ければ read_doc の呼び出し 1 本（``DOC_INPUT``）、あれば文だけ。#304）/ ``"doc_max_tokens"``（``"doc"`` の答えが毎回
 最大出力に届いて止まる）/ ``"doc_again"``（毎回 read_doc を呼ぶ）/ ``"mt_then_doc"``（1 回目は文の途中で最大出力、
 CLI の続きの要求で read_doc、読みの後は毎回最大出力）/ ``"review"``（``"tool"`` と同じ形で、名前が ``trade_detail`` で
-終わる読むだけの道具を ``REVIEW_INPUT`` で呼ぶ。#305）。
+終わる読むだけの道具を ``REVIEW_INPUT`` で呼ぶ。#305）/ ``"fill"``（同じ形で、名前が ``suggest_fields`` で終わる
+入力の案の道具を ``FILL_INPUT`` で呼ぶ。#306）。
 federation の交換（``/v1/oauth/token``）は決まったトークンを
 返す（値は持たない。キーと grant_type・assertion の長さだけ記録）。usage は要求ごとに input 1,234・output 321・
 cache の作成 100・読み出し 50。値はすべて架空。
@@ -25,6 +26,7 @@ THINKING_TEXT = "架空の考える過程"
 SIG = "c2lnLWZha2UtMDAx"  # 偽の署名（base64）
 TOOL_INPUT = {"q": "架空の問い"}
 REVIEW_INPUT = {"trade_id": "c3"}
+FILL_INPUT = {"suggestions": [{"field": "feeYen", "value": "220", "reason": "架空の理由"}]}
 DOC_INPUT = {"reads": [{"file": "glossary", "section": "lc"}]}
 DOC_TOOL = "mcp__docs__read_doc"
 EXCHANGED = "exchanged-access-value-for-tests-00000000"
@@ -118,7 +120,7 @@ class FakeMessagesApi:
                     (m for m in reversed(messages) if m.get("role") == "user"), {})
                 after_tool = isinstance(last.get("content"), list) and any(
                     isinstance(b, dict) and b.get("type") == "tool_result" for b in last["content"])
-                suffix = "trade_detail" if api.script == "review" else "probe"
+                suffix = {"review": "trade_detail", "fill": "suggest_fields"}.get(api.script, "probe")
                 tname = next((t["name"] for t in body.get("tools") or [] if t["name"].endswith(suffix)), None)
                 has_doc = any(t["name"] == DOC_TOOL for t in body.get("tools") or [])
                 any_result = any(isinstance(m.get("content"), list) and any(
@@ -165,13 +167,14 @@ class FakeMessagesApi:
                     self.ev({"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": part}})
                 self.ev({"type": "content_block_stop", "index": i})
                 stop = "max_tokens" if api.script in ("max_tokens", "doc_max_tokens", "mt_then_doc") else "end_turn"
-                if api.script in ("tool", "review") and tname and not after_tool:
+                if api.script in ("tool", "review", "fill") and tname and not after_tool:
                     i += 1
                     self.ev({"type": "content_block_start", "index": i, "content_block": {
                         "type": "tool_use", "id": "toolu_fake_1", "name": tname, "input": {}}})
                     self.ev({"type": "content_block_delta", "index": i, "delta": {
                         "type": "input_json_delta", "partial_json": json.dumps(
-                            REVIEW_INPUT if api.script == "review" else TOOL_INPUT, ensure_ascii=False)}})
+                            {"review": REVIEW_INPUT, "fill": FILL_INPUT}.get(api.script, TOOL_INPUT),
+                            ensure_ascii=False)}})
                     self.ev({"type": "content_block_stop", "index": i})
                     stop = "tool_use"
                 self.ev({"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},

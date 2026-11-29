@@ -58,8 +58,9 @@ from loss_note_api.store import Store
 PATH = "/chat"
 CONSENT_PATH = "/chat/consent"
 # 同意の版（同意の画面の文言を変えたら上げる = 前の版の同意では会話できない）。#305 で送るものに取引の判定・R・
-# リスク（%）・心理・Good / More・総評の先頭・銘柄の名前が加わり 2 に上げた
-CONSENT_VERSION = 2
+# リスク（%）・心理・Good / More・総評の先頭・銘柄の名前が加わり 2 に、#306 で記録する・編集の画面の下書きの欄の値
+# （価格・損益・手数料を含む）が加わり 3 に上げた
+CONSENT_VERSION = 3
 # 同時に流す会話の本数（インスタンスごと。gunicorn の 8 スレッドのうち、明細の読み取りと記録の API の分を残す）
 MAX_CONCURRENT = 2
 SSE_TYPE = "text/event-stream; charset=utf-8"

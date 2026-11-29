@@ -48,8 +48,9 @@ EMOTION_IDS = ("calm", "fear", "nervous", "distress", "lossAversion", "reassuran
                "regret", "hope", "cantCut", "confirmation", "bargain")
 # LC の物差しの点（core/ruler.ts の RulerPointKind と NoLcPointKind）
 RULER_KINDS = ("entry", "plannedLc", "movedLc", "exit", "tp", "noLc")
-# 誤りの結果（is_error の tool_result の content = {"error": 符号}）。tool_limit = 往復の上限（画面が実行せずに返す）
-ERRORS = ("not_found", "bad_input", "bad_period", "unavailable", "tool_limit")
+# 誤りの結果（is_error の tool_result の content = {"error": 符号}）。tool_limit = 往復の上限（画面が実行せずに返す）。
+# no_draft = 入力の案の道具（chat_fill。#306）を下書きの無い画面で呼んだ
+ERRORS = ("not_found", "bad_input", "bad_period", "unavailable", "tool_limit", "no_draft")
 
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 TRADE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")

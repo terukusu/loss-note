@@ -38,7 +38,7 @@ import {
 
 /**
  * 画面の検査の単位「取引の詳細」: 詳細（物差し・口座 2 つ・外貨建て・心理・Good / More・チャート 7 枚）と、
- * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・D131・物差しを主役に R231
+ * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326
  */
 export const id = 'detail';
 export const title = '取引の詳細';
@@ -893,5 +893,78 @@ export async function flows(kit) {
       await c.close();
     }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（相手を選ぶシート・まとまりの画面・直すシート・メンバーの詳細・一覧）・結ぶとまとまりの画面・解いて [元に戻す] で結び直す`;
+  });
+
+  // BK326（#326・規則 B2。ui-guidelines 9.7 の 4）: 1 つ下と同じ行き先へは積まずに戻る。一覧 → メンバーの取引 a → まとまり g →
+  // メンバーの行 a で a に戻り（history.length が増えない・a の窓の位置が戻る）、g → 別のメンバー b →「…」→ ［まとまりを見る］ で
+  // 操作のシートが閉じて g に戻る。戻るを続けると a → 一覧
+  await check('BK326', async () => {
+    const { c, p, errors } = await recordContext({
+      trades: [fakeTrade('t-last', FAKE_US30.id, 2, 1700000100000), ...GROUP_TRADES],
+      groups: [GROUP_X_G2],
+    });
+    const A = '/trades/x-gc2';
+    const B = '/trades/x-gf2';
+    const G = '/trades/groups/x-g2';
+    const path = () => new URL(p.url()).pathname;
+    const len = () => p.evaluate(() => history.length);
+    const depth = () => p.evaluate(() => history.state?.appDepth ?? -1);
+    const waitMember = async (href) => {
+      await expectPollAsync(async () => path() === href, `${href} に着く`);
+      await p.locator('#detail-group-line').waitFor({ state: 'visible', timeout: 15000 });
+      await settle(p);
+    };
+    const waitGroup = async () => {
+      await expectPollAsync(async () => path() === G, 'まとまりの画面に着く');
+      await waitReady(p, '両建て · US30 L');
+      await p.locator('main .gmembers a').first().waitFor({ timeout: 15000 });
+      await settle(p);
+    };
+    try {
+      await p.setViewportSize({ width: 390, height: 844 });
+      await p.goto(`${base}/trades`);
+      await waitReady(p, '取引');
+      await p.locator(`a.traderow[href="${A}"]`).click();
+      await waitMember(A);
+      // a の窓を下へ（届く範囲で）。戻ったときにこの位置に戻る
+      await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await settle(p);
+      const y0 = await p.evaluate(() => window.scrollY);
+      const l0 = await len();
+      await p.locator('#detail-group-line').click();
+      await waitGroup();
+      expectEq(await len(), l0 + 1, 'g へは積む');
+      await p.locator(`main .gmembers a[href="${A}"]`).click();
+      await waitMember(A);
+      expectEq(await len(), l0 + 1, 'メンバーの行 a: 積まない（history.length が増えない）');
+      expectEq(
+        Math.abs((await p.evaluate(() => window.scrollY)) - y0) <= 1,
+        true,
+        `a の窓の位置（${y0}）`,
+      );
+      // a → g → b →「…」→ ［まとまりを見る］: 操作のシートが閉じて g に戻る
+      await p.locator('#detail-group-line').click();
+      await waitGroup();
+      await p.locator(`main .gmembers a[href="${B}"]`).click();
+      await waitMember(B);
+      // 操作のシートの層の段は「進む」側に残るので、history.length ではなく印の深さで見る（b = 4・g = 3）
+      const d1 = await depth();
+      await p.locator('#detail-more').click();
+      await p.locator('#detail-actions-sheet[open]').waitFor({ state: 'visible', timeout: 5000 });
+      await settleSheet(p);
+      await p.locator('#detail-action-group').click();
+      await waitGroup();
+      expectEq(await p.locator('dialog[open]').count(), 0, '操作のシートが閉じている');
+      expectEq(await depth(), d1 - 1, '［まとまりを見る］: 積まずに戻る（印の深さが 1 つ浅い）');
+      // 戻るを続けると a → 一覧
+      await p.goBack();
+      await waitMember(A);
+      await p.goBack();
+      await expectPollAsync(async () => path() === '/trades', '一覧へ戻る');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return 'a → g → a で積まない・a の窓の位置が戻る、b の ［まとまりを見る］ で操作のシートを閉じて g に戻る、戻る 2 回で一覧';
   });
 }

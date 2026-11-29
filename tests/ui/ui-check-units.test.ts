@@ -113,4 +113,11 @@ describe('戻るの仕組みの変更で流す単位（#323）', () => {
       for (const u of ['shell', 'chat', 'sheets']) expect(units.has(u)).toBe(true);
     }
   });
+
+  it('router・tab-nav は detail も（1 つ下と同じ行き先へ戻る BK326。#326）', () => {
+    for (const f of ['ui/src/lib/router.tsx', 'ui/src/lib/tab-nav.ts']) {
+      expect(unitsForChanges([f]).units).toContain('detail');
+    }
+    expect(unitsForChanges(['ui/src/lib/back-layers.ts']).units).not.toContain('detail');
+  });
 });

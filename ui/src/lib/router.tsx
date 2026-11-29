@@ -16,6 +16,7 @@ import {
 import { type PopCause, popCauseOf, type ScreenChange } from './screen-motion';
 import {
   bootMarks,
+  isOneBelow,
   MARK_KEYS,
   markState,
   memoryOf,
@@ -86,7 +87,8 @@ export interface Navigator {
   };
   /**
    * 進む。行き先がほかのタブの根なら、そのタブへ根で替える（ホームの「すべて」など）。今のタブの根なら根まで戻る。
-   * keep = 場所のシート（AI に聞く）から進む: 開いている層がその場所だけなら、層の段を残したまま積む（#323。戻るで場所が開き直す）
+   * keep = 場所のシート（AI に聞く）から進む: 開いている層がその場所だけなら、層の段を残したまま積む（#323。戻るで場所が開き直す）。
+   * 行き先が今の積み重ねのちょうど 1 つ下と同じなら、積まずに戻る（#326。tab-nav.ts の isOneBelow。keep で残せたときはそちらが先）
    */
   push(href: string, opts?: { readonly keep?: PushKeep | undefined }): void;
   replace(href: string): void;
@@ -254,6 +256,11 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
   };
   /** アプリが自分で env.back() した（その popstate の出どころは app。#136） */
   let appBack = false;
+  /**
+   * 1 つ下と同じ行き先へ戻った（#326）: 着いた段の位置は進む前に覚えた位置を殻が戻す（行き先の画面は読み直すので、ブラウザが
+   * 戻した位置は中身が揃う前に縮むことがある）
+   */
+  let belowBack = false;
   /** 今の段のスクロールの位置を覚える（上の段は捨てる） */
   const keepScroll = () => {
     scrolls = scrolls.slice(0, mark.depth + 1);
@@ -331,6 +338,8 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
   const off = env.onPopState((info) => {
     const cause: PopCause = appBack ? 'app' : popCauseOf(info?.ua);
     appBack = false;
+    const below = belowBack;
+    belowBack = false;
     if (pending) {
       const p = pending;
       pending = null;
@@ -357,7 +366,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     if (landed && repushed.has(landed.depth)) {
       repushed.delete(landed.depth);
       sync('pop', scrolls[landed.depth] ?? 0, token);
-    } else if (token !== null && landed) sync('pop', scrolls[landed.depth] ?? 0, token);
+    } else if ((token !== null || below) && landed) sync('pop', scrolls[landed.depth] ?? 0, token);
     else sync('pop');
     announce(from, cause);
   });
@@ -395,6 +404,23 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
   const afterUnwind = (run: () => void) => {
     if (hooks.unwind?.(run)) return;
     run();
+  };
+
+  /** 前の画面へ（層の段を巻き戻してから。アプリの中に前の画面が無ければ fallback へ置き換える） */
+  const backTo = (fallback: string, below = false) => {
+    afterUnwind(() => {
+      if (mark.depth > 0 && env.back) {
+        // popstate で画面が移る（onNavigate・notify は popstate の側。動きの出どころは app = 端末の動きの印に依らない）
+        appBack = true;
+        belowBack = below;
+        env.back();
+        return;
+      }
+      hooks.onNavigate?.();
+      env.replaceState(fallback, replaceMark(mark, fallback));
+      sync('replace');
+      notify();
+    });
   };
 
   /**
@@ -484,6 +510,12 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
       }
       // 場所のシート（AI に聞く）から知っている画面へ: 層の段を残したまま積む（#323）
       if (pushOpts?.keep && r.replace === undefined && pushKept(href, pushOpts.keep)) return;
+      // 1 つ下と同じ行き先へ: 積まずに戻る（#326・9.7 の 4。a → まとまり → a が 2 段にならず、戻るの数が画面の深さのまま）。
+      // 開いている層は閉じてから（前の画面へと同じ）。場所のシートの段を残す進む（上）が先
+      if (r.replace === undefined && env.back && isOneBelow(mark, href, opts)) {
+        backTo(href, true);
+        return;
+      }
       // 知らない画面へは積まずに置き換える（戻るで知らない URL に戻らない）。開いて閉じる層の段（説明のシートの中の ［用語集で
       // 見る］ で移る）があれば巻き戻してから積む（層の段の上に積むと、履歴が印の深さより多くなり、タブの切り替えの go がホームの
       // 段に届かない。#129 のレビュー N6）
@@ -548,18 +580,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     back(fallback) {
       runBoot();
       refresh();
-      afterUnwind(() => {
-        if (mark.depth > 0 && env.back) {
-          // popstate で画面が移る（onNavigate・notify は popstate の側。動きの出どころは app = 端末の動きの印に依らない）
-          appBack = true;
-          env.back();
-          return;
-        }
-        hooks.onNavigate?.();
-        env.replaceState(fallback, replaceMark(mark, fallback));
-        sync('replace');
-        notify();
-      });
+      backTo(fallback);
     },
     tab(t) {
       runBoot();

@@ -2,7 +2,7 @@
 // テキストのノードと部品だけで組む（HTML として入れない・外へのリンクを作らない。CSP・P11）。
 // 扱う記法は 4 つだけ: 箇条書き（行頭の `- ` `* ` `・` と `1. `）・強調（`**…**`。閉じていない `**` は文字のまま）・
 // 用語集へのリンク（`[[id]]`・`[[id|見せる文字]]`。知らない ID は文字のまま = lib/glossary-text.ts の linkSegments）・
-// 根拠の取引の札（`[[trade:ID]]`。#305。この会話の道具の結果に出た取引の ID だけ札にし、ほかは文字のまま）。
+// 根拠の取引の札（`[[trade:ID]]`。#305。この会話の道具の結果に出た取引の ID だけ札にし、ほかは記法を外した ID の文字）。
 // 数字の照合（#305。chat-numbers.ts）の照らす元を渡すと、合わない R・%・件数の文字に印（unverified）を付ける。
 // 見出しの行（`#` で始まる）は印を外した強調の 1 行にする。それ以外の記号（表・コード・HTML のタグ）はそのままの文字。
 // 空行で段落を分け、段落の中の改行は改行のまま
@@ -77,9 +77,11 @@ function marksOf(text: string, bold: boolean, marks: AnswerMarks): Inline[] {
   for (const m of text.matchAll(TRADE_CARD)) {
     const start = m.index ?? 0;
     const ref = marks.refs?.get(m[1] ?? '');
-    if (!ref) continue;
+    if (!ref && !marks.refs) continue;
     nums(text.slice(at, start));
-    out.push({ kind: 'trade', ref, text: tradeRefText(ref), bold });
+    // 知らない ID（この会話の結果に出ていない）は札にせず、記法を外した ID の文字だけ（#305 のレビュー 指摘 10）
+    if (ref) out.push({ kind: 'trade', ref, text: tradeRefText(ref), bold });
+    else out.push({ kind: 'text', text: m[1] ?? '', bold });
     at = start + m[0].length;
   }
   nums(text.slice(at));

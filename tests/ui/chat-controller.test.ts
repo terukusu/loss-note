@@ -13,6 +13,7 @@ import {
 import type { ApiFn } from '../../ui/src/lib/request';
 import { CHAT_TRADES } from './helpers/chat-tool-examples';
 import { type ChatScript, createFakeApi, type FakeApi } from './helpers/fake-api';
+import { INSTRUMENTS as GROUP_INSTRUMENTS, h2, MON } from './helpers/group-examples';
 import { REVIEW_NOW } from './helpers/review-examples';
 import { INSTRUMENTS } from './helpers/trade-examples';
 
@@ -696,7 +697,7 @@ describe('読むだけの道具（#305）', () => {
     ).toEqual(['c3']);
   });
 
-  it('続きの要求には先に計算した結果を入れない', async () => {
+  it('続きの要求にも同じ先に計算した結果を入れる（API が最後の本人の文に毎回足す。#305 のレビュー B2）', async () => {
     const { fake, c } = toolSetup([
       toolUse('toolu_1', 'review_period', { period: '7d' }),
       answer('この期間は 7 件です'),
@@ -709,7 +710,7 @@ describe('読むだけの道具（#305）', () => {
     await flush(60);
     const bodies = fake.chatBodies as Body[];
     expect(bodies[0]?.context?.precomputed).toBeDefined();
-    expect(bodies[1]?.context?.precomputed).toBeUndefined();
+    expect(bodies[1]?.context?.precomputed).toEqual(bodies[0]?.context?.precomputed);
   });
 
   it('4 回目の道具は実行せず tool_limit（例 #9）', async () => {
@@ -758,5 +759,69 @@ describe('読むだけの道具（#305）', () => {
     const b = (fake.chatBodies as Body[])[0];
     expect(b?.context?.mode).toBe('interview');
     expect(b?.messages[0]?.content[0]).toMatchObject({ text: 'この取引を振り返ります。' });
+  });
+});
+
+describe('両建てのメンバーの trade_detail（#305 のレビュー B1）', () => {
+  it('まとまりを読んで、まとまりの判定・R を返す（GET だけ）', async () => {
+    const { f, c, g } = h2();
+    const fake = createFakeApi({
+      chatConsented: true,
+      chats: [
+        toolUse('toolu_1', 'trade_detail', { trade_id: f.id }),
+        answer('まとまりで −1.5R です'),
+      ],
+      trades: [f, c],
+      groups: [g],
+      instruments: GROUP_INSTRUMENTS,
+    });
+    const seen: string[] = [];
+    const api: ApiFn = (p, i) => {
+      seen.push(`${(i?.method ?? 'GET').toUpperCase()} ${p.split('?')[0]}`);
+      return fake.api(p, i);
+    };
+    const c2 = createChatController({ api, now: () => MON });
+    await opened(c2);
+    c2.send('この取引は？', SCREEN);
+    await flush(60);
+    const r = (fake.chatBodies as Body[])[1]?.messages.at(-1)?.content[0];
+    const v = JSON.parse(String(r?.content));
+    expect([v.judged_as_group, v.grade, v.r]).toEqual([true, 'B', -1.5]);
+    expect(seen).toContain('GET /api/position-groups');
+    expect(seen.filter((x) => !x.startsWith('GET') && !x.startsWith('POST /api/chat'))).toEqual([]);
+  });
+});
+
+describe('往復の端（#305 のレビュー 指摘 4・7・9）', () => {
+  it('tool_limit を返した後も道具を呼んだら、5 回目の続きを送らずに終える', async () => {
+    const { fake, c } = toolSetup(
+      Array.from({ length: 5 }, (_, i) => toolUse(`toolu_${i}`, 'review_period', { period: '7d' })),
+    );
+    await opened(c);
+    c.send('何度も', SCREEN);
+    await flush(140);
+    expect(fake.chatBodies).toHaveLength(5);
+    expect(c.getState().failed?.failure).toBe('noAnswer');
+  });
+  it('今日の日付は送るときの日付', async () => {
+    const { fake, c } = toolSetup([answer('はい')]);
+    await opened(c);
+    c.send('今日は', { screen: 'home', today: '2000-01-01' });
+    await flush(30);
+    expect((fake.chatBodies as Body[])[0]?.context?.today).toBe('2026-11-19');
+  });
+  it('［もう一度］ の聞き取りの印は、同じ取引の詳細にいるときだけ付け直す', async () => {
+    const { fake, c } = toolSetup([{ status: 503 }, answer('a'), { status: 503 }, answer('b')]);
+    await opened(c);
+    c.ask('この取引を振り返ります。', { screen: 'trade', tradeId: 'c3', mode: 'interview' });
+    await flush(30);
+    c.retry({ screen: 'trade', tradeId: 'c3' });
+    await flush(30);
+    expect((fake.chatBodies as Body[])[1]?.context?.mode).toBe('interview');
+    c.ask('この取引を振り返ります。', { screen: 'trade', tradeId: 'c3', mode: 'interview' });
+    await flush(30);
+    c.retry({ screen: 'trade', tradeId: 'c7' });
+    await flush(30);
+    expect((fake.chatBodies as Body[])[3]?.context?.mode).toBeUndefined();
   });
 });

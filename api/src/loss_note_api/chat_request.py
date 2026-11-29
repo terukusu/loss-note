@@ -19,9 +19,11 @@
   外せないように絞る）
 - 知らない鍵・知らない型は誤り。誤りは場所と種類だけ返す（値を返さない）
 
-上流の会話（``upstream_messages``）は検査済みの値から決まった形で組み立て直す。新しい発言（最後が本人の文）のときだけ、
-最後の本人の発言の先頭に文脈の block（``<context>`` で包んだ JSON。列挙の値だけ・``<`` ``>`` は \\u003c・\\u003e に）を
-足す。続きの要求には足さない（文脈は発言のときの画面のまま）。
+上流の会話（``upstream_messages``）は検査済みの値から決まった形で組み立て直す。最後の本人の **文** の発言の先頭に文脈の
+block（``<context>`` で包んだ JSON。``<`` ``>`` は \\u003c・\\u003e に）を足す（新しい発言でも
+道具の往復の続きでも同じ位置。
+続きの要求でも先に計算した結果・聞き取りの印が上流に残る。画面は続きにも同じ文脈を送る。#305 のレビュー B2。組み立ては
+共有の ``chat_prompt.with_context`` = 評価の道具と同じ）。
 """
 
 import json
@@ -32,7 +34,7 @@ from typing import Any
 
 from statement_read import chat_docs, chat_tools
 from statement_read.chat import ChatTool, tools_bytes
-from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_block  # noqa: F401
+from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_block, with_context  # noqa: F401
 
 # 会話の指示（system）はサーバーの定数で、画面からは受けない。指示と文脈の包みは共有のパッケージ
 # statement_read.chat_prompt に置く（評価の道具と同じものを使う。#304）。文書が読める起動の指示（目次つき）は
@@ -300,7 +302,7 @@ def _last_user_text(messages) -> int:
 
 
 def upstream_messages(req: ChatRequest) -> list[dict]:
-    """上流へ送る会話（検査済みの値から組み立て直す）。新しい発言のときだけ最後の本人の発言の先頭に文脈を足す。
+    """上流へ送る会話（検査済みの値から組み立て直す）。最後の本人の文の発言の先頭に文脈を足す（続きでも。B2）。
 
     考える過程の block は、最後の本人の文より後の AI の発言（今の発言の道具の往復の途中。上流が変えずに戻すことを
     求める）にだけ残し、それより前の AI の発言からは落とす（上流は前の発言の考える過程を省くことを許す。変えるのは
@@ -314,9 +316,7 @@ def upstream_messages(req: ChatRequest) -> list[dict]:
             content = kept or content
         out.append({"role": m["role"], "content": content})
     ctx = context_block(req.screen, req.ids, today=req.today, mode=req.mode, precomputed=req.precomputed)
-    if ctx is not None and not req.continuation:
-        out[-1]["content"] = [ctx, *out[-1]["content"]]
-    return out
+    return with_context(out, ctx)
 
 
 def canonical(value: Any) -> str:

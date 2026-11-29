@@ -75,10 +75,13 @@ def test_context_ids_invalid(ctx, field):
     assert e.value.field == field
 
 
-def test_continuation_rounds_and_no_context():
+def test_continuation_rounds_and_context_stays_on_the_user_text():
+    """#305 のレビュー B2: 続きの要求でも、文脈は最後の本人の文の発言の先頭に残る（新しい発言と同じ位置・同じ形）"""
     req = cr.parse_chat({"messages": [user(), *turn(1), *turn(2)], "context": {"screen": "home"}}, TOOLS)
     assert req.rounds == 2 and req.continuation and cr.user_turn_count(req) == 0
-    assert "<context>" not in json.dumps(cr.upstream_messages(req))
+    up = cr.upstream_messages(req)
+    assert up[0]["content"][0] == {"type": "text", "text": '<context>{"screen":"home"}</context>'}
+    assert json.dumps(up).count("<context>") == 1 and up[-1]["content"][0]["type"] == "tool_result"
     # 本人の文が挟まると数え直す
     req = cr.parse_chat({"messages": [user(), *turn(1), ai(), user(), *turn(2)]}, TOOLS)
     assert req.rounds == 1
@@ -257,7 +260,8 @@ def test_tool_result_off_list_is_400(bad):
 
 
 def test_precomputed_mode_today_reach_upstream_context():
-    """AC-4・例 #1・#7: 先に計算した結果は検査を通って上流の文脈の block に入る（読んだ値で）。続きの要求には足さない"""
+    """AC-4・例 #1・#7: 先に計算した結果は検査を通って上流の文脈の block に入る（読んだ値で）。道具の往復の続きでも
+    同じ文脈が最後の本人の文に残る（#305 のレビュー B2）"""
     ctx = {"screen": "trade", "tradeId": "c3", "today": "2026-11-19", "mode": "interview",
            "precomputed": [{"name": "trade_detail", "input": DETAIL["input"], "result": DETAIL["content"]}]}
     req = cr.parse_chat({"messages": [user()], "context": ctx}, REAL)
@@ -268,7 +272,8 @@ def test_precomputed_mode_today_reach_upstream_context():
     inner = json.loads(head[len("<context>"):-len("</context>")])
     assert inner["precomputed"][0]["result"] == json.loads(DETAIL["content"])
     cont = cr.parse_chat({"messages": [user(), *_tool_turn(DETAIL["content"])], "context": ctx}, REAL)
-    assert all(b.get("text", "").find("<context>") < 0 for m in cr.upstream_messages(cont) for b in m["content"])
+    up2 = cr.upstream_messages(cont)
+    assert up2[0]["content"][0] == up[-1]["content"][0] and json.dumps(up2).count("<context>") == 1
 
 
 @pytest.mark.parametrize("ctx,field", [
@@ -301,5 +306,6 @@ def test_reserve_with_precomputed_and_tool_results_is_within_ceiling():
         msgs += _tool_turn(PERIOD["content"], name="review_period", inp=PERIOD["input"])
     b = {"messages": msgs, "context": {"screen": "review", "today": "2026-11-19", "precomputed": [
         {"name": "review_period", "input": PERIOD["input"], "result": PERIOD["content"]}]}}
-    if len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES:
-        assert _reserve(b, cr.CHAT_TOOLS) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD
+    # 大きさを先に固定する（見本が育って本文の上限を超えたら、ここで知らせる。空振りさせない。レビュー 指摘 8）
+    assert len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES
+    assert _reserve(b, cr.CHAT_TOOLS) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD

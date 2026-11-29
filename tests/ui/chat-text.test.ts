@@ -86,12 +86,12 @@ describe('札と数字の印（#305）', () => {
     grade: 'B' as const,
   };
   const refs = new Map([['t1', ref]]);
-  it('知っている ID だけ札・知らない ID は文字のまま（例 #5）', () => {
+  it('知っている ID だけ札・知らない ID は記法を外した文字（例 #5）', () => {
     const [b] = chatBlocks('広げた取引は [[trade:t1]] と [[trade:zz]]', { refs });
     const line = b?.kind === 'p' ? b.lines[0] : [];
-    expect(line?.map((x) => x.kind)).toEqual(['text', 'trade', 'text']);
+    expect(line?.map((x) => x.kind)).toEqual(['text', 'trade', 'text', 'text']);
     expect(line?.[1]).toMatchObject({ kind: 'trade', text: '11/15 架空指数 L · B 悪い損失' });
-    expect(line?.[2]).toMatchObject({ text: ' と [[trade:zz]]' });
+    expect(line?.slice(2).map((x) => x.text)).toEqual([' と ', 'zz']);
   });
   it('札の材料が無ければ札にしない', () => {
     const [b] = chatBlocks('[[trade:t1]]');

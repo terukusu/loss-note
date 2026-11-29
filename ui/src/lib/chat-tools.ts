@@ -31,6 +31,7 @@ import { commentOf, commentPreview } from './detail-view';
 import { EMOTION_TEXT, emotionNames } from './emotion-tags';
 import { insightUnitItems, NOTES_ROW_NAME } from './insight-view';
 import { type PeriodKey, type PeriodSelection, periodRange, ymdOf, ymdText } from './period';
+import { type GroupState, groupSummary } from './position-group';
 import { BREACH_NAME, reasonText } from './reasons';
 import { summarize } from './record-form';
 import { REFLECTION_TOPIC_NAME } from './reflection';
@@ -450,6 +451,11 @@ export function findTradesResult(
 }
 
 export interface TradeDetailResult extends TradeRowOut {
+  /**
+   * 判定・R・リスク・理由・物差しが両建てのまとまりの値か（取引の詳細の shownJudgment と同じ。まとまりが ok ならまとまりの値、
+   * 崩れたまとまり・まとまりでない取引はその取引の値。#305 のレビュー B1）
+   */
+  readonly judged_as_group: boolean;
   readonly risk_pct: number | null;
   readonly imported: boolean;
   readonly reasons: readonly { kind: ReasonKind; text: string }[];
@@ -462,11 +468,14 @@ export interface TradeDetailResult extends TradeRowOut {
   readonly rows_truncated: boolean;
 }
 
-/** 価格を入れない理由の文（LC の前後・原資産の価格を外す。R・%・時間足はそのまま） */
-export function reasonTextOf(r: Reason): string {
+/**
+ * 価格を入れない理由の文（LC の前後・原資産の価格を外す。R・%・時間足はそのまま）。maxLossPlan = 「最大損失まで」が効く
+ * オプションのポジション（画面の判定の枠と同じく「最大損失までの計画どおり」）
+ */
+export function reasonTextOf(r: Reason, maxLossPlan = false): string {
   if (r.kind === 'lcWidened') return BREACH_NAME.lcWidened;
   if (r.kind === 'heldPastLc' && r.underlying !== undefined) return BREACH_NAME.heldPastLc;
-  return clip(reasonText(r, 'L'), 80);
+  return clip(reasonText(r, 'L', { maxLossPlan }), 80);
 }
 
 /** 行動の答えから価格を外す（「広げた（98.5）」→「広げた」） */
@@ -475,12 +484,18 @@ const withoutPrice = (s: string) => s.replace(/（[^）]*\d[^）]*）$/, '');
 const NOTES_SENT = 3;
 const NOTE_CHARS = 100;
 
-/** trade_detail: 1 件の詳細（取引の詳細の判定の枠・「なぜ」のカードと同じ値。金額・価格は入れない） */
+/**
+ * trade_detail: 1 件の詳細（取引の詳細の判定の枠・「なぜ」のカードと同じ値。金額・価格は入れない）。group は取引が両建ての
+ * まとまりのメンバーのときに読んだまとまりの状態（ok ならまとまりの判定・R・リスク・理由・物差し = 詳細の shownJudgment と
+ * find_trades の行と同じ。崩れたまとまり・無しはその取引の値。#305 のレビュー B1）
+ */
 export function tradeDetailResult(
   t: StoredTrade,
   instruments: readonly InstrumentRecord[],
+  group?: GroupState | null,
 ): TradeDetailResult {
-  const s = summarize(t);
+  const asGroup = group?.kind === 'ok';
+  const s = asGroup ? groupSummary(group.ev, group.members) : summarize(t);
   const j = s.judgment;
   const grade = j?.grade ?? null;
   const firstBreach = breachKindsOf(j?.reasons ?? [])[0];
@@ -509,9 +524,13 @@ export function tradeDetailResult(
     r: s.r === undefined || !Number.isFinite(s.r) ? null : roundR(s.r),
     breach: firstBreach === undefined ? null : BREACH_NAME[firstBreach],
     position_group: positionGroupIdOf(t) !== undefined,
+    judged_as_group: asGroup,
     risk_pct: s.riskPct === undefined || !Number.isFinite(s.riskPct) ? null : riskPct(s.riskPct),
     imported: t.record.source === 'import',
-    reasons: (j?.reasons ?? []).map((x) => ({ kind: x.kind, text: reasonTextOf(x) })),
+    reasons: (j?.reasons ?? []).map((x) => ({
+      kind: x.kind,
+      text: reasonTextOf(x, s.option?.maxLossPlan === true),
+    })),
     ruler,
     taps: tapAnswers(t, j).map((a) => ({
       question: clip(a.label, 40),

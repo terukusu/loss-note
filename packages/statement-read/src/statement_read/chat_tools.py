@@ -213,6 +213,8 @@ RESULT_SHAPES: dict[str, dict] = {
     },
     "trade_detail": {
         **_TRADE_ROW,
+        # 判定・R・リスク・理由・物差しが両建てのまとまりの値か（取引の詳細と同じ。#305 のレビュー B1）
+        "judged_as_group": "bool",
         "risk_pct": _n("num"), "imported": "bool",
         "reasons": ("list", {"kind": ("enum", REASON_KINDS), "text": ("str", 80)}, 16),
         "ruler": ("list", {"kind": ("enum", RULER_KINDS), "r": "num"}, 6),

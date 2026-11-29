@@ -82,3 +82,17 @@ def test_bad_error_results(content):
 def test_bad_inputs(name, value):
     with pytest.raises(ValueError):
         ct.tool_map()[name].check(value)
+
+
+def test_with_context_goes_to_the_last_user_text():
+    """#305 のレビュー B2: 文脈は最後の本人の文の先頭（道具の往復の続きでも同じ位置）。入力は変えない"""
+    from statement_read import chat_prompt
+
+    block = chat_prompt.context_block("review", today="2026-11-19")
+    msgs = [{"role": "user", "content": [{"type": "text", "text": "q"}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t", "name": "x", "input": {}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "{}"}]}]
+    out = chat_prompt.with_context(msgs, block)
+    assert out[0]["content"] == [block, {"type": "text", "text": "q"}] and out[2] == msgs[2]
+    assert msgs[0]["content"] == [{"type": "text", "text": "q"}]
+    assert chat_prompt.with_context(msgs, None) == msgs

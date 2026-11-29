@@ -36,6 +36,7 @@ import {
   failureOfCode,
   failureOfStatus,
   MAX_BODY_BYTES,
+  MAX_MESSAGES,
   type PrecomputedItem,
   requestBody,
   type SendBlock,
@@ -48,6 +49,7 @@ import { type AssistantBlock, isAbort, readChatStream } from './chat-stream';
 import { chatPlainText } from './chat-text';
 import { createToolRunner, type ToolOutcome, type ToolRunner } from './chat-tool-runner';
 import { errorText, MAX_TOOL_ROUNDS, type TradeRef } from './chat-tools';
+import { ymdOf, ymdText } from './period';
 import { type ApiFn, JSON_HEADERS } from './request';
 
 export type ConsentState = 'unknown' | 'checking' | 'needed' | 'saving' | 'granted' | 'failed';
@@ -92,8 +94,9 @@ export interface ChatFailed {
   readonly text: string;
   readonly partial: string;
   readonly failure: ChatFailure;
-  /** 聞き取りの発言（［もう一度］ で同じ印で送り直す） */
+  /** 聞き取りの発言（［もう一度］ で同じ印で送り直す。印はその取引の詳細にいるときだけ付け直す） */
   readonly mode?: ChatContext['mode'];
+  readonly tradeId?: string;
 }
 
 export interface ChatState {
@@ -289,7 +292,12 @@ export function createChatController(deps: ChatDeps): ChatController {
   const fail = (text: string, partial: string, failure: ChatFailure, ctx: ChatContext | null) => {
     set({
       turn: null,
-      failed: { text, partial, failure, ...(ctx?.mode ? { mode: ctx.mode } : {}) },
+      failed: {
+        text,
+        partial,
+        failure,
+        ...(ctx?.mode ? { mode: ctx.mode, ...(ctx.tradeId ? { tradeId: ctx.tradeId } : {}) } : {}),
+      },
       ...(failure === 'consent' ? { consent: 'needed' as const } : {}),
     });
     announce(FAILURE_TEXT[failure]);
@@ -368,7 +376,10 @@ export function createChatController(deps: ChatDeps): ChatController {
     return outcome;
   };
 
-  const run = async (text: string, ctx: ChatContext | null) => {
+  const run = async (text: string, given: ChatContext | null) => {
+    // 今日の日付は送るときに入れ直す（日をまたいで同じ画面にいても、道具の期間と同じ日にする。#305 のレビュー指摘 7）
+    const ctx: ChatContext | null =
+      given && given.today !== undefined ? { ...given, today: ymdText(ymdOf(now())) } : given;
     const g = gen;
     const ctl = new AbortController();
     const me = { ctl, why: null as ChatFailure | null };
@@ -423,11 +434,14 @@ export function createChatController(deps: ChatDeps): ChatController {
     let rounds = 0;
     let outcome: Outcome = { kind: 'fail', failure: 'incomplete' };
     for (;;) {
-      let body = requestBody(msgs, ctx, rounds === 0 ? pre : []);
-      if (rounds === 0 && pre.length > 0 && bodyBytes(body) > MAX_BODY_BYTES) {
-        body = requestBody(msgs, ctx); // 計算した結果を入れると大きすぎる: 結果なしで送る（AI が道具で読む）
+      // 計算した結果は続きの要求にも同じものを送る（API は文脈を最後の本人の文に毎回足す = 続きでも上流から消えない。
+      // レビュー B2。#305）。入れると大きすぎるときは、その要求から結果なしで送る（AI が道具で読む）
+      let body = requestBody(msgs, ctx, pre);
+      if (pre.length > 0 && bodyBytes(body) > MAX_BODY_BYTES) {
+        pre = [];
+        body = requestBody(msgs, ctx);
       }
-      if (bodyBytes(body) > MAX_BODY_BYTES) {
+      if (bodyBytes(body) > MAX_BODY_BYTES || msgs.length > MAX_MESSAGES) {
         outcome = { kind: 'fail', failure: 'tooLarge' };
         break;
       }
@@ -441,6 +455,11 @@ export function createChatController(deps: ChatDeps): ChatController {
       );
       if (uses.length === 0) {
         outcome = { kind: 'fail', failure: 'other' };
+        break;
+      }
+      // tool_limit を返した後もまだ道具を呼んだ: 5 回目の続きは API が断るので送らない（指摘 4）
+      if (rounds >= MAX_TOOL_ROUNDS) {
+        outcome = { kind: 'fail', failure: 'noAnswer' };
         break;
       }
       const said = answerText(content);
@@ -560,7 +579,7 @@ export function createChatController(deps: ChatDeps): ChatController {
       const f = state.failed;
       if (!f || state.turn || state.consent !== 'granted') return;
       // 聞き取りの発言は同じ印で送り直す（今の画面が取引の詳細のときだけ印が効く = wireContext）
-      const c = f.mode && ctx ? { ...ctx, mode: f.mode } : ctx;
+      const c = f.mode && ctx && ctx.tradeId === f.tradeId ? { ...ctx, mode: f.mode } : ctx;
       if (blockOf(f.text, c)) return;
       void run(f.text, c);
     },

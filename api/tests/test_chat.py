@@ -285,8 +285,9 @@ def test_tool_use_then_continuation(client, sdk):
     assert call["history"][1]["message"]["content"][1]["name"] == "mcp__chat__probe"
     assert call["history"][2]["message"]["content"][0]["tool_use_id"] == "toolu_fake_1"
     assert call["options"].env[RESUME_TURN_ENV] == "1" and call["options"].env[RESUME_PROMPT_ENV] == RESUME_PROMPT
-    # 続きの文脈は足さない（発言のときの画面のまま）
-    assert "<context>" not in json.dumps(call["history"], ensure_ascii=False)
+    # 続きでも文脈は最後の本人の文の先頭に 1 つだけ（#305 のレビュー B2）
+    assert json.dumps(call["history"], ensure_ascii=False).count("<context>") == 1
+    assert call["history"][0]["message"]["content"][0]["text"].startswith("<context>")
     assert client.ledger.user(A)["chatCount"] == 1  # 続きは +0
 
 

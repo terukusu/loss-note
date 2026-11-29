@@ -11,6 +11,7 @@ import {
   MAX_RESULT_BYTES,
   parseToolCall,
   periodInputOf,
+  type RangeData,
   rangeOf,
   ratePct,
   reasonTextOf,
@@ -22,12 +23,16 @@ import {
   TOOL_NAMES,
   tradeDetailResult,
 } from '../../ui/src/lib/chat-tools';
+import { shownJudgment } from '../../ui/src/lib/detail-view';
 import { EMOTION_TEXT } from '../../ui/src/lib/emotion-tags';
 import { formatR, formatRate } from '../../ui/src/lib/format';
 import { insightModel } from '../../ui/src/lib/insight-view';
+import { groupStateOf } from '../../ui/src/lib/position-group';
 import { BREACH_NAME } from '../../ui/src/lib/reasons';
+import { summarize } from '../../ui/src/lib/record-form';
 import { reviewModel } from '../../ui/src/lib/review-view';
 import { CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
+import { INSTRUMENTS as GROUP_INSTRUMENTS, h2, MON } from './helpers/group-examples';
 import { exitAt, REVIEW_NOW } from './helpers/review-examples';
 import { INSTRUMENTS } from './helpers/trade-examples';
 
@@ -269,5 +274,54 @@ describe('見本 chat-tools.json（AC-2。API の結果の検査・評価の道�
     expect(JSON.parse(fs.readFileSync(FIXTURE, 'utf8'))).toEqual(JSON.parse(json));
     // 決済の日は端末の時間帯の暦日（exitAt はローカルの 10:00）
     expect(new Date(exitAt(0)).getDate()).toBe(13);
+  });
+});
+
+describe('両建てのまとまり（#305 のレビュー B1・指摘 3）', () => {
+  const { f, c, g } = h2();
+  const byId = new Map([
+    [f.id, f],
+    [c.id, c],
+  ]);
+  const state = groupStateOf(g, byId);
+  const range = { from: MON - 7 * 86_400_000, to: MON + 7 * 86_400_000 };
+  // 保存の形のまとまり（core/record）を集計の入力の形（core/review-group）として渡す（範囲の一覧の応答と同じ読み方）
+  const groups = [g] as unknown as NonNullable<RangeData['groups']>;
+  const data: RangeData = { trades: [f, c], truncated: false, groups, groupMembers: [] };
+  const env = { instruments: GROUP_INSTRUMENTS, hidden: new Set<string>() };
+  it('trade_detail はまとまりが ok ならまとまりの判定・R（取引の詳細の shownJudgment と同じ）', () => {
+    const own = tradeDetailResult(f, GROUP_INSTRUMENTS);
+    const v = tradeDetailResult(f, GROUP_INSTRUMENTS, state);
+    expect(state.kind).toBe('ok');
+    const shown = state.kind === 'ok' && state.ev.ok ? state.ev : null;
+    expect(v.judged_as_group).toBe(true);
+    expect(v.grade).toBe(
+      shownJudgment(summarize(f).judgment, { phase: 'ready', state, byId })?.grade,
+    );
+    expect(v.r).toBe(roundR(shown?.r ?? Number.NaN));
+    expect(v.r).not.toBe(own.r);
+    expect(own.judged_as_group).toBe(false);
+    // 崩れたまとまりはその取引の値
+    expect(tradeDetailResult(f, GROUP_INSTRUMENTS, { kind: 'broken', group: g })).toEqual(own);
+  });
+  it('find_trades の行（最初の本玉の 1 行）と同じ判定・R。review_period はまとまりを 1 件に数える', () => {
+    const rows = findTradesResult({ period: '7d' }, range, data, env);
+    expect(rows.trades.map((t) => t.id)).toEqual([f.id]);
+    const v = tradeDetailResult(f, GROUP_INSTRUMENTS, state);
+    expect([rows.trades[0]?.grade, rows.trades[0]?.r]).toEqual([v.grade, v.r]);
+    expect(rows.trades[0]?.position_group).toBe(true);
+    const sum = reviewPeriodResult({ period: '7d' }, range, data, env);
+    const model = reviewModel([f, c], {
+      hidden: new Set(),
+      includeImports: false,
+      instruments: GROUP_INSTRUMENTS,
+      now: MON,
+      range,
+      groups,
+      groupMembers: [],
+    });
+    expect(sum.total_count).toBe(1);
+    expect(sum.total_count).toBe(model.review.total);
+    expect(formatR(sum.discipline_cost_r)).toBe(model.costText);
   });
 });

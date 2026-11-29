@@ -1,5 +1,6 @@
 // AI チャットの読むだけの道具を画面で実行する薄い層（#305）。DOM を持たない。端末に保存しない。
-// - 読むのは今の API の GET だけ（範囲の一覧 /api/trades?exitFrom&exitTo・1 件 /api/trades/<ID>・銘柄 /api/instruments）。
+// - 読むのは今の API の GET だけ（範囲の一覧 /api/trades?exitFrom&exitTo・1 件 /api/trades/<ID>・銘柄 /api/instruments・
+//   両建てのメンバーの 1 件はまとまりの一覧とメンバーの取引 = group-controller.ts の loadGroupOf。#305 のレビュー B1）。
 //   書く入口は呼ばない（EPIC の終了条件 6。#307）。本人の取引だけ（API が守る。ほかの利用者の ID は 404 = not_found）
 // - 結果は chat-tools.ts の純関数で組み立てる（振り返り・取引の詳細の画面と同じ数）。読めなければ決まった誤り（unavailable）
 // - 1 回の発言の間は、同じ範囲・銘柄の読みを使い回す（begin で捨てる。道具の往復ごとに同じ範囲を読み直さない）
@@ -19,8 +20,10 @@ import {
   type TradeRef,
   tradeDetailResult,
 } from './chat-tools';
+import { loadGroupOf } from './group-controller';
 import { type ApiFn, createRequest, Failed, getJson, REQUEST_TIMEOUT_MS } from './request';
 import { rangePath } from './review-controller';
+import { positionGroupIdOf } from './review-units';
 
 export interface ToolOutcome {
   /** tool_result の content（JSON） */
@@ -108,7 +111,10 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       const trade = await getJson<StoredTrade>(res, 200);
       if (!isObj(trade) || !isObj((trade as { record?: unknown }).record))
         throw new Failed('other');
-      const result = tradeDetailResult(trade, await readInstruments());
+      // 両建てのメンバーは取引の詳細と同じくまとまりを読む（ok ならまとまりの判定・R。読めなければ unavailable。B1）
+      const group =
+        positionGroupIdOf(trade) === undefined ? null : await loadGroupOf(request, trade);
+      const result = tradeDetailResult(trade, await readInstruments(), group?.state ?? null);
       return ok(call.name, result);
     }
     const range = rangeOf(call.input, deps.now());

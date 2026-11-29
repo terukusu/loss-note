@@ -17,7 +17,7 @@ import { toReview } from '../helpers.mjs';
 /**
  * 画面の検査の単位「AI に聞く」（#303・設計書 C88）: 会話のシートの同意の段・答えの出た会話の段を幅 × テーマで測る状態と、
  * 入口 AI1・同意 AI2・答えと読み上げ AI3・戻る AI4・文脈 AI5・同意なしの 403 AI6・広い形 AI7・入口と帯の操作の重なり AI8・発言の欄の打鍵と変換 AI9・
- * 入力の案のカード AI10（#306）・取引の札から戻ると会話に戻る AI-B2〜B6（#323）。
+ * 入力の案のカード AI10（#306）・用語のリンクは会話の上に説明のシート AI-B1（#324）・取引の札から戻ると会話に戻る AI-B2〜B6（#323）。
  * 実際の AI は呼ばない（偽の API が SSE を返す）
  */
 export const id = 'chat';
@@ -25,6 +25,8 @@ export const title = 'AI に聞く';
 
 const OPEN = '#chat-open';
 const SHEET = 'dialog#chat-sheet';
+/** 説明のシート（「i」と同じもの。#324） */
+const INFO = 'dialog.sheet--info';
 
 async function openChat(p) {
   await p.locator(OPEN).click();
@@ -131,6 +133,30 @@ function cardChats(id = 'x-d1') {
 
 const CARD = `${SHEET} .chat__trade`;
 
+/** 用語のリンクの出る長い答えの台本（#324。会話の枠がスクロールする答えの途中に [[lc]]）。値は架空 */
+function termChats() {
+  const paras = Array.from(
+    { length: 24 },
+    (_, i) => `架空の段落 ${i + 1} です。計画と実行を比べると、同じ置き方の癖が見えます。`,
+  );
+  paras.splice(12, 0, '置き方の基準は [[lc]] です。');
+  const text = paras.join('\n\n');
+  const answer = [
+    ['accepted', { counted: true }],
+    ['text', { text }],
+    ['done', { stop_reason: 'end_turn', content: [{ type: 'text', text }] }],
+  ];
+  return [{ events: answer }];
+}
+
+const TERM = `${SHEET} .chat__answer a.glink`;
+/** 開いている説明のシートの題 */
+const infoTitle = (p) =>
+  p.evaluate(
+    (sel) => document.querySelector(`${sel}[open] .sheet__title`)?.textContent ?? '',
+    INFO,
+  );
+
 /** 会話の枠（.sheet__body）の scrollTop */
 const bodyTop = (p) =>
   p.evaluate((sel) => document.querySelector(`${sel} .sheet__body`)?.scrollTop ?? -1, SHEET);
@@ -177,7 +203,7 @@ async function expectReopened(p, y1, want, expectEq, path) {
   expectEq(focused, true, 'フォーカスが押した札');
 }
 
-/** 手順（AI1〜AI10・AI-B2〜B6） */
+/** 手順（AI1〜AI10・AI-B1〜B6） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, path } = kit;
   const open = async (o = {}, size = [390, 844]) => {
@@ -313,15 +339,19 @@ export async function flows(kit) {
       expectEq(path(p), '/trades', '戻った後の URL');
       await openChat(p);
       expectEq(await p.locator(`${SHEET} .chat__msg--ai`).count(), 1, '開き直した後の答え');
+      // 用語のリンクは会話の上に説明のシート（#324）。説明の ［用語集で見る］ は会話も説明も閉じて用語集へ（#325 までの動き）
       await p.locator(`${SHEET} .chat__answer a.glink`).first().click();
+      await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
+      await p.locator(`${INFO} .info__glossary`).click();
       await waitReady(p, '用語集');
-      expectEq(await isOpen(p), false, '用語集へ移った後のシート');
+      expectEq(await isOpen(p), false, '用語集へ移った後の会話');
+      expectEq(await p.locator(`${INFO}[open]`).count(), 0, '用語集へ移った後の説明');
       await openChat(p);
       expectEq(await p.locator(`${SHEET} .chat__msg--ai`).count(), 1, '用語集で開いた答え');
     } finally {
       await c.close();
     }
-    return '戻るで閉じる・会話が残る・用語のリンクで用語集へ（シートは閉じる）';
+    return '戻るで閉じる・会話が残る・用語 → 説明 → ［用語集で見る］ で用語集へ（会話も説明も閉じる）';
   });
 
   // AI5（AC-7・例 #10）: 取引の詳細で送った要求の文脈は画面の名前と取引の ID
@@ -519,6 +549,108 @@ export async function flows(kit) {
       await c.close();
     }
     return '幅 360 の記録する画面: 文脈に下書き（本人の欄は値なし）・案のカード 1・押すと入れました と ［元に戻す］・戻すと ［入れる］・当たり 44・横スクロール 0・ホームは下書きなし';
+  });
+
+  // AI-B1（#324 の AC-1・AC-2・AC-5・例 1〜5・8）: 取引 → 会話（枠を途中まで）→ 用語「LC」→ 会話の上に説明（URL は同じ・段 2）→
+  // （戻るの形だけ: 説明の中の言葉をたどる → 戻るで LC）→ 戻る / Esc / ✕ で説明だけ閉じる・会話の枠の位置 ±1px・フォーカスは押した
+  // 用語のリンク・段 1 → 戻るで会話が閉じる・段 0 → 戻るでホーム。幅 1280 は説明の枠が窓の内側
+  await check('AI-B1', async () => {
+    const done = [];
+    for (const size of [
+      [390, 844],
+      [1280, 800],
+    ]) {
+      for (const how of ['back', 'escape', 'close']) {
+        const { c, p, errors } = await open({ chats: termChats() }, size);
+        let anchored = '';
+        try {
+          await p.goto(`${base}/trades`);
+          await waitReady(p, '取引');
+          await openChat(p);
+          await askPreset(p);
+          await p.locator(TERM).first().waitFor({ timeout: 10000 });
+          await p.evaluate((sel) => {
+            document.querySelector(sel)?.scrollIntoView({ block: 'center' });
+          }, TERM);
+          await settle(p);
+          const y1 = await bodyTop(p);
+          if (!(y1 > 0)) throw new Error(`会話の枠がスクロールしていない（scrollTop ${y1}）`);
+          await p.locator(TERM).first().click();
+          await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
+          await waitBack(p, 2);
+          await settle(p);
+          expectEq(await isOpen(p), true, '説明を開いた後の会話');
+          expectEq(path(p), '/trades', '説明を開いた後の URL');
+          expectEq(await infoTitle(p), 'LC', '説明の題');
+          if (size[0] >= 1280) {
+            const r = await p.evaluate(
+              ([sel, term]) => {
+                const b = document.querySelector(`${sel}[open]`)?.getBoundingClientRect();
+                const a = document.querySelector(term)?.getBoundingClientRect();
+                if (!b || !a) return null;
+                // 吹き出しが押したリンクに付いたか（リンクの上下 16px 以内に枠の端がある）
+                const near = Math.min(Math.abs(b.top - a.bottom), Math.abs(b.bottom - a.top)) <= 16;
+                return {
+                  l: b.left,
+                  t: b.top,
+                  r: b.right,
+                  b: b.bottom,
+                  w: innerWidth,
+                  h: innerHeight,
+                  near,
+                };
+              },
+              [INFO, TERM],
+            );
+            if (!r || r.l < 0 || r.t < 0 || r.r > r.w || r.b > r.h)
+              throw new Error(`説明の枠が窓の外 ${JSON.stringify(r)}`);
+            // 広い形の吹き出し（data-form = wide。#134 が入るまでは付かない）か、下のシート・中央か
+            anchored = r.near ? 'リンクの吹き出し' : '下のシート / 中央';
+          }
+          if (how === 'back') {
+            // 説明の中の言葉をたどる → 戻るで LC（「i」と同じ規則。例 5）
+            await p.locator(`${INFO}[open] .info__content a.glink`).first().click();
+            await waitBack(p, 3);
+            await settle(p);
+            if ((await infoTitle(p)) === 'LC') throw new Error('たどった後の題が LC のまま');
+            await p.goBack();
+            await waitBack(p, 2);
+            await settle(p);
+            expectEq(await infoTitle(p), 'LC', 'たどって戻った後の題');
+            await p.goBack();
+          } else if (how === 'escape') await p.keyboard.press('Escape');
+          else await p.locator(`${INFO}[open] .sheet__close`).click();
+          await p.waitForFunction((sel) => !document.querySelector(`${sel}[open]`), INFO);
+          await waitBack(p, 1);
+          await settle(p);
+          expectEq(await isOpen(p), true, '説明を閉じた後の会話');
+          expectEq(path(p), '/trades', '説明を閉じた後の URL');
+          const top = await bodyTop(p);
+          if (Math.abs(top - y1) > 1) throw new Error(`会話の枠の位置 ${top}（期待 ${y1} ±1）`);
+          const focused = await p.evaluate(
+            (sel) => document.activeElement === document.querySelector(sel),
+            TERM,
+          );
+          expectEq(focused, true, 'フォーカスが押した用語のリンク');
+          await p.goBack();
+          await p.waitForFunction((sel) => !document.querySelector(sel)?.open, SHEET);
+          await waitBack(p, 0);
+          expectEq(path(p), '/trades', '会話を閉じた後の URL');
+          await p.goBack();
+          await waitReady(p, 'ホーム');
+          expectEq(path(p), '/', 'もう 1 回の戻る');
+          expectEq(errors.length, 0, 'ページのエラー');
+          done.push(`${size[0]}/${how}${anchored ? `（${anchored}）` : ''}`);
+        } catch (e) {
+          throw new Error(
+            `${size[0]} ${how}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`,
+          );
+        } finally {
+          await c.close();
+        }
+      }
+    }
+    return `用語 → 会話の上に説明（段 2・URL 同じ）→ 閉じると会話の位置 ±1px・リンクにフォーカス → 会話 → ホーム（${done.join('・')}）`;
   });
 
   // AI-B2（#323 の AC-1・例 1〜4）: 取引（窓を下まで）→ 会話（枠を途中まで）→ 札 → 詳細（上の帯の ‹ は「AI に聞く」）→ 戻る / ‹ で

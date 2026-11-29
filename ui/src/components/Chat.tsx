@@ -2,8 +2,10 @@
 // 3 層: 純関数（lib/chat.ts・chat-stream.ts・chat-text.ts）→ 通信と状態（lib/chat-controller.ts。殻に 1 つ）→ この部品。
 // - ChatButton: 殻の上の帯の右の入口（アイコンのボタン・読み上げ「AI に聞く」）。文脈 ChatContext で開くことを頼む
 // - ChatHost: アプリに 1 つの会話のシート（下のシートの部品 Sheet の見せ方 chat）。戻る・Esc・✕ で閉じる（会話は残る）。
-//   画面が替わったら閉じる（用語のリンクで用語集へ移った）。描き直しは 1 フレームに 1 回にまとめる（流れの途中の text ごとに
-//   描かない）
+//   画面が替わったら閉じる（説明のシートの ［用語集で見る］ で用語集へ移った）。描き直しは 1 フレームに 1 回にまとめる（流れの
+//   途中の text ごとに描かない）
+// - 答えの用語のリンク（#324）: 会話を閉じずに、上に説明のシート（components/InfoSheet.tsx の InfoHost。「i」と同じもの）を
+//   重ねる。戻る・Esc・✕ で説明だけ閉じ、会話の同じ位置・押したリンクへ。修飾キー・中クリックは用語集の画面（href のまま）
 // - 答えの取引の札（#323）: 会話の段を履歴に残したまま取引の詳細へ進む（router の push の keep）。押したときの会話の枠の位置と
 //   札を控え（lib/chat-resume.ts）、戻るで会話の段に着いたら（current.resume が控えの札）動かさずに開き直し、位置とフォーカスを
 //   戻す。今いる取引の札は会話を閉じるだけ
@@ -75,7 +77,9 @@ import {
 } from '../lib/chat-resume';
 import { type AnswerMarks, chatBlocks, type Inline, withoutCards } from '../lib/chat-text';
 import type { TradeRef } from '../lib/chat-tools';
+import type { GlossaryId } from '../lib/glossary';
 import { glossaryHref } from '../lib/glossary-text';
+import { InfoContext } from '../lib/info-context';
 import { Link, type PushKeep } from '../lib/router';
 import { shouldInterceptClick } from '../lib/routes';
 import '../styles/chat.css';
@@ -124,6 +128,9 @@ export interface TradeCardHooks {
   /** 今いる取引の札: 会話を閉じる */
   readonly close: () => void;
 }
+
+/** 用語のリンクの素の押下（#324）: 用語の ID と押したリンク（説明のシートの頼み主・閉じたときのフォーカスの戻り先） */
+export type TermLinkHook = (id: GlossaryId, link: HTMLElement) => void;
 
 function TradeCard({
   part,
@@ -175,20 +182,45 @@ function InlineText({
   from,
   onTerm,
   onTrade,
+  onTermLink,
 }: {
   readonly parts: readonly Inline[];
   readonly from?: string | undefined;
   readonly onTerm?: (() => void) | undefined;
   readonly onTrade?: TradeCardHooks | undefined;
+  /** 用語のリンクの素の押下（#324。ChatHost が渡す = 会話の上に説明のシート。無ければ用語集へ進む = onTerm） */
+  readonly onTermLink?: TermLinkHook | undefined;
 }) {
   return (
     <>
       {parts.map((x, i) => {
         const body =
           x.kind === 'link' ? (
-            <Link key={i} class="glink" href={glossaryHref(x.id, from)} onClick={() => onTerm?.()}>
-              {x.text}
-            </Link>
+            onTermLink ? (
+              // 会話の上に説明のシートを重ねる（#324。会話は閉じない）。行き先は用語集のまま = 修飾キー・中クリックはブラウザに任せる
+              <a
+                key={i}
+                class="glink"
+                href={glossaryHref(x.id, from)}
+                data-term={x.id}
+                onClick={(e) => {
+                  if (!shouldInterceptClick(e)) return;
+                  e.preventDefault();
+                  onTermLink(x.id, e.currentTarget as HTMLElement);
+                }}
+              >
+                {x.text}
+              </a>
+            ) : (
+              <Link
+                key={i}
+                class="glink"
+                href={glossaryHref(x.id, from)}
+                onClick={() => onTerm?.()}
+              >
+                {x.text}
+              </Link>
+            )
           ) : x.kind === 'trade' ? (
             <TradeCard key={i} part={x} onTerm={onTerm} trade={onTrade} />
           ) : x.unverified ? (
@@ -211,10 +243,12 @@ export interface ChatAnswerProps {
   readonly marks?: AnswerMarks | undefined;
   /** 用語のリンクの ?from=（今の画面のパス） */
   readonly from?: string | undefined;
-  /** 用語のリンクを押した（会話のシートを閉じる） */
+  /** 用語のリンクを押した（onTermLink が無いとき = 用語集へ進む前に会話のシートを閉じる） */
   readonly onTerm?: (() => void) | undefined;
   /** 取引の札の押し方（#323） */
   readonly onTrade?: TradeCardHooks | undefined;
+  /** 用語のリンクの素の押下（#324。ChatHost が渡す = 会話の上に説明のシート。無ければ用語集へ進む = onTerm） */
+  readonly onTermLink?: TermLinkHook | undefined;
 }
 
 /** AI の答えの文（段落・箇条書き・強調・用語のリンク。hook なし） */
@@ -231,7 +265,13 @@ export function ChatAnswer(p: ChatAnswerProps) {
             {b.lines.map((l, j) => (
               <Fragment key={j}>
                 {j > 0 ? <br /> : null}
-                <InlineText parts={l} from={p.from} onTerm={p.onTerm} onTrade={p.onTrade} />
+                <InlineText
+                  parts={l}
+                  from={p.from}
+                  onTerm={p.onTerm}
+                  onTrade={p.onTrade}
+                  onTermLink={p.onTermLink}
+                />
               </Fragment>
             ))}
           </p>
@@ -239,7 +279,13 @@ export function ChatAnswer(p: ChatAnswerProps) {
           <ul key={i}>
             {b.items.map((l, j) => (
               <li key={j}>
-                <InlineText parts={l} from={p.from} onTerm={p.onTerm} onTrade={p.onTrade} />
+                <InlineText
+                  parts={l}
+                  from={p.from}
+                  onTerm={p.onTerm}
+                  onTrade={p.onTrade}
+                  onTermLink={p.onTermLink}
+                />
               </li>
             ))}
           </ul>
@@ -247,7 +293,13 @@ export function ChatAnswer(p: ChatAnswerProps) {
           <ol key={i}>
             {b.items.map((l, j) => (
               <li key={j}>
-                <InlineText parts={l} from={p.from} onTerm={p.onTerm} onTrade={p.onTrade} />
+                <InlineText
+                  parts={l}
+                  from={p.from}
+                  onTerm={p.onTerm}
+                  onTrade={p.onTrade}
+                  onTermLink={p.onTermLink}
+                />
               </li>
             ))}
           </ol>
@@ -300,6 +352,8 @@ export interface ChatBodyProps {
   readonly onTerm?: (() => void) | undefined;
   /** 取引の札の押し方（#323。省けば札は会話を閉じて詳細へ） */
   readonly onTrade?: TradeCardHooks | undefined;
+  /** 用語のリンクの素の押下（#324。ChatHost が渡す = 会話の上に説明のシート。無ければ用語集へ進む = onTerm） */
+  readonly onTermLink?: TermLinkHook | undefined;
   readonly onRelogin?: (() => void) | undefined;
   /** 入力の案のカードの ［入れる］（fields = 1 つ）・［全部入れる］（省く）。#306 */
   readonly onApplyFill?: ((entryId: number, fields?: readonly SuggestField[]) => void) | undefined;
@@ -411,6 +465,8 @@ function AiMessage(p: {
   readonly from?: string | undefined;
   readonly onTerm?: (() => void) | undefined;
   readonly onTrade?: TradeCardHooks | undefined;
+  /** 用語のリンクの素の押下（#324。ChatHost が渡す = 会話の上に説明のシート。無ければ用語集へ進む = onTerm） */
+  readonly onTermLink?: TermLinkHook | undefined;
   readonly marks?: AnswerMarks | undefined;
   readonly children?: ComponentChildren;
 }) {
@@ -423,6 +479,7 @@ function AiMessage(p: {
           from={p.from}
           onTerm={p.onTerm}
           onTrade={p.onTrade}
+          onTermLink={p.onTermLink}
           marks={p.marks}
         />
       ) : null}
@@ -583,6 +640,7 @@ export function ChatBody(p: ChatBodyProps) {
               from={p.from}
               onTerm={p.onTerm}
               onTrade={p.onTrade}
+              onTermLink={p.onTermLink}
               marks={entryMarks(e, marks)}
             >
               {e.fill ? (
@@ -605,6 +663,7 @@ export function ChatBody(p: ChatBodyProps) {
               from={p.from}
               onTerm={p.onTerm}
               onTrade={p.onTrade}
+              onTermLink={p.onTermLink}
               marks={{ refs: marks.refs }}
             >
               <p class="chat__progress">
@@ -623,6 +682,7 @@ export function ChatBody(p: ChatBodyProps) {
               from={p.from}
               onTerm={p.onTerm}
               onTrade={p.onTrade}
+              onTermLink={p.onTermLink}
               marks={{ refs: marks.refs }}
             >
               <div class="chat__failed">
@@ -706,6 +766,19 @@ export function ChatHost(p: ChatHostProps) {
   const reopening = useRef<ChatParked | null>(null);
   const [instant, setInstant] = useState(false);
   const conversation = conversationOf(state);
+  // 用語のリンクは会話の上に説明のシート（#324）。頼み主は押したリンクの要素（開いている間は印 aria-expanded = 広い形の吹き出しの錨）
+  const info = useContext(InfoContext);
+  const termLink = (id: GlossaryId, link: HTMLElement) => {
+    // 閉じたときのフォーカスの戻り先（説明のシートは開いた時点のフォーカスへ戻す。押してもリンクにフォーカスしないブラウザがある）
+    link.focus({ preventScroll: true });
+    info?.open({ source: { term: id }, owner: link });
+  };
+  const infoOwner = info?.owner ?? null;
+  useLayoutEffect(() => {
+    if (!(infoOwner instanceof HTMLElement) || !infoOwner.classList.contains('glink')) return;
+    infoOwner.setAttribute('aria-expanded', 'true');
+    return () => infoOwner.removeAttribute('aria-expanded');
+  }, [infoOwner]);
   const value = useMemo(
     () => ({
       canReturn: (token: string) => parkedFor(parked.current, token, conversation) !== null,
@@ -852,8 +925,8 @@ export function ChatHost(p: ChatHostProps) {
           onAgree={() => void controller.agree()}
           onReloadConsent={() => void controller.reloadConsent()}
           onUndoNew={() => controller.undoNew()}
-          onTerm={() => setOpen(false)}
           onTrade={trade}
+          onTermLink={info ? termLink : undefined}
           onRelogin={() => void signOutActive()}
           onApplyFill={(id, fields) => controller.applyFill(id, fields)}
           onUndoFill={(id) => controller.undoFill(id)}

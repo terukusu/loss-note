@@ -297,6 +297,55 @@ describe('答えの文（AC-9・例 #11）', () => {
     click(links[0]);
     expect(onTerm).toHaveBeenCalled();
   });
+  it('#324: 用語のリンクの素の押下は説明を用語の ID で頼み、会話を閉じない・修飾キーつきは横取りしない', () => {
+    const onTerm = vi.fn();
+    const asked: string[] = [];
+    const tree = expand(
+      <ChatAnswer
+        text="[[lc]] を見る"
+        from="/trades"
+        onTerm={onTerm}
+        onTermLink={(id) => asked.push(id)}
+      />,
+    );
+    const links = all(tree, (e) => e.type === 'a');
+    expect(links).toHaveLength(1);
+    const link = links[0] as El;
+    // 行き先は用語集のその言葉のまま（新しいタブで開ける）
+    expect(link.props.href).toBe('/glossary?from=%2Ftrades#glossary-lc');
+    const onClick = link.props.onClick as (e: unknown) => void;
+    const ev = (over: Partial<Record<string, unknown>> = {}) => {
+      let prevented = false;
+      return {
+        e: {
+          button: 0,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: false,
+          defaultPrevented: false,
+          currentTarget: {},
+          preventDefault: () => {
+            prevented = true;
+          },
+          ...over,
+        },
+        prevented: () => prevented,
+      };
+    };
+    const plain = ev();
+    onClick(plain.e);
+    expect(asked).toEqual(['lc']);
+    expect(plain.prevented()).toBe(true);
+    expect(onTerm).not.toHaveBeenCalled();
+    for (const k of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+      const m = ev(k);
+      onClick(m.e);
+      expect(m.prevented()).toBe(false);
+    }
+    expect(asked).toEqual(['lc']);
+    expect(onTerm).not.toHaveBeenCalled();
+  });
 });
 
 describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {

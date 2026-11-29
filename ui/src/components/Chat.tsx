@@ -15,6 +15,7 @@
 // - 答えの [[trade:ID]] は、この会話の道具の結果に出た取引だけ押せる札（取引の詳細へ。会話のシートを閉じる。#305）。道具の
 //   結果を読んだ答えは、R・%・件数を読んだ値と照らし、合わない数に点線の印と答えの下の 1 行（chat-numbers.ts）。道具の往復の
 //   発言（hidden）は描かない
+
 import { type ComponentChildren, Fragment } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { signOutActive } from '../auth/session';
@@ -80,6 +81,7 @@ import type { TradeRef } from '../lib/chat-tools';
 import type { GlossaryId } from '../lib/glossary';
 import { glossaryHref } from '../lib/glossary-text';
 import { InfoContext } from '../lib/info-context';
+import { RECORD_STAGE_LAYER } from '../lib/record-screen';
 import { Link, type PushKeep } from '../lib/router';
 import { shouldInterceptClick } from '../lib/routes';
 import '../styles/chat.css';
@@ -810,7 +812,8 @@ export function ChatHost(p: ChatHostProps) {
           conversation: conversationOf(controller.getState()),
         };
         parked.current = addParked(parked.current, entry);
-        return { ids: [CHAT_SHEET_ID], token: entry.token, from: 'chat' };
+        // 記録する画面の 2 段目の戻るの層（#327）が会話の下にあれば一緒に残す（戻ると画面が引き取って開き直す）
+        return { ids: [CHAT_SHEET_ID, RECORD_STAGE_LAYER], token: entry.token, from: 'chat' };
       },
       close: () => setOpen(false),
     }),

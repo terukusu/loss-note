@@ -542,6 +542,11 @@ export function stageOf(s: { readonly stage?: RecordStage | undefined }): Record
   return s.stage ?? 'review';
 }
 
+/**
+ * 2 段目の戻るの層の id（#327）。AI に聞くから札で進むときに会話の段と一緒に残す（#323 の park の keep）ので、会話の側からも参照する
+ */
+export const RECORD_STAGE_LAYER = 'record~stage';
+
 /** 入力中の段（読み込み・保存中・保存の後・失敗は null = 段の戻るの層を持たない。#327） */
 export function editingStageOf(s: {
   readonly phase: string;

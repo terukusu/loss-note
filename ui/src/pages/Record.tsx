@@ -132,6 +132,7 @@ import {
   miniChartId,
   opensEmotionSheet,
   optionStatement,
+  RECORD_STAGE_LAYER,
   REREAD_CANCEL_LABEL,
   REREADING,
   type RecordSheet,
@@ -666,7 +667,8 @@ export function RecordScreen() {
     reserve() {},
     release() {},
   });
-  useEffect(() => {
+  // 描く前に（会話のシートの開き直しより先に。画面は ChatHost の子なので子の効果が先）開け閉めを始める
+  useLayoutEffect(() => {
     const at = { layered: false, picking: false, stage: editingStageOf(controller.getState()) };
     const toInput = () => {
       at.layered = false;
@@ -702,9 +704,19 @@ export function RecordScreen() {
       },
     };
     const off = controller.subscribe(sync);
+    // AI に聞くの札で会話の段と一緒に残した段へ戻った（引き取りの途中。#323）: 離れたときに層を持っていて 2 段目のままなら、開き
+    // 直して段を引き取る（会話より先 = 下の段。戻るは会話 → 1 段目 → 閉じる）
+    const layers = backLayers();
+    if (leftStageLayered.get(controller) && layers?.adopting() && at.stage === 'review') {
+      at.layered = true;
+      setStageLayered(true);
+      layers.open(STAGE_LAYER, toInput);
+    }
+    leftStageLayered.delete(controller);
     return () => {
       off();
       stagePick.current = { reserve() {}, release() {} };
+      leftStageLayered.set(controller, at.layered);
       // 画面を離れた（戻る・タブ・✕）: router が層の記録を捨てた後なので、閉じても履歴は動かない
       if (at.layered) backLayers()?.close(STAGE_LAYER);
     };
@@ -1144,7 +1156,12 @@ const VERDICT_LINE_ID = 'record-verdict-line';
 /** 取引の欄のシートの段 2（ほかの欄）の戻るの層 */
 const MORE_LAYER = `${SHEET_ID.fields}~more`;
 /** 2 段目の戻るの層（#327） */
-const STAGE_LAYER = 'record~stage';
+const STAGE_LAYER = RECORD_STAGE_LAYER;
+/**
+ * 画面を離れたときに 2 段目の戻るの層を持っていたか（controller ごと）。AI に聞くの札で会話の段と一緒に残して（#323 の park）進み、
+ * 戻るで引き取りの途中に開き直すときだけ使う
+ */
+const leftStageLayered = new WeakMap<RecordController, boolean>();
 /** 借り直した書きかけの 1 行（#75） */
 export const RESUMED_ID = 'record-resumed';
 const SUBMIT_ID = 'record-submit';

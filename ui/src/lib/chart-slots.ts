@@ -146,7 +146,8 @@ export interface ChartSlots {
   setChart(slot: AnySlot, file: Blob): Promise<void>;
   /**
    * まとめて読んだチャートを枠に置く（#299・C87。描き直しと時間足の読み取りは呼ぶ側が済ませた。read = 読み取りの結果、
-   * null = 送らなかった（知らせなし）。AI へ送らない。記録する画面だけ = 枠は空いている）
+   * null = 送らなかった（知らせなし）。AI へ送らない）。チャートのある枠なら差し替え（#301）: 記録する画面は時間足を選び直し、
+   * 編集の画面は 1 枚の差し替えと同じ印（差し替え済み）と、読めなければ前に保存した時間足のまま + 知らせ
    */
   place(
     slot: AnySlot,
@@ -578,19 +579,34 @@ export function createChartSlots(deps: ChartSlotsDeps): ChartSlots {
         }
         extras = [...extras, { slot, timeframe: null, note: '' }];
       }
+      // 編集の画面の 2 枠の差し替えは前に保存した時間足を残す（setChart と同じ。削除した枠は残さない）
+      const before = charts[slot];
+      const prevTf =
+        before?.phase === 'preparing'
+          ? (pending[slot]?.timeframe ?? null)
+          : has(slot)
+            ? timeframeOf(slot)
+            : null;
+      const keepTf = isMainSlot(slot) && originals[slot] !== undefined && prevTf !== null;
       drop(slot);
       removedByUser.delete(slot);
       bytes[slot] = { bytes: image.bytes, contentType: image.contentType };
+      if (keepTf) inherited.add(slot);
       patch(slot, {
         phase: 'ready',
         preview: image.preview,
         message: null,
         read: 'done',
         readNote: null,
+        ...(originals[slot] && !reused.has(slot) ? { replaced: true as const } : {}),
+        ...(keepTf ? { keptTf: true as const } : {}),
       });
       // 時間足は空に戻してから読めた値を当てる（記録する画面で枠に入れたときと同じ = 選び直し）
-      commit(clearTimeframe(slot));
-      if (read === null) return;
+      commit(keepTf ? { timeframes: { [slot]: prevTf } } : clearTimeframe(slot));
+      if (read === null) {
+        if (keepTf) finishRead(slot, null);
+        return;
+      }
       if (read.kind === 'ok') applyResult(slot, read.result);
       else if (read.kind === 'auth') finishRead(slot, null, { authExpired: true });
       else finishRead(slot, read.note);

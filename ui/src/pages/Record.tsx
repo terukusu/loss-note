@@ -73,6 +73,7 @@ import {
 import { backLayers } from '../lib/back-layers';
 import { BATCH_SHEET_ID } from '../lib/batch-read';
 import { BULK_SWAP_TEXT, bulkDroppedText, bulkSwapLabel, swapTargetOf } from '../lib/bulk-pick';
+import { chartNoticeOf } from '../lib/chart-batch';
 import { CHART_READ_NOTICE, CHART_SEND_INFO, timeframeConflict } from '../lib/chart-read';
 import {
   type AnySlot,
@@ -821,6 +822,10 @@ export function RecordScreen() {
         setReplaced(null);
         void controller.setChart(slot, file);
       }}
+      onPickCharts={(slot, files) => {
+        setReplaced(null);
+        void controller.setCharts(slot, files);
+      }}
       onAcceptChartTimeframe={(slot) => {
         controller.acceptChartTimeframe(slot);
         // ボタンは消えるので時間足の欄へ
@@ -972,6 +977,8 @@ export interface RecordViewProps {
   readonly onMergeNext?: () => void;
   /** チャートを枠に選んだ（#12） */
   readonly onPickChart?: (slot: AnySlot, file: File) => void;
+  /** チャートの枠で 2 枚以上選んだ（選んだ順。#301） */
+  readonly onPickCharts?: (slot: AnySlot, files: File[]) => void;
   /** チャートの [削除] */
   readonly onRemoveChart?: (slot: AnySlot) => void;
   /** [＋ チャートを追加]・付属の時間足・一言（#89） */
@@ -1383,9 +1390,10 @@ function RecordForm(p: RecordViewProps) {
               prefix="record"
               charts={state.charts}
               timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
-              blocked={state.chartBlocked}
+              blocked={chartNoticeOf(state.chartBlocked, state.chartDropped)}
               extras={(state.extras ?? []).length}
               onPick={(slot, f) => p.onPickChart?.(slot, f)}
+              onPickMany={p.onPickCharts}
               onOpen={() => p.onSheet?.({ kind: 'chart' })}
             >
               <ChartReplaced text={p.chartReplaced} />
@@ -1554,8 +1562,9 @@ function RecordForm(p: RecordViewProps) {
             charts={state.charts}
             extras={state.extras ?? []}
             timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
-            blocked={state.chartBlocked}
+            blocked={chartNoticeOf(state.chartBlocked, state.chartDropped)}
             {...(p.onPickChart ? { onPick: p.onPickChart } : {})}
+            {...(p.onPickCharts ? { onPickMany: p.onPickCharts } : {})}
             {...(p.onRemoveChart ? { onRemove: p.onRemoveChart } : {})}
             {...(p.onAcceptChartTimeframe ? { onAccept: p.onAcceptChartTimeframe } : {})}
             {...(p.onAddExtraChart ? { onAddExtra: p.onAddExtraChart } : {})}
@@ -2272,6 +2281,7 @@ function StageInput(p: RecordViewProps) {
                   chart={charts[slot]}
                   timeframe={slot === 'entry' ? d.entryChartTimeframe : d.exitChartTimeframe}
                   onPick={(f) => p.onPickChart?.(slot, f)}
+                  onPickMany={p.onPickCharts ? (fs) => p.onPickCharts?.(slot, fs) : undefined}
                   markChanges={false}
                   onOpen={() => p.onSheet?.({ kind: 'chart' })}
                 />
@@ -2302,6 +2312,7 @@ function StageInput(p: RecordViewProps) {
                   slot="entry"
                   describedBy={CHART_NOTICE_ID}
                   onPick={(f) => p.onPickChart?.('entry', f)}
+                  onPickMany={p.onPickCharts ? (fs) => p.onPickCharts?.('entry', fs) : undefined}
                 />
               </label>
             </div>
@@ -2316,9 +2327,9 @@ function StageInput(p: RecordViewProps) {
             id={CHART_SEND_INFO.id}
           />
         </p>
-        {state.chartBlocked ? (
+        {chartNoticeOf(state.chartBlocked, state.chartDropped) ? (
           <p class="statement__text" role="status">
-            {state.chartBlocked}
+            {chartNoticeOf(state.chartBlocked, state.chartDropped)}
           </p>
         ) : null}
         <ChartReplaced text={p.chartReplaced} />
@@ -2396,6 +2407,8 @@ function ChartFileInput(p: {
   readonly slot: ChartSlot;
   readonly describedBy?: string;
   readonly onPick: (file: File) => void;
+  /** 2 枚以上選んだ（選んだ順。#301） */
+  readonly onPickMany?: ((files: File[]) => void) | undefined;
 }) {
   const id = miniChartId(p.slot);
   return (
@@ -2407,11 +2420,14 @@ function ChartFileInput(p: {
       aria-label={`${CHART_SLOT_TEXT[p.slot].name}のチャートを選ぶ`}
       {...(p.describedBy ? { 'aria-describedby': p.describedBy } : {})}
       accept="image/png,image/jpeg,image/*"
+      multiple={p.onPickMany !== undefined}
       onChange={(ev) => {
         const input = ev.currentTarget;
-        const file = input.files?.[0];
+        // 選んだ順のまま。2 枚以上なら進み具合のシートでまとめて読む（#301）
+        const files = Array.from(input.files ?? []);
         input.value = '';
-        if (file) p.onPick(file);
+        if (files.length >= 2 && p.onPickMany) p.onPickMany(files);
+        else if (files[0]) p.onPick(files[0]);
       }}
     />
   );

@@ -58,6 +58,7 @@ import {
 } from '../components/TradeFields';
 import { Verdict } from '../components/Verdict';
 import { accountChoiceKind, findAccount, selectedAccountId, switchHint } from '../lib/accounts';
+import { chartNoticeOf } from '../lib/chart-batch';
 import { chartChangeCount, keptReadingSlots, keptReadingText } from '../lib/chart-slots';
 import {
   type AnySlot,
@@ -247,6 +248,8 @@ function TradeEditScreen({
       const file = imageFileFromClipboard(e.clipboardData?.items, e.target as PasteTarget | null);
       if (!file) return;
       e.preventDefault();
+      // まとめて読んでいる間（進み具合のシートが開いている間）の貼り付けは受けない（記録する画面と同じ。#301）
+      if (controller.getState().batch) return;
       void controller.setChart(slot, file);
     };
     document.addEventListener('paste', onPaste);
@@ -382,6 +385,9 @@ function TradeEditScreen({
       onPickChart={(slot, file) => {
         void controller.setChart(slot, file);
       }}
+      onPickCharts={(slot, files) => {
+        void controller.setCharts(slot, files);
+      }}
       onRemoveChart={(slot) => {
         controller.removeChart(slot);
         // [削除] の後: 保存済みのチャートは枠が残るので [元に戻す] へ。新しく足した追加の枠は枠ごと消えるので [＋ 追加] へ
@@ -456,6 +462,8 @@ export interface TradeEditViewProps {
   readonly onSheet?: (sheet: EditSheet | null) => void;
   /** チャートの枠（#89。省けば何もしない） */
   readonly onPickChart?: (slot: AnySlot, file: File) => void;
+  /** チャートの枠で 2 枚以上選んだ（選んだ順。#301） */
+  readonly onPickCharts?: (slot: AnySlot, files: File[]) => void;
   readonly onRemoveChart?: (slot: AnySlot) => void;
   readonly onRestoreChart?: (slot: AnySlot) => void;
   readonly onAddExtraChart?: () => void;
@@ -716,7 +724,9 @@ function TradeEditBody(p: TradeEditViewProps) {
           timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
           markChanges
           visibleTitle
+          blocked={chartNoticeOf(null, state.chartDropped)}
           onPick={(slot, f) => p.onPickChart?.(slot, f)}
+          onPickMany={p.onPickCharts}
           onOpen={() => openSheet({ kind: 'chart' })}
         />
         {notice ? (
@@ -808,7 +818,9 @@ function TradeEditBody(p: TradeEditViewProps) {
             extras={state.extras}
             markChanges
             timeframes={{ entry: d.entryChartTimeframe, exit: d.exitChartTimeframe }}
+            blocked={chartNoticeOf(null, state.chartDropped)}
             {...(p.onPickChart ? { onPick: p.onPickChart } : {})}
+            {...(p.onPickCharts ? { onPickMany: p.onPickCharts } : {})}
             {...(p.onRemoveChart ? { onRemove: p.onRemoveChart } : {})}
             {...(p.onRestoreChart ? { onRestore: p.onRestoreChart } : {})}
             {...(p.onAcceptChartTimeframe ? { onAccept: p.onAcceptChartTimeframe } : {})}

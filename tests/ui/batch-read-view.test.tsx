@@ -80,3 +80,19 @@ describe('進み具合のシートの中身（AC-7・AC-12）', () => {
     expect(n).toBe(1);
   });
 });
+
+describe('進み具合のシートの閉じ方（#299 のレビュー N1）', () => {
+  it('✕・Esc・戻る・close watcher はキャンセル、後ろの暗い面を押しても閉じない', async () => {
+    const { BatchReadSheet } = await import('../../ui/src/components/BatchRead');
+    let n = 0;
+    const vn = BatchReadSheet({ id: 't', batch: BATCH, onCancel: () => n++ }) as VNode<{
+      onDismiss: (r: string) => void;
+      open: boolean;
+    }>;
+    expect(vn.props.open).toBe(true);
+    vn.props.onDismiss('backdrop');
+    expect(n).toBe(0);
+    for (const r of ['button', 'escape', 'back', 'native']) vn.props.onDismiss(r);
+    expect(n).toBe(4);
+  });
+});

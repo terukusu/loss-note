@@ -113,20 +113,29 @@ export function chartDoneText(tf: Timeframe | null): string {
 }
 
 /**
- * まとめて選んだ明細・チャートを読み終えた 1 行（2 段目の明細の行の状態の文。#299 の例 #1・#2）:
- * 「明細 2 枚・チャート 1 枚を読み取りました · 足 3 本」。読めなかった画像があれば「 · 読めなかった画像 1 枚」を足す
+ * まとめて読み終えた結果の枚数（明細の状態に持つ。足の本数は持たない = 表示するときに今の足から数える。#299 のレビュー B1）
  */
-export function batchDoneText(p: {
+export interface BatchSummary {
+  /** 下書きに入れた明細（1 枚目）と、足に入れた明細の枚数 */
   readonly statements: number;
+  /** 明細として読めたが足に入れなかった枚数（別の原資産・すべて重複・10 本を超える。#299 のレビュー N5） */
+  readonly notAdded: number;
   /** 時間足まで読めて枠に入れたチャートの枚数 */
   readonly charts: number;
-  /** オプションのポジションなら今の足の本数（そうでなければ null） */
-  readonly legs: number | null;
+  /** 読めなかった・送らなかった画像の枚数 */
   readonly failed: number;
-}): string {
+}
+
+/**
+ * まとめて選んだ明細・チャートを読み終えた 1 行（2 段目の明細の行の状態の文。#299 の例 #1・#2）:
+ * 「明細 2 枚・チャート 1 枚を読み取りました · 足 3 本」。足は今の足の本数（legs。オプションのポジションでなければ null）。
+ * 足に入れなかった明細があれば「 · 追加できなかった明細 1 枚」、読めなかった画像があれば「 · 読めなかった画像 1 枚」を足す
+ */
+export function batchDoneText(p: BatchSummary & { readonly legs: number | null }): string {
   const parts = [`明細 ${p.statements} 枚`, ...(p.charts > 0 ? [`チャート ${p.charts} 枚`] : [])];
   const tail = [
     ...(p.legs !== null ? [`足 ${p.legs} 本`] : []),
+    ...(p.notAdded > 0 ? [`追加できなかった明細 ${p.notAdded} 枚`] : []),
     ...(p.failed > 0 ? [`読めなかった画像 ${p.failed} 枚`] : []),
   ];
   return [`${parts.join('・')}を読み取りました`, ...tail].join(' · ');

@@ -5,6 +5,8 @@
 import { BATCH_PARALLEL } from './batch-read';
 
 export const STOPPED: unique symbol = Symbol('stopped');
+/** cancel で止めた要求の abort の理由（時間切れの abort と見分ける。read-fetch.ts） */
+export const CANCELLED_REASON = 'batch-cancelled';
 export type Stopped = typeof STOPPED;
 
 export interface BatchRunner {
@@ -77,7 +79,7 @@ export function createBatchRunner(limit: number = BATCH_PARALLEL): BatchRunner {
     cancel() {
       isStopped = true;
       isCancelled = true;
-      for (const c of running) c.abort();
+      for (const c of running) c.abort(CANCELLED_REASON);
       running.clear();
     },
     cancelled: () => isCancelled,

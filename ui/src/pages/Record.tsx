@@ -417,6 +417,8 @@ export function RecordScreen() {
       const file = imageFileFromClipboard(e.clipboardData?.items, e.target as PasteTarget | null);
       if (!file) return;
       e.preventDefault();
+      // まとめて読んでいる間（進み具合のシートが開いている間）の貼り付けは受けない（黙って読み取りを止めない。#299 のレビュー N8）
+      if (controller.getState().batch) return;
       // 枠そのもの（エントリー時 / 決済時。輪と「ここに貼れます」が出ている状態）にフォーカスがあるときだけチャート。
       // 枠の中の時間足の欄・ボタンを含め、ほかは決済明細の読み取りへ（#12 R1。目印と行き先を一致させる）
       const slot = chartSlotOf(e.target as Element | null);
@@ -500,8 +502,25 @@ export function RecordScreen() {
   // 明細の行を 1 回明るくする（シートが開いたボタンへフォーカスを戻した後に移す）
   const prevBatch = useRef(state.batch?.source);
   const batchEnded = prevBatch.current === 'pick' && state.batch === undefined;
+  const legsBatchEnded = prevBatch.current === 'legs' && state.batch === undefined;
   useEffect(() => {
     prevBatch.current = state.batch?.source;
+    // ［明細を追加］・［明細から追加］ を 2 枚以上で読み終えた: 1 枚のときと同じく ［元に戻す］（追加できなければ押したボタン）へ
+    // （シートが開いたボタンへフォーカスを戻した後に移す。#299 のレビュー N2）
+    if (legsBatchEnded) {
+      const add = state.legAdd;
+      const statementPlace = add?.place === 'statement';
+      focusSoonId(
+        add?.undo
+          ? statementPlace
+            ? STATEMENT_LEGS_UNDO_ID
+            : LEG_ADD_UNDO_ID
+          : statementPlace
+            ? STATEMENT_LEGS_ID
+            : LEG_ADD_FROM_ID,
+      );
+      return;
+    }
     if (!batchEnded) return;
     const st = state.statement?.phase;
     if (st === 'ready') focusSoonId(LC_ID);
@@ -1655,12 +1674,14 @@ function StatementArea(
   const sum = area === 'summary' ? summaryOf(state) : null;
   // 状態の文（読み取り中… / 完了の文 / キャンセル。#166）。読み上げは下の領域が持ち、見える文は読み上げから外す
   const cancelled = state.readCancelled === true;
-  const status = statementStatus(st, sum?.named.length ?? 0, cancelled);
+  // まとめて読んだ後の完了の 1 行の「足 N 本」は今の足から数える（［元に戻す］・足の削除の後もずれない。#299 のレビュー B1）
+  const legsNow = optionStatement(st) ? state.draft.legs.length : null;
+  const status = statementStatus(st, sum?.named.length ?? 0, cancelled, legsNow);
   // 読み上げは終わった時点の文で止める（欄を埋めて数が減っても読み上げ直さない。10.2「1 つの出来事に知らせは 1 つ」。
   // 同じ Issue のコードレビュー 2）。見える文は今の数
   const spoken =
     status?.kind === 'done' && p.spokenNamed !== undefined
-      ? statementStatus(st, p.spokenNamed, cancelled)
+      ? statementStatus(st, p.spokenNamed, cancelled, legsNow)
       : status;
   const message = statementMessage(st);
   // 次の行の知らせは名前の上の 1 行と上の読み上げの領域が持つ（#180）。ここは画像を受けられなかった知らせなどだけ

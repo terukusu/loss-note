@@ -3,6 +3,7 @@
 //   時間切れ・通信の失敗の後は onSent（読み取りの準備を立て直す。#99 の続き。1 枚ずつのときと同じ）
 // - チャート: POST /api/chart-reads → 読めた結果 / 決まった文言の失敗 / ログイン切れ
 // - 応答の本文・例外の文字列は持ち出さない（失敗は決まった文言だけ）
+import { CANCELLED_REASON } from './batch-runner';
 import {
   CHART_READ_MSG,
   CHART_READ_PATH,
@@ -70,7 +71,9 @@ export async function fetchStatementRead(
     return { kind: 'ok', result };
   } catch (e) {
     if (kindOf(e) === 'auth') return { kind: 'auth' };
-    if (kindOf(e) === 'network') onSent();
+    // 時間切れ・通信の失敗は API に届いて先立てを使ったかもしれないので立て直す。利用者がやめた（止めた）ときは呼ばない
+    // （1 枚の読み取りがやめたときに世代の確かめで返るのと同じ。#299 のレビュー N3）
+    if (kindOf(e) === 'network' && limit.ctl.signal.reason !== CANCELLED_REASON) onSent();
     return { kind: 'failed', message: READ_MSG.failed };
   }
 }

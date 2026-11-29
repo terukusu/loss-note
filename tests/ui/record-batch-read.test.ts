@@ -156,7 +156,7 @@ describe('まとめて読む（#299 例 #1・#2）', () => {
     expect(aiCalls(fake)[0]).toBe(`S${A}`);
     expect(sorted(aiCalls(fake))).toEqual(sorted([`S${A}`, `C${B}`, `S${B}`, `C${P}`]));
     // 2 段目の明細の行の完了の文（AC-7）
-    expect(statementStatus(s.statement, 0)?.text).toBe(
+    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
       '明細 2 枚・チャート 1 枚を読み取りました · 足 3 本',
     );
   });
@@ -209,7 +209,7 @@ describe('止め方（#299 例 #6・#7）', () => {
     expect(strikes(c)).toEqual(['36000', '35000']);
     expect(s.charts?.entry?.readNote).toBe(CHART_READ_MSG.limited);
     expect(s.charts?.exit?.phase).toBe('ready');
-    expect(statementStatus(s.statement, 0)?.text).toBe(
+    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
       '明細 1 枚を読み取りました · 足 2 本 · 読めなかった画像 2 枚',
     );
   });

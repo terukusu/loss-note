@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHART_READ_MSG } from '../../ui/src/lib/chart-read';
 import { createRecordController } from '../../ui/src/lib/record-controller';
+import { statementStatus } from '../../ui/src/lib/record-screen';
 import { READ_MSG } from '../../ui/src/lib/statement-fill';
 import { createFakeApi, type ReadScript } from './helpers/fake-api';
 import { US30 } from './helpers/record-drafts';
@@ -158,7 +159,7 @@ describe('まとめて選ぶ（#232）', () => {
     // #299 で変えた: 読めなかった画像は枠を取らない（R が 1 枚目のチャートとしてエントリー時。前は P が枠を取って失敗を出した）
     expect(c.getState().draft.entryChartTimeframe).toBe('1d');
     expect(c.getState().charts?.exit).toBeUndefined();
-    expect(c.getState().statement?.summary).toBe(
+    expect(statementStatus(c.getState().statement, 0)?.text).toBe(
       '明細 1 枚・チャート 1 枚を読み取りました · 読めなかった画像 1 枚',
     );
   });

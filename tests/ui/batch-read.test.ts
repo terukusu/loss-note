@@ -72,14 +72,18 @@ describe('進み具合のシートの行（AC-7）', () => {
 
 describe('終わった後の 1 行（例 #1・#2・#6）', () => {
   it('明細とチャートの枚数・足の本数・読めなかった画像', () => {
-    expect(batchDoneText({ statements: 2, charts: 1, legs: 3, failed: 0 })).toBe(
+    expect(batchDoneText({ statements: 2, notAdded: 0, charts: 1, legs: 3, failed: 0 })).toBe(
       '明細 2 枚・チャート 1 枚を読み取りました · 足 3 本',
     );
-    expect(batchDoneText({ statements: 1, charts: 2, legs: null, failed: 0 })).toBe(
+    expect(batchDoneText({ statements: 1, notAdded: 0, charts: 2, legs: null, failed: 0 })).toBe(
       '明細 1 枚・チャート 2 枚を読み取りました',
     );
-    expect(batchDoneText({ statements: 2, charts: 0, legs: 4, failed: 1 })).toBe(
+    expect(batchDoneText({ statements: 2, notAdded: 0, charts: 0, legs: 4, failed: 1 })).toBe(
       '明細 2 枚を読み取りました · 足 4 本 · 読めなかった画像 1 枚',
+    );
+    // 例 #4（レビュー N5）: 足に入れなかった明細は分けて数える
+    expect(batchDoneText({ statements: 1, notAdded: 1, charts: 0, legs: 2, failed: 0 })).toBe(
+      '明細 1 枚を読み取りました · 足 2 本 · 追加できなかった明細 1 枚',
     );
   });
 });

@@ -200,6 +200,14 @@ function TradeEditScreen({
   const del = useContext(DeletionsContext);
   const nav = useContext(NavigatorContext);
   const prev = useRef(state.phase);
+  // ［明細から追加］ を 2 枚以上で読み終えた（進み具合のシートが閉じた）: 1 枚のときと同じく ［元に戻す］（追加できなければ
+  // ［明細から追加］）へ。シートが開いたボタンへフォーカスを戻した後に移す（#299 のレビュー N2）
+  const hadBatch = useRef(state.batch !== undefined);
+  useEffect(() => {
+    const ended = hadBatch.current && state.batch === undefined;
+    hadBatch.current = state.batch !== undefined;
+    if (ended) focusLater(state.legAdd?.undo ? LEG_ADD_UNDO_ID : LEG_ADD_FROM_ID);
+  });
   useEffect(() => {
     const off = controller.subscribe(setState);
     if (!restored) void controller.load();

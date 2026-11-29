@@ -60,7 +60,7 @@ import {
   BATCH_SAVE_NOTICE,
   type BatchRow,
   type BatchState,
-  batchDoneText,
+  type BatchSummary,
   batchLegsNotice,
   chartDoneText,
   type LegSheetOutcome,
@@ -152,7 +152,6 @@ import {
   pointFields,
   positionUnderlying,
   repointLegs,
-  underlyingKey,
   undoAddPatch,
 } from './statement-add-legs';
 import {
@@ -315,8 +314,8 @@ export interface StatementState {
   readonly reverted?: StatementReverted;
   /** 別の明細の読み直しの途中（キャンセル・失敗で前の明細に戻る。#184。読み取り中の文を「別の明細を読み取り中…」に） */
   readonly rereading?: true;
-  /** まとめて読んだ後の完了の 1 行（「明細 2 枚・チャート 1 枚を読み取りました · 足 3 本」。#299） */
-  readonly summary?: string;
+  /** まとめて読んだ後の枚数（完了の 1 行「明細 2 枚・チャート 1 枚を読み取りました · 足 3 本」。足は今の足から数える。#299） */
+  readonly summary?: BatchSummary;
 }
 
 /** 読み直しをやめて前の明細に戻した理由（#184 R6） */
@@ -1553,7 +1552,15 @@ export function createRecordController(deps: {
       batchRow(run, 0, statementRow(out, null));
       const first =
         out.kind === 'ok' ? unitRows(out.result.rows, initialUnits(out.result.rows))[0] : undefined;
-      known(first?.legs && first.symbol !== null ? underlyingKey(first.symbol) : null);
+      // 足に入れる行の数え方は反映（planAddLegs）と同じ鍵: 反映で入る銘柄の名前（fillUnit と同じ当て方）の原資産（レビュー N4）
+      if (out.kind !== 'ok' || !first?.legs || first.symbol === null) known(null);
+      else {
+        const name =
+          optionInstrumentName(first.symbol, state.instruments, defaults.instrumentName)?.name ??
+          first.symbol;
+        const pos = positionUnderlying(name, state.instruments, out.result.rows);
+        known('key' in pos ? pos.key : null);
+      }
       return { prepared, fetch: out };
     })();
     // 明細として読む 2 枚目からは 1 枚ずつ・選んだ順（ログイン切れ・上限で次を送らない。チャートの読み取りは同時のまま）
@@ -1677,26 +1684,27 @@ export function createRecordController(deps: {
     run.previews.clear();
     bulk = { statement, slots: placed };
     set({ bulkSlots: [...placed.keys()], bulkDropped: dropped });
+    let addedSheets = 0;
     if (legItems.length > 0) {
       legPlace = 'statement';
       if (legItems.some((x) => x.leg?.kind === 'auth')) auth = true;
-      applyLegSheets(legItems.map((x) => x.leg ?? null));
+      addedSheets = applyLegSheets(legItems.map((x) => x.leg ?? null));
     }
     const ready = state.statement;
     if (ready?.phase === 'ready') {
-      const read = 1 + legItems.filter((x) => x.leg?.kind === 'ok').length;
+      const legsRead = legItems.filter((x) => x.leg?.kind === 'ok').length;
       const failed = rows
         .slice(1)
         .filter((r) => r.phase === 'failed' || r.phase === 'skipped').length;
       set({
         statement: {
           ...ready,
-          summary: batchDoneText({
-            statements: read,
+          summary: {
+            statements: 1 + addedSheets,
+            notAdded: legsRead - addedSheets,
             charts: chartsRead,
-            legs: optionStatement(ready) ? state.draft.legs.length : null,
             failed,
-          }),
+          },
         },
       });
     }
@@ -1707,7 +1715,8 @@ export function createRecordController(deps: {
   /**
    * まとめて読んだ明細を足に追加する（#299。選んだ順に、#260 の規則で。［元に戻す］ は 1 回で全部戻す）。null = 送らなかった
    */
-  const applyLegSheets = (fetches: readonly (StatementFetch | null)[]) => {
+  /** 足に入れた明細の枚数を返す */
+  const applyLegSheets = (fetches: readonly (StatementFetch | null)[]): number => {
     const outcomes: LegSheetOutcome[] = [];
     let legs = state.draft.legs;
     let sheets = 0;
@@ -1740,10 +1749,11 @@ export function createRecordController(deps: {
     const notice = batchLegsNotice(outcomes);
     if (sheets === 0) {
       set({ legAdd: { phase: 'failed', notice, undo: false, ...legPlaceOf() } });
-      return;
+      return 0;
     }
     legSheets += sheets;
     commitAddedLegs(legs, notice, sheets);
+    return sheets;
   };
 
   /**

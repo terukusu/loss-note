@@ -1,7 +1,8 @@
 // まとめて読む間の進み具合のシート「読み取り中」（#299・設計書 C87・ui-guidelines 9.3）。記録する画面（1 段目でまとめて選んだ・
 // ［スクショを変更］・［明細を追加］・［明細から追加］ で 2 枚以上）と編集の画面（［明細から追加］ で 2 枚以上）が使う。
 // - 開くのは controller の状態 batch がある間だけ（読み取りが全部終わったら閉じ、画面に一度に反映する）
-// - ［キャンセル］・✕・戻る・Esc は同じ = まとめて読むのをやめ、選ぶ前のまま閉じる
+// - ［キャンセル］・✕・戻る・Esc は同じ = まとめて読むのをやめ、選ぶ前のまま閉じる。後ろの暗い面を押しても閉じない（指が触れた
+//   だけで送った読み取りを捨てない。#299 のレビュー N1）
 // - 読み上げの領域は終わった枚数の 1 行だけ（行の文は読み上げの領域に入れない = 状態の変わり目だけを知らせる）
 // - 行と文の純関数は lib/batch-read.ts。BatchReadBody は hook を持たない
 import {
@@ -69,7 +70,9 @@ export function BatchReadSheet(p: {
       kind="form"
       title={BATCH_TITLE}
       closeLabel="読み取りをキャンセル"
-      onDismiss={() => p.onCancel()}
+      onDismiss={(reason) => {
+        if (reason !== 'backdrop') p.onCancel();
+      }}
     >
       {p.batch ? <BatchReadBody id={p.id} batch={p.batch} onCancel={p.onCancel} /> : null}
     </Sheet>

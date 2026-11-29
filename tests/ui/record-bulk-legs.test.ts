@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { InstrumentRecord } from '../../core/record';
 import { CHART_READ_MSG } from '../../ui/src/lib/chart-read';
 import { createRecordController } from '../../ui/src/lib/record-controller';
+import { statementStatus } from '../../ui/src/lib/record-screen';
 import { ADD_LEGS_MSG, failedText } from '../../ui/src/lib/statement-add-legs';
 import { READ_MSG } from '../../ui/src/lib/statement-fill';
 import { defaultAccount } from './helpers/accounts';
@@ -117,7 +118,9 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     // 明細 A が最初。チャート B（チャートでない）→ 明細 B（足）・チャート P（同時に 2 本まで）
     expect(aiCalls(fake)[0]).toBe(`S${A}`);
     expect(sorted(aiCalls(fake))).toEqual(sorted([`S${A}`, `C${B}`, `S${B}`, `C${P}`]));
-    expect(s.statement?.summary).toBe('明細 2 枚・チャート 1 枚を読み取りました · 足 3 本');
+    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
+      '明細 2 枚・チャート 1 枚を読み取りました · 足 3 本',
+    );
     // 判定の入力にも 3 本（明細の損益は 1 枚目 + 追加した行。#260 の規則のまま）
     expect(s.read.option?.summedPnl).toBeDefined();
   });
@@ -147,6 +150,10 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     await settle();
     const s = c.getState();
     expect(strikes(c)).toEqual(['36000', '35000']);
+    // #299 のレビュー N5: 足に入れなかった明細は「明細 N 枚」に数えず分ける
+    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
+      '明細 1 枚を読み取りました · 足 2 本 · 追加できなかった明細 1 枚',
+    );
     expect(s.charts?.entry).toBeUndefined();
     expect(s.legAdd).toEqual({
       phase: 'failed',
@@ -188,6 +195,10 @@ describe('まとめて選んだ 2 枚目からのオプションの明細（#288
     c.undoAddLegs();
     const s = c.getState();
     expect(strikes(c)).toEqual(['36000', '35000']);
+    // #299 のレビュー B1: 完了の 1 行の足の本数は今の足から数える（［元に戻す］ の後は 2 本）
+    expect(statementStatus(s.statement, 0, false, s.draft.legs.length)?.text).toBe(
+      '明細 2 枚・チャート 1 枚を読み取りました · 足 2 本',
+    );
     // B は枠に入らない（P がエントリー時・決済時と追加は空のまま）
     expect(s.bulkSlots).toEqual(['entry']);
     expect(s.charts?.exit).toBeUndefined();

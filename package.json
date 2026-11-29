@@ -18,7 +18,8 @@
     "test:api:emulator": "firebase emulators:exec --project demo-loss-note --only auth,firestore,storage 'cd api && LOSS_NOTE_REQUIRE_EMULATOR=1 uv run --locked pytest -q'",
     "check:pinned": "node scripts/check-pinned.mjs",
     "ui:check": "node scripts/ui-check.mjs",
-    "ui:check:changed": "node scripts/ui-check.mjs --changed"
+    "ui:check:changed": "node scripts/ui-check.mjs --changed",
+    "readme:shots": "node scripts/readme-shots.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",

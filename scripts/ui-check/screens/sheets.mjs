@@ -14,6 +14,7 @@ import {
 import { dialogsSeen, installFakeApi, waitSaved } from '../fixtures.mjs';
 import { recordGroup, zoomRecordGroup } from '../groups.mjs';
 import {
+  backOutOfRecord,
   closeSheet,
   closeSheets,
   deleteFromDetail,
@@ -237,7 +238,8 @@ export async function flows(kit) {
         await close(p);
         await expectPollAsync(async () => (await popCount(p)) === 0, `${how} で閉じる`);
         await p.waitForTimeout(200);
-        await p.goBack();
+        // 1 段目から進んだ 2 段目なら、戻る 1 回目は 1 段目（#327）
+        await backOutOfRecord(p);
         await waitReady(p, 'ホーム');
         expectEq(new URL(p.url()).pathname, '/', `${how} で閉じた後の戻る`);
         await p.goForward();
@@ -264,7 +266,7 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '開いて戻る → シートだけ閉じ、URL /record・画面・下書き・フォーカス（「i」）はそのまま。スクロールした所で開いて外を押す・戻る → 位置は変わらない（B1）。✕ / Esc / 外で閉じた後の戻るは 1 回でホームへ。開いたまま用語集へ移り、戻る 1 回で記録する画面';
+    return '開いて戻る → シートだけ閉じ、URL /record・画面・下書き・フォーカス（「i」）はそのまま。スクロールした所で開いて外を押す・戻る → 位置は変わらない（B1）。✕ / Esc / 外で閉じた後の戻るでホームへ（1 段目から進んだ 2 段目は 1 段目を経て。#327）。開いたまま用語集へ移り、戻る 1 回で記録する画面';
   });
 
   // ── 下のシート（#129。ui-guidelines 9.3・9.6・9.10）。説明のシートで流す
@@ -585,7 +587,7 @@ export async function flows(kit) {
       expectEq(await p.locator('#record-entry').inputValue(), '100.00', '下書き');
       await closeSheets(p);
       await p.waitForTimeout(300);
-      await p.goBack();
+      await backOutOfRecord(p);
       await waitReady(p, 'ホーム');
       await p.goForward();
       await waitReady(p, '記録する');
@@ -633,7 +635,7 @@ export async function flows(kit) {
       await expectPollAsync(async () => (await popCount(p)) === 0, '札の後の Esc で閉じる');
       await closeSheets(p);
       await p.waitForTimeout(250);
-      await p.goBack();
+      await backOutOfRecord(p);
       await waitReady(p, 'ホーム');
       await p.goForward();
       await waitReady(p, '記録する');
@@ -851,7 +853,7 @@ export async function flows(kit) {
           await p.locator('#record-lc').fill('100.5');
           // 離れる: 幅 720 未満は下のタブが隠れているので戻る、それ以上は取引のタブ（同じタブの押し直し = 根へ。#127）
           if (w >= 720) await p.locator('.appnav a[href="/trades"]').click();
-          else await p.goBack();
+          else await backOutOfRecord(p);
           await waitReady(p, '取引');
           await toast('記録の入力は残っています').waitFor({ timeout: 5000 });
           expectEq(
@@ -873,8 +875,9 @@ export async function flows(kit) {
           await waitReady(p, '記録する');
           // 幅 720 以上は記録している間も行き先が見える: 今いる画面の ［＋ 記録］ を押すと履歴を積まず、見出しへフォーカス
           // （#75 B1・R6。#127 のレビュー N10）
+          // 戻る 2 回で離れた（幅 720 未満）書きかけは 1 段目に戻っている（#327）。どちらも 2 段目へ進んで LC を見る
+          await toReview(p);
           if (w >= 720) {
-            await toReview(p);
             const len = await p.evaluate(() => history.length);
             await p.locator('.appnav a[href="/record"]').click();
             await expectPollAsync(
@@ -982,8 +985,8 @@ export async function flows(kit) {
       // 押して入れる（利用者の操作で履歴の組み直しが書かれる。#127）
       await p.locator('#record-lc').click();
       await p.locator('#record-lc').fill('100.5');
-      // 記録している間は下のタブが隠れているので、戻る（ホーム）から設定のタブへ（#127）
-      await p.goBack();
+      // 記録している間は下のタブが隠れているので、戻る（ホーム）から設定のタブへ（#127。1 段目から進んだ 2 段目は 2 回。#327）
+      await backOutOfRecord(p);
       await waitReady(p, 'ホーム');
       await p.locator('.appnav a[href="/settings"]').click();
       await waitReady(p, '設定');

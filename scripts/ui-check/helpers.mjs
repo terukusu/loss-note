@@ -8,6 +8,12 @@ export async function openRecord(page, base) {
   await waitReady(page, '記録する');
   // 2 段（2026-11-21）: 開いた直後は 1 段目「スクショを入れる」（［明細なしで手入力］ が見える）
   await page.locator('#record-manual').waitFor({ state: 'visible', timeout: 15000 });
+  // 利用者が画面に触れた後の形にする（router の最初の操作の組み直しを先に済ませる）。setInputFiles・合成の貼り付けはクリック・
+  // キーを伴わないので、組み直しの前に 2 段目の戻るの層の段だけが積まれ、後の組み直しがその段を書き換えてしまう（実際の選択・
+  // 貼り付けは押す・キーの後なので起きない。#327）
+  await page.evaluate(() =>
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true })),
+  );
 }
 
 /**
@@ -96,6 +102,19 @@ export async function expectRealSummary(page, sel) {
     throw new Error(`幅 ${got.w}: ${lines.map((l) => `${l.lines} 行`).join('・')}（1 行ずつ）`);
   const cuts = await summaryCuts(page, sel);
   if (cuts.length > 0) throw new Error(`要約の文字が切れる: ${cuts.join('、')}`);
+}
+
+/**
+ * 記録する画面を戻るで離れる（書きかけを残す）。1 段目から進んだ 2 段目は戻るの層を 1 段積んでいる（印 data-stage-layer。#327）
+ * ので、先に戻る 1 回で 1 段目へ戻ってから、もう 1 回戻る
+ */
+export async function backOutOfRecord(page) {
+  if ((await page.locator('form.record[data-stage-layer]').count()) > 0) {
+    await page.goBack();
+    await page.locator('#record-statement-file').waitFor({ state: 'attached', timeout: 5000 });
+    await settleLayers(page);
+  }
+  await page.goBack();
 }
 
 /** 記録する画面の 1 段目「スクショを入れる」へ戻る（2 段目なら上の帯の ［スクショ］。2026-11-21） */
@@ -328,6 +347,11 @@ export async function makeImage(page, spec, to) {
       }
       const blob = await new Promise((ok) => c.toBlob(ok, s.type, s.quality));
       if (to === 'paste') {
+        // 指の貼り付け（Ctrl+V / ⌘V）と同じく、先にキーの操作を送る（アプリの最初の操作の組み直し = router の onActivation が
+        // 貼り付けより先に走る。page.evaluate は操作の中として動くので、送らないと層の段だけが組み直しの前に積まれる。#327）
+        document.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true }),
+        );
         const dt = new DataTransfer();
         dt.items.add(new File([blob], 'statement', { type: s.type }));
         document.body.dispatchEvent(
@@ -381,6 +405,10 @@ export async function makeChart(page, to, target = null) {
       g.fillRect(0, h * 0.62, w, 1);
       const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
       if (to === 'paste') {
+        // 明細の貼り付けと同じく先にキーの操作（#327）
+        document.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'v', ctrlKey: true, bubbles: true }),
+        );
         const dt = new DataTransfer();
         dt.items.add(new File([blob], `${marker}.png`, { type: 'image/png' }));
         const el = target ? document.querySelector(target) : document.activeElement;
@@ -478,6 +506,11 @@ export async function expectRestore(page, what) {
   // 記録する画面は戻ると読み込み直す（中身が描けるまで背が低い）ので、ブラウザの位置の復元そのものは S1（部品の見本）で測る。
   // ここでは元の項目に manual が残っていないこと（B2）だけを見る
   await toReview(page);
+  // 1 段目から進んだ 2 段目は戻るの層を 1 段積んでいる（その間は manual。#327）。［スクショ］ で外してから元の項目を見る
+  if ((await page.locator('form.record[data-stage-layer]').count()) > 0) {
+    await page.locator('#record-to-input').click();
+    await settleLayers(page);
+  }
   await page.waitForTimeout(300);
   const mode = await page.evaluate(() => history.scrollRestoration);
   if (mode !== 'auto') throw new Error(`${what}: scrollRestoration = ${mode}`);

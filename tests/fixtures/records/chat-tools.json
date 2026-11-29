@@ -1,0 +1,148 @@
+{
+  "today": "2026-11-19",
+  "enums": {
+    "periods": ["1d", "7d", "1m", "3m", "custom"],
+    "grades": ["A", "safeWin", "B", "riskyWin", "C"],
+    "breachKinds": [
+      "noLc",
+      "lcCancelled",
+      "lcWidened",
+      "timeframeLonger",
+      "heldPastLc",
+      "overRisk",
+      "amountBasedLc",
+      "averagingDown"
+    ],
+    "reasonKinds": [
+      "noLc",
+      "lcCancelled",
+      "lcWidened",
+      "timeframeLonger",
+      "heldPastLc",
+      "overRisk",
+      "amountBasedLc",
+      "averagingDown",
+      "asPlannedLc",
+      "stopFilled",
+      "gapSlip",
+      "earlyExit",
+      "riskNotChecked"
+    ],
+    "emotionIds": [
+      "calm",
+      "fear",
+      "nervous",
+      "distress",
+      "lossAversion",
+      "reassurance",
+      "earlyProfit",
+      "wantProfit",
+      "bigWin",
+      "wantPosition",
+      "fomo",
+      "overconfident",
+      "recoup",
+      "frustrated",
+      "anger",
+      "missedMove",
+      "regret",
+      "hope",
+      "cantCut",
+      "confirmation",
+      "bargain"
+    ],
+    "rulerKinds": ["entry", "plannedLc", "movedLc", "exit", "tp", "noLc"],
+    "errors": ["not_found", "bad_input", "bad_period", "unavailable", "tool_limit"]
+  },
+  "cases": [
+    {
+      "name": "review_period",
+      "input": {
+        "period": "7d"
+      },
+      "content": "{\"period\":{\"key\":\"7d\",\"from\":\"2026-11-13\",\"to\":\"2026-11-19\",\"include_imports\":false},\"total_count\":7,\"excluded_imports_count\":0,\"judged_count\":7,\"planned_count\":3,\"plan_rate_pct\":43,\"grade_counts\":{\"A\":1,\"safeWin\":2,\"B\":2,\"riskyWin\":1,\"C\":1,\"none\":0},\"actual_r\":-0.1,\"planned_r\":1.5,\"discipline_cost_r\":-1.6,\"lucky_win_count\":1,\"lucky_win_r\":1.5,\"no_r_count\":1,\"truncated\":false,\"by_reason\":[{\"kind\":\"lcWidened\",\"name\":\"LC を広げた\",\"trade_count\":2,\"discipline_cost_r\":-1.6},{\"kind\":\"noLc\",\"name\":\"LC を決めずに入った\",\"trade_count\":1,\"discipline_cost_r\":0},{\"kind\":\"timeframeLonger\",\"name\":\"時間足を変えた\",\"trade_count\":1,\"discipline_cost_r\":0}],\"by_emotion\":[{\"id\":\"calm\",\"name\":\"平常心\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"id\":\"fear\",\"name\":\"怖い\",\"trade_count\":2,\"plan_rate_pct\":null,\"discipline_cost_r\":-0.2},{\"id\":\"overconfident\",\"name\":\"調子に乗った\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"id\":\"recoup\",\"name\":\"取り戻したい\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"id\":\"hope\",\"name\":\"祈り\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":-1.4},{\"id\":\"cantCut\",\"name\":\"切れない\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":-1.4}],\"more_topics\":[{\"id\":\"noExitPlan\",\"name\":\"出口を決めていなかった\",\"trade_count\":1},{\"id\":\"notes\",\"name\":\"自分で書いた行\",\"trade_count\":1}],\"good_topics\":[],\"after_win_streak\":null,\"rows_truncated\":false}"
+    },
+    {
+      "name": "find_trades",
+      "input": {
+        "period": "1m",
+        "breach": "lcWidened"
+      },
+      "content": "{\"period\":{\"key\":\"1m\",\"from\":\"2026-10-20\",\"to\":\"2026-11-19\",\"include_imports\":false},\"match_count\":2,\"trades\":[{\"id\":\"c7\",\"exit_date\":\"2026-11-19\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"B\",\"grade_name\":\"B 悪い損失\",\"r\":-1.2,\"breach\":\"LC を広げた\",\"position_group\":false},{\"id\":\"c3\",\"exit_date\":\"2026-11-15\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"B\",\"grade_name\":\"B 悪い損失\",\"r\":-2.4,\"breach\":\"LC を広げた\",\"position_group\":false}],\"truncated\":false,\"rows_truncated\":false}"
+    },
+    {
+      "name": "find_trades",
+      "input": {
+        "period": "7d"
+      },
+      "content": "{\"period\":{\"key\":\"7d\",\"from\":\"2026-11-13\",\"to\":\"2026-11-19\",\"include_imports\":false},\"match_count\":7,\"trades\":[{\"id\":\"c7\",\"exit_date\":\"2026-11-19\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"B\",\"grade_name\":\"B 悪い損失\",\"r\":-1.2,\"breach\":\"LC を広げた\",\"position_group\":false},{\"id\":\"c6\",\"exit_date\":\"2026-11-18\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"safeWin\",\"grade_name\":\"計画どおりの勝ち\",\"r\":1,\"breach\":null,\"position_group\":false},{\"id\":\"c5\",\"exit_date\":\"2026-11-17\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"C\",\"grade_name\":\"C 極悪な損失\",\"r\":null,\"breach\":\"LC を決めずに入った\",\"position_group\":false},{\"id\":\"c4\",\"exit_date\":\"2026-11-16\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"riskyWin\",\"grade_name\":\"危ない勝ち\",\"r\":1.5,\"breach\":\"時間足を変えた\",\"position_group\":false},{\"id\":\"c3\",\"exit_date\":\"2026-11-15\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"B\",\"grade_name\":\"B 悪い損失\",\"r\":-2.4,\"breach\":\"LC を広げた\",\"position_group\":false},{\"id\":\"c2\",\"exit_date\":\"2026-11-14\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"safeWin\",\"grade_name\":\"計画どおりの勝ち\",\"r\":2,\"breach\":null,\"position_group\":false},{\"id\":\"c1\",\"exit_date\":\"2026-11-13\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"A\",\"grade_name\":\"A いい損失\",\"r\":-1,\"breach\":null,\"position_group\":false}],\"truncated\":false,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "c1"
+      },
+      "content": "{\"id\":\"c1\",\"exit_date\":\"2026-11-13\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"A\",\"grade_name\":\"A いい損失\",\"r\":-1,\"breach\":null,\"position_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[{\"kind\":\"asPlannedLc\",\"text\":\"決めた LC で切れた\"}],\"ruler\":[{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"exit\",\"r\":-1},{\"kind\":\"entry\",\"r\":0}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"そのまま\",\"off_plan\":false},{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[\"怖い\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":null,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "c2"
+      },
+      "content": "{\"id\":\"c2\",\"exit_date\":\"2026-11-14\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"safeWin\",\"grade_name\":\"計画どおりの勝ち\",\"r\":2,\"breach\":null,\"position_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[],\"ruler\":[{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"entry\",\"r\":0},{\"kind\":\"exit\",\"r\":2}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"そのまま\",\"off_plan\":false},{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[\"平常心\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":null,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "c3"
+      },
+      "content": "{\"id\":\"c3\",\"exit_date\":\"2026-11-15\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"B\",\"grade_name\":\"B 悪い損失\",\"r\":-2.4,\"breach\":\"LC を広げた\",\"position_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[{\"kind\":\"lcWidened\",\"text\":\"LC を広げた\"}],\"ruler\":[{\"kind\":\"movedLc\",\"r\":-2.4},{\"kind\":\"exit\",\"r\":-2.4},{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"entry\",\"r\":0}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"広げた\",\"off_plan\":true},{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[\"祈り\",\"切れない\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[\"出口を決めていなかった\"],\"notes\":[\"架空のメモ: 広げる前に決める\"]},\"comment_head\":null,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "c4"
+      },
+      "content": "{\"id\":\"c4\",\"exit_date\":\"2026-11-16\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"riskyWin\",\"grade_name\":\"危ない勝ち\",\"r\":1.5,\"breach\":\"時間足を変えた\",\"position_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[{\"kind\":\"timeframeLonger\",\"text\":\"時間足を変えた\"}],\"ruler\":[{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"entry\",\"r\":0},{\"kind\":\"exit\",\"r\":1.5}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"そのまま\",\"off_plan\":false},{\"question\":\"時間足を変えたか\",\"answer\":\"長い足へ\",\"off_plan\":true}],\"emotions\":[\"調子に乗った\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":null,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "c5"
+      },
+      "content": "{\"id\":\"c5\",\"exit_date\":\"2026-11-17\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"C\",\"grade_name\":\"C 極悪な損失\",\"r\":null,\"breach\":\"LC を決めずに入った\",\"position_group\":false,\"risk_pct\":null,\"imported\":false,\"reasons\":[{\"kind\":\"noLc\",\"text\":\"LC を決めずに入った\"},{\"kind\":\"riskNotChecked\",\"text\":\"1R が出ないため、過剰リスクは判定していません\"}],\"ruler\":[],\"taps\":[{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[\"取り戻したい\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":null,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "c6"
+      },
+      "content": "{\"id\":\"c6\",\"exit_date\":\"2026-11-18\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"safeWin\",\"grade_name\":\"計画どおりの勝ち\",\"r\":1,\"breach\":null,\"position_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[],\"ruler\":[{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"entry\",\"r\":0},{\"kind\":\"exit\",\"r\":1}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"そのまま\",\"off_plan\":false},{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":null,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "c7"
+      },
+      "content": "{\"id\":\"c7\",\"exit_date\":\"2026-11-19\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"B\",\"grade_name\":\"B 悪い損失\",\"r\":-1.2,\"breach\":\"LC を広げた\",\"position_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[{\"kind\":\"lcWidened\",\"text\":\"LC を広げた\"}],\"ruler\":[{\"kind\":\"movedLc\",\"r\":-1.2},{\"kind\":\"exit\",\"r\":-1.2},{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"entry\",\"r\":0}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"広げた\",\"off_plan\":true},{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[\"怖い\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":\"架空の総評の 1 行目\",\"rows_truncated\":false}"
+    }
+  ],
+  "bad": [
+    {
+      "name": "trade_detail",
+      "content": "{\"id\":\"c1\",\"exit_date\":\"2026-11-13\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"A\",\"grade_name\":\"A いい損失\",\"r\":-1,\"breach\":null,\"position_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[{\"kind\":\"asPlannedLc\",\"text\":\"決めた LC で切れた\"}],\"ruler\":[{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"exit\",\"r\":-1},{\"kind\":\"entry\",\"r\":0}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"そのまま\",\"off_plan\":false},{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[\"怖い\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":null,\"rows_truncated\":false,\"pnl_yen\":-24000}"
+    },
+    {
+      "name": "review_period",
+      "content": "{\"period\":{\"key\":\"7d\",\"from\":\"2026-11-13\",\"to\":\"2026-11-19\",\"include_imports\":false},\"total_count\":7,\"excluded_imports_count\":0,\"judged_count\":7,\"planned_count\":3,\"plan_rate_pct\":43,\"grade_counts\":{\"A\":1,\"safeWin\":2,\"B\":2,\"riskyWin\":1,\"C\":1,\"none\":0},\"actual_r\":-0.1,\"planned_r\":1.5,\"discipline_cost_r\":-1.6,\"lucky_win_count\":1,\"lucky_win_r\":1.5,\"no_r_count\":1,\"truncated\":false,\"by_reason\":[{\"kind\":\"lcWidened\",\"name\":\"LC を広げた\",\"trade_count\":2,\"discipline_cost_r\":-1.6},{\"kind\":\"noLc\",\"name\":\"LC を決めずに入った\",\"trade_count\":1,\"discipline_cost_r\":0},{\"kind\":\"timeframeLonger\",\"name\":\"時間足を変えた\",\"trade_count\":1,\"discipline_cost_r\":0}],\"by_emotion\":[{\"id\":\"calm\",\"name\":\"平常心\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"id\":\"fear\",\"name\":\"怖い\",\"trade_count\":2,\"plan_rate_pct\":null,\"discipline_cost_r\":-0.2},{\"id\":\"overconfident\",\"name\":\"調子に乗った\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"id\":\"recoup\",\"name\":\"取り戻したい\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"id\":\"hope\",\"name\":\"祈り\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":-1.4},{\"id\":\"cantCut\",\"name\":\"切れない\",\"trade_count\":1,\"plan_rate_pct\":null,\"discipline_cost_r\":-1.4}],\"more_topics\":[{\"id\":\"noExitPlan\",\"name\":\"出口を決めていなかった\",\"trade_count\":1},{\"id\":\"notes\",\"name\":\"自分で書いた行\",\"trade_count\":1}],\"good_topics\":[],\"after_win_streak\":null,\"rows_truncated\":false,\"capital_yen\":1}"
+    },
+    {
+      "name": "find_trades",
+      "content": "{\"error\":\"secret\"}"
+    },
+    {
+      "name": "trade_detail",
+      "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  ]
+}

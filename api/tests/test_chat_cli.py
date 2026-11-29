@@ -21,6 +21,7 @@ claude_agent_sdk = pytest.importorskip("claude_agent_sdk")
 from helpers.fake_messages_api import (  # noqa: E402
     DOC_TOOL,
     EXCHANGED,
+    REVIEW_INPUT,
     SIG,
     TEXT_PARTS,
     THINKING_TEXT,
@@ -268,7 +269,7 @@ def test_chat_api_end_to_end_through_real_cli(parent, monkeypatch):
                          chat_options={"extra_env": {"ANTHROPIC_BASE_URL": api.base_url}})
         c = app.test_client()
         h = {"Authorization": f"Bearer {unsigned_token('chatCliA', PROJECT)}"}
-        assert c.put("/api/chat/consent", json={"version": 1}, headers=h).status_code == 200
+        assert c.put("/api/chat/consent", json={"version": 2}, headers=h).status_code == 200
         res = c.post("/api/chat", json={"messages": [user("架空の問い")], "context": {"screen": "home"}}, headers=h)
         text = res.get_data(as_text=True)
         posts = api.posts()
@@ -353,3 +354,38 @@ def test_max_tokens_before_read_stays_within_reserve_turns(parent):
         b.get("type") == "tool_result" for p in posts for m in p["body"]["messages"] if isinstance(m["content"], list)
         for b in m["content"])
     assert {"type": "doc"} in evs and evs[-1]["type"] in ("final", "error")
+
+
+FIXTURE = json.loads((Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "records" / "chat-tools.json")
+                     .read_text(encoding="utf-8"))
+
+
+def test_read_only_tools_roundtrip_through_real_cli(parent):
+    """#305 の AC-8: 登録の読むだけの 3 本が定義（入力の形）ごと上流に載り、trade_detail の呼び出しはフックが止めて
+    final（tool_use）で返る。画面の結果（見本）を付けた続きの要求で結果が上流に届き、入力のバイト数は予約額の上界の内側"""
+    tools = chat_request.CHAT_TOOLS
+    first = [user("架空の問い（この取引の判定は）")]
+    with FakeMessagesApi("review") as api:
+        s = sender(api, tools=tools)
+        evs = run(s, first)
+        posts = api.posts()
+    assert len(posts) == 1
+    defs = {t["name"]: t for t in posts[0]["body"].get("tools") or []}
+    for t in tools:
+        assert to_cli_name(t.name) in defs
+        assert defs[to_cli_name(t.name)]["input_schema"]["properties"].keys() == t.input_schema["properties"].keys()
+    assert not any(n.endswith(("set", "save", "write", "delete")) for n in defs)
+    final = evs[-1]
+    assert final["type"] == "final" and final["stop_reason"] == "tool_use"
+    use = next(b for b in final["content"] if b["type"] == "tool_use")
+    assert use["name"] == "trade_detail" and use["input"] == REVIEW_INPUT and s.tool_calls == 0
+    result = next(c["content"] for c in FIXTURE["cases"] if c["name"] == "trade_detail")
+    nxt = first + [{"role": "assistant", "content": final["content"]},
+                   {"role": "user", "content": [{"type": "tool_result", "tool_use_id": use["id"], "content": result}]}]
+    with FakeMessagesApi("review") as api:
+        evs2 = run(sender(api, tools=tools), nxt)
+        posts = api.posts()
+    assert evs2[-1]["type"] == "final" and evs2[-1]["stop_reason"] == "end_turn"
+    got = strip(posts[0]["body"]["messages"])
+    assert got[-1]["content"][0] == {"type": "tool_result", "tool_use_id": use["id"], "content": result}
+    assert_input_within_bound(posts[0], nxt, tools)

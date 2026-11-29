@@ -104,11 +104,19 @@ def test_tool_input_is_normalized_by_the_tool():
                                              "is_error": True}
 
 
-def test_no_tools_registered_rejects_tool_use():
+def test_unregistered_tool_is_rejected():
     with pytest.raises(cr.Bad) as e:
         cr.parse_chat({"messages": [user(), *turn(1)]}, cr.tool_map(cr.CHAT_TOOLS))
     assert e.value.kind == "unknownTool"
-    assert cr.CHAT_TOOLS == ()  # #302 では道具は 0 本（#304・#305 で足す）
+
+
+def test_registered_tools_are_read_only_three():
+    """AC-1（#305）: 登録の道具は読むだけの 3 本だけ（書く道具は 0 本。EPIC #307 の終了条件 6）。
+    どれも結果の検査を持つ"""
+    assert [t.name for t in cr.CHAT_TOOLS] == ["review_period", "find_trades", "trade_detail"]
+    assert all(t.result is not None for t in cr.CHAT_TOOLS)
+    for t in cr.CHAT_TOOLS:
+        assert not any(w in t.name for w in ("set", "save", "write", "update", "delete", "put", "add"))
 
 
 def test_issue_has_no_value():
@@ -154,9 +162,10 @@ def _reserve(b: dict, tools=(PROBE,)) -> int:
                                           chat_docs.request_tokens_bound())
 
 
-# 本文の上限いっぱいの会話の予約額（µUSD。文書の読みの分を含む。#304 の AC-7。文書・指示を変えると動くので、
-# 天井との差 = 文書を足せる余裕を見えるようにする）
-MAX_BODY_RESERVE_MICRO_USD = 487_700
+# 本文の上限いっぱいの会話の予約額（µUSD。文書の読みの分を含む。#304 の AC-7。#305 で読むだけの道具の定義と指示の分を
+# 足し、本文の上限を 28 → 24 KiB に下げた = AC-9。文書・指示・道具を変えると動くので、天井との差 = 足せる余裕を
+# 見えるようにする）
+MAX_BODY_RESERVE_MICRO_USD = 482_200
 
 
 def test_reserve_of_max_body_is_within_ceiling():
@@ -171,8 +180,9 @@ def test_reserve_of_max_body_is_within_ceiling():
 
 def test_reserve_bound_from_body_cap():
     """AC-8 の上界: 上流の会話の JSON は本文より長くならない（決まった形・空白なし）ので、入力のバイト数 ≤ 本文の上限 +
-    指示（目次つき）+ 文脈の block + 登録の道具の定義（#304 では 0 本）+ 文書の道具の定義。その最悪でも天井の内側。
-    画面で実行する道具を足すとき（#305）は、この最悪が天井を越えないように本文の上限・最大出力を見直す"""
+    指示（目次つき）+ 文脈の block + 登録の道具の定義（#305 の読むだけの 3 本）+ 文書の道具の定義。その最悪でも
+    天井の内側（AC-9。道具・指示を足すときは、この最悪が天井を越えないように本文の上限・最大出力を見直す）。先に計算した結果の中の
+    ``<`` ``>`` のエスケープで上流が本文より長くなる細工の本文は、要求ごとの予約額が天井を越えて 400（AI を呼ばない）"""
     worst_bytes = (cr.MAX_BODY_BYTES + len(SYSTEM.encode()) + 256 + tools_bytes(cr.CHAT_TOOLS)
                    + chat_docs.definition_bytes())
     worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, worst_bytes,
@@ -208,3 +218,88 @@ def test_old_thinking_is_dropped_upstream():
     # 考える過程だけの発言は空にしない
     msgs = [user(), {"role": "assistant", "content": [think]}, user("次")]
     assert cr.upstream_messages(cr.parse_chat({"messages": msgs}, TOOLS))[1]["content"] == [think]
+
+
+# ── 読むだけの道具（#305）──
+
+FIXTURE = json.loads((chat.REPO_DOCS_DIR.parents[1] / "tests" / "fixtures" / "records" / "chat-tools.json")
+                     .read_text(encoding="utf-8"))
+REAL = cr.tool_map(cr.CHAT_TOOLS)
+DETAIL = next(c for c in FIXTURE["cases"] if c["name"] == "trade_detail")
+PERIOD = next(c for c in FIXTURE["cases"] if c["name"] == "review_period")
+
+
+def _tool_turn(content: str, *, is_error: bool = False, name: str = "trade_detail", inp=None):
+    block = {"type": "tool_result", "tool_use_id": "toolu_9", "content": content}
+    if is_error:
+        block["is_error"] = True
+    return [{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_9", "name": name,
+                                               "input": inp or DETAIL["input"]}]},
+            {"role": "user", "content": [block]}]
+
+
+def test_tool_result_passes_allowlist():
+    """AC-2・AC-8: 画面の結果は通り、続きの要求（rounds 1）になる"""
+    req = cr.parse_chat({"messages": [user(), *_tool_turn(DETAIL["content"])]}, REAL)
+    assert req.rounds == 1 and req.messages[-1]["content"][0]["content"] == DETAIL["content"]
+    req = cr.parse_chat({"messages": [user(), *_tool_turn('{"error":"not_found"}', is_error=True)]}, REAL)
+    assert req.rounds == 1
+
+
+@pytest.mark.parametrize("bad", FIXTURE["bad"], ids=lambda b: b["name"])
+def test_tool_result_off_list_is_400(bad):
+    """例 #4: 許可リストを外れた結果（金額のキー・知らない誤り・6 KiB 超え）は 400 toolResult（値は返さない）"""
+    inp = next(c["input"] for c in FIXTURE["cases"] if c["name"] == bad["name"])
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": [user(), *_tool_turn(bad["content"], name=bad["name"], inp=inp)]}, REAL)
+    assert e.value.kind in ("toolResult", "tooLong")
+    assert "24000" not in json.dumps(e.value.issue())
+
+
+def test_precomputed_mode_today_reach_upstream_context():
+    """AC-4・例 #1・#7: 先に計算した結果は検査を通って上流の文脈の block に入る（読んだ値で）。続きの要求には足さない"""
+    ctx = {"screen": "trade", "tradeId": "c3", "today": "2026-11-19", "mode": "interview",
+           "precomputed": [{"name": "trade_detail", "input": DETAIL["input"], "result": DETAIL["content"]}]}
+    req = cr.parse_chat({"messages": [user()], "context": ctx}, REAL)
+    assert req.mode == "interview" and req.today == "2026-11-19" and req.precomputed[0]["name"] == "trade_detail"
+    up = cr.upstream_messages(req)
+    head = up[-1]["content"][0]["text"]
+    assert head.startswith("<context>") and '"mode":"interview"' in head and '"today":"2026-11-19"' in head
+    inner = json.loads(head[len("<context>"):-len("</context>")])
+    assert inner["precomputed"][0]["result"] == json.loads(DETAIL["content"])
+    cont = cr.parse_chat({"messages": [user(), *_tool_turn(DETAIL["content"])], "context": ctx}, REAL)
+    assert all(b.get("text", "").find("<context>") < 0 for m in cr.upstream_messages(cont) for b in m["content"])
+
+
+@pytest.mark.parametrize("ctx,field", [
+    ({"screen": "home", "mode": "interview"}, "context.mode"),
+    ({"screen": "tradeEdit", "tradeId": "c3", "mode": "interview"}, "context.mode"),
+    ({"screen": "trade", "mode": "interview"}, "context.mode"),
+    ({"screen": "trade", "tradeId": "c3", "mode": "lecture"}, "context.mode"),
+    ({"screen": "home", "today": "11/19"}, "context.today"),
+    ({"screen": "review", "precomputed": []}, "context.precomputed"),
+    ({"screen": "review", "precomputed": "x"}, "context.precomputed"),
+    ({"screen": "review", "precomputed": [{"name": "set_tags", "input": {}, "result": "{}"}]},
+     "context.precomputed[0].name"),
+    ({"screen": "review", "precomputed": [{"name": "review_period", "input": {"period": "2w"}, "result": "{}"}]},
+     "context.precomputed[0].input"),
+    ({"screen": "review", "precomputed": [{"name": "review_period", "input": {"period": "7d"},
+                                           "result": '{"pnl_yen":1}'}]}, "context.precomputed[0].result"),
+    ({"screen": "review", "precomputed": [dict(name="review_period", input={"period": "7d"}, result="{}")] * 2},
+     "context.precomputed"),
+])
+def test_context_extras_invalid(ctx, field):
+    with pytest.raises(cr.Bad) as e:
+        cr.parse_chat({"messages": [user()], "context": ctx}, REAL)
+    assert e.value.field == field
+
+
+def test_reserve_with_precomputed_and_tool_results_is_within_ceiling():
+    """AC-9: 先に計算した結果 + 道具の往復 4 回（どれも見本の結果）を載せた本文でも、本文の上限の内側なら天井の内側"""
+    msgs = [user("あ" * 200)]
+    for _ in range(cr.MAX_TOOL_ROUNDS):
+        msgs += _tool_turn(PERIOD["content"], name="review_period", inp=PERIOD["input"])
+    b = {"messages": msgs, "context": {"screen": "review", "today": "2026-11-19", "precomputed": [
+        {"name": "review_period", "input": PERIOD["input"], "result": PERIOD["content"]}]}}
+    if len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES:
+        assert _reserve(b, cr.CHAT_TOOLS) <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD

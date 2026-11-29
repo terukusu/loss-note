@@ -145,7 +145,7 @@ class Client:
             return {}
         return {"Authorization": f"Bearer {unsigned_token(uid, PROJECT, exp_offset=10**9, **kw)}"}
 
-    def consent(self, uid: str = A, version=1):
+    def consent(self, uid: str = A, version=2):
         return self.app.test_client().put(CONSENT, json={"version": version}, headers=self.h(uid))
 
     def post(self, b=None, uid: str | None = A, raw: bytes | None = None, content_type="application/json", **kw):
@@ -340,19 +340,19 @@ def test_thinking_kept_in_tool_loop(client, sdk):
 
 def test_consent_required_then_ok(make, sdk, capfd):
     c = make()
-    assert c.app.test_client().get(CONSENT, headers=c.h(A)).get_json() == {"version": 1, "consented": False}
+    assert c.app.test_client().get(CONSENT, headers=c.h(A)).get_json() == {"version": 2, "consented": False}
     res = c.post()
     assert res.status_code == 403 and res.get_json() == {"error": "consent_required"}
     assert sdk.calls == [] and c.ledger.user(A) is None
-    assert c.consent().get_json() == {"version": 1, "consented": True}
-    assert c.app.test_client().get(CONSENT, headers=c.h(A)).get_json() == {"version": 1, "consented": True}
-    assert c.store.users[A]["settings"][CHAT_SETTINGS_DOC] == {"consentVersion": 1, "consentedAt": NOON_1118}
+    assert c.consent().get_json() == {"version": 2, "consented": True}
+    assert c.app.test_client().get(CONSENT, headers=c.h(A)).get_json() == {"version": 2, "consented": True}
+    assert c.store.users[A]["settings"][CHAT_SETTINGS_DOC] == {"consentVersion": 2, "consentedAt": NOON_1118}
     status, evs = c.chat()
     assert status == 200 and evs[-1][0] == "done"
 
 
-@pytest.mark.parametrize("payload", [{"version": 2}, {"version": True}, {"version": "1"}, {}, {"version": 1, "x": 1},
-                                     [1]])
+@pytest.mark.parametrize("payload", [{"version": 1}, {"version": 3}, {"version": True}, {"version": "2"}, {},
+                                     {"version": 2, "x": 1}, [2]])
 def test_consent_bad_body_is_400(make, sdk, payload):
     c = make()
     res = c.app.test_client().put(CONSENT, json=payload, headers=c.h(A))
@@ -362,8 +362,10 @@ def test_consent_bad_body_is_400(make, sdk, payload):
 
 def test_old_consent_version_is_not_enough(make, sdk):
     c = make()
-    c.store.users.setdefault(A, {}).setdefault("settings", {})[CHAT_SETTINGS_DOC] = {"consentVersion": 0}
-    assert c.post().status_code == 403
+    # #305: 送るものが増えて版を 2 に上げた。版 1 の同意では会話できない（AC-10）
+    for old in (0, 1):
+        c.store.users.setdefault(A, {}).setdefault("settings", {})[CHAT_SETTINGS_DOC] = {"consentVersion": old}
+        assert c.post().status_code == 403
 
 
 def test_other_users_consent_does_not_count(make, sdk):
@@ -375,7 +377,7 @@ def test_other_users_consent_does_not_count(make, sdk):
 
 def test_consent_needs_auth(make, sdk):
     c = make()
-    assert c.app.test_client().put(CONSENT, json={"version": 1}).status_code == 401
+    assert c.app.test_client().put(CONSENT, json={"version": 2}).status_code == 401
     assert c.post(uid=None).status_code == 401 and sdk.calls == []
 
 

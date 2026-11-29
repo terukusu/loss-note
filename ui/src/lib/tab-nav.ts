@@ -218,6 +218,21 @@ export function pushMarkOver(
   };
 }
 
+/**
+ * 1 つ下と同じ行き先か（#326・ui-guidelines 9.7 の 4）: 進む先 href が今の積み重ねのちょうど 1 つ下（戻ると着く画面）と同じ URL
+ * （パス + 検索 + `#…` の文字列）なら true（呼ぶ側は積まずに戻る。a → まとまり → a・a → 期間の取引 → a が 2 段にならない）。
+ * 当てないもの: 2 つ以上下（a → g → b → g は積む）・1 つ下が今と同じ画面（用語集の中でたどった段）・今か行き先が全画面のシート・
+ * 場所のシートの段を残して進んだ画面（mark.from。1 つ下は会話の段で、戻ると会話が開き、飛ばすと会話を失う。#323）
+ */
+export function isOneBelow(cur: NavMark, href: string, opts: RouteOptions): boolean {
+  if (cur.depth < 1 || cur.from) return false;
+  const below = cur.stack[cur.depth - 1];
+  const top = cur.stack[cur.depth];
+  if (below === undefined || top === undefined || below !== href) return false;
+  if (below.split('#')[0] === top.split('#')[0]) return false;
+  return !isSheetHref(href, opts) && !isSheetHref(top, opts);
+}
+
 /** 置き換えた画面の印（深さ・タブはそのまま） */
 export function replaceMark(cur: NavMark, href: string): NavMark {
   return { depth: cur.depth, tab: cur.tab, stack: [...cur.stack.slice(0, -1), href] };

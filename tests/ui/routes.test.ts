@@ -23,6 +23,7 @@ import {
 import {
   bootStack,
   inPageStepState,
+  isOneBelow,
   markState,
   memoryOf,
   type NavMark,
@@ -1303,5 +1304,229 @@ describe('場所のシートの段を残して進んだ印（#323。ui-guideline
     nav.push('/nope', { keep: { ids: ['chat-sheet'], token: 't', from: 'chat' } });
     expect(parked).toBe(0);
     expect(nav.current.route).toEqual({ name: 'home' });
+  });
+});
+
+describe('1 つ下と同じ行き先へは積まずに戻る（#326・規則 B2。ui-guidelines 9.7 の 4）', () => {
+  const A = '/trades/a';
+  const B = '/trades/b';
+  const G = '/trades/groups/g';
+  const P = '/review/trades?period=3m&emotion=recoup&via=trade';
+  const keep = { ids: ['chat-sheet'], token: 'chat-t-1', from: 'chat' as const };
+  /** ホーム → 取引 → a → g */
+  const toGroup = (hooks = {}) => {
+    const b = new MarkBrowser('/');
+    const nav = createNavigator(b, PROD, hooks);
+    nav.tab('trades');
+    nav.push(A);
+    return { b, nav };
+  };
+  /** 今の画面の上に層の段を 1 つ積む（back-layers が state を写して積むのと同じ形） */
+  const layer = (b: MarkBrowser, nav: Navigator) =>
+    b.pushRaw(b.url, { ...markState(nav.current.mark), backLayer: 1 });
+
+  it('isOneBelow: ちょうど 1 つ下と同じ URL だけ。2 つ下・今と同じ画面・全画面のシート・場所の段を残した画面は当てない', () => {
+    const m = (stack: string[], extra: Partial<NavMark> = {}): NavMark => ({
+      depth: stack.length - 1,
+      tab: 'trades',
+      stack,
+      ...extra,
+    });
+    expect(isOneBelow(m(['/', '/trades', A, G]), A, PROD)).toBe(true);
+    expect(isOneBelow(m(['/', '/trades', A, P]), A, PROD)).toBe(true);
+    // 2 つ下・違う検索部分・違う #…
+    expect(isOneBelow(m(['/', '/trades', A, G, B]), A, PROD)).toBe(false);
+    expect(
+      isOneBelow(
+        m(['/', '/trades', P, A]),
+        '/review/trades?emotion=recoup&period=3m&via=trade',
+        PROD,
+      ),
+    ).toBe(false);
+    expect(
+      isOneBelow(m(['/', '/settings', '/glossary#glossary-r', A]), '/glossary#glossary-lc', PROD),
+    ).toBe(false);
+    // 1 つ下が今と同じ画面（用語集の中でたどった段）
+    expect(
+      isOneBelow(
+        m(['/', '/settings', '/glossary#glossary-r', '/glossary#glossary-lc']),
+        '/glossary#glossary-r',
+        PROD,
+      ),
+    ).toBe(false);
+    // 全画面のシートの上・全画面のシートへ
+    expect(isOneBelow(m(['/', '/trades', A, `${A}/edit`]), A, PROD)).toBe(false);
+    expect(isOneBelow(m(['/', '/trades', `${A}/edit`, B]), `${A}/edit`, PROD)).toBe(false);
+    // 場所のシートの段を残して進んだ画面（1 つ下は会話の段）
+    expect(isOneBelow(m(['/', '/trades', G, G, B], { from: 'chat' }), G, PROD)).toBe(false);
+    // ホームの段（深さ 0）
+    expect(isOneBelow(m(['/']), '/', PROD)).toBe(false);
+  });
+
+  it('例 1: a → まとまり g → メンバーの行 a: 積まずに戻る（[/, /trades, a]・戻るの着き方）→ 戻る 1 回で一覧', () => {
+    const { b, nav } = toGroup();
+    nav.push(G);
+    expect(b.stack).toEqual(['/', '/trades', A, G]);
+    const len = b.entries.length;
+    nav.push(A);
+    expect(b.stack).toEqual(['/', '/trades', A]);
+    expect(b.entries.length).toBe(len);
+    expect(nav.current.route).toEqual({ name: 'trade', id: 'a' });
+    expect(nav.current.via).toBe('pop');
+    expect(nav.current.mark.stack).toEqual(['/', '/trades', A]);
+    b.back();
+    expect(nav.current.route).toEqual({ name: 'trades' });
+  });
+
+  it('例 1: 戻った a の位置は進む前に覚えた位置（殻が戻す）。普通の戻るはブラウザに任せる（0）', () => {
+    const { b, nav } = toGroup();
+    b.y = 420;
+    nav.push(G);
+    b.y = 0;
+    nav.push(A);
+    expect(nav.current.via).toBe('pop');
+    expect(nav.current.scroll).toBe(420);
+    b.y = 420;
+    nav.push(G);
+    b.back();
+    expect(nav.current.scroll).toBe(0);
+  });
+
+  it('例 1: 殻への知らせは戻る（動きの出どころはアプリ）', () => {
+    const seen: string[] = [];
+    const { nav } = toGroup({
+      transition: (c: { via: string; cause: string | null }, update: () => void) => {
+        seen.push(`${c.via}:${c.cause}`);
+        update();
+      },
+    });
+    nav.push(G);
+    nav.push(A);
+    expect(seen.at(-1)).toBe('pop:app');
+  });
+
+  it('例 2: a → 心理のチップ（期間の取引）→ 同じ取引の行 a: [/, /trades, a] → 戻る 1 回で一覧', () => {
+    const { b, nav } = toGroup();
+    nav.push(P);
+    nav.push(A);
+    expect(b.stack).toEqual(['/', '/trades', A]);
+    b.back();
+    expect(nav.current.route).toEqual({ name: 'trades' });
+  });
+
+  it('例 3: a ↔ g を往復しても段は増えない（[/, /trades, a, g]）', () => {
+    const { b, nav } = toGroup();
+    nav.push(G);
+    nav.push(A);
+    nav.push(G);
+    nav.push(A);
+    nav.push(G);
+    expect(b.stack).toEqual(['/', '/trades', A, G]);
+    expect(nav.current.mark.depth).toBe(3);
+  });
+
+  it('例 4: 1 つ下でない行き先（メンバーの行 b）は積む。2 つ下（a）も積む', () => {
+    const { b, nav } = toGroup();
+    nav.push(G);
+    nav.push(B);
+    expect(b.stack).toEqual(['/', '/trades', A, G, B]);
+    nav.push(A);
+    expect(b.stack).toEqual(['/', '/trades', A, G, B, A]);
+  });
+
+  it('例 5: 操作のシート（層）を開いたまま 1 つ下へ進む: 層を閉じてから戻る', () => {
+    let layered = false;
+    let unwound = 0;
+    const ref: { b?: MarkBrowser } = {};
+    const { b, nav } = toGroup({
+      unwind: (done: () => void) => {
+        if (!layered) return false;
+        layered = false;
+        unwound++;
+        ref.b?.back();
+        done();
+        return true;
+      },
+    });
+    ref.b = b;
+    nav.push(G);
+    nav.push(B);
+    layer(b, nav);
+    layered = true;
+    nav.push(G);
+    expect(unwound).toBe(1);
+    expect(b.stack).toEqual(['/', '/trades', A, G]);
+    expect(nav.current.route).toEqual({ name: 'tradeGroup', id: 'g' });
+  });
+
+  it('例 6: 場所のシート（会話）の段を残して進んだ画面からは当てない（積む）。戻ると会話の段へ', () => {
+    const b = new MarkBrowser('/');
+    const nav = createNavigator(b, PROD, { park: () => 1 });
+    nav.tab('trades');
+    nav.push(G);
+    layer(b, nav);
+    nav.push(B, { keep });
+    expect(nav.current.mark.from).toBe('chat');
+    expect(b.stack).toEqual(['/', '/trades', G, G, B]);
+    nav.push(G);
+    expect(b.stack).toEqual(['/', '/trades', G, G, B, G]);
+    b.back();
+    expect(nav.current.route).toEqual({ name: 'trade', id: 'b' });
+    b.back();
+    // 会話の段（層の印を持つ g の段）に着く
+    expect(b.entries[b.index]?.state).toMatchObject({ backLayer: 1 });
+    expect(nav.current.route).toEqual({ name: 'tradeGroup', id: 'g' });
+  });
+
+  it('例 7: 会話の札が 1 つ下と同じ取引でも、会話の段を残して積む（場所のシートの規則が先）', () => {
+    const { b, nav } = toGroup({ park: () => 1 });
+    nav.push(G);
+    layer(b, nav);
+    nav.push(A, { keep });
+    expect(b.stack).toEqual(['/', '/trades', A, G, G, A]);
+    expect(nav.current.mark.from).toBe('chat');
+    expect(nav.current.via).toBe('push');
+  });
+
+  it('例 7: 会話の段を残せない（ほかの層が混ざる = park が 0）ときは、層を閉じて 1 つ下へ戻る', () => {
+    let layered = false;
+    const ref: { b?: MarkBrowser } = {};
+    const { b, nav } = toGroup({
+      park: () => 0,
+      unwind: (done: () => void) => {
+        if (!layered) return false;
+        layered = false;
+        ref.b?.back();
+        done();
+        return true;
+      },
+    });
+    ref.b = b;
+    nav.push(G);
+    layer(b, nav);
+    layered = true;
+    nav.push(A, { keep });
+    expect(b.stack).toEqual(['/', '/trades', A]);
+    expect(nav.current.mark.from).toBeUndefined();
+  });
+
+  it('R5: 全画面のシート（編集）の上からは当てない・タブの根と今と同じ画面は今までの規則', () => {
+    const { b, nav } = toGroup();
+    nav.push(`${A}/edit`);
+    nav.push(A);
+    expect(b.stack).toEqual(['/', '/trades', A, `${A}/edit`, A]);
+    // 今と同じ画面は置き換え（段は同じ）
+    nav.push(A);
+    expect(b.stack).toEqual(['/', '/trades', A, `${A}/edit`, A]);
+    // 今のタブの根（1 つ下でなくても根まで戻る = 押し直し）
+    nav.push('/trades');
+    expect(b.stack).toEqual(['/', '/trades']);
+  });
+
+  it('例 8: 戻った a の上の帯の ‹ は「取引」', () => {
+    const { nav } = toGroup();
+    nav.push(G);
+    nav.push(A);
+    expect(backTargetOf(nav, '/trades').label).toBe('取引');
   });
 });

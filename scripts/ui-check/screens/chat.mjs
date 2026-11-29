@@ -17,7 +17,7 @@ import { toReview } from '../helpers.mjs';
 /**
  * 画面の検査の単位「AI に聞く」（#303・設計書 C88）: 会話のシートの同意の段・答えの出た会話の段を幅 × テーマで測る状態と、
  * 入口 AI1・同意 AI2・答えと読み上げ AI3・戻る AI4・文脈 AI5・同意なしの 403 AI6・広い形 AI7・入口と帯の操作の重なり AI8・発言の欄の打鍵と変換 AI9・
- * 入力の案のカード AI10（#306）・用語のリンクは会話の上に説明のシート AI-B1（#324）・取引の札から戻ると会話に戻る AI-B2〜B6（#323）。
+ * 入力の案のカード AI10（#306）・用語のリンクは会話の上に説明のシート AI-B1（#324）・取引の札から戻ると会話に戻る AI-B2〜B6（#323）・説明の ［用語集で見る］ から戻ると説明（と会話）に戻る IG1・AI-B7（#325）。
  * 実際の AI は呼ばない（偽の API が SSE を返す）
  */
 export const id = 'chat';
@@ -203,7 +203,7 @@ async function expectReopened(p, y1, want, expectEq, path, depth = 1) {
   expectEq(focused, true, 'フォーカスが押した札');
 }
 
-/** 手順（AI1〜AI10・AI-B1〜B6） */
+/** 手順（AI1〜AI10・AI-B1〜B7・IG1） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, path } = kit;
   const open = async (o = {}, size = [390, 844]) => {
@@ -651,6 +651,174 @@ export async function flows(kit) {
       }
     }
     return `用語 → 会話の上に説明（段 2・URL 同じ）→ 閉じると会話の位置 ±1px・リンクにフォーカス → 会話 → ホーム（${done.join('・')}）`;
+  });
+
+  // IG1（#325 の例 1〜3）: 取引の詳細の「i」→ 説明の中の言葉を 1 つたどる → 本文を下まで → ［用語集で見る］ → 用語集（‹ は
+  // 「用語の説明」）→ 戻る / ‹ で説明が開き直す（たどった言葉・本文の位置 ±1px・［用語集で見る］ にフォーカス・段 2）→ 戻るで 1 つ前の
+  // 言葉 → 戻るで閉じる（段 0・URL は詳細のまま）
+  await check('IG1', async () => {
+    const done = [];
+    for (const size of [
+      [390, 844],
+      [1280, 800],
+    ]) {
+      for (const how of ['back', 'bar']) {
+        const { c, p, errors } = await open({}, size);
+        try {
+          await p.goto(`${base}/trades/x-d1`);
+          await waitReady(p, 'US30 · L');
+          const tip = p.locator('main button.info').first();
+          await tip.scrollIntoViewIfNeeded();
+          await tip.click();
+          await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
+          await waitBack(p, 1);
+          await settle(p);
+          const t1 = await infoTitle(p);
+          const link = p.locator(`${INFO}[open] .info__content a.glink`).first();
+          if ((await link.count()) === 0) throw new Error(`「${t1}」の説明にたどる言葉が無い`);
+          await link.click();
+          await waitBack(p, 2);
+          await settle(p);
+          const t2 = await infoTitle(p);
+          if (t2 === t1) throw new Error('たどった後の題が同じ');
+          const s1 = await p.evaluate((sel) => {
+            const b = document.querySelector(`${sel}[open] .sheet__body`);
+            if (!b) return -1;
+            b.scrollTop = b.scrollHeight;
+            return b.scrollTop;
+          }, INFO);
+          await p.locator(`${INFO}[open] .info__glossary`).click();
+          await waitReady(p, '用語集');
+          expectEq(await p.locator(`${INFO}[open]`).count(), 0, '用語集での説明');
+          expectEq(
+            (await p.locator('.appbar__back .appbar__backlabel').first().textContent())?.trim(),
+            '用語の説明',
+            '用語集の ‹ の名前',
+          );
+          if (how === 'bar') await p.locator('.appbar__back').first().click();
+          else await p.goBack();
+          await waitReady(p, 'US30 · L');
+          await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
+          await waitBack(p, 2);
+          await settle(p);
+          expectEq(path(p), '/trades/x-d1', '戻った先の URL');
+          expectEq(await infoTitle(p), t2, '開き直した説明（たどった言葉）');
+          const top = await p.evaluate(
+            (sel) => document.querySelector(`${sel}[open] .sheet__body`)?.scrollTop ?? -1,
+            INFO,
+          );
+          if (Math.abs(top - s1) > 1) throw new Error(`説明の本文の位置 ${top}（期待 ${s1} ±1）`);
+          const focused = await p.evaluate(
+            (sel) =>
+              document.activeElement === document.querySelector(`${sel}[open] .info__glossary`),
+            INFO,
+          );
+          expectEq(focused, true, 'フォーカスが ［用語集で見る］');
+          await p.goBack();
+          await waitBack(p, 1);
+          await settle(p);
+          expectEq(await infoTitle(p), t1, '戻るで 1 つ前の言葉');
+          await p.goBack();
+          await p.waitForFunction((sel) => !document.querySelector(`${sel}[open]`), INFO);
+          await waitBack(p, 0);
+          expectEq(path(p), '/trades/x-d1', '説明を閉じた後の URL');
+          expectEq(errors.length, 0, 'ページのエラー');
+          done.push(`${size[0]}/${how}`);
+        } catch (e) {
+          throw new Error(
+            `${size[0]} ${how}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`,
+          );
+        } finally {
+          await c.close();
+        }
+      }
+    }
+    return `「i」→ たどる → ［用語集で見る］（‹ 用語の説明）→ 戻ると説明（たどった言葉・位置 ±1px・ボタンにフォーカス）→ 前の言葉 → 閉じる（${done.join('・')}）`;
+  });
+
+  // AI-B7（#325 の例 4・5）: 会話 → 用語（説明を重ねる）→ 説明の中でたどる → ［用語集で見る］ → 用語集（会話も説明も見えない）→
+  // 戻る → 会話と説明の 2 枚が開き直す（段 3・会話の枠の位置 ±1px）→ 戻るで 1 つ前の言葉 → 戻るで説明が閉じ、会話（押した用語の
+  // リンクにフォーカス）→ 戻るで会話が閉じる → 戻るでホーム
+  await check('AI-B7', async () => {
+    const done = [];
+    for (const size of [
+      [390, 844],
+      [1280, 800],
+    ]) {
+      const { c, p, errors } = await open({ chats: termChats() }, size);
+      try {
+        await p.goto(`${base}/trades`);
+        await waitReady(p, '取引');
+        await openChat(p);
+        await askPreset(p);
+        await p.locator(TERM).first().waitFor({ timeout: 10000 });
+        await p.evaluate((sel) => {
+          document.querySelector(sel)?.scrollIntoView({ block: 'center' });
+        }, TERM);
+        await settle(p);
+        const y1 = await bodyTop(p);
+        await p.locator(TERM).first().click();
+        await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
+        await waitBack(p, 2);
+        await p.locator(`${INFO}[open] .info__content a.glink`).first().click();
+        await waitBack(p, 3);
+        await settle(p);
+        const t2 = await infoTitle(p);
+        await p.locator(`${INFO}[open] .info__glossary`).click();
+        await waitReady(p, '用語集');
+        expectEq(await isOpen(p), false, '用語集での会話');
+        expectEq(await p.locator(`${INFO}[open]`).count(), 0, '用語集での説明');
+        await p.goBack();
+        await waitReady(p, '取引');
+        await p.locator(`${INFO}[open]`).waitFor({ timeout: 5000 });
+        await waitBack(p, 3);
+        await settle(p);
+        expectEq(await isOpen(p), true, '戻った後の会話');
+        expectEq(path(p), '/trades', '戻った先の URL');
+        expectEq(await infoTitle(p), t2, '開き直した説明（たどった言葉）');
+        // 説明が会話の上（重なりの順も下 → 上）
+        const onTop = await p.evaluate((sel) => {
+          const d = document.querySelector(`${sel}[open]`);
+          const r = d?.querySelector('.sheet__title')?.getBoundingClientRect();
+          if (!d || !r) return false;
+          return (
+            document
+              .elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+              ?.closest('dialog') === d
+          );
+        }, INFO);
+        expectEq(onTop, true, '説明が会話の上');
+        const top = await bodyTop(p);
+        if (Math.abs(top - y1) > 1) throw new Error(`会話の枠の位置 ${top}（期待 ${y1} ±1）`);
+        await p.goBack();
+        await waitBack(p, 2);
+        await settle(p);
+        expectEq(await infoTitle(p), 'LC', '戻るで 1 つ前の言葉');
+        await p.goBack();
+        await p.waitForFunction((sel) => !document.querySelector(`${sel}[open]`), INFO);
+        await waitBack(p, 1);
+        await settle(p);
+        expectEq(await isOpen(p), true, '説明を閉じた後の会話');
+        const focused = await p.evaluate(
+          (sel) => document.activeElement === document.querySelector(sel),
+          TERM,
+        );
+        expectEq(focused, true, 'フォーカスが押した用語のリンク');
+        await p.goBack();
+        await p.waitForFunction((sel) => !document.querySelector(sel)?.open, SHEET);
+        await waitBack(p, 0);
+        await p.goBack();
+        await waitReady(p, 'ホーム');
+        expectEq(path(p), '/', 'もう 1 回の戻る');
+        expectEq(errors.length, 0, 'ページのエラー');
+        done.push(String(size[0]));
+      } catch (e) {
+        throw new Error(`${size[0]}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`);
+      } finally {
+        await c.close();
+      }
+    }
+    return `会話 → 用語 → たどる → ［用語集で見る］ → 戻ると会話と説明が開き直す（段 3・位置 ±1px）→ 1 つずつ閉じる → ホーム（${done.join('・')}）`;
   });
 
   // AI-B2（#323 の AC-1・例 1〜4）: 取引（窓を下まで）→ 会話（枠を途中まで）→ 札 → 詳細（上の帯の ‹ は「AI に聞く」）→ 戻る / ‹ で

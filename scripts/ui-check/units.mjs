@@ -309,6 +309,8 @@ export const CHANGE_RULES = [
     () => ['settings', 'settings-accounts'],
   ],
   [/Glossary|glossary|InfoSheet|InfoTip|info-(tip|context)|drafts|draft-status/, () => ['sheets']],
+  // 説明のシートの ［用語集で見る］ から戻ると説明（会話の上なら会話も）が開き直す（#325。IG1・AI-B7）
+  [/InfoSheet|info-resume|place-resume|Glossary\.tsx$/, () => ['chat', 'sheets']],
   // AI に聞く（#303）: 会話のシート・入口・SSE の読み取り・403 の同意
   [
     /Chat\.tsx$|lib\/chat(-[a-z]+)*\.ts$|chat\.css$|^ui\/src\/lib\/api\.ts$/,

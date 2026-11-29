@@ -67,25 +67,26 @@ describe('要約の 3 行と名指し（AC-4・#164）', () => {
     expect(s.named).toEqual([]);
     expect(s.read).toBe(false);
   });
-  it('例 4: 決済が読めなかった → 「読み取れませんでした: 決済」を名指し、2 行目の決済は「—」', () => {
+  it('例 4: 決済が読めなかった → 「読み取れませんでした: 決済」を名指し、2 行目の決済は「未入力」', () => {
     const d = draft({ side: 'L', entryPrice: '100', exitPrice: '' });
     const s = tradeSummary(d, readDraft(d, CAPITAL_1M).errors, {
       instrumentName: 'read',
       exitPrice: 'unread',
     });
-    expect(s.line2).toBe('L · 数量 10,000 · イン 100 → 決済 —');
+    expect(s.line2).toBe('L · 数量 10,000 · イン 100 → 決済 未入力');
     expect(s.line3).toBe('3/4 10:00 決済');
     expect(s.spoken).toBe('L、数量 10,000、イン 100、決済 未入力、3/4 10:00 決済');
     expect(s.named).toEqual([{ field: 'exitPrice', label: '決済', kind: 'unread' }]);
     expect(s.read).toBe(true);
     expect(namedLabel(s.named[0] as never)).toBe('読み取れませんでした: 決済（取引の欄を開く）');
   });
-  it('空の下書き → 6 欄を画面の順に「未入力」で名指し', () => {
+  it('空の下書き → 6 欄を画面の順に「未入力」で名指し。要約の値も「—」でなく何が未入力か（オーナー「これってなにを意味しているの？」）', () => {
     const s = tradeSummary(EMPTY_DRAFT, {}, {});
-    expect(s.name).toBe('—');
-    expect(s.line2).toBe('— · 数量 — · イン — → 決済 —');
-    expect(s.line3).toBe('— 決済');
-    expect(s.spoken).toBe('未入力、数量 未入力、イン 未入力、決済 未入力、決済の時刻 未入力');
+    expect(s.name).toBe('銘柄 未入力');
+    expect(s.line2).toBe('L / S 未入力 · 数量 未入力 · イン 未入力 → 決済 未入力');
+    expect(s.line3).toBe('決済の時刻 未入力');
+    expect(s.spoken).toBe('L / S 未入力、数量 未入力、イン 未入力、決済 未入力、決済の時刻 未入力');
+    expect(`${s.name}${s.line2}${s.line3}`).not.toContain('—');
     expect(s.named.map((n) => n.label)).toEqual([
       '銘柄',
       'L / S',
@@ -156,6 +157,46 @@ describe('要約の 3 行と名指し（AC-4・#164）', () => {
     const edited = tradeSummary(d, {}, {}, { ...option, legsEdited: true });
     expect(edited.line3).toBe('3/4 10:00 決済');
     expect(edited.pnl).toBeUndefined();
+  });
+  it('オプションの形で向き（Δ・目線）が出ない・原資産のイン / 決済・決済の時刻が空 → 向きの塊を出さず「未入力」と書く', () => {
+    const d = draft({
+      instrumentName: '架空225OP',
+      side: null,
+      entryPrice: '',
+      exitPrice: '',
+      exitTime: '',
+      legs: [EMPTY_LEG, EMPTY_LEG],
+    });
+    const option = {
+      legErrors: [],
+      askSide: false,
+      maxLossSelectable: false,
+      lossPlanUp: false,
+      legsEdited: false,
+    };
+    const s = tradeSummary(d, {}, {}, option);
+    expect(s.name).toBe('架空225OP');
+    expect(s.line2).toBe('足 2 · 原資産 イン 未入力 → 決済 未入力');
+    expect(s.line2Parts).toEqual(['足 2 ·', '原資産 イン 未入力 →', '決済 未入力']);
+    expect(s.line3).toBe('決済の時刻 未入力');
+    expect(s.spoken).toBe('足 2、原資産 イン 未入力、決済 未入力、決済の時刻 未入力');
+    // 名指しのチップは今のまま（数量・L / S は聞かない）
+    expect(s.named.map((n) => n.field)).toEqual(['entryPrice', 'exitPrice', 'exitTime']);
+    // 編集の形: エントリーの時刻があって決済の時刻が空 → 「3/3 09:00 → 決済の時刻 未入力」
+    const e = tradeSummary({ ...d, entryTime: '2026-03-03T09:00' }, {}, {}, option, 'JPY', 'edit');
+    expect(e.line3).toBe('3/3 09:00 → 決済の時刻 未入力');
+    expect(tradeSummary(d, {}, {}, option, 'JPY', 'edit').line3).toBe('決済の時刻 未入力');
+  });
+  it('誤りの欄は今のまま「—」（誤りの値を出さず、名指しのチップに任せる）。銘柄・決済の時刻の誤りも', () => {
+    const d = draft({ side: 'L', entryPrice: '100', exitPrice: 'x', instrumentName: '?' });
+    const s = tradeSummary(
+      d,
+      { exitPrice: '数値を入力してください', instrumentName: 'x', exitTime: 'x' },
+      {},
+    );
+    expect(s.name).toBe('—');
+    expect(s.line2).toBe('L · 数量 10,000 · イン 100 → 決済 —');
+    expect(s.line3).toBe('— 決済');
   });
   it('時刻: 端末の時刻の欄は「M/D HH:mm」、タイムゾーンの無い書かれた時刻はそのまま、空は「—」', () => {
     expect(timeText('2026-11-19T14:05')).toBe('11/19 14:05');
@@ -594,18 +635,18 @@ describe('#282 編集の画面の要約の 4 行（AC-4・AC-5。例の番号は
     );
     expect(s.named).toEqual([]);
   });
-  it('例 2: エントリーの時刻・手数料が空 → 「3/4 10:00 決済」「損益 −8,000円 · 手数料 —」', () => {
+  it('例 2: エントリーの時刻・手数料が空 → 「3/4 10:00 決済」「損益 −8,000円 · 手数料 未入力」', () => {
     const d = { ...ex1, entryTime: '', feeYen: '' } as Draft;
     const s = tradeSummary(d, readDraft(d, CAPITAL_1M).errors, {}, undefined, 'JPY', 'edit');
     expect(s.line3).toBe('3/4 10:00 決済');
-    expect(s.line4).toBe('損益 −8,000円 · 手数料 —');
+    expect(s.line4).toBe('損益 −8,000円 · 手数料 未入力');
     expect(s.spoken).toContain('手数料 未入力');
     expect(s.spoken).not.toContain('エントリーの時刻');
   });
-  it('損益も無い取引は「損益 — · 手数料 —」（行は常に出す）', () => {
+  it('損益も無い取引は「損益 未入力 · 手数料 未入力」（行は常に出す）', () => {
     const d = { ...ex1, pnlYen: '', feeYen: '' } as Draft;
     const s = tradeSummary(d, readDraft(d, CAPITAL_1M).errors, {}, undefined, 'JPY', 'edit');
-    expect(s.line4).toBe('損益 — · 手数料 —');
+    expect(s.line4).toBe('損益 未入力 · 手数料 未入力');
     expect(s.pnl).toBeUndefined();
   });
   it('例 4: 手数料・損益の誤りは「—」にして名指す（記録する画面の 3 行の形は名指さない = 今のまま）', () => {

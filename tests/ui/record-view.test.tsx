@@ -2958,7 +2958,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     // 名前の右の印「読み取り」は、読めた最初の行では名前の上の完了の文に替わる（#166）
     expect(text(all(tree, hasClass('rsum__l1')))).toBe('US30');
     expect(text(all(tree, hasClass('rsum__status')))).toBe('読み取りました · 入力が必要な欄 1');
-    expect(text(all(tree, hasClass('rsum__l2')))).toBe('L · 数量 10,000 · イン 100 → 決済 —');
+    expect(text(all(tree, hasClass('rsum__l2')))).toBe('L · 数量 10,000 · イン 100 → 決済 未入力');
     expect(text(all(tree, hasClass('rsum__l3')))).toBe('3/4 10:00 決済');
     // 記録する画面の 2 段目は見える部分の見出しを足さない（1 画面の約束。編集の画面だけ見せる。#280・C83）
     expect(all(tree, hasClass('part__title'))).toEqual([]);

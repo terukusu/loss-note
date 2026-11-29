@@ -123,10 +123,16 @@ export interface TradeSummary {
 
 const DASH = '—';
 
-/** 欄の文字を要約の数に（読めれば 3 桁区切り、読めなければ打ったまま） */
+/** 空の欄の要約の言葉（「—」だけでは何が無いのか分からない。読み上げと同じ言葉） */
+export const SUMMARY_MISSING = '未入力';
+
+/**
+ * 欄の文字を要約の数に（読めれば 3 桁区切り）。空は「未入力」、読めない値（誤り）は「—」（誤りの値は出さず、名指しの
+ * チップに任せる）
+ */
 function numText(raw: string, fmt: (n: number) => string): string {
   const t = raw.trim();
-  if (t === '') return DASH;
+  if (t === '') return SUMMARY_MISSING;
   const p = parseNum(t);
   // 読めない値は出さない（誤りは名指しのチップに任せる。#130 のデザインレビュー a5）
   return p.ok ? fmt(p.value) : DASH;
@@ -161,26 +167,35 @@ export function tradeSummary(
   shape: 'record' | 'edit' = 'record',
 ): TradeSummary {
   const name =
-    draft.instrumentName.trim() === '' || errors.instrumentName !== undefined
+    errors.instrumentName !== undefined
       ? DASH
-      : draft.instrumentName.trim();
+      : draft.instrumentName.trim() === ''
+        ? `${FIELD_LABEL.instrumentName} ${SUMMARY_MISSING}`
+        : draft.instrumentName.trim();
   // オプションの形は向きを Δ・ベガで（判定の枠のプレビューが出てから。出るまでは目線。C86）。L / S の 1 文字を出さない
   const letter = option ? (option.autoSide ?? (option.askSide ? draft.side : null)) : draft.side;
+  // 向きが出ない（オプションの形で Δ・目線が出ない）ときは向きの塊を出さない（「— ·」では何か分からない）
   const side = option
     ? option.direction !== undefined
       ? directionText(option.direction)
       : letter === null
-        ? DASH
+        ? null
         : VIEW_TEXT[letter]
-    : (letter ?? DASH);
+    : (letter ?? `${FIELD_LABEL.side} ${SUMMARY_MISSING}`);
   const qty = numText(draft.quantity, formatQuantity);
   const entry = numText(draft.entryPrice, formatPrice);
   const exit = numText(draft.exitPrice, formatPrice);
   // 見出しを付ける（「100 → 99.2」だけでは何の数か分からない。#164）。画面は塊ごとに次の行へ回す（区切りは塊の末尾）
   const size = option ? `足 ${draft.legs.length}` : `数量 ${qty}`;
   const inLabel = option ? '原資産 イン' : 'イン';
-  const line2Parts = [`${side} ·`, `${size} ·`, `${inLabel} ${entry} →`, `決済 ${exit}`];
+  const line2Parts = [
+    ...(side === null ? [] : [`${side} ·`]),
+    `${size} ·`,
+    `${inLabel} ${entry} →`,
+    `決済 ${exit}`,
+  ];
   const time = errors.exitTime !== undefined ? DASH : timeText(draft.exitTime);
+  const timeMissing = `${FIELD_LABEL.exitTime} ${SUMMARY_MISSING}`;
   // 足を追加して明細の損益に足したときは、欄の値（1 枚目の明細）ではなく足した合計を出す（保存の本文と同じ値）
   const summed = option?.summedPnl;
   const pnl =
@@ -188,17 +203,17 @@ export function tradeSummary(
       ? formatMoney(summed, currency)
       : pnlText(draft.pnlYen, errors.pnlYen !== undefined || option?.legsEdited === true, currency);
   const pnlLabel = summed !== undefined ? '明細の損益（合計）' : '明細の損益';
-  const at = `${time} 決済`;
-  const say = (t: string) => (t === DASH ? '未入力' : t);
+  const at = time === DASH && errors.exitTime === undefined ? timeMissing : `${time} 決済`;
+  const say = (t: string) => (t === DASH ? SUMMARY_MISSING : t);
   const head = [
-    say(side),
+    ...(side === null ? [] : [side]),
     option ? size : `数量 ${say(qty)}`,
     `${inLabel} ${say(entry)}`,
     `決済 ${say(exit)}`,
   ];
   const edit =
     shape === 'edit'
-      ? editLines(draft, errors, time, pnl, summed !== undefined, currency, option)
+      ? editLines(draft, errors, time, at, pnl, summed !== undefined, currency, option)
       : null;
   const line3Parts = edit
     ? edit.line3Parts
@@ -209,10 +224,7 @@ export function tradeSummary(
     ...head,
     ...(edit
       ? edit.spoken
-      : [
-          time === DASH ? '決済の時刻 未入力' : at,
-          ...(pnl === null ? [] : [`${pnlLabel} ${pnl}`]),
-        ]),
+      : [time === DASH ? timeMissing : at, ...(pnl === null ? [] : [`${pnlLabel} ${pnl}`])]),
   ].join('、');
   const named: NamedField[] = [];
   for (const f of SUMMARY_FIELDS) {
@@ -271,6 +283,8 @@ function editLines(
   draft: Draft,
   errors: DraftReading['errors'],
   exitTime: string,
+  /** 決済の時刻だけの行（「3/4 10:00 決済」。空なら「決済の時刻 未入力」） */
+  exitAt: string,
   pnl: string | null,
   summed: boolean,
   currency: string,
@@ -280,7 +294,11 @@ function editLines(
     errors.entryTime !== undefined || draft.entryTime.trim() === ''
       ? DASH
       : timeText(draft.entryTime);
-  const line3Parts = entryTime === DASH ? [`${exitTime} 決済`] : [`${entryTime} →`, exitTime];
+  const exitMissing = exitTime === DASH && errors.exitTime === undefined;
+  const line3Parts =
+    entryTime === DASH
+      ? [exitAt]
+      : [`${entryTime} →`, exitMissing ? `${FIELD_LABEL.exitTime} ${SUMMARY_MISSING}` : exitTime];
   const pnlLabel = summed ? '損益（合計）' : '損益';
   // 明細から追加した足の手数料（#263・C82）は保存の本文と同じく手数料に加えた合計で出す（レビュー F1）
   const added = option?.addedFees;
@@ -292,8 +310,10 @@ function editLines(
         ? formatAmount(Number.parseFloat((feeNum.value + added).toPrecision(15)), currency)
         : numText(draft.feeYen, (n) => formatAmount(n, currency));
   const feeLabel = added !== undefined && added > 0 && feeNum?.ok ? '手数料（合計）' : '手数料';
-  const pnlShown = pnl ?? DASH;
-  const say = (t: string) => (t === DASH ? '未入力' : t);
+  // 欄が空なら「未入力」。読めない・誤り・足を編集して使わない値は「—」
+  const pnlShown =
+    pnl ?? (draft.pnlYen.trim() === '' && errors.pnlYen === undefined ? SUMMARY_MISSING : DASH);
+  const say = (t: string) => (t === DASH ? SUMMARY_MISSING : t);
   // 足を編集して明細の損益を本文から外した（欄には値が残る）: 「未入力」と読まず、外した理由を読む（レビュー F2）
   const pnlSpoken =
     pnl === null && option?.legsEdited === true && draft.pnlYen.trim() !== ''

@@ -1003,7 +1003,7 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     expect(text(all([summary], hasClass('rsum__l3')))).toBe(
       `${timeText(toLocalInput(E1.record.exit.time))} 決済`,
     );
-    expect(text(all([summary], hasClass('rsum__l4')))).toBe('損益 −5,000円 · 手数料 —');
+    expect(text(all([summary], hasClass('rsum__l4')))).toBe('損益 −5,000円 · 手数料 未入力');
     const edit = all(tree, (e) => e.props.id === 'edit-edit-fields')[0] as El;
     (edit.props.onClick as () => void)();
     expect(all(tree, (e) => e.props.id === 'edit-mini-entry')).toHaveLength(1);
@@ -1674,7 +1674,7 @@ describe('通貨と為替の画面（#47 PR-2・U32・U33・D2）', () => {
     );
     expect(value(t1, 'record-pnl')).toBe('');
     expect(value(t1, 'record-fee')).toBe('');
-    expect(line4(t1)).toBe('損益 — · 手数料 —');
+    expect(line4(t1)).toBe('損益 未入力 · 手数料 未入力');
     // 元の口座へ戻すと値が戻り、1 行も消える
     c.update({ type: 'set', field: 'accountId', value: 'default' });
     const t2 = tree();

@@ -120,6 +120,10 @@ describe('足す行（R2。例 #1・#3・#4）', () => {
 
   it('原資産の鍵: 「架空XYZ」と「架空XYZオプション」は同じ。銘柄が決まればその原資産', () => {
     expect(underlyingKey('架空XYZオプション')).toBe(underlyingKey('架空ＸＹＺ'));
+    // 末尾の「OP」「オプ」も同じ印（銘柄の当て方と同じ）
+    expect(underlyingKey('架空XYZOP')).toBe(underlyingKey('架空XYZオプション'));
+    expect(underlyingKey('架空ＸＹＺｏｐ')).toBe(underlyingKey('架空XYZ'));
+    expect(underlyingKey('架空XYZオプ')).toBe(underlyingKey('架空XYZ'));
     expect(positionUnderlying(XYZ.name, [XYZ], [])).toEqual({ key: underlyingKey('架空XYZ') });
     // 一覧に無い名前は名前から
     expect(positionUnderlying('架空QQQオプション', [XYZ], [])).toEqual({

@@ -189,9 +189,9 @@ async function pressCard(p, expectEq, isOpen) {
 }
 
 /** 戻って会話が開き直したこと（URL・枠の位置 ±1px・フォーカスは押した札・段 1） */
-async function expectReopened(p, y1, want, expectEq, path) {
+async function expectReopened(p, y1, want, expectEq, path, depth = 1) {
   await p.locator(`${SHEET}[open]`).waitFor({ timeout: 5000 });
-  await waitBack(p, 1);
+  await waitBack(p, depth);
   await settle(p);
   expectEq(path(p), want, '戻った先の URL');
   const top = await bodyTop(p);
@@ -720,12 +720,22 @@ export async function flows(kit) {
         '「残っています」の知らせ',
       );
       await p.goBack();
-      await expectReopened(p, y1, '/record', expectEq, path);
+      // 1 段目から進んだ 2 段目の戻るの層（#327）も会話の下に戻る（段 2）
+      await expectReopened(p, y1, '/record', expectEq, path, 2);
       expectEq(await p.locator('#record-lc').inputValue(), '100.5', '書きかけの LC');
+      // 戻るは 会話 → 1 段目 の順
+      await p.goBack();
+      await p.locator(`${SHEET}[open]`).waitFor({ state: 'detached', timeout: 5000 });
+      await waitBack(p, 1);
+      expectEq(await p.locator('#record-lc').isVisible(), true, '会話を閉じた後は 2 段目');
+      await p.goBack();
+      await p.locator('form.record[data-stage="input"]').waitFor({ timeout: 5000 });
+      await waitBack(p, 0);
+      expectEq(path(p), '/record', '次の戻るで 1 段目');
     } finally {
       await c.close();
     }
-    return '記録する画面の上の会話 → 札 → 知らせなし → 戻ると /record・書きかけ・会話';
+    return '記録する画面の上の会話 → 札 → 知らせなし → 戻ると /record・書きかけ・会話 → 戻る = 会話を閉じる → 戻る = 1 段目（#327）';
   });
 
   // AI-B4（#323 の AC-3・例 6）: 札 → 詳細で再読み込み → 戻る 1 回で /trades・会話は閉じている・段なし

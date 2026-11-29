@@ -12,7 +12,7 @@
 
 ## 用意するもの
 
-- 手元の起動（[`README.md`](../README.md) の「手元で動かす」）。端末 2 の API は「決済明細の読み取りを試す」の手順で、AI の SDK と資格情報を入れた端末で起動します（資格情報は環境変数 `STATEMENT_READ_CREDENTIAL` と `ANTHROPIC_API_KEY` または `CLAUDE_CODE_OAUTH_TOKEN`。値は画面・ログ・メモに出さないでください）
+- 手元の起動（[`README.md`](../README.md) の「試してみる」）。端末 2 の API は [`local-dev.md`](local-dev.md) の「決済明細の読み取りを試す」の手順で、AI の SDK と資格情報を入れた端末で起動します（資格情報は環境変数 `STATEMENT_READ_CREDENTIAL` と `ANTHROPIC_API_KEY` または `CLAUDE_CODE_OAUTH_TOKEN`。値は画面・ログ・メモに出さないでください）
 - 明細の画像
   - 練習と手順の確かめ: 架空の値の合成の明細 `tools/statement-eval/synthetic/s01.png`〜`s14.png`
   - 本番の計測: 自分の実物の決済明細のスクショ。**口座番号・氏名などは端末の機能で切り取ってから** 使ってください。画像はリポジトリ・Issue・PR に置きません（明細の画像はアプリも保存しません）

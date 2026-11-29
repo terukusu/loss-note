@@ -465,8 +465,8 @@ async function composite(list, theme) {
 }
 
 // ── 画面を開く手順 ────────────────────────────────────────────────────────────
-async function home(theme) {
-  const s = await session({ theme });
+async function home(theme, size = PHONE) {
+  const s = await session({ theme, size, dpr: size === PC ? 1 : 2 });
   await s.p.goto(`${base}/`);
   await waitReady(s.p, 'ホーム');
   await s.p.locator('.homerow').first().waitFor();
@@ -478,8 +478,8 @@ async function home(theme) {
 }
 
 /** 記録する画面: 合成の明細を貼って読み取り、チャート 2 枚を入れる。lc があれば LC・崩れの条件・2 つのタップまで入れる */
-async function recordSession(theme, { judged = true } = {}) {
-  const s = await session({ theme });
+async function recordSession(theme, { judged = true, size = PHONE } = {}) {
+  const s = await session({ theme, size, dpr: size === PC ? 1 : 2 });
   const { p, api } = s;
   api.read = { status: 200, rows: [READ_ROW], holdMs: 0 };
   api.chartTimeframes = ['1h', '1h'];
@@ -512,8 +512,8 @@ async function recordSession(theme, { judged = true } = {}) {
   return s;
 }
 
-async function recordJudged(theme) {
-  const s = await recordSession(theme);
+async function recordJudged(theme, size = PHONE) {
+  const s = await recordSession(theme, { size });
   const png = await shoot(s.p);
   await s.c.close();
   return png;
@@ -660,6 +660,22 @@ const SHOTS = {
   },
   async chat() {
     await save('chat', await chat('dark'));
+  },
+  // PC（幅 720 以上はタブが上の帯に並ぶ）
+  async 'home-pc'() {
+    await save('home-pc', await home('light', PC));
+  },
+  async 'record-pc'() {
+    await save('record-pc', await recordJudged('light', PC));
+  },
+  // ダーク / ライトの見比べ（README の 2 列の表）
+  async 'theme-home'() {
+    await save('theme-home-dark', await home('dark'));
+    await save('theme-home-light', await home('light'));
+  },
+  async 'theme-detail'() {
+    await save('theme-detail-dark', await detail(B_ID, 'dark'));
+    await save('theme-detail-light', await detail(B_ID, 'light'));
   },
 };
 

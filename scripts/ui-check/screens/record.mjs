@@ -12,6 +12,7 @@ import {
   setupContext,
   TAP,
   THEMES,
+  waitBack as waitBackN,
   waitReady,
   zoomCss,
 } from '../base.mjs';
@@ -2407,18 +2408,9 @@ export async function flows(kit) {
         return typeof b === 'number' && b > 0 ? b : 0;
       });
     const waitBack = (p, n, what) =>
-      p
-        .waitForFunction(
-          (n) => {
-            const b = history.state?.back;
-            return (typeof b === 'number' && b > 0 ? b : 0) === n;
-          },
-          n,
-          { timeout: 5000 },
-        )
-        .catch(async () => {
-          throw new Error(`${what}: history.state.back = ${await backOf(p)}（期待 ${n}）`);
-        });
+      waitBackN(p, n, 5000).catch((e) => {
+        throw new Error(`${what}: ${e.message}`);
+      });
     const path = (p) => new URL(p.url()).pathname;
     const focusId = (p) => p.evaluate(() => document.activeElement?.id ?? '');
     /** 1 段目の ［スクショを選ぶ］ を押して明細を 1 枚選ぶ（押した操作の中で 2 段目へ移る） */
@@ -2547,6 +2539,44 @@ export async function flows(kit) {
         expectEq(path(p), '/trades', '保存の後の戻る');
         out.push('保存 → 心理のシート（段 1）→ 戻る = 閉じる → 取引');
         expectEq(errors.length, 0, 'ページのエラー');
+      } finally {
+        await c.close();
+      }
+    }
+    // 選ぶ画面で時間がかかる・選ばずに閉じる（#327 の続き）: ［スクショを選ぶ］ を押した操作の中で段を積んでおくので、選ぶまでに
+    // 6 秒かかっても（操作の一時的な有効が切れた後でも）2 段目の戻るは 1 段目へ。選ばずに閉じた（cancel）なら段を戻す。
+    // 待ちは waitForTimeout（ページの中で何も動かさない = Playwright の evaluate の操作扱いで有効を延ばさない）
+    {
+      const { c, p, fake, errors } = await recordContext();
+      try {
+        await p.setViewportSize({ width: 390, height: 844 });
+        await fromTrades(p);
+        fake.read = { status: 200, rows: [READ_E1], holdMs: 0 };
+        const bytes = Buffer.from(await makeImage(p, STATEMENT_SPEC, 'bytes'));
+        const opened = p.waitForEvent('filechooser');
+        await p.locator('label[for="record-statement-file"]').click();
+        const fc = await opened;
+        await p.waitForTimeout(6000);
+        await fc.setFiles([{ name: 'statement.png', mimeType: 'image/png', buffer: bytes }]);
+        await p.locator('#record-lc').waitFor({ state: 'visible', timeout: 15000 });
+        await waitBack(p, 1, '6 秒かけて選んだ 2 段目');
+        await p.goBack();
+        await p.locator('form.record[data-stage="input"]').waitFor({ timeout: 5000 });
+        await waitBack(p, 0, '6 秒かけて選んだ後の戻る');
+        expectEq(path(p), '/record', '6 秒かけて選んだ後の戻るの URL');
+        out.push('選ぶのに 6 秒 → 戻る = 1 段目');
+        // 1 段目で選ぶ画面を開いて選ばずに閉じる → 段は戻り、戻る 1 回で前の画面
+        const opened2 = p.waitForEvent('filechooser');
+        await p.locator('label[for="record-statement-file"]').click();
+        await opened2;
+        await waitBack(p, 1, '選ぶ画面を開いた');
+        await p.locator('#record-statement-file').dispatchEvent('cancel');
+        await waitBack(p, 0, '選ばずに閉じた');
+        await p.goBack();
+        await waitReady(p, '取引');
+        expectEq(path(p), '/trades', '選ばずに閉じた後の戻る');
+        out.push('選ばずに閉じる = 段 0 · 戻る = 取引');
+        expectEq(errors.length, 0, 'ページのエラー（選ぶ画面）');
       } finally {
         await c.close();
       }

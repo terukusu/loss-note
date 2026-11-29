@@ -191,8 +191,10 @@ export function App(props: AppProps) {
       createDrafts({
         setTimer: (fn, ms) => setTimeout(fn, ms),
         clearTimer: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+        // AI に聞くの段を残して進んだ（#323）: 戻るで書きかけへそのまま戻れるので「残っています」を出さない
+        quiet: () => nav.current.via === 'push' && nav.current.mark.from !== undefined,
       }),
-    [],
+    [nav],
   );
   const deletions = useMemo(
     () =>
@@ -515,7 +517,12 @@ export function App(props: AppProps) {
                   {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
                   <InfoHost pathKey={hrefOf(route)}>
                     {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
-                    <ChatHost controller={chat} context={chatContext} pathKey={hrefOf(route)}>
+                    <ChatHost
+                      controller={chat}
+                      context={chatContext}
+                      pathKey={hrefOf(route)}
+                      resume={cur.resume}
+                    >
                       <FillHostContext.Provider value={fillHost}>{body}</FillHostContext.Provider>
                     </ChatHost>
                   </InfoHost>

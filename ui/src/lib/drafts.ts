@@ -114,6 +114,11 @@ export interface DraftsDeps {
   readonly undoMs?: number;
   /** 今の時刻（離れた時刻）。既定は Date.now */
   readonly now?: () => number;
+  /**
+   * 離れたときに「残っています」の知らせを出さないか（#323: 場所のシート = AI に聞くの段を残して進んだ。戻るでそのまま戻れる）。
+   * 書きかけは今までどおり残す。既定は出す
+   */
+  readonly quiet?: () => boolean;
 }
 
 export interface Drafts {
@@ -287,7 +292,9 @@ export function createDrafts(deps: DraftsDeps): Drafts {
       if (s === 'input' || s === 'saving') {
         slot.leftAt = now();
         slot.resumedAt = null;
-        if (s === 'input') {
+        if (s === 'input' && deps.quiet?.() === true) {
+          emit({ kept: keptWith(key, true) });
+        } else if (s === 'input') {
           // 前の知らせ（破棄の取り消し待ちを含む）は置き換わるので確定する（#75 N2）
           closeToast();
           emit({ kept: keptWith(key, true), toast: toastOf('kept', key, slot.entry) });

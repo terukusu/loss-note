@@ -7,15 +7,17 @@ import {
   settleLayers,
   setupContext,
   TAP,
+  waitBack,
   waitLayerPushed,
   waitReady,
 } from '../base.mjs';
 import { installFakeApi } from '../fixtures.mjs';
+import { toReview } from '../helpers.mjs';
 
 /**
  * 画面の検査の単位「AI に聞く」（#303・設計書 C88）: 会話のシートの同意の段・答えの出た会話の段を幅 × テーマで測る状態と、
  * 入口 AI1・同意 AI2・答えと読み上げ AI3・戻る AI4・文脈 AI5・同意なしの 403 AI6・広い形 AI7・入口と帯の操作の重なり AI8・発言の欄の打鍵と変換 AI9・
- * 入力の案のカード AI10（#306）。
+ * 入力の案のカード AI10（#306）・取引の札から戻ると会話に戻る AI-B2〜B6（#323）。
  * 実際の AI は呼ばない（偽の API が SSE を返す）
  */
 export const id = 'chat';
@@ -96,7 +98,86 @@ export async function states(vp) {
   }
 }
 
-/** 手順（AI1〜AI10） */
+/**
+ * 取引の札の出る答えの台本（#323）: 道具 trade_detail の往復の後に、長い答え（会話の枠がスクロールする）の途中に札を 1 つ。
+ * 値は架空
+ */
+function cardChats(id = 'x-d1') {
+  const tool = [
+    ['accepted', { counted: true }],
+    [
+      'done',
+      {
+        stop_reason: 'tool_use',
+        content: [
+          { type: 'tool_use', id: 'toolu_t1', name: 'trade_detail', input: { trade_id: id } },
+        ],
+      },
+    ],
+  ];
+  const paras = Array.from(
+    { length: 24 },
+    (_, i) => `架空の段落 ${i + 1} です。計画と実行を比べると、同じ置き方の癖が見えます。`,
+  );
+  paras.splice(12, 0, `根拠の取引: [[trade:${id}]]`);
+  const text = paras.join('\n\n');
+  const answer = [
+    ['accepted', { counted: false }],
+    ['text', { text }],
+    ['done', { stop_reason: 'end_turn', content: [{ type: 'text', text }] }],
+  ];
+  return [{ events: tool }, { events: answer }];
+}
+
+const CARD = `${SHEET} .chat__trade`;
+
+/** 会話の枠（.sheet__body）の scrollTop */
+const bodyTop = (p) =>
+  p.evaluate((sel) => document.querySelector(`${sel} .sheet__body`)?.scrollTop ?? -1, SHEET);
+
+/**
+ * 窓を下までスクロール（Y0）→ 会話 → 札の出る答え → 札を枠の真ん中へ（Y1）。札は押さない
+ */
+async function toCard(p) {
+  await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await settle(p);
+  const y0 = await p.evaluate(() => window.scrollY);
+  await openChat(p);
+  await askPreset(p);
+  await p.locator(CARD).first().waitFor({ timeout: 10000 });
+  await p.evaluate((sel) => {
+    document.querySelector(sel)?.scrollIntoView({ block: 'center' });
+  }, CARD);
+  await settle(p);
+  const y1 = await bodyTop(p);
+  if (!(y1 > 0)) throw new Error(`会話の枠がスクロールしていない（scrollTop ${y1}）`);
+  return { y0, y1 };
+}
+
+/** 札を押して詳細へ（会話は見えない・層の段なし） */
+async function pressCard(p, expectEq, isOpen) {
+  await p.locator(CARD).first().click();
+  await waitReady(p, 'US30 · L');
+  await waitBack(p, 0);
+  expectEq(await isOpen(p), false, '詳細での会話');
+}
+
+/** 戻って会話が開き直したこと（URL・枠の位置 ±1px・フォーカスは押した札・段 1） */
+async function expectReopened(p, y1, want, expectEq, path) {
+  await p.locator(`${SHEET}[open]`).waitFor({ timeout: 5000 });
+  await waitBack(p, 1);
+  await settle(p);
+  expectEq(path(p), want, '戻った先の URL');
+  const top = await bodyTop(p);
+  if (Math.abs(top - y1) > 1) throw new Error(`会話の枠の位置 ${top}（期待 ${y1} ±1）`);
+  const focused = await p.evaluate(
+    (sel) => document.activeElement === document.querySelector(sel),
+    CARD,
+  );
+  expectEq(focused, true, 'フォーカスが押した札');
+}
+
+/** 手順（AI1〜AI10・AI-B2〜B6） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, path } = kit;
   const open = async (o = {}, size = [390, 844]) => {
@@ -438,6 +519,189 @@ export async function flows(kit) {
       await c.close();
     }
     return '幅 360 の記録する画面: 文脈に下書き（本人の欄は値なし）・案のカード 1・押すと入れました と ［元に戻す］・戻すと ［入れる］・当たり 44・横スクロール 0・ホームは下書きなし';
+  });
+
+  // AI-B2（#323 の AC-1・例 1〜4）: 取引（窓を下まで）→ 会話（枠を途中まで）→ 札 → 詳細（上の帯の ‹ は「AI に聞く」）→ 戻る / ‹ で
+  // 会話が開いたまま・枠の位置 ±1px・フォーカスは押した札 → 戻る（または ✕）で会話が閉じ、窓の位置 ±1px・段 0 → 戻るでホーム
+  await check('AI-B2', async () => {
+    const done = [];
+    for (const size of [
+      [390, 844],
+      [1280, 800],
+    ]) {
+      for (const how of ['back', 'bar', 'close']) {
+        const { c, p, errors } = await open({ chats: cardChats() }, size);
+        try {
+          await p.goto(`${base}/trades`);
+          await waitReady(p, '取引');
+          const { y0, y1 } = await toCard(p);
+          await pressCard(p, expectEq, isOpen);
+          expectEq(
+            (await p.locator('.appbar__back .appbar__backlabel').first().textContent())?.trim(),
+            'AI に聞く',
+            '上の帯の ‹ の名前',
+          );
+          if (how === 'bar') await p.locator('.appbar__back').first().click();
+          else await p.goBack();
+          await expectReopened(p, y1, '/trades', expectEq, path);
+          if (how === 'close') await p.locator(`${SHEET} .sheet__close`).click();
+          else await p.goBack();
+          await p.waitForFunction((sel) => !document.querySelector(sel)?.open, SHEET);
+          await waitBack(p, 0);
+          await settle(p);
+          expectEq(path(p), '/trades', '会話を閉じた後の URL');
+          const y = await p.evaluate(() => window.scrollY);
+          if (Math.abs(y - y0) > 1) throw new Error(`窓の位置 ${y}（期待 ${y0} ±1）`);
+          await p.goBack();
+          await waitReady(p, 'ホーム');
+          expectEq(path(p), '/', 'もう 1 回の戻る');
+          expectEq(errors.length, 0, 'ページのエラー');
+          done.push(`${size[0]}/${how}`);
+        } catch (e) {
+          throw new Error(
+            `${size[0]} ${how}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`,
+          );
+        } finally {
+          await c.close();
+        }
+      }
+    }
+    return `札 → 詳細（‹ AI に聞く）→ 戻ると会話・位置 ±1px・札にフォーカス → 閉じると窓の位置 ±1px → ホーム（${done.join('・')}）`;
+  });
+
+  // AI-B3（#323 の AC-2・例 5）: 記録する画面（書きかけあり）の上の会話 → 札 → 「残っています」が出ない → 戻る → /record・欄の値が残る・
+  // 会話が開いている
+  await check('AI-B3', async () => {
+    const { c, p } = await open({ chats: cardChats() }, [390, 844]);
+    try {
+      await p.goto(`${base}/record`);
+      await waitReady(p, '記録する');
+      await toReview(p);
+      await p.locator('#record-lc').fill('100.5');
+      await settle(p);
+      const { y1 } = await toCard(p);
+      await pressCard(p, expectEq, isOpen);
+      await settle(p);
+      expectEq(
+        await p.locator('.toast', { hasText: '記録の入力は残っています' }).count(),
+        0,
+        '「残っています」の知らせ',
+      );
+      await p.goBack();
+      await expectReopened(p, y1, '/record', expectEq, path);
+      expectEq(await p.locator('#record-lc').inputValue(), '100.5', '書きかけの LC');
+    } finally {
+      await c.close();
+    }
+    return '記録する画面の上の会話 → 札 → 知らせなし → 戻ると /record・書きかけ・会話';
+  });
+
+  // AI-B4（#323 の AC-3・例 6）: 札 → 詳細で再読み込み → 戻る 1 回で /trades・会話は閉じている・段なし
+  await check('AI-B4', async () => {
+    const { c, p } = await open({ chats: cardChats() }, [390, 844]);
+    try {
+      await p.goto(`${base}/trades`);
+      await waitReady(p, '取引');
+      await toCard(p);
+      await pressCard(p, expectEq, isOpen);
+      await p.reload();
+      await waitReady(p, 'US30 · L');
+      await p.goBack();
+      await waitReady(p, '取引');
+      await waitBack(p, 0);
+      await settle(p);
+      expectEq(path(p), '/trades', '戻った先');
+      expectEq(await isOpen(p), false, '会話');
+      expectEq(await p.evaluate(() => history.state?.back ?? null), null, 'history.state.back');
+      await p.goBack();
+      await waitReady(p, 'ホーム');
+    } finally {
+      await c.close();
+    }
+    return '再読み込みの後の戻る 1 回で /trades（会話なし・段なし）→ ホーム';
+  });
+
+  // AI-B5（#323 の AC-4・例 7）: 札 → 詳細 → 設定のタブ → 取引のタブ（詳細）→ 戻る → /trades（会話なし）→ 戻る → ホーム
+  await check('AI-B5', async () => {
+    const { c, p } = await open({ chats: cardChats() }, [390, 844]);
+    try {
+      await p.goto(`${base}/trades`);
+      await waitReady(p, '取引');
+      await toCard(p);
+      await pressCard(p, expectEq, isOpen);
+      await p.locator('nav a[href="/settings"]').click();
+      await waitReady(p, '設定');
+      await p.locator('nav a[href="/trades"]').click();
+      await waitReady(p, 'US30 · L');
+      await p.goBack();
+      await waitReady(p, '取引');
+      await waitBack(p, 0);
+      await settle(p);
+      expectEq(await isOpen(p), false, '会話');
+      await p.goBack();
+      await waitReady(p, 'ホーム');
+      expectEq(path(p), '/', 'もう 1 回の戻る');
+    } finally {
+      await c.close();
+    }
+    return '詳細 → 設定 → 取引（詳細）→ 戻る /trades（会話なし）→ ホーム';
+  });
+
+  // AI-B6（#323 の AC-5・例 8。レビュー N6）: about:blank → アプリの取引 → 詳細から about:blank に着くまでの戻るの回数が、会話の札で
+  // 来たときは会話を使わない道（一覧の行で来た）よりちょうど 1 回多い（会話の段に着いて会話が開く 1 回だけ。履歴に余分な段が
+  // 残らない）。途中の各段で、画面の印の深さ + 層の段 = 履歴の位置
+  await check('AI-B6', async () => {
+    const backsToBlank = async (p) => {
+      const off = [];
+      for (let i = 1; i <= 10; i++) {
+        await p.goBack();
+        if (p.url() === 'about:blank') return { n: i, off };
+        await settle(p);
+        const d = await p.evaluate(() => {
+          const s = history.state ?? {};
+          return {
+            depth: typeof s.appDepth === 'number' ? s.appDepth : -1,
+            back: typeof s.back === 'number' ? s.back : 0,
+            len: history.length,
+          };
+        });
+        off.push(d);
+      }
+      return { n: Number.POSITIVE_INFINITY, off };
+    };
+    const counts = [];
+    for (const withChat of [true, false]) {
+      const { c, p } = await open({ chats: cardChats() }, [390, 844]);
+      try {
+        await p.goto('about:blank');
+        await p.goto(`${base}/trades`);
+        await waitReady(p, '取引');
+        if (withChat) {
+          await toCard(p);
+          await pressCard(p, expectEq, isOpen);
+        } else {
+          await p.locator('main a[href="/trades/x-d1"]').first().click();
+          await waitReady(p, 'US30 · L');
+        }
+        await settle(p);
+        const r = await backsToBlank(p);
+        // 各段の (深さ + 層の段) は、戻るたびにちょうど 1 つずつ減る（飛ばす・同じ所に留まる段が無い）
+        const pos = r.off.map((d) => d.depth + d.back);
+        for (let i = 1; i < pos.length; i++) {
+          if (pos[i] !== pos[i - 1] - 1)
+            throw new Error(`${withChat ? '会話あり' : '会話なし'}: 段の並び ${pos.join(',')}`);
+        }
+        counts.push(r.n);
+      } finally {
+        await c.close();
+      }
+    }
+    expectEq(
+      counts[0],
+      counts[1] + 1,
+      '詳細から about:blank までの戻るの回数（会話あり = なし + 1）',
+    );
+    return `詳細から about:blank まで 会話あり ${counts[0]} 回・なし ${counts[1]} 回（会話の段の 1 回だけ多い）`;
   });
 
   // AI8（KEEP-5）: 幅 360 / 390 / 768 / 1440 で、固定の入口が画面ごとの上の帯の操作・題・ホームの日付・殻の行き先と重ならない

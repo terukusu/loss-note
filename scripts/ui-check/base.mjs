@@ -790,6 +790,27 @@ export async function waitLayerPushed(page) {
 }
 
 /**
+ * history.state.back（層の段の数。無ければ 0）がちょうど n になるのを待つ（option-simulator #334 の backWait と同じ考え方）。
+ * UI で閉じた後始末の history.go と次の操作（戻る）が重ならないように、戻るの前後は固定の待ちでなくこれを使う。ならなければ例外
+ * （NG の行にする。握らない）。#323
+ */
+export async function waitBack(page, n, timeout = 3000) {
+  try {
+    await page.waitForFunction(
+      (want) => {
+        const b = history.state?.back;
+        return (typeof b === 'number' && b > 0 ? b : 0) === want;
+      },
+      n,
+      { timeout },
+    );
+  } catch {
+    const now = await page.evaluate(() => history.state?.back ?? 0).catch(() => '?');
+    throw new Error(`history.state.back が ${n} にならない（今 ${now}）`);
+  }
+}
+
+/**
  * page.goto の代わり。状態を続けて測るときに、前の状態の残りで goto が net::ERR_ABORTED になるのを、検査の期待を変えずに越える。
  * 速い機械（4 vCPU）で出る 2 つの競合:
  * - 書きかけが残っている: 移る確認（beforeunload。worker が受ける）を受けて移動は続くのに、元の goto が ERR_ABORTED で返る

@@ -2946,6 +2946,12 @@ a.chip.chip--selected:active,
   }
 }
 
+/* 戻るで場所のシート（AI に聞く）を開き直す（#323）: 動かさずに開く（戻るの画面の動き・端末の端からの戻るの動きと重ねない） */
+.sheet.sheet--instant,
+.sheet.sheet--instant::backdrop {
+  transition: none;
+}
+
 .sheet__panel {
   display: flex;
   flex: 0 1 auto;

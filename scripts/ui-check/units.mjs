@@ -275,6 +275,8 @@ export const CHANGE_RULES = [
     /^ui\/public\/|InstallApp|install(-prompt|-context)?\.ts$|^ui\/src\/lib\/(routes|tab-nav|router|back-stack|back-layers|theme)\./,
     () => ['shell'],
   ],
+  // 戻るの仕組み（層の段・画面の行き来）: AI に聞くの札の段を残して進む戻る（AI-B2〜B6。#323）・シートの戻るも見る
+  [/^ui\/src\/lib\/(tab-nav|router|back-stack|back-layers)\./, () => ['chat', 'sheets']],
   [/Home\.tsx$|HomeCards|home-view|home\.css|StreakStrip|streak\.(ts|css)$/, () => ['home']],
   [
     /Trades\.tsx$|TradeRow|trade-list|trade-pages|trades-(controller|cache)|trades\.css|deletions/,

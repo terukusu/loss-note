@@ -296,7 +296,7 @@ describe('取引の欄（オプションの形。AC-1・AC-5・AC-8）', () => {
       />,
     );
     expect(byId(tree, 'record-quantity')).toBeDefined();
-    expect(text(tree)).toContain('L ロング');
+    expect(text(tree)).toContain('L');
     expect(byId(tree, 'record-legs')).toBeUndefined();
     expect(labels(tree)).toEqual(expect.arrayContaining(['イン', '決済']));
   });

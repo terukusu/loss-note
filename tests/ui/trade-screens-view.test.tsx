@@ -161,7 +161,7 @@ describe('AC-1: 一覧（例 L1〜L4）', () => {
     expect(rows[2]?.text).toContain('リスク 0.5%');
     expect(text(tree)).toContain('全 3 件');
     // 行の読み上げの名前（出ない値は理由の文言）
-    expect(rows[2]?.label).toContain('US30 L ロング A いい損失 R −1.0R リスク 0.5%');
+    expect(rows[2]?.label).toContain('US30 L A いい損失 R −1.0R リスク 0.5%');
     expect(rows[1]?.label).toContain('R LC が無いため表示されません');
     // 行の形: 記号の札・2 行（銘柄 · L / S と 判定の名前 · 時刻）・R とリスク（› は擬似要素）
     const row = all(tree, hasClass('traderow'))[0] as El;
@@ -1052,7 +1052,7 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     expect(all([bar], (e) => e.type === 'button')[0]).toBe(cancelOf(tree));
     // 題は「どの取引か」（詳細と同じ題）、読み上げは動詞を残す。題の下は決済の日時と「編集中」（#280・C83）
     const h1 = all([bar], (e) => e.type === 'h1')[0] as El;
-    expect(text(h1)).toBe('US30 · L ロング');
+    expect(text(h1)).toBe('US30 · L');
     expect(h1.props['aria-label']).toBe('US30 L の取引を編集');
     expect(text(all([bar], hasClass('appbar__sub'))[0] as El)).toMatch(/^決済 .+ · 編集中$/);
     // 部分の見える小さな見出しと、末尾の 1 行（#280・C83）。並びは 取引 → 計画 → 実行 → チャート（#281）
@@ -1371,7 +1371,7 @@ describe('レビュー後: 詳細の見出し・時間足の行・直す前 → 
   it('詳細の上の帯は「‹ 取引」・題「銘柄 · L / S」・[編集]・「…」（#127・#131）。その下の行は決済の日時だけ', () => {
     const tree = detailTree(D1);
     const h1 = all(tree, (e) => e.type === 'h1')[0] as El;
-    expect(text(h1)).toBe('US30 · L ロング');
+    expect(text(h1)).toBe('US30 · L');
     const bar = all(tree, hasClass('appbar'))[0] as El;
     expect(all([bar], (e) => e.type === 'a').map((a) => a.props.href)).toEqual([
       '/trades',
@@ -1494,8 +1494,8 @@ describe('口座（#47 D1・U16〜U19）', () => {
     const names = all(tree, hasClass('traderow__account')).map(text);
     expect(names).toEqual(['口座 B', '口座 1']);
     const labels = rowsOf(tree).map((r) => String(r.label));
-    expect(labels[0]).toMatch(/ショート 口座 B |ロング 口座 B /);
-    expect(labels[1]).toMatch(/ショート 口座 1 |ロング 口座 1 /);
+    expect(labels[0]).toMatch(/ S 口座 B | L 口座 B /);
+    expect(labels[1]).toMatch(/ S 口座 1 | L 口座 1 /);
   });
 
   it('D1: 口座 1 個 → 行に口座の名前を出さない（今と同じ）', () => {

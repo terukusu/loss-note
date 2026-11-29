@@ -1070,7 +1070,7 @@ describe('保存の後', () => {
     expect(text(badge(tree))).toBe('B 悪い損失');
     expect(all(tree, hasClass('reasons__item')).map(text)).toContain('LC を広げた（99.5 → 99.2）');
     expect(text(all(tree, hasClass('numu--hero')))).toBe('−1.6R');
-    expect(text(tree)).toContain('US30 · L ロング · イン 100 → 決済 99.2 · 数量 10,000');
+    expect(text(tree)).toContain('US30 · L · イン 100 → 決済 99.2 · 数量 10,000');
     expect(all(tree, (e) => e.type === 'input')).toEqual([]);
     // 「i」（説明のボタン。#57）を除いた最初のボタン
     const btn = all(tree, (e) => e.type === 'button' && !hasClass('info')(e))[0] as El;
@@ -1097,9 +1097,7 @@ describe('保存の後', () => {
       },
     };
     const tree = view({ ...base, saved: { ...saved, trade, summary: summarize(trade) } });
-    expect(text(tree)).toContain(
-      'US30 · L ロング · イン 38,250.25 → 決済 1,234,567.125 · 数量 1,500',
-    );
+    expect(text(tree)).toContain('US30 · L · イン 38,250.25 → 決済 1,234,567.125 · 数量 1,500');
   });
 });
 

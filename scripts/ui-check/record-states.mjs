@@ -666,7 +666,7 @@ export const RECORD_STATES = [
       await p.locator('#record-manual').click();
       await p.locator('#record-fields-sheet[open]').waitFor({ state: 'visible', timeout: 5000 });
       await settleSheet(p);
-      await seg(p, 'L / S', 'S ショート').click();
+      await seg(p, 'L / S', 'S').click();
       await closeSheets(p);
       await p.locator('.rsum__chip').first().waitFor();
     },
@@ -880,7 +880,7 @@ export const RECORD_STATES = [
     fn: async (p) => {
       await openFields(p);
       await p.locator('#record-instrument').fill('US30');
-      await seg(p, 'L / S', 'S ショート').click();
+      await seg(p, 'L / S', 'S').click();
       await p.locator('#record-entry').fill('150.00');
       await p.locator('#record-exit').fill('150.20');
       await p.locator('#record-quantity').fill('10000');

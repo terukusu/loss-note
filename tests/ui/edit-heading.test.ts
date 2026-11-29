@@ -19,9 +19,9 @@ const md = (ms: number) => {
 };
 
 describe('editHeading（#280）', () => {
-  it('題は詳細の見出しと同じ「銘柄 · L ロング」、題の下は「決済 MM/DD HH:mm · 編集中」、読み上げは「銘柄 L の取引を編集」', () => {
+  it('題は詳細の見出しと同じ「銘柄 · L」、題の下は「決済 MM/DD HH:mm · 編集中」、読み上げは「銘柄 L の取引を編集」', () => {
     const h = editHeading(E1, INSTRUMENTS, T_1110);
-    expect(h.title).toBe('US30 · L ロング');
+    expect(h.title).toBe('US30 · L');
     expect(h.title).toBe(detailHeading(E1, 'US30').title);
     expect(h.sub).toBe(`決済 ${md(T_1110)} · 編集中`);
     expect(h.label).toBe('US30 L の取引を編集');
@@ -30,7 +30,7 @@ describe('editHeading（#280）', () => {
   it('S の取引は S。決済が今年でなければ年も添える', () => {
     const s = stored('s1', { side: 'S', lc: 100.5 });
     const h = editHeading(s, INSTRUMENTS, T_1110 + 400 * 86_400_000);
-    expect(h.title).toBe('US30 · S ショート');
+    expect(h.title).toBe('US30 · S');
     expect(h.label).toBe('US30 S の取引を編集');
     expect(h.sub).toBe(`決済 ${new Date(T_1110).getFullYear()}/${md(T_1110)} · 編集中`);
   });

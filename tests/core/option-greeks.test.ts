@@ -81,7 +81,7 @@ describe('E10 手計算（AC-1）', () => {
 });
 
 describe('例の表 E1〜E8（AC-3・AC-4）', () => {
-  it('E1 売りのプットのスプレッド: Δ +0.19（ロング）· ベガ −13,239円（ショート）', () => {
+  it('E1 売りのプットのスプレッド: Δ +0.19（ロング）· ν −13,239円（ショート）', () => {
     const g = greeksOf(
       timed([leg('P', 38_000, 'sell', 1, 500, 0), leg('P', 37_000, 'buy', 1, 200, 0)]),
     );
@@ -90,7 +90,7 @@ describe('例の表 E1〜E8（AC-3・AC-4）', () => {
     expect([g.deltaDirection, g.vegaDirection]).toEqual(['long', 'short']);
   });
 
-  it('E2 売りのストラングル: Δ 中立（和に対して 2%）· ベガ ショート', () => {
+  it('E2 売りのストラングル: Δ 中立（和に対して 2%）· ν S', () => {
     const g = greeksOf(
       timed([leg('P', 36_500, 'sell', 1, 150, 0), leg('C', 40_500, 'sell', 1, 120, 0)]),
     );
@@ -99,14 +99,14 @@ describe('例の表 E1〜E8（AC-3・AC-4）', () => {
     expect([g.deltaDirection, g.vegaDirection]).toEqual(['neutral', 'short']);
   });
 
-  it('E3 コールの買い 2: Δ +0.76 · ベガ +94,626円（どちらもロング）', () => {
+  it('E3 コールの買い 2: Δ +0.76 · ν +94,626円（どちらもロング）', () => {
     const g = greeksOf(timed([leg('C', 39_000, 'buy', 2, 400, 0)]));
     expect(g.delta).toBeCloseTo(0.76, 2);
     expect(Math.round(g.vegaPrice)).toBe(94_626);
     expect([g.deltaDirection, g.vegaDirection]).toEqual(['long', 'long']);
   });
 
-  it('E4 カレンダー（同じ行使価格で近い限月を売り・遠い限月を買い）: Δ 中立 · ベガ ロング', () => {
+  it('E4 カレンダー（同じ行使価格で近い限月を売り・遠い限月を買い）: Δ 中立 · ν L', () => {
     const g = greeksOf(
       timed([
         leg('C', 38_500, 'sell', 1, 600, 0, {}, '2027-01'),
@@ -116,7 +116,7 @@ describe('例の表 E1〜E8（AC-3・AC-4）', () => {
     expect([g.deltaDirection, g.vegaDirection]).toEqual(['neutral', 'long']);
   });
 
-  it('E5 プットの買いで LC が下（LC の側 = L）: Δ ショート · ベガ ロング、食い違いの警告', () => {
+  it('E5 プットの買いで LC が下（LC の側 = L）: Δ S · ν L、食い違いの警告', () => {
     const t = timed([leg('P', 38_500, 'buy', 1, 600, 0)]);
     const g = greeksOf(t);
     expect(g.delta).toBeCloseTo(-0.49, 2);
@@ -232,7 +232,7 @@ function iv20(optionType: 'P' | 'C', strike: number, side: 'buy' | 'sell', quant
   return leg(optionType, strike, side, quantity, price, 0);
 }
 
-/** よくある形（IV 20%・行使価格は 125 刻み）→ 期待の Δ・ベガの向き（B1）。ATM の縦のスプレッドは売りと買いのベガがほぼ打ち消し合うのでベガ 中立 */
+/** よくある形（IV 20%・行使価格は 125 刻み）→ 期待の Δ・ベガの向き（B1）。ATM の縦のスプレッドは売りと買いのベガがほぼ打ち消し合うのでν 中立 */
 const SHAPES: readonly (readonly [string, readonly Leg[], string, string])[] = [
   [
     'ブル・プット ATM 幅 500',
@@ -319,7 +319,7 @@ describe('よくある形の向き（B1。縦のスプレッドは幅が狭く�
 
 describe('食い違いの警告は Δ 中立なら満期の損益の比べ方（B2）', () => {
   it('縦のスプレッド + 逆の側の LC は、エントリーの時刻の有無によらず警告', () => {
-    // ブル・プット（Δ ロング・満期の比べ方 L）なのに LC を上に置いた（LC の側 = S）
+    // ブル・プット（Δ L・満期の比べ方 L）なのに LC を上に置いた（LC の側 = S）
     const legs = [iv20('P', 38_500, 'sell'), iv20('P', 38_000, 'buy')];
     expect(optionSideMismatch(timed(legs, { lc: 39_500 }))).toBe(true);
     expect(optionSideMismatch(position(legs, 38_500, { lc: 39_500 }))).toBe(true);

@@ -908,6 +908,7 @@ export async function flows(kit) {
     const G = '/trades/groups/x-g2';
     const path = () => new URL(p.url()).pathname;
     const len = () => p.evaluate(() => history.length);
+    const depth = () => p.evaluate(() => history.state?.appDepth ?? -1);
     const waitMember = async (href) => {
       await expectPollAsync(async () => path() === href, `${href} に着く`);
       await p.locator('#detail-group-line').waitFor({ state: 'visible', timeout: 15000 });
@@ -946,14 +947,15 @@ export async function flows(kit) {
       await waitGroup();
       await p.locator(`main .gmembers a[href="${B}"]`).click();
       await waitMember(B);
-      const l1 = await len();
+      // 操作のシートの層の段は「進む」側に残るので、history.length ではなく印の深さで見る（b = 4・g = 3）
+      const d1 = await depth();
       await p.locator('#detail-more').click();
       await p.locator('#detail-actions-sheet[open]').waitFor({ state: 'visible', timeout: 5000 });
       await settleSheet(p);
       await p.locator('#detail-action-group').click();
       await waitGroup();
       expectEq(await p.locator('dialog[open]').count(), 0, '操作のシートが閉じている');
-      expectEq(await len(), l1, '［まとまりを見る］: 積まない');
+      expectEq(await depth(), d1 - 1, '［まとまりを見る］: 積まずに戻る（印の深さが 1 つ浅い）');
       // 戻るを続けると a → 一覧
       await p.goBack();
       await waitMember(A);

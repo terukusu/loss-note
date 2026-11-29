@@ -508,8 +508,10 @@ export async function reviewGroup(vp, unit) {
         recApi.rangeHoldMs = 0;
       }
     }
-    // RV1（幅 360・ダークで 1 回。#128 で振り返りのタブ `/review` へ）: 5 つの期間を順に押す → URL の検索部分が置き換わり
-    // （履歴の数が増えない）、フォーカスは押した選択肢に残る（見出しへ移らない）。開き直すと同じ期間。7 日の S1 の数字が出る。
+    // RV1（幅 360・ダークで 1 回。#128 で振り返りのタブ `/review` へ）: 帯の 4 つの期間を順に押す → URL の検索部分が置き換わり
+    // （履歴の数が増えない）、フォーカスは押した選択肢に残る（見出しへ移らない）。5 つ目「指定」は期間のシートを開き（URL は
+    // 変えない。日付の欄は帯の中にも画面にも無くシートの中）、シートで今月を ［適用］ → `?period=month`・5 つ目が「今月」、
+    // 選ばれた「今月」をもう一度押すとまた開き Esc で何も変えずに閉じる（#142）。開き直すと同じ期間。7 日の S1 の数字が出る。
     // 「数で見る ›」は同じ期間の次の画面（`/review/table?period=3m`）で、戻ると同じ期間の振り返り
     if (unit === 'review' && w === 360 && theme === 'dark') {
       // 新しいページで開く（履歴の数を前の状態の行き来から切り離す。#226）
@@ -534,7 +536,6 @@ export async function reviewGroup(vp, unit) {
           ['1d', '1日'],
           ['1m', '1か月'],
           ['3m', '3か月'],
-          ['custom', '指定'],
           ['7d', '7日'],
         ]) {
           await seg(tp, '期間', name).click();
@@ -546,33 +547,58 @@ export async function reviewGroup(vp, unit) {
               len0 + 1,
               'RV1: 最初の押下の後の履歴の数（起動の組み直しの 1 段）',
             );
-          await tp.locator('.review__meta, #review-to-error').first().waitFor();
+          await tp.locator('.review__meta').first().waitFor();
           const focused = await tp.evaluate(
             () => document.activeElement?.getAttribute('value') ?? document.activeElement?.tagName,
           );
           expectEq(focused, key, `RV1: ${name} を押した後のフォーカス`);
-          // 貼り付く期間の帯は 5 つの選択肢の行だけ（指定の日付の欄は帯の外で流れる。#128 デザイン a5）
-          if (key === 'custom') {
-            const bar = await tp.evaluate(() => {
-              const b = document.querySelector('.review__period-bar');
-              return {
-                h: b ? Math.round(b.getBoundingClientRect().height) : 0,
-                dates: b ? b.querySelectorAll('input[type="date"]').length : -1,
-                outside: document.querySelectorAll('.review__dates input[type="date"]').length,
-              };
-            });
-            expectEq(bar.dates, 0, 'RV1: 貼り付く帯の中の日付の欄');
-            expectEq(bar.outside, 2, 'RV1: 帯の外の日付の欄');
-            if (bar.h > 80) throw new Error(`RV1: 貼り付く帯の高さ ${bar.h}px（期待 80 以下）`);
-          }
         }
-        // 期間の 5 回の押下は置き換えだけ。増えるのは最初の操作で書く起動の組み直しの 1 段（印の無い /review → [/, /review]。
+        // 期間の 4 回の押下は置き換えだけ。増えるのは最初の操作で書く起動の組み直しの 1 段（印の無い /review → [/, /review]。
         // ui-guidelines 9.7 の 5）だけ。前は同じページで多くの状態を開いた後で履歴が上限（50）に届いていて、この 1 段が数に出なかった（#226）
         expectEq(
           await tp.evaluate(() => history.length),
           len0 + 1,
           'RV1: 履歴の数（置き換えだけ + 起動の組み直しの 1 段）',
         );
+        // 5 つ目「指定」→ 期間のシート（#142）。URL は変えない・日付を指定が選ばれ日付の欄はシートの中だけ・帯は 80px 以下
+        await seg(tp, '期間', '指定').click();
+        await tp.locator('dialog#period-sheet[open] #period-to').waitFor();
+        expectEq(
+          await tp.evaluate(() => location.search),
+          '?period=7d',
+          'RV1: 指定を押した後の URL',
+        );
+        const bar = await tp.evaluate(() => {
+          const b = document.querySelector('.review__period-bar');
+          return {
+            h: b ? Math.round(b.getBoundingClientRect().height) : 0,
+            dates: document.querySelectorAll('main input[type="date"]').length,
+            sheet: document.querySelectorAll('dialog#period-sheet input[type="date"]').length,
+            picked: document.querySelector('dialog#period-sheet input[type="radio"]:checked')
+              ?.value,
+          };
+        });
+        expectEq(bar.dates - bar.sheet, 0, 'RV1: 画面（シートの外）の日付の欄');
+        expectEq(bar.sheet, 2, 'RV1: シートの中の日付の欄');
+        expectEq(bar.picked, 'custom', 'RV1: シートを開いたときの選択');
+        if (bar.h > 80) throw new Error(`RV1: 貼り付く帯の高さ ${bar.h}px（期待 80 以下）`);
+        await seg(tp, '期間を選ぶ', '今月').click();
+        await tp.locator('dialog#period-sheet[open] button[type="submit"]').click();
+        await tp.waitForFunction(() => location.search === '?period=month');
+        await tp.locator('dialog#period-sheet:not([open])').waitFor({ state: 'attached' });
+        await tp.locator('.review__meta').first().waitFor();
+        expectEq(
+          await tp.locator('input[name="review-period"]:checked').getAttribute('value'),
+          'month',
+          'RV1: 今月を適用した後の 5 つ目',
+        );
+        expectEq((await seg(tp, '期間', '今月').count()) > 0, true, 'RV1: 5 つ目の文字「今月」');
+        // 選ばれた「今月」をもう一度押す → また開く。Esc → 何も変えずに閉じる
+        await seg(tp, '期間', '今月').click();
+        await tp.locator('dialog#period-sheet[open]').waitFor();
+        await tp.keyboard.press('Escape');
+        await tp.locator('dialog#period-sheet:not([open])').waitFor({ state: 'attached' });
+        expectEq(await tp.evaluate(() => location.search), '?period=month', 'RV1: Esc の後の URL');
         await seg(tp, '期間', '3か月').click();
         await tp.waitForFunction(() => location.search.includes('period=3m'));
         // 切り替えの途中は前の図を薄く残すので、図ではなく範囲の行に件数が出る（読み終えた）まで待つ

@@ -8,6 +8,7 @@ import {
   settle,
   setupContext,
   THEMES,
+  waitBack,
   waitReady,
 } from '../base.mjs';
 import { installFakeApi } from '../fixtures.mjs';
@@ -160,6 +161,11 @@ export async function flows(kit) {
     await waitReady(page, '用語集');
     await page.goBack();
     await waitReady(page, '部品の見本');
+    // 戻ると説明が開き直す（#325）。もう 1 回の戻るで閉じてから測る
+    await page.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
+    await waitBack(page, 1);
+    await page.goBack();
+    await waitBack(page, 0);
     await page.waitForTimeout(300);
     const mode = await page.evaluate(() => history.scrollRestoration);
     expectEq(mode, 'auto', '戻った後の scrollRestoration');
@@ -178,7 +184,7 @@ export async function flows(kit) {
       throw new Error(
         `「i」を開いたまま移って戻った後の戻るのスクロール ${after2}px（期待 ${before2}px）`,
       );
-    return `進む → 先頭（0px）、戻る → 元の位置（${after}px）。「i」を開いたまま移って戻った後も auto・戻る → 元の位置（${after2}px）`;
+    return `進む → 先頭（0px）、戻る → 元の位置（${after}px）。「i」を開いたまま移って戻った後（説明が開き直し、戻るで閉じた後）も auto・戻る → 元の位置（${after2}px）`;
   });
   await ctx.close();
 

@@ -51,7 +51,7 @@ def _ms(y: int, mo: int, d: int, h: int, mi: int = 0) -> int:
 NOON_1118 = _ms(2026, 11, 18, 12)
 EARLY_1201 = _ms(2026, 12, 1, 0, 30)  # 日本時間 12-01 の 0:30（UTC では 11-30 の 15:30）
 DEFAULT_LIMITS = {"count": 30, "userMicroUsd": 3_000_000, "dailyMicroUsd": 5_000_000}
-KEYS = {"today", "month", "limits", "bypass", "blocked"}
+KEYS = {"today", "month", "limits", "bypass", "blocked", "chat"}  # chat は #303
 
 
 def test_reserve_is_the_issue_value():
@@ -218,6 +218,7 @@ def test_only_own_usage(make, sdk):
     assert set(body["month"]) == {"month", "count", "microUsd"}
     assert set(body["limits"]) == {"count", "userMicroUsd", "dailyMicroUsd"}
     assert set(body["blocked"]) == {"count", "microUsd"}
+    assert set(body["chat"]) == {"today", "month", "limit", "blocked"}
     # 全体の使った量（1,900,000）も B の値（900,000）も応答のどこにも無い
     raw = res.get_data(as_text=True)
     assert "1900000" not in raw and "900000" not in raw
@@ -328,6 +329,26 @@ def test_usage_of_pure_examples():
     # バイパスは止まらない
     by = usage_of("2026-11-18", {"2026-11-18": {"count": 99, "microUsd": 9_000_000}}, limits, bypass=True)
     assert by["blocked"] == {"count": False, "microUsd": False}
+
+
+def test_usage_of_chat_counts():
+    # #303: 会話の回数は chatCount の鍵から（読み取りの count と別）。上限は会話の 50 回、バイパスは上限なしで止まらない
+    limits = ReadLimits()
+    days = {"2026-11-18": {"count": 2, "chatCount": 5, "microUsd": 10},
+            "2026-11-03": {"chatCount": 4, "microUsd": 1},
+            "2026-10-31": {"chatCount": 9},
+            "2026-11-02": {"chatCount": -2}, "2026-11-04": {"chatCount": "x"}}
+    body = usage_of("2026-11-18", days, limits, bypass=False)
+    assert body["chat"] == {"today": 5, "month": 9, "limit": limits.per_user_chat, "blocked": False}
+    assert body["today"]["count"] == 2  # 読み取りの回数は会話を数えない（前のまま）
+    full = usage_of("2026-11-18", {"2026-11-18": {"chatCount": limits.per_user_chat}}, limits, bypass=False)
+    assert full["chat"]["blocked"] is True
+    under = usage_of("2026-11-18", {"2026-11-18": {"chatCount": limits.per_user_chat - 1}}, limits, bypass=False)
+    assert under["chat"]["blocked"] is False
+    by = usage_of("2026-11-18", {"2026-11-18": {"chatCount": 99}}, limits, bypass=True)
+    assert by["chat"] == {"today": 99, "month": 99, "limit": None, "blocked": False}
+    empty = usage_of("2026-11-18", {}, limits, bypass=False)
+    assert empty["chat"] == {"today": 0, "month": 0, "limit": limits.per_user_chat, "blocked": False}
 
 
 def test_usage_month_sum_property():

@@ -1,6 +1,7 @@
 """会話（AI チャット）の本文の検査と、上流へ送る会話の組み立ての純関数（Issue #302・ADR-0029）。I/O・時刻を持たない。
 
-本文 ``{"messages": [...], "context": {"screen": 画面の名前}}``（``context`` は任意）:
+本文 ``{"messages": [...], "context": {"screen": 画面の名前, "tradeId"?, "groupId"?}}``（``context`` は任意。ID は #303:
+取引の 4 つの画面だけ ``tradeId``・両建てのまとまりの画面だけ ``groupId``。形は画面の経路の ID と同じ）:
 
 - ``messages`` は 1〜``MAX_MESSAGES`` 件。本人（user）から始まり、AI（assistant）と交互で、最後は本人
 - 本人の発言は、本人の文 1 つ（``{"type": "text", "text"}``。空白だけは不可・``MAX_USER_TEXT`` 字まで）か、直前の
@@ -45,6 +46,11 @@ SCREENS = frozenset({
     "tradeComment", "tradeGroup", "settings", "settingsAccounts", "settingsInstruments", "settingsAiUsage",
     "settingsEmotions", "settingsExport", "glossary",
 })
+# 取引の ID を添える画面と、まとまりの ID を添える画面（#303。中身の読み方は #305）
+TRADE_SCREENS = frozenset({"trade", "tradeEdit", "tradeFields", "tradeComment"})
+GROUP_SCREENS = frozenset({"tradeGroup"})
+# 取引・まとまりの ID の形（画面の経路 ui/src/lib/routes.ts の TRADE_ID と同じ）
+SCREEN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 # 会話の指示（system）。サーバーの定数で、画面からは受けない。道具・文書を足すとき（#304・#305）にここへ節を足す
 SYSTEM_PROMPT = """あなたは、トレードの売買の記録と振り返りのアプリ「損失ノート」に付いた相談役です。\
@@ -83,6 +89,8 @@ class ChatRequest:
     screen: str | None
     rounds: int
     user_chars: int
+    # 画面に添える ID（#303。tradeId / groupId のどちらか 1 つまで）
+    ids: tuple[tuple[str, str], ...] = ()
 
     @property
     def continuation(self) -> bool:
@@ -187,11 +195,19 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
     """本文 → 検査済みの会話。誤りは Bad（最初の 1 つ）"""
     _keys(body, "", ("messages",), ("context",))
     screen = None
+    ids: list[tuple[str, str]] = []
     if "context" in body:
-        ctx = _keys(body["context"], "context", ("screen",))
+        ctx = _keys(body["context"], "context", ("screen",), ("tradeId", "groupId"))
         if not isinstance(ctx["screen"], str) or ctx["screen"] not in SCREENS:
             raise Bad("context.screen", "invalid")
         screen = ctx["screen"]
+        for key, allowed in (("tradeId", TRADE_SCREENS), ("groupId", GROUP_SCREENS)):
+            if key not in ctx:
+                continue
+            value = ctx[key]
+            if screen not in allowed or not isinstance(value, str) or not SCREEN_ID.fullmatch(value):
+                raise Bad(f"context.{key}", "invalid")
+            ids.append((key, value))
     msgs = body["messages"]
     if not isinstance(msgs, list):
         raise Bad("messages", "type")
@@ -221,7 +237,7 @@ def parse_chat(body: Any, tools: Mapping[str, ChatTool]) -> ChatRequest:
         out.append(msg)
     if out[-1]["role"] != "user":
         raise Bad("messages", "order")
-    return ChatRequest(messages=tuple(out), screen=screen, rounds=rounds, user_chars=chars)
+    return ChatRequest(messages=tuple(out), screen=screen, rounds=rounds, user_chars=chars, ids=tuple(ids))
 
 
 def _escaped_json(value: Mapping) -> str:
@@ -230,10 +246,10 @@ def _escaped_json(value: Mapping) -> str:
     return raw.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
-def context_block(screen: str | None) -> dict | None:
+def context_block(screen: str | None, ids: tuple[tuple[str, str], ...] = ()) -> dict | None:
     if screen is None:
         return None
-    return {"type": "text", "text": f"<context>{_escaped_json({'screen': screen})}</context>"}
+    return {"type": "text", "text": f"<context>{_escaped_json({'screen': screen, **dict(ids)})}</context>"}
 
 
 THINKING_TYPES = ("thinking", "redacted_thinking")
@@ -262,7 +278,7 @@ def upstream_messages(req: ChatRequest) -> list[dict]:
             kept = [b for b in content if b["type"] not in THINKING_TYPES]
             content = kept or content
         out.append({"role": m["role"], "content": content})
-    ctx = context_block(req.screen)
+    ctx = context_block(req.screen, req.ids)
     if ctx is not None and not req.continuation:
         out[-1]["content"] = [ctx, *out[-1]["content"]]
     return out

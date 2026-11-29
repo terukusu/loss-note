@@ -3231,8 +3231,9 @@ a.chip.chip--selected:active,
   stroke-width: 2.4;
 }
 
-/* 広い形の説明のシート（吹き出し）が付く先（.sheet--info の position-anchor。#129） */
-:root[data-form="wide"] .info[aria-expanded="true"] {
+/* 広い形の説明のシート（吹き出し）が付く先（.sheet--info の position-anchor。#129。AI に聞くの答えの用語のリンクも。#324） */
+:root[data-form="wide"] .info[aria-expanded="true"],
+:root[data-form="wide"] .chat__answer .glink[aria-expanded="true"] {
   anchor-name: --sheet-anchor;
 }
 

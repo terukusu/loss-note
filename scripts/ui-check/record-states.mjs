@@ -157,7 +157,7 @@ export const RECORD_STATES = [
       await makeImage(p, STATEMENT_SPEC, 'paste');
       await p.getByRole('status').filter({ hasText: '読み取り中' }).waitFor();
       // プレビューは取引の欄のシートの中（1 画面は要約の骨組み。#130）
-      await p.locator('canvas.statement__preview').waitFor({ state: 'attached' });
+      await p.locator('#record-sheet-shot-main canvas').waitFor({ state: 'attached' });
     },
   },
   {
@@ -317,7 +317,7 @@ export const RECORD_STATES = [
       await openFields(p);
       // プレビューが枠に収まり、縦横比を保つ（縦に潰れない。レビュー指摘 8）
       const box = await p.evaluate(() => {
-        const c = document.querySelector('canvas.statement__preview');
+        const c = document.querySelector('#record-sheet-shot-main canvas');
         const r = c.getBoundingClientRect();
         const parent = c.parentElement.getBoundingClientRect();
         return { w: r.width, h: r.height, aw: c.width, ah: c.height, pw: parent.width };

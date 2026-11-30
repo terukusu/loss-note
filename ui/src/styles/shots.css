@@ -16,13 +16,6 @@
   block-size: 72px;
 }
 
-/* 取引の欄のシート: 1 枚目を大きく、2 枚目からは小さく横に */
-.shots--lead .shots__item:first-child {
-  inline-size: 100%;
-  block-size: auto;
-  max-block-size: 240px;
-}
-
 .shots__open {
   display: block;
   inline-size: 100%;
@@ -49,10 +42,33 @@
   object-position: top;
 }
 
-.shots--lead .shots__item:first-child .shots__canvas {
+/* 取引の欄のシート: 1 枚目を大きく（縦横比を保って幅いっぱい・高さ 320px まで。縦長のスクショも潰さない）、2 枚目からは小さく横に */
+.shots--lead {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 72px);
+}
+
+/* 1 枚目は 1 行を占め、幅は画像の幅（高さ 320px で縮んだ幅）に合わせる = 角の ✕ が画像の角に来る */
+.shots--lead .shots__item:first-child {
+  grid-column: 1 / -1;
+  justify-self: start;
+  inline-size: fit-content;
+  max-inline-size: 100%;
   block-size: auto;
-  max-block-size: 238px;
-  object-fit: contain;
+}
+
+.shots--lead .shots__item:first-child .shots__open {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+.shots--lead .shots__item:first-child .shots__canvas {
+  inline-size: auto;
+  max-inline-size: 100%;
+  block-size: auto;
+  max-block-size: 320px;
+  object-fit: fill;
 }
 
 /* 並びの中の番号（左下の小さな札） */

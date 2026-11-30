@@ -1112,6 +1112,15 @@ export async function flows(kit) {
       const xBox = await x2.boundingBox();
       expectEq((xBox?.width ?? 0) >= 44 && (xBox?.height ?? 0) >= 44, true, '✕ の押せる大きさ');
       expectEq(await hscroll(), 0, 'シートの並びの横のスクロール');
+      // 1 枚目の ✕ は画像の右上の角（画像の右の端から ✕ の中心まで 20px 以内）
+      const corner = await p.evaluate(() => {
+        const cv = document
+          .querySelector('#record-sheet-shot-main canvas')
+          ?.getBoundingClientRect();
+        const x = document.getElementById('record-sheet-shot-main-remove')?.getBoundingClientRect();
+        return cv && x ? Math.abs(x.left + x.width / 2 - cv.right) : 999;
+      });
+      expectEq(corner <= 20, true, `1 枚目の ✕ が画像の角（${Math.round(corner)}px）`);
       await shot('opt339-sheet');
       // 全画面で見る層
       await s2.click();

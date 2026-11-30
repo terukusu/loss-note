@@ -123,6 +123,14 @@ function up(el: HTMLElement, e: PointerEvent): -1 | 0 | 1 {
   return swipeOf(dx, dy, scale);
 }
 
+/** 層（dialog）ごとの今の矢印キーの手（描き直しのたびに差し替え、受け口は 1 つだけ付ける） */
+const keyHandlers = new WeakMap<HTMLDialogElement, (e: KeyboardEvent) => void>();
+function listenKeys(d: HTMLDialogElement, fn: (e: KeyboardEvent) => void) {
+  const had = keyHandlers.has(d);
+  keyHandlers.set(d, fn);
+  if (!had) d.addEventListener('keydown', (e) => keyHandlers.get(d)?.(e));
+}
+
 /** 全画面で見る層（詳細のチャートと同じ viewer。閉じると Sheet が開いた画像へフォーカスを戻す） */
 export function ShotViewer(p: ShotViewerProps) {
   const n = p.shots.length;
@@ -144,12 +152,17 @@ export function ShotViewer(p: ShotViewerProps) {
         <section
           class="shotview"
           aria-label="明細の画像（左右の矢印キーで送る）"
-          onKeyDown={(e) => {
-            if (n < 2 || e.altKey || e.ctrlKey || e.metaKey) return;
-            if (e.key === 'ArrowLeft') go(-1);
-            else if (e.key === 'ArrowRight') go(1);
-            else return;
-            e.preventDefault();
+          ref={(el: HTMLElement | null) => {
+            // 開いた直後のフォーカスは層の見出し（本文の外）なので、左右の矢印キーは層（dialog）で受ける
+            const d = el?.closest('dialog');
+            if (d)
+              listenKeys(d, (e) => {
+                if (n < 2 || e.altKey || e.ctrlKey || e.metaKey) return;
+                if (e.key === 'ArrowLeft') go(-1);
+                else if (e.key === 'ArrowRight') go(1);
+                else return;
+                e.preventDefault();
+              });
           }}
         >
           <div

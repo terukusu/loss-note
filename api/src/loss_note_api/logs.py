@@ -29,6 +29,8 @@ logger = logging.getLogger("loss_note_api")
 # （精算できず予約額のまま）、doc_reads・doc_calls・doc_bytes = 文書の道具 read_doc で本文を返した回数・呼ばれた回数・
 # 返したバイト数（#304。節の ID・本文は出さない）、docs = 文書を読めたか（chat_docs の起動の 1 回。ok / unavailable）。
 # 会話の本文・道具の入出力は出さない
+# 写真の「共有」（event=share。#78）: images・dropped = 返した枚数・返さなかった枚数（数だけ）、reason = tooLarge
+# （上限を超えた）・busy（同時の本数の上限）・crossSite（別のサイトからの送信を 303 で返した）
 _ALLOWED_KEYS = frozenset(
     {"event", "method", "route", "status", "ms", "exc", "reason", "rows",
      "store_ms", "auth_ms", "sdk_ms", "cli_ms", "limit_ms", "token_ms", "read_ms", "api_ms", "cli",
@@ -36,7 +38,7 @@ _ALLOWED_KEYS = frozenset(
      "var", "fromSettings", "history", "profile",
      "warm", "warm_from", "warm_age_ms", "warm_ready_ms", "warm_end_ms", "warm_late_ms",
      "turn", "messages", "chars", "rounds", "tool_uses", "stop", "accepted_ms", "spawn_ms", "first_text_ms",
-     "settled", "doc_reads", "doc_calls", "doc_bytes", "docs"}
+     "settled", "doc_reads", "doc_calls", "doc_bytes", "docs", "images", "dropped"}
 )
 
 

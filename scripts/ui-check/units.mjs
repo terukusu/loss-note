@@ -331,6 +331,8 @@ export const CHANGE_RULES = [
   [/ChartPanel|chart-|charts\.ts/, () => ['record-chart', 'detail', 'edit']],
   // スクショをまとめて選ぶ（#232）: 1 段目の明細の枠と 2 段目の入れ替えの案内
   [/bulk-pick/, () => ['record-chart', 'record-read']],
+  // 写真の「共有」から受け取る（#78）: 起動の受け取りと記録する画面への受け渡し（SH1）・manifest
+  [/share-(target|inbox)/, () => ['record', 'shell']],
   [
     /Leg(List|Editor|Table)|legs-form|option-view|legs\.css|^core\/(option|expiry)\.ts$/,
     () => ['option', 'record', 'detail', 'edit'],

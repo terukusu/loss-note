@@ -15,17 +15,24 @@
   （``default-src 'none'`` のまま止める）
 - 数字の書体（#237・ADR-0026）: 同梱の woff2（``/assets/`` の名前にハッシュの付いたファイル）を読むため、CSP に
   ``font-src 'self'`` を持つ（data: と外部は許さない）
+- 写真の「共有」（#78・ADR-0030）: manifest の share_target の ``POST /share`` を受け、記録する画面の index.html に
+  画像を差し込んで同じ応答で返す（``share_target.py``。保存しない・``no-store``・同時はインスタンスごとに 2 本。
+  サービスワーカーは置かないまま）
 - ログインの許可（#43・ADR-0003「縦切り 2 で決めたこと」）: Google ログインのポップアップが使う 4 つだけを
   ``login_csp_extra`` で足す（gapi の script・authDomain の iframe・Identity Toolkit と Secure Token の API）。
   authDomain は環境変数 ``FIREBASE_AUTH_DOMAIN`` から受け、ホスト名の形だけを通す（``valid_auth_domain``）
 """
 
 import re
+import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from flask import Flask, Response, send_from_directory
+from flask import Flask, Response, redirect, request, send_from_directory
+from werkzeug.exceptions import ClientDisconnected, RequestEntityTooLarge
 
+from loss_note_api import logs, share_target
 from loss_note_api.runtime import StartupRefused
 
 STATIC_DIR_VAR = "STATIC_DIR"
@@ -168,4 +175,91 @@ def register_static(app: Flask, static_dir: str) -> StaticSite:
     for name in ROOT_FILES:
         app.add_url_rule(f"/{name}", f"root_file_{name}", root_file, methods=["GET"], defaults={"name": name})
 
-    return StaticSite(root)
+    site = StaticSite(root)
+    # 写真の「共有」（#78・ADR-0030）。index.html は起動の 1 回だけ読む（版が替わるのはデプロイのときだけ）
+    index_parts = share_target.split_index((root / "index.html").read_text(encoding="utf-8"))
+    # 認証の無い入口なので、インスタンスごとに本文を読む（受け取る・読み捨てる）本数を絞る。取れなければ本文を読まずに
+    # 画像なし（待たせない）。共有の入口が本文の読みで持つスレッドはこの本数まで
+    share_gate = threading.BoundedSemaphore(share_target.MAX_CONCURRENT)
+
+    @app.get(share_target.SHARE_PATH)
+    def share_page():
+        # 受け口の URL を GET で開いた（読み直し・履歴）: 画面の URL と同じ index.html（画面が記録する画面へ移す）
+        return site.index()
+
+    def share_response(
+        images: list[bytearray], dropped: int, error: str | None, reason: str | None = None, close: bool = False
+    ) -> Response:
+        logs.log_event(event="share", images=len(images), dropped=dropped, reason=reason or error)
+        chunks = share_target.response_chunks(index_parts, images, dropped, error)
+        res = Response(chunks, status=200, mimetype="text/html")
+        res.headers["Cache-Control"] = "no-store"
+        if close:
+            # 本文を読み終えていない（読まなかった・打ち切った）: 同じ接続で次の要求を読まない
+            res.headers["Connection"] = "close"
+        return res
+
+    @app.post(share_target.SHARE_PATH)
+    def share():
+        if not share_target.accepts_site(request.headers.get("Sec-Fetch-Site")):
+            # 別のサイトのフォームからの送信は受け取らず、空の記録する画面へ（本文を読まない。理由の種類だけをログに）
+            logs.log_event(event="share", reason="crossSite")
+            return redirect(share_target.RECORD_PATH, code=303)
+        if not share_gate.acquire(blocking=False):
+            # 本文を読まずに返す。残りの本文は gunicorn がほかの入口と同じに扱う（上限つきで読み捨てるか閉じる）
+            return share_response([], 0, share_target.BUSY)
+        handed = False
+        sock = request.environ.get("gunicorn.socket")
+        try:
+            res = _receive_share(sock)
+            # 応答を送り終える（画像を手放す）までセマフォを持つ
+            res.call_on_close(share_gate.release)
+            handed = True
+            return res
+        finally:
+            if sock is not None:
+                # 読みの締め切りの待ちを外し、応答の書き込みに上限をつける（応答を読まない客に持ち続けられない）
+                try:
+                    sock.settimeout(share_target.SEND_TIMEOUT_SECONDS)
+                except OSError:
+                    pass
+            if not handed:
+                share_gate.release()
+
+    def _receive_share(sock) -> Response:
+        size = request.content_length
+        boundary = request.mimetype_params.get("boundary", "") if request.mimetype == "multipart/form-data" else ""
+        too_big = size is not None and size > share_target.MAX_BODY_BYTES
+        request.max_content_length = share_target.MAX_DRAIN_BYTES if too_big else share_target.MAX_BODY_BYTES
+        deadline = time.monotonic() + share_target.READ_DEADLINE_SECONDS
+        try:
+            stream = share_target.DeadlineStream(request.stream, deadline, sock)
+        except RequestEntityTooLarge:
+            # Cloud Run の要求の上限より大きい（前段が断るので本番では来ない）: 読まずに閉じる
+            return share_response([], 0, share_target.TOO_LARGE, close=True)
+        images: list[bytearray] = []
+        dropped = 0
+        error: str | None = None
+        reason: str | None = None
+        if too_big or not boundary:
+            # 受け取らない本文は持たずに読み捨ててから返す（読まずに返すと、ブラウザは送り終える前に切られる）
+            error = share_target.TOO_LARGE if too_big else None
+            done = share_target.drain(stream)
+            return share_response([], 0, error, reason=None if done else "timeout", close=not done)
+        try:
+            images, dropped = share_target.read_images(stream, boundary.encode("latin-1"))
+            return share_response(images, dropped, None)
+        except (share_target.ShareTooLarge, RequestEntityTooLarge):
+            error = share_target.TOO_LARGE
+        except share_target.ShareTimeout:
+            return share_response([], 0, None, reason="timeout", close=True)
+        except ClientDisconnected:
+            return share_response([], 0, None, reason="disconnected", close=True)
+        except ValueError:
+            reason = "malformed"
+        # 途中でやめた（1 枚・部分の上限・壊れた本文）: 読みかけの画像は read_images の中で手放している。
+        # 残りを読み捨ててから返す（B2）
+        done = share_target.drain(stream)
+        return share_response([], 0, error, reason=reason if done else "timeout", close=not done)
+
+    return site

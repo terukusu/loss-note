@@ -782,6 +782,23 @@
   color: var(--ink-2);
 }
 
+/* 写真の「共有」から受け取れなかった 1 行（#78）。空のときは読み上げの領域だけ残して場所を取らない */
+.rin__share {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.rin__share:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* 空の枠は点線、入った枠は実線（線の色は面と同じ = 線が消えて面だけ） */
 .rin__card {
   display: grid;

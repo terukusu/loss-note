@@ -11,6 +11,7 @@ import { InstallContext } from './lib/install-context';
 import { createInstallStore } from './lib/install-prompt';
 import { installKeyboardReveal } from './lib/keyboard-reveal';
 import { createNavigator, windowEnv } from './lib/router';
+import { receiveShare } from './lib/share-inbox';
 import { applyTheme, readTheme, safeStorage } from './lib/theme';
 import { createScreenMotion, installPressFeedback, windowMotionEnv } from './lib/view-transition';
 import './styles/tokens.css';
@@ -44,6 +45,9 @@ installKeyboardReveal(window);
 // 画面の移りの動き（View Transitions）と押した手応え（#136。ui-guidelines 9.8）
 const motion = createScreenMotion(windowMotionEnv(window));
 installPressFeedback(window);
+// 写真の「共有」（#78・ADR-0030）: API が差し込んだ画像を記憶の中の受け箱へ移し、受け口の URL を記録する画面に置き換える
+// （ナビゲーターが URL を読む前に）
+receiveShare({ document, location: window.location, history: window.history });
 const nav = createNavigator(
   windowEnv(window),
   { dev },

@@ -154,6 +154,7 @@ import {
 } from '../lib/record-screen';
 import { createStageLayer, type StageLayer } from '../lib/record-stage-layer';
 import { createRequest } from '../lib/request';
+import { deliverShare } from '../lib/share-inbox';
 import { stepDismiss } from '../lib/sheet';
 import { accountHintOf, learnedText, pnlFillOf } from '../lib/statement-account';
 import { ADD_LEGS_MSG, addLegsBlock, STAGE1_ADD_LEGS_LABEL } from '../lib/statement-add-legs';
@@ -423,6 +424,16 @@ export function RecordScreen() {
       else controller.dispose();
     };
   }, [controller, ctx]);
+
+  // 写真の「共有」（#78・ADR-0030）: 起動のときに受け取った画像を、読み込みが終わったら 1 回だけ、1 段目でまとめて選んだのと
+  // 同じ流れへ渡す。画像が無かった（大きすぎた）ときは 1 段目に 1 行。本人が選び直したら消す
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const notice = deliverShare(controller);
+    if (notice === undefined) return;
+    setReplaced(null);
+    setShareNotice(notice);
+  }, [controller, state.phase]);
 
   // 画像の貼り付けは文字の欄の外ならどこでも受ける（画像があるときだけ横取りする）。文字の欄に貼ったときは、
   // 画像を含んでいても横取りせず普通の貼り付けに任せる（表計算のコピーは文字と画像の両方を持つ。R1）。
@@ -861,6 +872,7 @@ export function RecordScreen() {
       {...(ctx ? { onCancel: () => ctx.cancel(recordKey(), '/') } : {})}
       resumedAt={resumedAt}
       chartReplaced={replaced}
+      shareNotice={shareNotice}
       onReload={() => {
         void controller.load();
       }}
@@ -871,11 +883,13 @@ export function RecordScreen() {
       onPickStart={() => stageLayer.current?.reserve()}
       onPickEnd={() => stageLayer.current?.release()}
       onPickFile={(file) => {
+        setShareNotice(null);
         void controller.readImage(file);
       }}
       onPickFiles={(files) => {
         // まとめて選んだ（#232）: 1 枚目 = 明細、2 枚目から = 空いているチャートの枠（選んだ順）
         setReplaced(null);
+        setShareNotice(null);
         void controller.pickMany(files);
       }}
       onSwapBulk={() => {
@@ -1041,6 +1055,8 @@ export interface RecordViewProps {
   readonly onPickFile?: (file: File) => void;
   /** 1 段目の明細の枠で画像をまとめて選んだ（選んだ順。2 枚以上。#232） */
   readonly onPickFiles?: (files: File[]) => void;
+  /** 写真の「共有」から画像を受け取れなかった 1 行（1 段目の見出しの下。#78） */
+  readonly shareNotice?: string | null;
   /** 2 段目の ［入れ替える］（まとめて選んだ明細とチャートが逆かもしれないとき。#232） */
   readonly onSwapBulk?: () => void;
   /** [やめて手で入れる] */
@@ -2339,6 +2355,10 @@ function StageInput(p: RecordViewProps) {
           スクショを入れる
         </h2>
         <p class="rin__lead">{filled ? STAGE1_LEAD_FILLED : STAGE1_LEAD}</p>
+        {/* 共有から受け取れなかった 1 行（#78）。読み上げの領域は常に置き、中身だけを入れ替える（空なら高さ 0） */}
+        <p class="rin__share" role="status">
+          {p.shareNotice ?? ''}
+        </p>
       </div>
 
       <div class={filled ? 'rin__card rin__card--filled' : 'rin__card'}>

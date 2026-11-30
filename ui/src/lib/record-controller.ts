@@ -513,9 +513,10 @@ export interface RecordController {
   readImage(file: Blob): Promise<void>;
   /**
    * まとめて選んだ画像（選んだ順。#232・C67）: 1 枚目を明細の読み取りへ、2 枚目からを空いているチャートの枠へ（エントリー時 →
-   * 決済時 → 追加）。振り分けは順だけで決める（AI を使わない）。1 枚なら readImage と同じ
+   * 決済時 → 追加）。振り分けは順だけで決める（AI を使わない）。1 枚なら readImage と同じ。dropped = 渡す前に入れなかった
+   * 枚数（写真の「共有」で API が返さなかった 9 枚目から。#78）。入らなかった枚数の 1 行に足す
    */
-  pickMany(files: readonly Blob[]): Promise<void>;
+  pickMany(files: readonly Blob[], dropped?: number): Promise<void>;
   /**
    * ［入れ替える］（#232）: まとめて選んだ明細が「明細として読めない」とき、明細と相手の枠（swapTargetOf）の画像を入れ替えて
    * 読み直す（ファイルの選択を開かない）。1 回だけ（押した後は組を解く）
@@ -1461,7 +1462,7 @@ export function createRecordController(deps: {
     return readStatement(file);
   };
 
-  const pickMany = async (files: readonly Blob[]) => {
+  const pickMany = async (files: readonly Blob[], dropped = 0) => {
     dropChartNotes();
     if (files.length <= 1) {
       if (files[0]) await readImage(files[0]);
@@ -1482,7 +1483,7 @@ export function createRecordController(deps: {
       dropBulk();
       const [statement] = files;
       bulk = statement ? { statement, slots: new Map() } : null;
-      set({ chartBlocked: CHART_LOCKED, bulkSlots: [], bulkDropped: files.length - 1 });
+      set({ chartBlocked: CHART_LOCKED, bulkSlots: [], bulkDropped: files.length - 1 + dropped });
       if (statement) await readStatement(statement);
       return;
     }
@@ -1493,7 +1494,7 @@ export function createRecordController(deps: {
       statement,
       plan.charts.map((c) => c.file),
       prevSlots,
-      plan.dropped,
+      plan.dropped + dropped,
     );
   };
 

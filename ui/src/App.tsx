@@ -21,6 +21,7 @@ import { DraftsContext, DraftsKeptContext, type DraftsValue } from './lib/drafts
 import { groupHref } from './lib/position-group';
 import { type Navigator, NavigatorContext, useCurrent } from './lib/router';
 import { hrefOf, type Route, titleOf } from './lib/routes';
+import { shareInbox } from './lib/share-inbox';
 import { createSheetsHost, SheetsContext } from './lib/sheets-context';
 import { applyTheme, type StorageLike, type Theme, writeTheme } from './lib/theme';
 import { createTradesCache, TradesCacheContext } from './lib/trades-cache';
@@ -356,6 +357,9 @@ export function App(props: AppProps) {
         unlinks.reset();
         chat.reset();
         tradesCache.clear();
+        // 写真の「共有」で受け取ってまだ記録する画面に入れていない画像も捨てる（#78。ログインの前に受け取った画像は、
+        // ログインの後に入れるので、門の signedOut では捨てない）
+        shareInbox.clear();
       })
       .then(() => nav.replace('/login'))
       .catch(() => setSignOutError(SIGN_OUT_FAILED))

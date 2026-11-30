@@ -414,6 +414,7 @@ export const CONSENT_SAVE_FAILED = '同意を保存できませんでした。�
 type PresetGroup =
   | 'home'
   | 'record'
+  | 'plan'
   | 'edit'
   | 'trades'
   | 'trade'
@@ -431,6 +432,7 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
     '計画どおりの勝ちと危ない勝ちの違いは何ですか',
     'R とは何ですか',
   ],
+  plan: ['適正の数量はどう計算していますか', '過剰リスクとは何ですか', '許容リスクとは何ですか'],
   record: [
     '未入力の欄を埋めるのを手伝ってください',
     '手数料の内訳はどう入れますか',
@@ -476,6 +478,7 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
 const PRESET_GROUP: Readonly<Record<ChatScreen, PresetGroup>> = {
   home: 'home',
   record: 'record',
+  plan: 'plan',
   trades: 'trades',
   review: 'review',
   reviewTable: 'review',

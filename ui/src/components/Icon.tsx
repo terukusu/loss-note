@@ -32,6 +32,7 @@ export type IconName =
   | 'more'
   | 'download'
   | 'sparkle'
+  | 'calc'
   | TapPictoName;
 
 const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
@@ -191,6 +192,13 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
     <>
       <circle cx="10.5" cy="10.5" r="6" />
       <path d="M15 15l5 5M8 10.5h5M10.5 8v5" />
+    </>
+  ),
+  // 入る前の計算（電卓: 角の丸い四角に表示の窓と 4 つのキー。#6）
+  calc: () => (
+    <>
+      <rect x="5" y="3.5" width="14" height="17" rx="2.5" />
+      <path d="M8.5 7h7M9 12h.01M15 12h.01M9 16.5h.01M15 16.5h.01" stroke-width="2.6" />
     </>
   ),
   // アプリの印: 下げたあと、決めた所で止まって上を向く線

@@ -19,6 +19,8 @@ export const PAGES = [
   // ホームの直近の取引は詰めた行（#128）。h1 は印と「損失ノート」、読み上げで「ホーム」
   { path: '/', h1: 'ホーム', wait: '.homerow' },
   { path: '/record', h1: '記録する' },
+  // 入る前の計算（#6。ホームの次の画面）
+  { path: '/plan', h1: '入る前の計算', wait: '#plan-entry' },
   { path: '/trades', h1: '取引', wait: '.traderow' },
   // 振り返りのタブ（#128 で作り直した）と次の画面「数で見る」
   { path: '/review', h1: '振り返り', wait: '.review' },

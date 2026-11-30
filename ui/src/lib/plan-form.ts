@@ -1,0 +1,222 @@
+// 入る前の計算の画面（#6・設計書 7.4・9.2・C100）の純関数。DOM・通信に触れない。保存しない計算機なので、下書き → 欄の誤り・
+// 出すもの（適正の数量・リスク・知らせ）の表示の形だけを作る。計算は core の `preEntryRisk`（5.2 の式・5.3 の 2%）
+import { compareInstruments } from '../../../core/instrument-name';
+import { type PreEntryResult, preEntryRisk, type QuantityRisk } from '../../../core/pre-entry';
+import {
+  type AccountRecord,
+  DEFAULT_ACCOUNT_ID,
+  type InstrumentRecord,
+  type StoredTrade,
+} from '../../../core/record';
+import type { Side } from '../../../core/trade';
+import { accountLine, currencyOfAccount, defaultAccountId, findAccount } from './accounts';
+import { unitOf } from './currency';
+import { formatAmount, formatPct, formatQuantity } from './format';
+import { MAX_ABS, MSG, parseNum } from './record-form';
+
+export const PLAN_TEXT = {
+  title: '入る前の計算',
+  /** 画面の先頭の 1 行（記録ではないことを言う） */
+  lead: 'LC から数量を決めます。保存はしません。',
+  /** ホームの見出しの行のボタンの読み上げの名前 */
+  entry: '入る前の計算',
+  empty: 'イン と LC を入れると、適正の数量が表示されます',
+  noLc: 'LC を決めずに入ると、負けたときは C 極悪な損失になります',
+  noCapital: '口座の資金が未設定なので、適正の数量とリスク（%）は表示されません',
+  noCapitalLink: '口座の資金を設定する',
+  needFx: '為替を入れると計算します',
+  tooSmall: '最小の数量でも許容リスクを超えます',
+  over: '過剰リスク（2% 超え）',
+  unsetCurrency: '価格の通貨が未設定なので、口座の通貨と同じとして計算しています',
+  noInstrument: '数量を計算できる銘柄がありません（オプションは計算しません）',
+  instrumentLabel: '銘柄',
+  sideLabel: '向き',
+  entryLabel: 'イン',
+  lcLabel: 'LC',
+  lcHint: '思惑が外れたと確認できる価格',
+  quantityLabel: '数量（任意）',
+  quantityHint: '入れると、その数量のリスクを表示します',
+  suggestedLabel: '適正の数量',
+} as const;
+
+export interface PlanDraft {
+  readonly accountId: string;
+  readonly instrumentId: string;
+  readonly side: Side;
+  readonly entry: string;
+  readonly lc: string;
+  readonly lcNone: boolean;
+  readonly fx: string;
+  readonly quantity: string;
+}
+
+export interface PlanContext {
+  readonly accounts: readonly AccountRecord[];
+  readonly instruments: readonly InstrumentRecord[];
+}
+
+/** 選べる銘柄（オプションの形を除く = 数量でなく足の枚数の組で持つ。5.7）。一覧の並び */
+export function planInstruments(list: readonly InstrumentRecord[]): InstrumentRecord[] {
+  return list.filter((i) => i.productForm !== 'option').sort(compareInstruments);
+}
+
+/**
+ * 開いたときの下書き: 口座 = 最後に記録した取引の口座（一覧に無ければ既定の口座）、銘柄 = その取引の銘柄（選べなければ一覧の先頭）、
+ * L、ほかは空
+ */
+export function initialPlanDraft(last: readonly StoredTrade[], ctx: PlanContext): PlanDraft {
+  const choices = planInstruments(ctx.instruments);
+  const lastTrade = last.reduce<StoredTrade | undefined>(
+    (a, t) => (a === undefined || t.createdAt > a.createdAt ? t : a),
+    undefined,
+  );
+  const lastId = lastTrade?.record.instrumentId;
+  const instrumentId = choices.some((i) => i.id === lastId)
+    ? (lastId ?? '')
+    : (choices[0]?.id ?? '');
+  return {
+    accountId: defaultAccountId(last, ctx.accounts),
+    instrumentId,
+    side: 'L',
+    entry: '',
+    lc: '',
+    lcNone: false,
+    fx: '',
+    quantity: '',
+  };
+}
+
+export type PlanField = 'entry' | 'lc' | 'fx' | 'quantity';
+export type PlanErrors = Partial<Record<PlanField, string>>;
+
+/** ある数量のリスクの 1 行（「2,000円 · 1.0%」。資金が無ければ額だけ） */
+export interface RiskLine {
+  readonly quantity: string;
+  readonly risk: string;
+  readonly over: boolean;
+}
+
+export type PlanResult =
+  | { readonly kind: 'noInstrument' }
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'noLc' }
+  | { readonly kind: 'invalid' }
+  | { readonly kind: 'needFx' }
+  | {
+      readonly kind: 'ok';
+      /** 適正の数量（資金があるときだけ） */
+      readonly suggested?: RiskLine;
+      /** 提案が 0 のとき、最小の数量のリスク */
+      readonly minimum?: RiskLine;
+      /** 入れた数量のリスク */
+      readonly entered?: RiskLine;
+      /** 資金が未設定 */
+      readonly noCapital: boolean;
+    };
+
+export interface PlanView {
+  readonly instruments: readonly InstrumentRecord[];
+  readonly accountId: string;
+  readonly currency: string;
+  /** 口座の 1 行（「200,000円 · 許容 1%」） */
+  readonly accountText: string;
+  /** 為替の欄を出すか（価格の通貨が決まっていて口座の通貨と違うときだけ。C43） */
+  readonly fxShown: boolean;
+  /** 為替の欄の名前（「為替（1 USD = 円）」） */
+  readonly fxLabel: string;
+  /** 価格の通貨が未設定の銘柄の 1 行 */
+  readonly currencyNote: string | null;
+  readonly errors: PlanErrors;
+  readonly result: PlanResult;
+}
+
+type Num =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'bad'; readonly error: string }
+  | {
+      readonly kind: 'ok';
+      readonly value: number;
+    };
+
+/** 正の数の欄（空 = empty。読めない・0 以下・大きすぎは誤りの文） */
+function positiveField(raw: string): Num {
+  if (raw.trim() === '') return { kind: 'empty' };
+  const p = parseNum(raw);
+  if (!p.ok) return { kind: 'bad', error: MSG.notNumber };
+  if (!(p.value > 0)) return { kind: 'bad', error: MSG.notPositive };
+  if (p.value > MAX_ABS) return { kind: 'bad', error: MSG.tooLarge };
+  return { kind: 'ok', value: p.value };
+}
+
+function lineOf(q: QuantityRisk, currency: string): RiskLine {
+  const amount = formatAmount(q.riskYen, currency);
+  const risk = q.riskPct === undefined ? amount : `${amount} · ${formatPct(q.riskPct)}`;
+  return { quantity: formatQuantity(q.quantity), risk, over: q.over === true };
+}
+
+function resultOf(r: PreEntryResult, currency: string): PlanResult {
+  return {
+    kind: 'ok',
+    ...(r.suggested ? { suggested: lineOf(r.suggested, currency) } : {}),
+    ...(r.minimum ? { minimum: lineOf(r.minimum, currency) } : {}),
+    ...(r.entered ? { entered: lineOf(r.entered, currency) } : {}),
+    noCapital: r.allowance === undefined,
+  };
+}
+
+/** 下書きを読む（打つたびに呼ぶ）。誤りは欄ごと、出すものは 1 つ */
+export function readPlan(draft: PlanDraft, ctx: PlanContext): PlanView {
+  const instruments = planInstruments(ctx.instruments);
+  const accountId = findAccount(draft.accountId, ctx.accounts)
+    ? draft.accountId
+    : DEFAULT_ACCOUNT_ID;
+  const account = findAccount(accountId, ctx.accounts);
+  const currency = account ? currencyOfAccount(account) : 'JPY';
+  const accountText = account
+    ? accountLine(account)
+    : accountLine({ capitalYen: null, riskTolerancePct: 1 });
+  const instrument = instruments.find((i) => i.id === draft.instrumentId) ?? instruments[0];
+  const priceCurrency = instrument?.priceCurrency ?? null;
+  const fxShown = priceCurrency !== null && priceCurrency !== currency;
+  const fxLabel = `為替（1 ${priceCurrency ?? ''} = ${unitOf(currency)}）`;
+  const currencyNote =
+    instrument !== undefined && priceCurrency === null ? PLAN_TEXT.unsetCurrency : null;
+  const view = { instruments, accountId, currency, accountText, fxShown, fxLabel, currencyNote };
+
+  const errors: Record<string, string> = {};
+  const entry = positiveField(draft.entry);
+  const lc = draft.lcNone ? ({ kind: 'empty' } as const) : positiveField(draft.lc);
+  const fx = fxShown ? positiveField(draft.fx) : ({ kind: 'ok', value: 1 } as const);
+  const quantity = positiveField(draft.quantity);
+  for (const [field, n] of [
+    ['entry', entry],
+    ['lc', lc],
+    ['fx', fx],
+    ['quantity', quantity],
+  ] as const) {
+    if (n.kind === 'bad') errors[field] = n.error;
+  }
+  // LC の向き（C11）。イン・LC がそろってから
+  if (entry.kind === 'ok' && lc.kind === 'ok') {
+    const ok = draft.side === 'L' ? lc.value < entry.value : lc.value > entry.value;
+    if (!ok) errors.lc = MSG.lcDirection(draft.side);
+  }
+  const done = (result: PlanResult): PlanView => ({ ...view, errors, result });
+  if (instrument === undefined) return done({ kind: 'noInstrument' });
+  if (draft.lcNone) return done({ kind: 'noLc' });
+  if (Object.keys(errors).length > 0) return done({ kind: 'invalid' });
+  if (entry.kind !== 'ok' || lc.kind !== 'ok') return done({ kind: 'empty' });
+  if (fx.kind !== 'ok') return done({ kind: 'needFx' });
+  const r = preEntryRisk({
+    side: draft.side,
+    entryPrice: entry.value,
+    lc: lc.value,
+    ...(account?.capitalYen != null ? { capitalYen: account.capitalYen } : {}),
+    riskTolerancePct: account?.riskTolerancePct ?? 1,
+    multiplier: instrument.multiplier,
+    quantityStep: instrument.quantityStep,
+    fx: fx.value,
+    ...(quantity.kind === 'ok' ? { quantity: quantity.value } : {}),
+  });
+  return done(r ? resultOf(r, currency) : { kind: 'invalid' });
+}

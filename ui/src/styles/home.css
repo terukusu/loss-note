@@ -44,6 +44,14 @@
   height: 62%;
 }
 
+.homehead__end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  /* アイコンのボタン（当たり 44px）で見出しの行を高くしない: 上下の余りを負の余白で打ち消す */
+  margin-block: calc((var(--fs-lg) * 1.6 - var(--tap)) / 2);
+}
+
 .homehead__date {
   color: var(--ink-2);
   font-size: var(--fs-sm);

@@ -417,7 +417,7 @@ export const DEFAULT_INSTRUMENT: InstrumentSnapshot = {
 /** API の入力の上限（api/src/loss_note_api/schema.py と同じ） */
 export const MAX_ABS = 1e12;
 export const NAME_MAX = 40;
-const BROKEN_CONDITION_MAX = 200;
+export const BROKEN_CONDITION_MAX = 200;
 
 export const MISSING_LABEL = {
   instrumentName: '銘柄',

@@ -102,7 +102,9 @@ export function requestMessages(messages: readonly ChatMessage[]): ChatMessage[]
 
 // ── 文脈 ──
 
-export type ChatScreen = Exclude<RouteName, 'login' | 'parts'>;
+// 保有中の確認（planHold。#7）は会話の画面の名前を足さず、入る前の計算（plan）として送る（会話の指示の長さ = 予約額の天井の余りが
+// ほとんど無い。#6）
+export type ChatScreen = Exclude<RouteName, 'login' | 'parts' | 'planHold'>;
 
 /** 送る前に画面が計算する読むだけの道具（#305。名前と入力） */
 export interface PrecomputeCall {
@@ -167,6 +169,8 @@ export function chatContextOf(route: Route, search = '', now?: number): ChatCont
       };
     case 'tradeGroup':
       return { screen: route.name, groupId: route.id, ...today };
+    case 'planHold':
+      return { screen: 'plan', ...today };
     default:
       return REVIEW_SCREENS.has(route.name)
         ? {

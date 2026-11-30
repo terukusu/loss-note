@@ -21,6 +21,7 @@ import { DraftsContext, DraftsKeptContext, type DraftsValue } from './lib/drafts
 import { FormContext, SplitPaneContext } from './lib/form-context';
 import type { FormFactor } from './lib/form-factor';
 import { readForm, watchForm } from './lib/form-factor-watch';
+import { createPlanMemory, PlanMemoryContext } from './lib/plan-memory';
 import { groupHref } from './lib/position-group';
 import { type Navigator, NavigatorContext, useCurrent } from './lib/router';
 import { hrefOf, type Route, titleOf } from './lib/routes';
@@ -37,6 +38,7 @@ import { Glossary } from './pages/Glossary';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Plan } from './pages/Plan';
+import { PlanHold } from './pages/PlanHold';
 import { Record } from './pages/Record';
 import { Review, ReviewTablePage } from './pages/Review';
 import { ReviewNotesPage } from './pages/ReviewNotes';
@@ -99,6 +101,8 @@ export function Page(p: PageProps) {
       return <Record />;
     case 'plan':
       return <Plan />;
+    case 'planHold':
+      return <PlanHold />;
     case 'trades':
       return p.split ? <TradesSplit id={null} detail={paneDetail} /> : <Trades />;
     case 'review':
@@ -286,6 +290,8 @@ export function App(props: AppProps) {
   const [delState, setDelState] = useState<DeletionsState>(deletions.getState());
   // 取引の一覧の読み込み済みの分と位置（Issue #87）: 戻るで一覧に戻ったときに使う。ログインしていなければ空にする
   const tradesCache = useMemo(() => createTradesCache(), []);
+  // 入る前の計算の入力（タブの記憶だけ。保有中の確認が引用する。#7）
+  const planMemory = useMemo(() => createPlanMemory(), []);
   useEffect(() => deletions.subscribe(setDelState), [deletions]);
   const [draftState, setDraftState] = useState<DraftsState>(drafts.getState());
   useEffect(() => drafts.subscribe(setDraftState), [drafts]);
@@ -350,14 +356,17 @@ export function App(props: AppProps) {
 
   useEffect(() => session.subscribe(setAuth), [session]);
   useEffect(() => {
-    if (auth.kind !== 'signedIn') tradesCache.clear();
+    if (auth.kind !== 'signedIn') {
+      tradesCache.clear();
+      planMemory.clear();
+    }
     // ログアウトした（ログインが切れたを含む）: 書きかけを全部捨てる（次の利用者に見せない。R7）
     if (auth.kind === 'signedOut') {
       drafts.reset();
       unlinks.reset();
       chat.reset();
     }
-  }, [auth.kind, tradesCache, drafts, unlinks, chat]);
+  }, [auth.kind, tradesCache, planMemory, drafts, unlinks, chat]);
   useEffect(() => forbiddenFlag.subscribe(setForbidden), []);
   // 使えないアカウント（#43）: ログイン・ログアウトで旗を下ろし、ログインしたら 1 度だけ読んで確かめる
   // （ホームは /api を読まないので、403 をすぐ受けて「このアカウントでは使えません」を出す。forbidden.ts）
@@ -404,6 +413,7 @@ export function App(props: AppProps) {
         unlinks.reset();
         chat.reset();
         tradesCache.clear();
+        planMemory.clear();
         // 写真の「共有」で受け取ってまだ記録する画面に入れていない画像も捨てる（#78。ログインの前に受け取った画像は、
         // ログインの後に入れるので、門の signedOut では捨てない）
         shareInbox.clear();
@@ -577,31 +587,33 @@ export function App(props: AppProps) {
             <DraftsContext.Provider value={draftsValue}>
               <DraftsKeptContext.Provider value={draftState.kept}>
                 <TradesCacheContext.Provider value={tradesCache}>
-                  <SheetsContext.Provider value={sheets}>
-                    <UnlinksContext.Provider
-                      value={{
-                        done: (label, b) => {
-                          focusUndo.current = UNLINK_UNDO_ID;
-                          unlinks.done(label, b);
-                        },
-                      }}
-                    >
-                      {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
-                      <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
-                        {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
-                        <ChatHost
-                          controller={chat}
-                          context={chatContext}
-                          pathKey={hrefOf(route)}
-                          resume={cur.resume}
-                        >
-                          <FillHostContext.Provider value={fillHost}>
-                            {body}
-                          </FillHostContext.Provider>
-                        </ChatHost>
-                      </InfoHost>
-                    </UnlinksContext.Provider>
-                  </SheetsContext.Provider>
+                  <PlanMemoryContext.Provider value={planMemory}>
+                    <SheetsContext.Provider value={sheets}>
+                      <UnlinksContext.Provider
+                        value={{
+                          done: (label, b) => {
+                            focusUndo.current = UNLINK_UNDO_ID;
+                            unlinks.done(label, b);
+                          },
+                        }}
+                      >
+                        {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
+                        <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
+                          {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
+                          <ChatHost
+                            controller={chat}
+                            context={chatContext}
+                            pathKey={hrefOf(route)}
+                            resume={cur.resume}
+                          >
+                            <FillHostContext.Provider value={fillHost}>
+                              {body}
+                            </FillHostContext.Provider>
+                          </ChatHost>
+                        </InfoHost>
+                      </UnlinksContext.Provider>
+                    </SheetsContext.Provider>
+                  </PlanMemoryContext.Provider>
                 </TradesCacheContext.Provider>
               </DraftsKeptContext.Provider>
             </DraftsContext.Provider>

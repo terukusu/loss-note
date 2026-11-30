@@ -75,6 +75,8 @@ const draftOf = (over: Partial<PlanDraft>): PlanDraft => ({
   lcNone: false,
   fx: '',
   quantity: '',
+  timeframe: '',
+  brokenCondition: '',
   ...over,
 });
 

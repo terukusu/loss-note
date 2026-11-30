@@ -1,9 +1,11 @@
 // 入る前の計算（#6・C100）の通信と状態。DOM を持たない。読むだけ（GET 3 本: 最後に記録した取引 1 件・銘柄・口座）で、
-// 書く要求を送らない（保存しない計算機。AC-8）。下書きは画面を離れたら捨てる（書きかけの置き場に入れない）。
+// 書く要求を送らない（保存しない計算機。AC-8）。下書きは書きかけの置き場に入れず、渡されたときだけタブの記憶（plan-memory.ts）に
+// 写して、画面を離れて戻ったときと保有中の確認（#7）が使う。
 // 失敗は決まった文言だけ（ログインが切れた / 読み込めなかった）
 import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../../core/record';
 import { sortAccounts } from './accounts';
 import { initialPlanDraft, type PlanContext, type PlanDraft } from './plan-form';
+import type { PlanMemory } from './plan-memory';
 import { type ApiFn, AUTH_EXPIRED, createRequest, Failed, getJson, kindOf } from './request';
 import { tradesPath } from './trade-pages';
 
@@ -24,7 +26,13 @@ export interface PlanController {
   dispose(): void;
 }
 
-export function createPlanController(deps: { readonly api: ApiFn }): PlanController {
+export function createPlanController(deps: {
+  readonly api: ApiFn;
+  /** タブの記憶（#7）。あれば読めたときにその下書きで開き、値を変えるたびに写す */
+  readonly memory?: PlanMemory;
+  readonly now?: () => number;
+}): PlanController {
+  const now = deps.now ?? Date.now;
   const request = createRequest(deps.api);
   let state: PlanState = { phase: 'loading' };
   let disposed = false;
@@ -53,7 +61,9 @@ export function createPlanController(deps: { readonly api: ApiFn }): PlanControl
       }
       if (mine !== seq) return;
       const ctx: PlanContext = { accounts: sortAccounts(a.items), instruments: i.items };
-      set({ phase: 'ready', ctx, draft: initialPlanDraft(t.items, ctx) });
+      // 覚えている下書きがあればそれで開く（口座・銘柄が消えていれば readPlan が既定へ倒す）
+      const kept = deps.memory?.get();
+      set({ phase: 'ready', ctx, draft: kept ? kept.draft : initialPlanDraft(t.items, ctx) });
     } catch (e) {
       if (mine !== seq) return;
       const auth = kindOf(e) === 'auth';
@@ -73,7 +83,9 @@ export function createPlanController(deps: { readonly api: ApiFn }): PlanControl
     load,
     update(field, value) {
       if (state.phase !== 'ready') return;
-      set({ ...state, draft: { ...state.draft, [field]: value } });
+      const draft = { ...state.draft, [field]: value };
+      set({ ...state, draft });
+      deps.memory?.set({ draft, ctx: state.ctx, at: now() });
     },
     dispose() {
       disposed = true;

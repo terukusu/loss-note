@@ -138,6 +138,9 @@ export function bootStack(href: string, opts: RouteOptions): string[] {
     case 'settingsEmotions':
     case 'settingsExport':
       return ['/', '/settings', href];
+    case 'planHold':
+      // 保有中の確認（#7）は入る前の計算の次の画面
+      return ['/', '/plan', href];
     case 'reviewNotes':
       // 気づき（#86）は期間を持たない: 根は既定の期間の振り返り
       return ['/', '/review', href];

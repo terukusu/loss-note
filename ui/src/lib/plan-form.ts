@@ -9,11 +9,18 @@ import {
   type InstrumentRecord,
   type StoredTrade,
 } from '../../../core/record';
-import type { Side } from '../../../core/trade';
+import type { Side, Timeframe } from '../../../core/trade';
 import { accountLine, currencyOfAccount, defaultAccountId, findAccount } from './accounts';
 import { unitOf } from './currency';
 import { formatAmount, formatPct, formatQuantity } from './format';
-import { MAX_ABS, MSG, parseNum } from './record-form';
+import {
+  BROKEN_CONDITION_MAX as BROKEN_MAX,
+  hasBadChar,
+  lengthOf,
+  MAX_ABS,
+  MSG,
+  parseNum,
+} from './record-form';
 
 export const PLAN_TEXT = {
   title: '入る前の計算',
@@ -43,6 +50,13 @@ export const PLAN_TEXT = {
   quantityLabel: '数量（任意）',
   quantityHint: '入れると、その数量のリスクを表示します',
   suggestedLabel: '適正の数量',
+  /** 根拠の足と崩れの条件（任意。保有中の確認が引用する。#7） */
+  timeframeLabel: '根拠の足（任意）',
+  timeframeNone: '指定なし',
+  brokenLabel: '根拠が崩れる条件（任意）',
+  brokenPlaceholder: '例: 押し目の安値を割ったら',
+  /** 答えの下の保有中の確認への行（#7） */
+  holdLink: '保有中に変えたくなったら',
 } as const;
 
 export interface PlanDraft {
@@ -54,6 +68,10 @@ export interface PlanDraft {
   readonly lcNone: boolean;
   readonly fx: string;
   readonly quantity: string;
+  /** 根拠の足（任意。'' = 選ばない。#7） */
+  readonly timeframe: Timeframe | '';
+  /** 根拠が崩れる条件の一言（任意。記録する画面と同じ規則。#7） */
+  readonly brokenCondition: string;
 }
 
 export interface PlanContext {
@@ -89,10 +107,12 @@ export function initialPlanDraft(last: readonly StoredTrade[], ctx: PlanContext)
     lcNone: false,
     fx: '',
     quantity: '',
+    timeframe: '',
+    brokenCondition: '',
   };
 }
 
-export type PlanField = 'entry' | 'lc' | 'fx' | 'quantity';
+export type PlanField = 'entry' | 'lc' | 'fx' | 'quantity' | 'brokenCondition';
 export type PlanErrors = Partial<Record<PlanField, string>>;
 
 /** ある数量のリスクの 1 行（「2,000円 · 1.0%」。資金が無ければ額だけ） */
@@ -205,12 +225,20 @@ export function readPlan(draft: PlanDraft, ctx: PlanContext): PlanView {
   ] as const) {
     if (n.kind === 'bad') errors[field] = n.error;
   }
+  // 崩れの条件の一言（記録する画面と同じ規則。答えは止めない）
+  const broken = draft.brokenCondition.trim();
+  const brokenError =
+    lengthOf(broken) > BROKEN_MAX || hasBadChar(broken) ? MSG.brokenConditionInvalid : null;
   // LC の向き（C11）。イン・LC がそろってから
   if (entry.kind === 'ok' && lc.kind === 'ok') {
     const ok = draft.side === 'L' ? lc.value < entry.value : lc.value > entry.value;
     if (!ok) errors.lc = MSG.lcDirection(draft.side);
   }
-  const done = (result: PlanResult): PlanView => ({ ...view, errors, result });
+  const done = (result: PlanResult): PlanView => ({
+    ...view,
+    errors: brokenError ? { ...errors, brokenCondition: brokenError } : errors,
+    result,
+  });
   if (instrument === undefined) return done({ kind: 'noInstrument' });
   if (draft.lcNone) return done({ kind: 'noLc' });
   if (Object.keys(errors).length > 0) return done({ kind: 'invalid' });
@@ -269,4 +297,78 @@ export function planStatusText(result: PlanResult): string {
       return parts.join('。');
     }
   }
+}
+
+/** 保有中の確認（#7）が引用する入る前の計画（数と言葉）。答えが出ている計画だけ */
+export interface PlanFacts {
+  readonly instrumentName: string;
+  readonly side: Side;
+  readonly entry: number;
+  readonly lc: number;
+  /** 為替（価格の通貨 = 口座の通貨・未設定なら 1） */
+  readonly fx: number;
+  readonly multiplier: number;
+  /** 入れた数量、無ければ適正の数量（0 は無し） */
+  readonly quantity?: number;
+  readonly quantitySource?: 'entered' | 'suggested';
+  readonly capitalYen?: number;
+  /** 口座の通貨 */
+  readonly currency: string;
+  readonly timeframe: Timeframe | null;
+  /** 崩れの条件の一言（前後の空白を除く。空・誤りなら ''） */
+  readonly brokenCondition: string;
+}
+
+/** 下書きから保有中の確認の計画を作る（答えが出ていない = イン・LC がそろっていない・LC なし・誤りがあるなら無し） */
+export function planFacts(draft: PlanDraft, ctx: PlanContext): PlanFacts | undefined {
+  const view = readPlan(draft, ctx);
+  if (view.result.kind !== 'ok') return undefined;
+  const instrument =
+    view.instruments.find((i) => i.id === draft.instrumentId) ?? view.instruments[0];
+  const account = findAccount(view.accountId, ctx.accounts);
+  const num = (raw: string) => {
+    const p = parseNum(raw);
+    return p.ok ? p.value : undefined;
+  };
+  const entry = num(draft.entry);
+  const lc = num(draft.lc);
+  const fx = view.fxShown ? num(draft.fx) : 1;
+  if (instrument === undefined || entry === undefined || lc === undefined || fx === undefined) {
+    return undefined;
+  }
+  const capitalYen = account?.capitalYen ?? undefined;
+  const entered = draft.quantity.trim() === '' ? undefined : num(draft.quantity);
+  const suggested =
+    entered === undefined
+      ? preEntryRisk({
+          side: draft.side,
+          entryPrice: entry,
+          lc,
+          ...(capitalYen != null ? { capitalYen } : {}),
+          riskTolerancePct: account?.riskTolerancePct ?? 1,
+          multiplier: instrument.multiplier,
+          quantityStep: instrument.quantityStep,
+          fx,
+        })?.suggested?.quantity
+      : undefined;
+  const quantity =
+    entered !== undefined
+      ? { quantity: entered, quantitySource: 'entered' as const }
+      : suggested !== undefined && suggested > 0
+        ? { quantity: suggested, quantitySource: 'suggested' as const }
+        : {};
+  const broken = draft.brokenCondition.trim();
+  return {
+    instrumentName: instrument.name,
+    side: draft.side,
+    entry,
+    lc,
+    fx,
+    multiplier: instrument.multiplier,
+    ...quantity,
+    ...(capitalYen != null && capitalYen > 0 ? { capitalYen } : {}),
+    currency: view.currency,
+    timeframe: draft.timeframe === '' ? null : draft.timeframe,
+    brokenCondition: view.errors.brokenCondition ? '' : broken,
+  };
 }

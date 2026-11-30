@@ -180,20 +180,29 @@ function heldPastOption(t: TradeInput, o: HeldOptions): boolean {
   return !gapRescued(t, o);
 }
 
+/**
+ * 足すインが、それまでのエントリーの数量で重みを付けた平均のインより不利か（ナンピン。L は下・S は上。同じ値は含まない。5.3）。
+ * 保有中の確認（#7）の誘惑ガードも同じ定義を使う
+ */
+export function isAveragingDown(
+  side: TradeInput['side'],
+  prior: readonly { readonly price: number; readonly quantity: number }[],
+  addedPrice: number,
+): boolean {
+  const s = signOf(side);
+  // Σ 数量_j × s(イン_j − 追加のイン) > 0 ⇔ 平均より不利（同じ値は 0 でナンピンにしない）
+  let diff = 0;
+  for (const e of prior) diff += e.quantity * s * (e.price - addedPrice);
+  return diff > 0;
+}
+
 /** 2 つ目以降のエントリーで、それまでの数量の重み付き平均のインより不利に足したもの（ナンピン） */
 function averagingDownIndexes(t: TradeInput): number[] {
-  const s = signOf(t.side);
   const found: number[] = [];
   for (let i = 1; i < t.entries.length; i++) {
     const added = t.entries[i];
     if (added === undefined) continue;
-    // Σ 数量_j × s(イン_j − 追加のイン) > 0 ⇔ 平均より不利（同じ値は 0 でナンピンにしない）
-    let diff = 0;
-    for (let j = 0; j < i; j++) {
-      const e = t.entries[j];
-      if (e !== undefined) diff += e.quantity * s * (e.price - added.price);
-    }
-    if (diff > 0) found.push(i);
+    if (isAveragingDown(t.side, t.entries.slice(0, i), added.price)) found.push(i);
   }
   return found;
 }

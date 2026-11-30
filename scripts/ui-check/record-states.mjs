@@ -504,8 +504,9 @@ export const RECORD_STATES = [
       await p.locator(READ_DONE).first().waitFor();
       await p.locator('#record-to-input').click();
       await p.locator('#record-statement-remove').click();
+      // 1 段目の枠の 1 行（閉じている取引の欄のシートの中にも同じ 1 行がある。#339）
       await p
-        .locator('.rin__removed', {
+        .locator('.rin__card .rin__removed', {
           hasText: '明細の値を削除しました。LC・一言・タップ・チャートは残っています',
         })
         .waitFor();

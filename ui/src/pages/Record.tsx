@@ -2356,7 +2356,7 @@ function StageInput(p: RecordViewProps) {
         </h2>
         <p class="rin__lead">{filled ? STAGE1_LEAD_FILLED : STAGE1_LEAD}</p>
         {/* 共有から受け取れなかった 1 行（#78）。読み上げの領域は常に置き、中身だけを入れ替える（空なら高さ 0） */}
-        <p class="rin__notice" role="status">
+        <p class="rin__share" role="status">
           {p.shareNotice ?? ''}
         </p>
       </div>

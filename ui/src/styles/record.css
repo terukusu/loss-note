@@ -783,7 +783,7 @@
 }
 
 /* 写真の「共有」から受け取れなかった 1 行（#78）。空のときは読み上げの領域だけ残して場所を取らない */
-.rin__notice {
+.rin__share {
   margin: 0;
   font-size: var(--fs-sm);
   line-height: 1.45;
@@ -791,7 +791,7 @@
   overflow-wrap: anywhere;
 }
 
-.rin__notice:empty {
+.rin__share:empty {
   position: absolute;
   width: 1px;
   height: 1px;

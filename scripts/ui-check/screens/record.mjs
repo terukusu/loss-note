@@ -2729,7 +2729,7 @@ export async function flows(kit) {
         await p.setViewportSize({ width: 360, height: 780 });
         await openShared(c, p, { images: [], dropped: 0, error: 'tooLarge' });
         await p.locator('#record-manual').waitFor({ state: 'visible', timeout: 15000 });
-        const notice = p.locator('.rin__notice');
+        const notice = p.locator('.rin__share');
         await expectPollAsync(
           async () => ((await notice.textContent()) ?? '').includes('大きすぎて'),
           '受け取れなかった 1 行',

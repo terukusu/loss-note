@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SHARE_MAX_IMAGES, SHARE_PATH, SHARE_PAYLOAD_ID } from '../../ui/src/lib/share-target';
 import { readTokens } from './helpers/css-tokens';
 
 /**
@@ -145,16 +146,33 @@ describe('manifest（#77）', () => {
     expect(String(manifest.background_color).toLowerCase()).toBe(DARK_BG);
   });
 
-  it('AC-1: 外のオリジン・fullscreen・minimal-ui・サービスワーカー・共有の受け口の語が無い', () => {
+  it('AC-1: 外のオリジン・fullscreen・minimal-ui・サービスワーカーの語が無い', () => {
     for (const word of [
       /https?:\/\//i,
       /\/\/[a-z0-9]/i,
       /fullscreen/i,
       /minimal-ui/i,
       /serviceworker/i,
-      /share_target/i,
     ])
       expect(manifestText).not.toMatch(word);
+  });
+
+  // 写真の「共有」（#78・ADR-0030）: 受け口は同じオリジンの /share に POST・multipart で画像のファイルだけ（文字・URL は受けない）。
+  // 受け口の名前は API の share_target.py（SHARE_PATH・FILES_PART）と画面の share-target.ts と同じ
+  it('#78 AC-1: 共有の受け口（POST /share・multipart・画像のファイル images）', () => {
+    expect(manifest.share_target).toEqual({
+      action: SHARE_PATH,
+      method: 'POST',
+      enctype: 'multipart/form-data',
+      params: {
+        files: [{ name: 'images', accept: ['image/png', 'image/jpeg', 'image/webp', 'image/*'] }],
+      },
+    });
+    const api = text('../../api/src/loss_note_api/share_target.py');
+    expect(api).toContain(`SHARE_PATH = "${SHARE_PATH}"`);
+    expect(api).toContain('FILES_PART = "images"');
+    expect(api).toContain(`PAYLOAD_ID = "${SHARE_PAYLOAD_ID}"`);
+    expect(api).toContain(`MAX_IMAGES = ${SHARE_MAX_IMAGES}`);
   });
 
   it('AC-2: icons は通常の形とマスクできる形の 192・512 の 4 つ（同じオリジンのパス）', () => {

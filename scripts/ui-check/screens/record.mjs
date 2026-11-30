@@ -2677,4 +2677,74 @@ export async function flows(kit) {
     }
     return out.join(' / ');
   });
+
+  // SH1（#78・ADR-0030）: 写真の「共有」。本番は API が POST /share の応答の index.html に画像を差し込む。ここでは受け口の URL
+  // （/share）の文書を、開発サーバーの index.html に同じ形の差し込みを足したものに置き換えて開く（POST と OS の共有の画面は
+  // 本番の AC-8）。1 枚 = 読み込みの後に明細の読み取り → 2 段目・URL は /record・差し込みの要素は残らない。大きすぎた = 1 段目に
+  // 受け取れなかった 1 行（幅 360 で横スクロール 0）・読み取りは始めない
+  await check('SH1', async () => {
+    const out = [];
+    const openShared = async (c, p, payload) => {
+      await c.route('**/share', async (route) => {
+        if (route.request().resourceType() !== 'document') return route.continue();
+        const res = await route.fetch({ url: `${base}/` });
+        const html = (await res.text()).replace(
+          '</body>',
+          `<script type="application/json" id="shared-images">${JSON.stringify(payload).replace(/</g, '\\u003c')}</script></body>`,
+        );
+        await route.fulfill({ status: 200, contentType: 'text/html', body: html });
+      });
+      await p.goto(`${base}/share`);
+      await waitReady(p, '記録する');
+    };
+    const path = (p) => new URL(p.url()).pathname;
+    {
+      const { c, p, fake, errors } = await recordContext();
+      try {
+        await p.setViewportSize({ width: 360, height: 780 });
+        await p.goto(`${base}/`);
+        await waitReady(p, 'ホーム');
+        const bytes = Buffer.from(await makeImage(p, STATEMENT_SPEC, 'bytes'));
+        fake.read = { status: 200, rows: [READ_E1], holdMs: 0 };
+        await openShared(c, p, {
+          images: [{ type: 'image/png', data: bytes.toString('base64') }],
+          dropped: 0,
+          error: null,
+        });
+        await p.locator('#record-lc').waitFor({ state: 'visible', timeout: 15000 });
+        await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+        expectEq(path(p), '/record', '共有で開いた URL');
+        expectEq(await p.locator('#shared-images').count(), 0, '差し込みの要素');
+        const reads = fake.reads.length;
+        expectEq(reads, 1, '明細の読み取りの回数');
+        expectEq(errors.length, 0, 'ページのエラー（1 枚）');
+        out.push('1 枚: 2 段目・明細を読み取り 1 回・URL /record');
+      } finally {
+        await c.close();
+      }
+    }
+    {
+      const { c, p, fake, errors } = await recordContext();
+      try {
+        await p.setViewportSize({ width: 360, height: 780 });
+        await openShared(c, p, { images: [], dropped: 0, error: 'tooLarge' });
+        await p.locator('#record-manual').waitFor({ state: 'visible', timeout: 15000 });
+        const notice = p.locator('.rin__notice');
+        await expectPollAsync(
+          async () => ((await notice.textContent()) ?? '').includes('大きすぎて'),
+          '受け取れなかった 1 行',
+        );
+        const m = await measure(p, false, TAP);
+        expectEq(m.h, 0, '幅 360 の横スクロール');
+        const reads = fake.reads.length;
+        expectEq(reads, 0, '読み取りの回数（大きすぎた）');
+        expectEq(path(p), '/record', '大きすぎたときの URL');
+        expectEq(errors.length, 0, 'ページのエラー（大きすぎた）');
+        out.push('大きすぎた: 1 段目に 1 行・横 0・読み取り 0');
+      } finally {
+        await c.close();
+      }
+    }
+    return out.join(' / ');
+  });
 }

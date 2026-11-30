@@ -13,6 +13,12 @@
 // exit.fxRate に入れる（欄が出ていなければ入れない）。明細の損益から逆算した為替は Summary.derivedFx で見せるだけ（保存しない）
 import { evaluateTrade } from '../../../core/evaluate';
 import { maxLossPrice, sideFromExpiry } from '../../../core/expiry';
+import {
+  guessInstrument,
+  underlyingKindOf,
+  type YearMonth,
+  yearMonthOf,
+} from '../../../core/instrument-guess';
 import type { Judgment } from '../../../core/judge';
 import {
   isMaxLossPlan,
@@ -58,6 +64,7 @@ import type {
 } from '../../../core/trade';
 import { fxFieldVisible } from './currency';
 import { fromLocalInput } from './datetime';
+import { guessLine } from './instrument-guess-line';
 import { findInstrument } from './instrument-name';
 import {
   fromAddedStatement,
@@ -389,6 +396,11 @@ export interface ReadingCurrency {
   readonly account: string;
   /** 銘柄の名前が一覧の銘柄に当たったか（当たらない名前を打っている間は建ての通貨を出さない） */
   readonly matched: boolean;
+  /**
+   * 名前から当てた銘柄の 1 行（#23・C92。限月を外して一覧の銘柄に当てた・当てた値で足す）。銘柄の欄の下に、建ての通貨の
+   * 1 行より先に出す
+   */
+  readonly instrumentNote?: string;
   readonly fxShown: boolean;
   readonly fxRate?: number;
 }
@@ -707,15 +719,31 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   const name = draft.instrumentName.trim();
   if (name === '') missing.push(MISSING_LABEL.instrumentName);
   else if (lengthOf(name) > NAME_MAX || hasBadChar(name)) errors.instrumentName = MSG.nameInvalid;
-  const matched = errors.instrumentName ? undefined : findInstrument(name, ctx.instruments);
+  const exact = errors.instrumentName ? undefined : findInstrument(name, ctx.instruments);
+  // 名前から銘柄を当てる（#23・C92）: 記録する画面で、明細のポジション（#118）でないときだけ。限月の年は決済の月から決める
+  const ref = yearMonthOf(draft.exitTime);
+  const positionRead = draft.legs.some((l) => l.read !== undefined);
+  const guess =
+    exact !== undefined ||
+    ctx.base !== undefined ||
+    positionRead ||
+    name === '' ||
+    errors.instrumentName
+      ? null
+      : guessInstrument(name, ctx.instruments, ref);
+  const matched = exact ?? (guess?.kind === 'month' ? guess.instrument : undefined);
+  const guessNew = guess?.kind === 'new' && guess.guessed ? guess : undefined;
+  // 足を持たない取引の限月（取引の欄。4.2・C28）。名前の末尾から外したときだけ
+  const guessMonth =
+    guess?.kind === 'month' || guess?.kind === 'new' ? guess.contractMonth : undefined;
   // 明細から読んだポジションで、名前がどの銘柄にも当たらない: 取引の形態 オプションの銘柄として足す（乗数は本人が入れる。
-  // 価格の通貨は口座の通貨。#118）
+  // 価格の通貨は口座の通貨。#118）。原資産の種類は名前から当てる（#23）
   const newOption =
     ctx.base === undefined &&
     matched === undefined &&
     name !== '' &&
     errors.instrumentName === undefined &&
-    draft.legs.some((l) => l.read !== undefined);
+    positionRead;
   const newMultiplier = newOption
     ? num(
         'instrumentMultiplier',
@@ -727,11 +755,16 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   const newCurrency =
     ctx.statementCurrency ??
     (ctx.accounts.find((a) => a.id === draftAccountId(draft, ctx))?.currency || DEFAULT_CURRENCY);
+  const optionUnderlying = name.replace(/オプション$/u, '').trim();
+  const newOptionKind = newOption
+    ? underlyingKindOf(optionUnderlying, ctx.instruments, ref ?? { year: 2000, month: 1 })
+    : 'other';
+  // 当てた値で足す銘柄（#23）: 数に効かない欄だけ当てるので、乗数・刻み・価格の通貨は名前だけで足すときと同じ既定（C92）
   const pending: InstrumentRecord | undefined = newOption
     ? {
         id: '',
         name,
-        underlyingKind: 'other',
+        underlyingKind: newOptionKind,
         productForm: 'option',
         priceCurrency: newCurrency,
         multiplier: newMultiplier ?? 1,
@@ -739,7 +772,22 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
         createdAt: 0,
         updatedAt: 0,
       }
-    : undefined;
+    : guessNew
+      ? {
+          id: '',
+          name: guessNew.name,
+          ...(guessNew.create.underlying === undefined
+            ? {}
+            : { underlying: guessNew.create.underlying }),
+          underlyingKind: guessNew.create.underlyingKind,
+          productForm: guessNew.create.productForm,
+          priceCurrency: DEFAULT_INSTRUMENT.priceCurrency,
+          multiplier: DEFAULT_INSTRUMENT.multiplier,
+          quantityStep: DEFAULT_INSTRUMENT.quantityStep,
+          createdAt: 0,
+          updatedAt: 0,
+        }
+      : undefined;
   const snapshot = snapshotOf(ctx, matched ?? pending, draft.accountId);
   // オプションの形（#117）: 記録する画面は商品の形がオプションの銘柄、直す画面は元の取引に足があるとき
   // （足の無い前からの取引は今の形のまま。足を追加する PUT は API が受けない。4.7）
@@ -888,9 +936,9 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   const entryChartTimeframe = ctx.charts?.entry ? draft.entryChartTimeframe : null;
   const exitChartTimeframe = ctx.charts?.exit ? draft.exitChartTimeframe : null;
 
-  const underlying = name.replace(/オプション$/u, '').trim();
+  const underlying = optionUnderlying;
   const instrument = {
-    name,
+    name: matched && !exact ? matched.name : guessNew ? guessNew.name : name,
     ...(matched ? { matchedId: matched.id } : {}),
     ...(newOption && newMultiplier !== undefined
       ? {
@@ -899,9 +947,12 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
             multiplier: newMultiplier,
             priceCurrency: newCurrency,
             ...(underlying === '' || underlying === name ? {} : { underlying }),
+            ...(newOptionKind === 'other' ? {} : { underlyingKind: newOptionKind }),
           },
         }
-      : {}),
+      : guessNew
+        ? { create: guessNew.create }
+        : {}),
   };
 
   // 為替（任意。価格の通貨 ≠ 口座の通貨のときだけ欄を出し、読む。0 以下・数でない は誤り。F12）
@@ -1005,6 +1056,7 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       source: draft.source,
       ...(accountId === undefined ? {} : { accountId }),
       side: s,
+      ...(guessMonth === undefined || legs ? {} : { contractMonth: guessMonth }),
       ...(lc === undefined ? {} : { lc }),
       ...(brokenCondition === '' ? {} : { brokenCondition }),
       lcBasis: draft.lcBasis,
@@ -1094,10 +1146,12 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   }
 
   const canSave = body !== undefined;
+  const instrumentNote = guessLine(guess, name);
   const currency: ReadingCurrency = {
     price: snapshot.instrument.priceCurrency,
     account: accountCurrencyOf(snapshot),
     matched: matched !== undefined,
+    ...(instrumentNote === undefined ? {} : { instrumentNote }),
     fxShown,
     ...(fxRate === undefined ? {} : { fxRate }),
   };
@@ -1134,12 +1188,30 @@ export interface FxPair {
   readonly matched: boolean;
 }
 
+/**
+ * 記録する銘柄が一覧の銘柄に当たるか（同じ名前か、記録する画面で末尾の限月を外した名前。#23・C92 の R1・R2）。ref = 決済の月
+ * （限月の年を決める）
+ */
+export function listedInstrumentOf(
+  name: string,
+  instruments: readonly InstrumentRecord[],
+  ref: YearMonth | null,
+): InstrumentRecord | undefined {
+  const g = guessInstrument(name, instruments, ref);
+  return g?.kind === 'exact' || g?.kind === 'month' ? g.instrument : undefined;
+}
+
 export function fxPairOf(
-  draft: Pick<Draft, 'instrumentName' | 'accountId'>,
+  draft: Pick<Draft, 'instrumentName' | 'accountId'> & { readonly exitTime?: string },
   ctx: DraftContext,
 ): FxPair {
   const name = draft.instrumentName.trim();
-  const inst = name === '' ? undefined : findInstrument(name, ctx.instruments);
+  const inst =
+    name === ''
+      ? undefined
+      : ctx.base === undefined
+        ? listedInstrumentOf(name, ctx.instruments, yearMonthOf(draft.exitTime ?? ''))
+        : findInstrument(name, ctx.instruments);
   const snap = snapshotOf(ctx, inst, draft.accountId);
   return {
     price: snap.instrument.priceCurrency,

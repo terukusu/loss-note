@@ -464,6 +464,9 @@ export function recordFields(
     { label: '許容リスク（記録したとき）', value: `${formatPlain(s.riskTolerancePct)}%` },
     { label: '銘柄', value: instrumentName },
   ];
+  // 足を持たない取引の限月（読み取った名前の末尾から外したもの・前からの取り込み。4.2・C28・#23）。足を持つ取引は足の表
+  const month = (t.record.legs === undefined ? (t.record.contractMonth ?? '') : '').trim();
+  if (month !== '') rows.push({ label: '限月', value: month });
   // 建ての通貨: 口座の通貨と違うときだけ「USD」。未設定は外貨の口座のときだけ「未設定」（U32・F11・J9 の直し。
   // 名前に「建て」があるので値は 3 文字だけ。デザイン 6）
   if (price !== null ? price !== currency : currency !== 'JPY') {

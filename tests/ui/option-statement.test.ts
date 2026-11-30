@@ -275,6 +275,8 @@ describe('明細のオプションの行 → ポジションの下書き（7.6 �
       multiplier: 1000,
       priceCurrency: 'JPY',
       underlying: '架空225',
+      // 原資産の種類は一覧の同じ物の銘柄（先物「架空225」= 株価指数）から当てる（#23・C92 の R5）
+      underlyingKind: 'index',
     });
     expect(posted(fake)[0]?.legs).toHaveLength(2);
   });

@@ -109,9 +109,9 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
-check() {  # パス 期待の状態 名前（ヘッダは $work/<名前>.h、本文は $work/<名前>.body）
+check() {  # パス 期待の状態 名前 [curl の引数…]（ヘッダは $work/<名前>.h、本文は $work/<名前>.body）
   local code
-  code=$(curl -sS -o "$work/$3.body" -D "$work/$3.h" -w '%{http_code}' "$base$1") || fail "$1 に接続できない"
+  code=$(curl -sS -o "$work/$3.body" -D "$work/$3.h" -w '%{http_code}' "${@:4}" "$base$1") || fail "$1 に接続できない"
   [ "$code" = "$2" ] || { docker logs "$cid" 2>&1 | tail -n 20 >&2; fail "$1 が ${code}（期待 $2）"; }
   local csp
   csp=$(grep -i '^content-security-policy:' "$work/$3.h" | sed 's/^[^:]*:[[:space:]]*//' | tr -d '\r' | tr ';' '\n' | sed 's/^ *//; s/ *$//')
@@ -197,4 +197,26 @@ cmp -s "$work/missing.body" "$work/static/index.html" && fail "/assets/missing-0
 check /api/nope 404 nope
 grep -q '"error":"not_found"' "$work/nope.body" || fail "/api/nope が API の 404 の JSON でない"
 check /api/trades 401 trades
+# 写真の「共有」（#78・ADR-0030）: POST /share は index.html に画像を差し込んで no-store で返す（CSP は同じ）。
+# 別のサイトからは本文を読まずに 303 → /record、大きすぎる本文は画像なしで tooLarge。画像は合成の 8 バイトの PNG の頭 + 印
+printf '\x89PNG\r\n\x1a\nIMAGE-CHECK-SHARE' > "$work/share.png"
+share_b64=$(base64 -w0 < "$work/share.png")
+check /share 200 share -F "images=@$work/share.png;type=image/png" -H 'Sec-Fetch-Site: none'
+[ "$(header share cache-control)" = "no-store" ] || fail "POST /share の Cache-Control が no-store でない"
+grep -qF '<script type="application/json" id="shared-images">{"images":[{"type":"image/png","data":"'"$share_b64"'"}],"dropped":0,"error":null}</script></body>' "$work/share.body" \
+  || fail "POST /share の応答に画像の差し込みが無い"
+echo "ok: POST /share 1 枚（差し込み・no-store）"
+check /share 303 sharex -F "images=@$work/share.png;type=image/png" -H 'Sec-Fetch-Site: cross-site'
+case "$(header sharex location)" in
+  */record) ;;
+  *) fail "別のサイトからの POST /share の移り先が /record でない" ;;
+esac
+grep -qF 'IMAGE-CHECK-SHARE' "$work/sharex.body" && fail "別のサイトからの POST /share が画像を返す"
+docker logs "$cid" 2>&1 | grep -q '"reason":"crossSite"' || fail "別のサイトからの POST /share のログ（crossSite）が無い"
+echo "ok: POST /share 別のサイト（303 → /record・ログ crossSite）"
+head -c $((13 * 1024 * 1024)) /dev/zero > "$work/share-big.bin"
+check /share 200 sharebig -F "images=@$work/share-big.bin;type=image/png" -H 'Sec-Fetch-Site: none'
+grep -qF '{"images":[],"dropped":0,"error":"tooLarge"}' "$work/sharebig.body" || fail "大きすぎる POST /share が tooLarge でない"
+rm -f "$work/share-big.bin"
+echo "ok: POST /share 大きすぎる本文（tooLarge）"
 echo "loss-note のイメージの検査: OK"

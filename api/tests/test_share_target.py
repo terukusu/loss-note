@@ -10,7 +10,10 @@
 import base64
 import io
 import json
+import logging
 import re
+import threading
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -54,6 +57,68 @@ def post_share(client, files, headers=None):
         data=data,
         content_type="multipart/form-data",
         headers={"Sec-Fetch-Site": "none", **(headers or {})},
+    )
+
+
+class CountingStream(io.RawIOBase):
+    """読まれた回数を数える本文（読まないことを確かめる）"""
+
+    def __init__(self, data: bytes):
+        self._data = io.BytesIO(data)
+        self.reads = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def seek(self, pos, whence=0):
+        return self._data.seek(pos, whence)
+
+    def tell(self):
+        return self._data.tell()
+
+    def readinto(self, b):
+        self.reads += 1
+        chunk = self._data.read(len(b))
+        b[: len(chunk)] = chunk
+        return len(chunk)
+
+
+class GateStream(CountingStream):
+    """最初の読みで止まる本文（同時に処理している状態を作る）"""
+
+    def __init__(self, data: bytes):
+        super().__init__(data)
+        self.started = threading.Event()
+        self.go = threading.Event()
+
+    def readinto(self, b):
+        self.started.set()
+        assert self.go.wait(10)
+        return super().readinto(b)
+
+
+def multipart_body(files: list[bytes], boundary: str = "share-boundary-7f") -> tuple[bytes, str]:
+    out = bytearray()
+    for i, data in enumerate(files):
+        out += f"--{boundary}\r\n".encode()
+        out += f'Content-Disposition: form-data; name="images"; filename="s{i}.png"\r\n'.encode()
+        out += b"Content-Type: image/png\r\n\r\n"
+        out += data
+        out += b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return bytes(out), f"multipart/form-data; boundary={boundary}"
+
+
+def post_stream(client, stream, content_type: str):
+    return client.post(
+        "/share",
+        input_stream=stream,
+        content_type=content_type,
+        headers={"Sec-Fetch-Site": "none"},
+        buffered=False,
     )
 
 
@@ -124,12 +189,46 @@ def test_share_too_large_returns_no_images(client, monkeypatch):
     assert body == {"images": [], "dropped": 0, "error": "tooLarge"}
 
 
+def test_share_one_image_over_limit_returns_no_images(client, monkeypatch):
+    monkeypatch.setattr(share_target, "MAX_IMAGE_BYTES", 1024)
+    body = payload_of(post_share(client, [PNG, PNG + b"x" * 2048]))
+    assert body == {"images": [], "dropped": 0, "error": "tooLarge"}
+
+
+def test_share_content_length_over_limit_is_not_read(client):
+    stream = CountingStream(b"x" * 16)
+    res = client.post(
+        "/share",
+        input_stream=stream,
+        content_type="multipart/form-data; boundary=b0",
+        environ_overrides={"CONTENT_LENGTH": str(share_target.MAX_BODY_BYTES + 1)},
+        headers={"Sec-Fetch-Site": "none"},
+    )
+    assert payload_of(res) == {"images": [], "dropped": 0, "error": "tooLarge"}
+    assert stream.reads == 0
+
+
+def test_share_broken_body_returns_no_images(client):
+    res = client.post(
+        "/share",
+        data=b"--b0\r\nno-headers",
+        content_type="multipart/form-data; boundary=b0",
+        headers={"Sec-Fetch-Site": "none"},
+    )
+    assert res.status_code == 200
+    assert payload_of(res) == {"images": [], "dropped": 0, "error": None}
+
+
 @pytest.mark.parametrize("site", ["cross-site", "same-site", "Cross-Site"])
-def test_share_from_other_site_redirects(client, site):
+def test_share_from_other_site_redirects(client, site, caplog):
+    caplog.set_level(logging.INFO)
     res = post_share(client, [PNG], headers={"Sec-Fetch-Site": site})
     assert res.status_code == 303
     assert res.headers["Location"].endswith("/record")
     assert b"SHARE-PNG-MARK" not in res.data
+    # 303 の側もログに理由の種類だけ（中身は出さない）
+    assert '"reason":"crossSite"' in caplog.text.replace(" ", "")
+    assert "SHARE-PNG-MARK" not in caplog.text
 
 
 @pytest.mark.parametrize("site", ["none", "same-origin", None])
@@ -142,10 +241,18 @@ def test_share_accepts_browser_initiated(client, site):
 
 
 # ── AC-6: 差し込みが要素を閉じない ────────────────────────
-def test_payload_json_escapes_markup():
-    text = share_target.payload_json([], 0, "</script><b>&")
+def test_payload_json_has_no_markup():
+    # 誤りの語は決まった語だけ（ほかは null）。画像は base64 の文字だけなので要素を閉じない
+    text = share_target.payload_json([bytearray(b"</script><b>&")], 0, "</script><b>&")
     assert "<" not in text and ">" not in text and "&" not in text
-    assert json.loads(text)["error"] == "</script><b>&"
+    body = json.loads(text)
+    assert body["error"] is None
+    assert base64.b64decode(body["images"][0]["data"]) == b"</script><b>&"
+    assert json.loads(share_target.payload_json([], 3, share_target.BUSY)) == {
+        "images": [],
+        "dropped": 3,
+        "error": "busy",
+    }
 
 
 def test_inject_without_body_appends():
@@ -179,3 +286,83 @@ def test_no_share_route_without_static(prod_env):
     app = create_app(prod_env, store=MemoryStore())
     res = app.test_client().post("/share", data={}, content_type="multipart/form-data")
     assert res.status_code == 404
+
+
+# ── レビュー B1: 認証の無い入口で記憶を使い切られない ─────────────
+def test_share_busy_does_not_read_body(client):
+    """同時に MAX_CONCURRENT 本を処理している間は、次の要求の本文を読まずに画像なしで busy。終われば受ける"""
+    body, ctype = multipart_body([PNG])
+    gates = [GateStream(body) for _ in range(share_target.MAX_CONCURRENT)]
+    results: list = [None] * len(gates)
+
+    def run(i):
+        res = post_stream(client, gates[i], ctype)
+        results[i] = payload_of(res)
+        res.close()
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(gates))]
+    for t in threads:
+        t.start()
+    for g in gates:
+        assert g.started.wait(10)
+    extra = CountingStream(body)
+    res = post_stream(client, extra, ctype)
+    assert payload_of(res) == {"images": [], "dropped": 0, "error": "busy"}
+    assert extra.reads == 0
+    res.close()
+    for g in gates:
+        g.go.set()
+    for t in threads:
+        t.join(10)
+    assert all(r is not None and len(r["images"]) == 1 for r in results)
+    # 応答を閉じたらセマフォを返している
+    again = post_share(client, [PNG])
+    assert len(payload_of(again)["images"]) == 1
+
+
+def test_share_many_at_once_keeps_memory_bounded(client):
+    """上限いっぱいの本文を 8 本同時に送っても、処理するのは 2 本だけで、記憶の増え（tracemalloc の peak）が
+    2 本分の上限に収まる。本文は送る前に作り、応答は塊のまま読み捨てる（測るのはサーバーの側）"""
+    per = share_target.MAX_TOTAL_BYTES // share_target.MAX_IMAGES
+    files = [PNG + bytes([i]) * (per - len(PNG) - 1) for i in range(share_target.MAX_IMAGES)]
+    body, ctype = multipart_body(files)
+    assert len(body) <= share_target.MAX_BODY_BYTES
+    n = 8
+    streams = [GateStream(body) for _ in range(n)]
+    sizes: list[int | None] = [None] * n
+    errors: list = [None] * n
+
+    def run(i):
+        res = post_stream(client, streams[i], ctype)
+        got = 0
+        head = b""
+        for chunk in res.response:
+            if len(head) < 1 << 16:
+                head += chunk[:4096]
+            got += len(chunk)
+        res.close()
+        sizes[i] = got
+        errors[i] = b'"error":"busy"' in head or b'"error":"busy"' in chunk
+
+    tracemalloc.start()
+    try:
+        threads = [threading.Thread(target=run, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        # 2 本が読み始めた後に放す（ほかは busy で返っている）
+        for t in threads:
+            t.join(0.5)
+        for s in streams:
+            s.go.set()
+        for t in threads:
+            t.join(60)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert all(s is not None for s in sizes)
+    served = [i for i in range(n) if not errors[i]]
+    assert len(served) <= share_target.MAX_CONCURRENT
+    assert len(served) >= 1
+    # 1 本の上限: 画像の生のバイト（MAX_TOTAL_BYTES）+ base64 の 1 枚分 + 解析の溜め。2 本で 2 倍
+    per_request = share_target.MAX_TOTAL_BYTES + 2 * share_target.MAX_IMAGE_BYTES
+    assert peak < share_target.MAX_CONCURRENT * per_request, f"peak {peak / 2**20:.1f} MiB"

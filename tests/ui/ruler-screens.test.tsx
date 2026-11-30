@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs';
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
-import { RecordAside } from '../../ui/src/components/RecordParts';
 import { RULER_MARKS } from '../../ui/src/components/Ruler';
 import { Verdict } from '../../ui/src/components/Verdict';
 import {
@@ -48,8 +47,6 @@ function expand(v: unknown): Node[] {
   if (typeof v === 'string' || typeof v === 'number') return [String(v)];
   if (Array.isArray(v)) return v.flatMap(expand);
   const vn = v as VNode<Record<string, unknown>>;
-  // 横・広いの 2 列の右の列（#135）は縦の形では CSS で隠れる。縦の形の木として読む（中身は record-aside.test.tsx）
-  if (vn.type === (RecordAside as unknown)) return [];
   const tip = closedInfoTip(vn);
   if (tip) return expand(tip);
   if (vn.type === (Link as unknown)) {

@@ -34,6 +34,7 @@ import {
   fillRecord,
   fillStatementTaps,
   followLink,
+  LINE_BADGE,
   makeChart,
   makeImage,
   openChartSheet,
@@ -43,6 +44,7 @@ import {
   openVerdict,
   pasteChart,
   STATEMENT_SPEC,
+  STATUS,
   seg,
   settleSheet,
   summaryCuts,
@@ -70,7 +72,7 @@ export const RECORD_STATES = [
     name: '判定 B',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
     },
   },
   {
@@ -78,7 +80,7 @@ export const RECORD_STATES = [
     name: '危ない勝ち',
     fn: async (p) => {
       await fillRecord(p, EX_E3);
-      await p.locator('.vline .badge', { hasText: '危ない勝ち' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '危ない勝ち' }).waitFor();
     },
   },
   {
@@ -86,7 +88,7 @@ export const RECORD_STATES = [
     name: 'LC なしの C',
     fn: async (p) => {
       await fillRecord(p, EX_E16);
-      await p.locator('.vline .badge', { hasText: 'C 極悪な損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'C 極悪な損失' }).waitFor();
     },
   },
   {
@@ -420,7 +422,7 @@ export const RECORD_STATES = [
       // 読み取り中も [記録する] は押せる（帯は「待たずに記録できます」）
       if (await p.locator('#record-submit').isDisabled())
         throw new Error('読み取り中に [記録する] が押せない');
-      await p.locator('.record__status', { hasText: '待たずに記録できます' }).waitFor();
+      await p.locator(STATUS, { hasText: '待たずに記録できます' }).waitFor();
     },
   },
   {
@@ -695,7 +697,7 @@ export const RECORD_STATES = [
       await p.locator('#record-broken').fill('押し目の安値を割ったら');
       await seg(p, 'LC を動かしたか', 'そのまま').click();
       await seg(p, '時間足を変えたか', 'そのまま').click();
-      await p.locator('.vline .badge').waitFor();
+      await p.locator(LINE_BADGE).waitFor();
     },
   },
   {
@@ -749,7 +751,7 @@ export const RECORD_STATES = [
       await openFields(p);
       await p.locator('#record-exit').fill('x');
       await closeSheets(p);
-      await p.locator('.record__status', { hasText: '誤り: 決済' }).waitFor();
+      await p.locator(STATUS, { hasText: '誤り: 決済' }).waitFor();
     },
   },
   {
@@ -769,7 +771,7 @@ export const RECORD_STATES = [
     fn: async (p) => {
       // 帯の判定の要約でいちばん長い「計画どおりの勝ち · +2.0R」
       await fillRecord(p, EX_SAFE);
-      await p.locator('.record__status', { hasText: '計画どおりの勝ち · +2.0R' }).waitFor();
+      await p.locator(STATUS, { hasText: '計画どおりの勝ち · +2.0R' }).waitFor();
     },
   },
   {
@@ -927,7 +929,7 @@ export const RECORD_STATES = [
     fn: async (p) => {
       await fillFx(p);
       await p.locator('#record-fx').fill('0');
-      await p.locator('.record__status', { hasText: '誤り: 為替' }).waitFor();
+      await p.locator(STATUS, { hasText: '誤り: 為替' }).waitFor();
     },
   },
   {
@@ -1236,7 +1238,7 @@ export const RECORD_STATES = [
     reopen: '「判定」の説明',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「判定」の説明');
     },
@@ -1247,7 +1249,7 @@ export const RECORD_STATES = [
     reopen: '「R」の説明',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「R」の説明');
     },
@@ -1260,7 +1262,7 @@ export const RECORD_STATES = [
     anchor: '.verdict',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「LC の物差し」の説明');
     },
@@ -1281,7 +1283,7 @@ export const RECORD_STATES = [
     name: '説明（2 段たどる）',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
       // 判定は判定のシートの中（#130）。開いてから説明を開いてたどる
       await openVerdict(p);
       await openInfo(p, '「判定」の説明');

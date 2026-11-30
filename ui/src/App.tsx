@@ -18,6 +18,7 @@ import { createDeletions, type DeletionsState } from './lib/deletions';
 import { DeletionsContext } from './lib/deletions-context';
 import { createDrafts, type DraftsState, editKey, recordKey } from './lib/drafts';
 import { DraftsContext, DraftsKeptContext, type DraftsValue } from './lib/drafts-context';
+import { FormContext } from './lib/form-context';
 import type { FormFactor } from './lib/form-factor';
 import { readForm, watchForm } from './lib/form-factor-watch';
 import { groupHref } from './lib/position-group';
@@ -547,37 +548,39 @@ export function App(props: AppProps) {
   }
   return (
     <NavigatorContext.Provider value={nav}>
-      <DeletionsContext.Provider value={{ state: delState, deletions, remove: removeTrade }}>
-        <DraftsContext.Provider value={draftsValue}>
-          <DraftsKeptContext.Provider value={draftState.kept}>
-            <TradesCacheContext.Provider value={tradesCache}>
-              <SheetsContext.Provider value={sheets}>
-                <UnlinksContext.Provider
-                  value={{
-                    done: (label, b) => {
-                      focusUndo.current = UNLINK_UNDO_ID;
-                      unlinks.done(label, b);
-                    },
-                  }}
-                >
-                  {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
-                  <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
-                    {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
-                    <ChatHost
-                      controller={chat}
-                      context={chatContext}
-                      pathKey={hrefOf(route)}
-                      resume={cur.resume}
-                    >
-                      <FillHostContext.Provider value={fillHost}>{body}</FillHostContext.Provider>
-                    </ChatHost>
-                  </InfoHost>
-                </UnlinksContext.Provider>
-              </SheetsContext.Provider>
-            </TradesCacheContext.Provider>
-          </DraftsKeptContext.Provider>
-        </DraftsContext.Provider>
-      </DeletionsContext.Provider>
+      <FormContext.Provider value={form}>
+        <DeletionsContext.Provider value={{ state: delState, deletions, remove: removeTrade }}>
+          <DraftsContext.Provider value={draftsValue}>
+            <DraftsKeptContext.Provider value={draftState.kept}>
+              <TradesCacheContext.Provider value={tradesCache}>
+                <SheetsContext.Provider value={sheets}>
+                  <UnlinksContext.Provider
+                    value={{
+                      done: (label, b) => {
+                        focusUndo.current = UNLINK_UNDO_ID;
+                        unlinks.done(label, b);
+                      },
+                    }}
+                  >
+                    {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
+                    <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
+                      {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
+                      <ChatHost
+                        controller={chat}
+                        context={chatContext}
+                        pathKey={hrefOf(route)}
+                        resume={cur.resume}
+                      >
+                        <FillHostContext.Provider value={fillHost}>{body}</FillHostContext.Provider>
+                      </ChatHost>
+                    </InfoHost>
+                  </UnlinksContext.Provider>
+                </SheetsContext.Provider>
+              </TradesCacheContext.Provider>
+            </DraftsKeptContext.Provider>
+          </DraftsContext.Provider>
+        </DeletionsContext.Provider>
+      </FormContext.Provider>
     </NavigatorContext.Provider>
   );
 }

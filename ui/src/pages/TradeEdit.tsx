@@ -91,6 +91,7 @@ import {
   legSheetTitle,
   openLegIndex,
 } from '../lib/edit-screen';
+import { FormContext } from '../lib/form-context';
 import {
   fromAddedStatement,
   type LegUndo,
@@ -115,6 +116,7 @@ import {
   wantsCurrentValues,
 } from '../lib/resnapshot';
 import { NavigatorContext } from '../lib/router';
+import { isSplitForm } from '../lib/split-view';
 import { addLegsBlock, legNoticeWithPnl } from '../lib/statement-add-legs';
 import { imageFileFromClipboard, type Marks, type PasteTarget } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
@@ -170,6 +172,8 @@ function TradeEditScreen({
 }) {
   // 書きかけの置き場（#75）から取引ごとに借りる。変更があるまま離れた書きかけは残り、戻ると借り直す（読み込み直さない）
   const drafts = useContext(DraftsContext);
+  // 横・広いの 2 列（#135）: 右の列の判定のカードを描くか
+  const form = useContext(FormContext);
   const store = drafts?.drafts;
   const { controller, restored, resumedAt } = useMemo(() => {
     const create = () =>
@@ -328,6 +332,7 @@ function TradeEditScreen({
 
   return (
     <TradeEditView
+      twoCol={isSplitForm(form)}
       id={id}
       state={state}
       {...(aiMarks ? { aiMarks } : {})}
@@ -468,6 +473,11 @@ function TradeEditScreen({
 }
 
 export interface TradeEditViewProps {
+  /**
+   * 横・広いの形の 2 列（#135・#38）: 右の列に判定のカードを描き、判定のシートの中身は描かない（判定のカードはいつも 1 つ）。
+   * 省けば縦の形（下の帯の判定の 1 行と判定のシート）
+   */
+  readonly twoCol?: boolean;
   readonly id: string;
   readonly state: EditState;
   /** 欄の印「AI の案」（会話の案を押して入れた欄。#306。省けば無い） */
@@ -930,7 +940,8 @@ function TradeEditBody(p: TradeEditViewProps) {
           title="判定"
           onDismiss={() => openSheet(null)}
         >
-          {verdict()}
+          {/* 2 列の間は判定のカードが右の列にあるので、シートの中身は描かない（#135） */}
+          {p.twoCol ? null : verdict()}
         </Sheet>
 
         <Sheet
@@ -949,11 +960,14 @@ function TradeEditBody(p: TradeEditViewProps) {
       </fieldset>
 
       <div class="record__submit record__submit--bar edit__submit">
-        {/* 横・広いの 2 列の右の列（#135。縦の形は CSS で隠す） */}
-        <RecordAside
-          verdict={verdict('edit-aside-verdict-title')}
-          status={line.kind === 'status' ? status : null}
-        />
+        {/* 横・広いの 2 列の右の列（#135。縦の形は描かない） */}
+        {p.twoCol ? (
+          <RecordAside
+            verdict={verdict('edit-aside-verdict-title')}
+            status={status}
+            judged={line.kind === 'judged'}
+          />
+        ) : null}
         {state.error ? (
           <div class="notice notice--error" role="alert">
             <p>{state.error}</p>

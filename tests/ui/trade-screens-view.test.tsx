@@ -3,7 +3,6 @@
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import type { AccountRecord, StoredTrade } from '../../core/record';
-import { RecordAside } from '../../ui/src/components/RecordParts';
 import { Toast } from '../../ui/src/components/Toast';
 import { toLocalInput } from '../../ui/src/lib/datetime';
 import { createDeletions, type ToastState } from '../../ui/src/lib/deletions';
@@ -56,8 +55,6 @@ function expand(v: unknown): Node[] {
   if (typeof v === 'string' || typeof v === 'number') return [String(v)];
   if (Array.isArray(v)) return v.flatMap(expand);
   const vn = v as VNode<Record<string, unknown>>;
-  // 横・広いの 2 列の右の列（#135）は縦の形では CSS で隠れる。縦の形の木として読む（中身は record-aside.test.tsx）
-  if (vn.type === (RecordAside as unknown)) return [];
   const tip = closedInfoTip(vn);
   if (tip) {
     tipSources.push(vn.props);

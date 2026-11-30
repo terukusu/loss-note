@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
 import { LEG_ERROR_ID, LegList } from '../../ui/src/components/LegList';
 import { numberFieldKeyOf, unlockKeyOf } from '../../ui/src/components/NumberField';
-import { RecordAside, SummaryCard } from '../../ui/src/components/RecordParts';
+import { SummaryCard } from '../../ui/src/components/RecordParts';
 import { LossPlanField } from '../../ui/src/components/TradeFields';
 import { CHART_READ_MARK, CHART_READ_MSG, CHART_READ_NOTICE } from '../../ui/src/lib/chart-read';
 import { GLOSSARY } from '../../ui/src/lib/glossary';
@@ -80,8 +80,6 @@ function expand(v: unknown): Node[] {
   if (typeof v === 'string' || typeof v === 'number') return [String(v)];
   if (Array.isArray(v)) return v.flatMap(expand);
   const vn = v as VNode<Record<string, unknown>>;
-  // 横・広いの 2 列の右の列（#135）は縦の形では CSS で隠れる。縦の形の木として読む（中身は record-aside.test.tsx）
-  if (vn.type === (RecordAside as unknown)) return [];
   const tip = closedInfoTip(vn);
   if (tip) return expand(tip);
   if (typeof vn.type === 'function') {
@@ -3696,5 +3694,24 @@ describe('#301 チャートの枠で複数枚を選ぶ（AC-11）', () => {
     expect(text(tree)).toContain(
       '選んだ画像のうち 2 枚は入れていません（チャートは 7 枚までです）。',
     );
+  });
+});
+
+describe('横・広いの 2 列（#135・#38）', () => {
+  it('2 列では判定のカードは右の列（record__aside）の 1 つだけ・判定のシートの中身は描かない。縦は右の列を描かない', () => {
+    const one = view(stateFor(E1, NO_CAPITAL));
+    expect(all(one, hasClass('record__aside'))).toHaveLength(0);
+    expect(all(one, hasClass('verdict__title'))).toHaveLength(1);
+    const two = view(stateFor(E1, NO_CAPITAL), { twoCol: true });
+    const aside = all(two, hasClass('record__aside'));
+    expect(aside).toHaveLength(1);
+    expect(all(two, hasClass('verdict__title'))).toHaveLength(1);
+    expect(all(aside, hasClass('verdict__title'))).toHaveLength(1);
+    // 入力の欄は形によらず同じ（LC の欄・［記録する］）
+    const ids = (t: Node[]) =>
+      all(t, (e) => e.type === 'input' || e.type === 'button')
+        .map((e) => e.props.id)
+        .filter((x) => typeof x === 'string' && x.startsWith('record-lc'));
+    expect(ids(two)).toEqual(ids(one));
   });
 });

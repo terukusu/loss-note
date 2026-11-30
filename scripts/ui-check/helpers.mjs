@@ -176,10 +176,20 @@ export async function openMore(page) {
 }
 
 /** 判定のシート（下の帯の判定の 1 行を押す。#130） */
+/**
+ * 判定の 1 行のバッジ（縦 = 下の帯の判定の 1 行、横・広いの 2 列 = 右の列の判定のカードの見出しの行。#135）。見えている方だけ
+ */
+export const LINE_BADGE = ':is(.vline, .record__aside .verdict__head) .badge >> visible=true';
+
+/** 状態の文（縦 = 下の帯の判定の 1 行、横・広いの 2 列 = 右の列の状態の 1 行。#135）。見えている方だけ */
+export const STATUS = ':is(.vline .record__status, .record__asidestatus) >> visible=true';
+
 export async function openVerdict(page) {
   // 編集の全画面のシートも同じ形（#131。id の頭が edit）
   const pre = new URL(page.url()).pathname.endsWith('/edit') ? 'edit' : 'record';
   await closeSheets(page);
+  // 横・広いの 2 列（#135）: 判定のカードは右の列に出ていて、判定のシートは開かない
+  if ((await page.locator('.record__aside .verdict').count()) > 0) return;
   await page.locator(`#${pre}-verdict-line`).click();
   await page.locator(`#${pre}-verdict-sheet[open]`).waitFor({ state: 'visible', timeout: 5000 });
   await settleSheet(page);

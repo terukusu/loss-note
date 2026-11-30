@@ -13,6 +13,7 @@ import {
   closeSheets,
   fillStatementTaps,
   imageInfoOf,
+  LINE_BADGE,
   makeImage,
   openFields,
   openRecord,
@@ -327,7 +328,7 @@ export async function flows(kit) {
       await p.locator('.rsum__l1', { hasText: '架空指数A' }).waitFor();
       expectEq(await p.locator('#record-fee').count(), 0, '手数料（ほかの欄はシートの段 2）');
       const typed = await fillStatementTaps(p);
-      await p.locator('.vline .badge', { hasText: 'A' }).waitFor({ timeout: 5000 });
+      await p.locator(LINE_BADGE, { hasText: 'A' }).waitFor({ timeout: 5000 });
       await p.locator('.vline .numu--title', { hasText: '−1.0R' }).waitFor({ timeout: 5000 });
       await p.locator('button[type="submit"]').click();
       await waitSaved(p, '記録しました');

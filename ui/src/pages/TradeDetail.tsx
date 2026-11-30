@@ -270,6 +270,8 @@ function TradeDetailScreen({
       ? detailHeading(state.trade, state.instrumentName, state.accounts)
       : null;
   useEffect(() => {
+    // 分割の右で `/trades` に出している先頭の取引（#135）は、タブの名前を一覧のまま（URL の画面と合わせる）
+    if (pane && nav?.current.route.name !== 'trade') return;
     if (heading) document.title = `${heading.title} ${heading.sub} — ${APP_NAME}`;
     else document.title = titleOf({ name: 'trade', id });
   }, [heading?.title, heading?.sub, id]);
@@ -277,7 +279,13 @@ function TradeDetailScreen({
     <TradeDetailView
       id={id}
       onInterview={chatHost ? () => chatHost.interview() : undefined}
-      back={pane ? null : backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)}
+      back={
+        // 分割の右（#135）は ‹ 取引 を置かない（一覧が左に見えている）。場所のシート（AI に聞く）から進んだときは、戻ると場所が
+        // 開き直すので ‹ AI に聞く を置く（#323）
+        pane && nav?.current.mark.from === undefined
+          ? null
+          : backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)
+      }
       state={state}
       sheet={sheet}
       onSheet={onSheet}

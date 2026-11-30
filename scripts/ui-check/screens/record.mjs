@@ -43,6 +43,7 @@ import {
   EX_S8,
   fillRecord,
   fillStatementTaps,
+  LINE_BADGE,
   makeChart,
   makeImage,
   OPEN_SHEET,
@@ -318,7 +319,7 @@ export async function flows(kit) {
       await p.locator('.verdict .numu--hero', { hasText: '−1.6R' }).waitFor({ timeout: 5000 });
       await closeSheets(p);
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
       await openVerdict(p);
       const reasons = await p.locator('.reasons__item').allInnerTexts();
       if (!reasons.includes('LC を広げた（99.5 → 99.2）'))
@@ -713,16 +714,20 @@ export async function flows(kit) {
           const box = await last.boundingBox();
           if (!box) throw new Error(`${name}: 最後のタップが描かれていない`);
           await p.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-          await p.locator('.vline .badge', { hasText: label }).waitFor({ timeout: 5000 });
+          await p.locator(LINE_BADGE, { hasText: label }).waitFor({ timeout: 5000 });
           await settle(p);
           const ng = await p.evaluate(
             ({ withR }) => {
               const vh = window.innerHeight;
               const vw = window.innerWidth;
               const out = [];
-              const parts = [['バッジ', '.vline .badge']];
-              if (withR === true) parts.push(['R', '.vline .num']);
-              if (withR === 'caution') {
+              // 横・広いの 2 列（#135）: 判定は右の列のカード（帯の 1 行の R・帯の文は縦の形の約束）
+              const two = document.querySelector('.record__aside') !== null;
+              const parts = [
+                ['バッジ', two ? '.record__aside .verdict__head .badge' : '.vline .badge'],
+              ];
+              if (withR === true && !two) parts.push(['R', '.vline .num']);
+              if (withR === 'caution' && !two) {
                 parts.push(['帯の文', '.vline__caution']);
                 if (document.querySelector('.vline .num'))
                   out.push('危ない勝ちの帯に R の数字がある');
@@ -744,7 +749,10 @@ export async function flows(kit) {
             ng.push('押した後に画面がスクロールした（判定は下の帯にあるので寄せない）');
           const kept = await last.evaluate((el) => {
             const r = el.getBoundingClientRect();
-            const bar = document.querySelector('.record__submit')?.getBoundingClientRect();
+            // 2 列（#135）の帯は右の列にあり、左の列のタップを隠さない
+            const bar = document.querySelector('.record__aside')
+              ? null
+              : document.querySelector('.record__submit')?.getBoundingClientRect();
             return {
               seen: r.top >= 0 && (!bar || r.bottom <= bar.top + 0.5),
               focus: el.contains(document.activeElement),
@@ -2112,7 +2120,7 @@ export async function flows(kit) {
       await openRecord(p, base);
       await fillRecord(p, EX_E1);
       // 下の帯の R は数字の段 title（28px）+ 単位 14px で、帯の判定の 1 行は 1 段（#236・C62 の AC-5）
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
       const bar = await p.evaluate(() => {
         const line = document.querySelector('#record-verdict-line');
         const n = line?.querySelector('.num--title');

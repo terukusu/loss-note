@@ -26,6 +26,7 @@ import {
   focusLabel,
   followLink,
   infoButton,
+  LINE_BADGE,
   OPEN_SHEET,
   openEditFields,
   openInfo,
@@ -338,7 +339,7 @@ export async function flows(kit) {
         await p.setViewportSize({ width: run.w, height: run.h });
         await openRecord(p, base);
         await fillRecord(p, EX_E1);
-        await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+        await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
         await openVerdict(p);
         const r = await openInfo(p, J);
         // 下から出る（下端が窓の下端・左右いっぱい）
@@ -509,7 +510,7 @@ export async function flows(kit) {
       await p.setViewportSize({ width: 844, height: 390 });
       await openRecord(p, base);
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
       await openVerdict(p);
       await form('landscape');
       const lr = await openInfo(p, '「判定」の説明');
@@ -589,7 +590,7 @@ export async function flows(kit) {
       await waitReady(p, '記録する');
       await toReview(p);
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
       // 「判定」の説明は判定のシートの中（#130）。シートを開いてから履歴の段を数える
       await openVerdict(p);
       const len = () => p.evaluate(() => history.length);
@@ -769,7 +770,7 @@ export async function flows(kit) {
       await waitReady(p, '記録する');
       await toReview(p);
       await fillRecord(p, EX_E1);
-      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「判定」の説明');
       await p.locator(`${OPEN_SHEET} .info__glossary`).click();

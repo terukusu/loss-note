@@ -1,0 +1,8 @@
+// 今の画面の形（<html data-form>。#134 の form-factor-watch.ts が書き、App が MutationObserver で読んで渡す）。#135
+// 形で DOM を替えてよいのは入力の欄を持たない所だけ（ui-guidelines 9.5）: 取引のタブの分割と、記録する・編集の右の列の判定のカード
+// （2 列の間は判定のシートの中身を描かず、縦の間は右の列を描かない = 判定のカードはいつも 1 つ）
+import { createContext } from 'preact';
+import type { FormFactor } from './form-factor';
+
+/** 無い（テスト・部品だけの描画）は null = 縦として扱う */
+export const FormContext = createContext<FormFactor | null>(null);

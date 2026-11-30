@@ -106,6 +106,7 @@ import {
 } from '../lib/emotion-controller';
 import { loadEmotionCounts } from '../lib/emotion-history';
 import { emotionSheetTitle, type SavedVerdict, savedCandidates } from '../lib/emotion-tags';
+import { FormContext } from '../lib/form-context';
 import { formatPrice, formatQuantity } from '../lib/format';
 import {
   editLeg,
@@ -157,6 +158,7 @@ import { createStageLayer, type StageLayer } from '../lib/record-stage-layer';
 import { createRequest } from '../lib/request';
 import { deliverShare } from '../lib/share-inbox';
 import { stepDismiss } from '../lib/sheet';
+import { isSplitForm } from '../lib/split-view';
 import { accountHintOf, learnedText, pnlFillOf } from '../lib/statement-account';
 import { ADD_LEGS_MSG, addLegsBlock, STAGE1_ADD_LEGS_LABEL } from '../lib/statement-add-legs';
 import {
@@ -348,6 +350,8 @@ export function RecordBarView(p: {
  */
 export function RecordScreen() {
   const ctx = useContext(DraftsContext);
+  // 横・広いの 2 列（#135）: 右の列の判定のカードを描くか（形の属性。App が渡す）
+  const form = useContext(FormContext);
   const draft = useRecordDraft();
   const own = useMemo(() => (draft ? null : createScreenController()), [draft]);
   const controller = draft?.controller ?? (own as RecordController);
@@ -763,6 +767,7 @@ export function RecordScreen() {
 
   return (
     <RecordView
+      twoCol={isSplitForm(form)}
       state={state}
       stageLayer={stageLayered}
       {...(aiMarks ? { aiMarks } : {})}
@@ -989,6 +994,11 @@ export function RecordScreen() {
 }
 
 export interface RecordViewProps {
+  /**
+   * 横・広いの形の 2 列（#135・#38）: 右の列に判定のカードを描き、判定のシートの中身は描かない（判定のカードはいつも 1 つ）。
+   * 省けば縦の形（下の帯の判定の 1 行と判定のシート）
+   */
+  readonly twoCol?: boolean;
   readonly state: RecordState;
   /** 欄の印「AI の案」（会話の案を押して入れた欄。#306。明細の印より前に出す。省けば無い） */
   readonly aiMarks?: Marks;
@@ -1737,7 +1747,8 @@ function RecordForm(p: RecordViewProps) {
           title="判定"
           onDismiss={() => openSheet(null)}
         >
-          <Verdict {...verdictProps} hintId={VERDICT_HINT_ID} />
+          {/* 2 列の間は判定のカードが右の列にあるので、シートの中身は描かない（判定のカードはいつも 1 つ。#135） */}
+          {p.twoCol ? null : <Verdict {...verdictProps} hintId={VERDICT_HINT_ID} />}
         </Sheet>
       </fieldset>
 
@@ -1745,17 +1756,20 @@ function RecordForm(p: RecordViewProps) {
         <StageInputFoot {...p} />
       ) : (
         <div class="record__submit record__submit--bar">
-          {/* 横・広いの 2 列の右の列（#135・#38。縦の形は CSS で隠す = 下の帯の 1 行と判定のシートのまま）。DOM は形によらず同じ */}
-          <RecordAside
-            verdict={
-              <Verdict
-                {...verdictProps}
-                titleId={ASIDE_VERDICT_TITLE_ID}
-                hintId={`${ASIDE_VERDICT_TITLE_ID}-hint`}
-              />
-            }
-            status={line.kind === 'status' ? bandStatus : null}
-          />
+          {/* 横・広いの 2 列の右の列（#135・#38。縦の形は描かない = 下の帯の 1 行と判定のシートのまま）。入力の欄は形によらず同じ */}
+          {p.twoCol ? (
+            <RecordAside
+              verdict={
+                <Verdict
+                  {...verdictProps}
+                  titleId={ASIDE_VERDICT_TITLE_ID}
+                  hintId={`${ASIDE_VERDICT_TITLE_ID}-hint`}
+                />
+              }
+              status={bandStatus}
+              judged={line.kind === 'judged'}
+            />
+          ) : null}
           <SaveError {...p} />
           <VerdictLineButton
             id={VERDICT_LINE_ID}

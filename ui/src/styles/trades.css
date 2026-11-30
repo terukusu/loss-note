@@ -414,10 +414,13 @@
   gap: var(--sp-4);
 }
 
-/* 右に出している行（現在の印。色だけに頼らず左の縦の線も） */
+/* 右に出している行（現在の印）: 左の縦の線と、銘柄の太さ（面を足さない = 入れ子の面を 3 段にしない。9.9） */
 .traderow[aria-current="true"] {
-  background: var(--s2);
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.traderow[aria-current="true"] .traderow__name {
+  font-weight: var(--fw-heavy);
 }
 
 /* 自分でスクロールする列の中身は縮めない（高さの上限のある flex の列で、帯・カードが縮んで重ならないように） */

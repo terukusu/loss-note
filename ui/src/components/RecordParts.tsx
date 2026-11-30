@@ -402,15 +402,23 @@ export function MiniChart(p: {
 
 /**
  * 横・広いの形の 2 列の右の列（記録する画面の 2 段目・編集の画面。#135・#38・ui-guidelines 9.5）: 判定のカード（下のシートと同じ
- * 中身）と、判定が出ていない間の状態の 1 行（「未入力: LC ほか 1」。読み上げの live region）。下の帯の中の先頭に置き、縦の形は
- * CSS で隠す（DOM は形によらず同じ。縦の形の下の帯の 1 行 = VerdictLineButton は 2 列では隠す）
+ * 中身）と状態の 1 行（「未入力: LC ほか 1」。読み上げの live region。判定が出ている間は読み上げだけ）。下の帯の中の先頭に置き、2 列の
+ * 間だけ描く（入力の欄を持たない。縦の形の下の帯の 1 行 = VerdictLineButton は 2 列では CSS で隠す）
  */
-export function RecordAside(p: { readonly verdict: JSX.Element; readonly status: string | null }) {
+export function RecordAside(p: {
+  readonly verdict: JSX.Element;
+  readonly status: string;
+  /** 判定が出ている（状態の文は読み上げだけ。見た目は判定のカードが持つ。下の帯の 1 行と同じ） */
+  readonly judged: boolean;
+}) {
   return (
     <div class="record__aside">
       {p.verdict}
-      <p class="record__asidestatus" aria-live="polite">
-        {p.status ?? ''}
+      <p
+        class={p.judged ? 'record__asidestatus sr-only' : 'record__asidestatus'}
+        aria-live="polite"
+      >
+        {p.status}
       </p>
     </div>
   );

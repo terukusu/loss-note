@@ -400,12 +400,24 @@ export async function reviewGroup(vp, unit) {
     const REVIEW_STATES = reviewStates(recApi).filter(
       ([, , , slug]) => reviewUnitOf(slug) === unit,
     );
-    for (const [path, trades, wait, slug, after, rangeStatus, holdMs] of REVIEW_STATES) {
+    for (const [
+      path,
+      trades,
+      wait,
+      slug,
+      after,
+      rangeStatus,
+      holdMs,
+      instruments,
+    ] of REVIEW_STATES) {
       const tp = pageFor.get(false);
       const label = `${w}x${hgt} ${pad(theme, 5)} ${pad(`振り返り ${slug.replace('review-', '')}`, 22)}`;
       const saved = recApi.trades;
+      const savedInstruments = recApi.instruments;
       try {
         recApi.trades = [...trades];
+        // 状態だけの銘柄（#141 の銘柄の切り口）は一時だけ足し、後で戻す
+        if (instruments) recApi.instruments = [...savedInstruments, ...instruments];
         recApi.rangeStatus = rangeStatus ?? 200;
         recApi.rangeHoldMs = holdMs ?? 0;
         await tp.goto(base + path);
@@ -505,6 +517,7 @@ export async function reviewGroup(vp, unit) {
         problems.push(`${label}: 開けない ${msg}`);
       } finally {
         recApi.trades = saved;
+        recApi.instruments = savedInstruments;
         recApi.rangeStatus = 200;
         recApi.rangeHoldMs = 0;
       }

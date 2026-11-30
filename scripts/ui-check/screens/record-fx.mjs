@@ -17,6 +17,7 @@ import {
   EX_SAFE,
   fillFx,
   fillRecord,
+  LINE_BADGE,
   openFields,
   openFieldsScreen,
   openRecord,
@@ -258,7 +259,7 @@ export async function flows(kit) {
       // 1R が出ない: 価格の通貨が未設定（為替が要る）で明細の損益も無い → 行を出さない
       await fresh({});
       await fillAt(EX_E1, '10000');
-      await p.locator('.vline .badge').first().waitFor();
+      await p.locator(LINE_BADGE).first().waitFor();
       expectEq(await p.locator('.verdict__sizing').count(), 0, '1R が出ないときの行');
       seen.push('1R なし 0 行');
       await shoot('record-no-1r');

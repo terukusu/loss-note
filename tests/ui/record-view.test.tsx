@@ -3696,3 +3696,22 @@ describe('#301 チャートの枠で複数枚を選ぶ（AC-11）', () => {
     );
   });
 });
+
+describe('横・広いの 2 列（#135・#38）', () => {
+  it('2 列では判定のカードは右の列（record__aside）の 1 つだけ・判定のシートの中身は描かない。縦は右の列を描かない', () => {
+    const one = view(stateFor(E1, NO_CAPITAL));
+    expect(all(one, hasClass('record__aside'))).toHaveLength(0);
+    expect(all(one, hasClass('verdict__title'))).toHaveLength(1);
+    const two = view(stateFor(E1, NO_CAPITAL), { twoCol: true });
+    const aside = all(two, hasClass('record__aside'));
+    expect(aside).toHaveLength(1);
+    expect(all(two, hasClass('verdict__title'))).toHaveLength(1);
+    expect(all(aside, hasClass('verdict__title'))).toHaveLength(1);
+    // 入力の欄は形によらず同じ（LC の欄・［記録する］）
+    const ids = (t: Node[]) =>
+      all(t, (e) => e.type === 'input' || e.type === 'button')
+        .map((e) => e.props.id)
+        .filter((x) => typeof x === 'string' && x.startsWith('record-lc'));
+    expect(ids(two)).toEqual(ids(one));
+  });
+});

@@ -1134,3 +1134,121 @@
   color: var(--ink-2);
   font-size: var(--fs-xs);
 }
+
+/* ── 横・広いの形の 2 列（#135・#38。ui-guidelines 9.5・設計書 9.2・C99）: 記録する画面の 2 段目と編集の画面は、左 = 入れたもの・
+   チャート・LC・タップ（縦と同じ中身）、右 = 判定のカード・状態の 1 行・［記録する］ / ［保存］（下の帯の要素をそのまま右の列に
+   貼り付ける）。右の列は広い = 420px、横 = 列の 42%（280〜380px）。入力の欄の DOM は形によらず同じで、並びは CSS だけで替える
+   （作り直さない。9.5）。右の列の判定のカード .record__aside は 2 列の間だけ描く（画面の twoCol）。縦の形は今のまま（下の帯の
+   1 行と判定のシート）。
+   1 段目（スクショを入れる）は 1 列のまま */
+.record__aside {
+  display: none;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) :is(.record--review, .record--edit) {
+  --aside-w: 420px;
+  --aside-room: 112px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--aside-w);
+  align-items: start;
+  column-gap: var(--sp-6);
+}
+
+:root[data-form="landscape"] :is(.record--review, .record--edit) {
+  --aside-w: clamp(280px, 42%, 380px);
+  --aside-room: 88px;
+  column-gap: var(--sp-4);
+}
+
+:root:is([data-form="landscape"], [data-form="wide"])
+  :is(.record--review, .record--edit)
+  > .record__fields {
+  /* 左の列も列の幅のコンテナ（欄の 2 つ並びを左の列の幅で決める。#135 レビュー S4） */
+  container: col / inline-size;
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+
+/* 右の列: 窓の高さに貼り付き、入らない分は列の中でスクロールする（横 844×390 でも ［記録する］ が窓の中）。列の幅のコンテナ
+   （col。判定のカードの損益の行・答えの札は 420px 未満の段）。キーボードが出ている間も本文の最後へ移さずに残す（9.6） */
+:root:is([data-form="landscape"], [data-form="wide"])
+  :is(.record--review, .record--edit)
+  > .record__submit--bar,
+:root[data-keyboard]:is([data-form="landscape"], [data-form="wide"])
+  :is(.record--review, .record--edit)
+  > .record__submit--bar {
+  container: col / inline-size;
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  top: calc(var(--above) + var(--sp-2));
+  bottom: auto;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  /* 開いた直後（貼り付く前）も列の下の端が窓の中に入るよう、上の帯（題の行）の分 --aside-room を引く */
+  max-height: calc(100dvh - var(--above) - var(--safe-bottom) - var(--sp-4) - var(--aside-room));
+  margin: 0;
+  /* 面は判定のカードが持つ（列に面を敷いてカードを重ねない。9.9）。フォーカスの輪・影が列の端で切れない分だけ内側に余白 */
+  padding: var(--sp-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"])
+  :is(.record--review, .record--edit)
+  > .record__submit--bar
+  > * {
+  /* 高さの上限のある列の中で、判定のカード・ボタンを縮めない（入らない分は列の中でスクロール） */
+  flex-shrink: 0;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .record__aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+/* 判定のカードの側だけが列の中でスクロールし、［記録する］ / ［保存］ は列の下に残す（横 844×390 でも押せる所に） */
+:root:is([data-form="landscape"], [data-form="wide"])
+  :is(.record--review, .record--edit)
+  > .record__submit--bar
+  > .record__aside {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 判定のカードの影・フォーカスの輪が列の端で切れない分 */
+  margin: calc(var(--sp-1) * -1);
+  padding: var(--sp-1);
+}
+
+/* 判定のカードが右に見えているので、縦の形の判定の 1 行（押すとシート）は置かない。状態の 1 行は右の列が持つ */
+:root:is([data-form="landscape"], [data-form="wide"])
+  :is(.record--review, .record--edit)
+  .record__submit--bar
+  > .vline {
+  display: none;
+}
+
+.record__asidestatus {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.record__asidestatus:empty {
+  display: none;
+}
+
+/* 広い形の 1 段目は 1 列のまま、中身の幅を 1 列の画面と同じに保つ（全画面のシートの 1200px に広げない） */
+:root[data-form="wide"] .record--input {
+  width: 100%;
+  max-width: 816px;
+  margin-inline: auto;
+}

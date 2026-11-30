@@ -7,6 +7,7 @@ import {
   fillRecord,
   fillStatementTaps,
   imageInfoOf,
+  LINE_BADGE,
   makeChart,
   makeImage,
   openChartSheet,
@@ -251,7 +252,7 @@ export async function flows(kit) {
       await makeImage(p, STATEMENT_SPEC, 'paste');
       await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
       const typed = await fillStatementTaps(p);
-      await p.locator('.vline .badge', { hasText: 'A' }).waitFor({ timeout: 5000 });
+      await p.locator(LINE_BADGE, { hasText: 'A' }).waitFor({ timeout: 5000 });
       await p.locator('button[type="submit"]').click();
       await waitSaved(p, '記録しました');
       expectEq(fake.chartPosts.length, 1, 'チャートつきの保存の要求');

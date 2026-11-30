@@ -103,3 +103,26 @@ export function installFormFactor(win: Window): () => void {
     if (timer !== undefined) clearTimeout(timer);
   };
 }
+
+/** 今の形（<html data-form>。無い・知らない値は null = 縦として扱う） */
+export function readForm(root: { getAttribute(name: string): string | null }): FormFactor | null {
+  const v = root.getAttribute('data-form');
+  return v === 'compact' || v === 'landscape' || v === 'wide' ? v : null;
+}
+
+/**
+ * 形の属性が替わったら知らせる（取引のタブの分割など、殻が DOM を替える所が使う。#135）。属性は installFormFactor が書く。
+ * MutationObserver の無い所（テスト）では何もしない。止める関数を返す
+ */
+export function watchForm(root: HTMLElement, fn: (form: FormFactor | null) => void): () => void {
+  if (typeof MutationObserver === 'undefined') return () => {};
+  let last = readForm(root);
+  const mo = new MutationObserver(() => {
+    const next = readForm(root);
+    if (next === last) return;
+    last = next;
+    fn(next);
+  });
+  mo.observe(root, { attributes: true, attributeFilter: ['data-form'] });
+  return () => mo.disconnect();
+}

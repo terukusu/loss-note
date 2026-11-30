@@ -17,6 +17,7 @@ import {
   keyboardMode,
   nextBaseHeight,
   nextSettleUntil,
+  overlapsX,
   planReveal,
   type RevealLevel,
   type Span,
@@ -226,6 +227,9 @@ export function installKeyboardReveal(win: Window): () => void {
       if (nearestContainer(c) !== container) continue;
       const r = c.getBoundingClientRect();
       if (r.height <= 0) continue;
+      // 横に重ならない帯は覆いに数えない（横・広いの 2 列の右の列に貼り付いた ［記録する］ は左の列の欄を隠さない。#135・9.6）
+      const f = field.getBoundingClientRect();
+      if (!overlapsX({ left: r.left, right: r.right }, { left: f.left, right: f.right })) continue;
       out.push(spanOf(r));
     }
     return out;

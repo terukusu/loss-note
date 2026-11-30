@@ -667,7 +667,10 @@ export async function flows(kit) {
         try {
           await p.goto(`${base}/trades/x-d1`);
           await waitReady(p, 'US30 · L');
-          const tip = p.locator('main button.info').first();
+          // 広い形は取引のタブの分割（#135）: 一覧の題の「i」でなく右の詳細の「i」
+          const scope =
+            (await p.locator('[data-pane="detail"]').count()) > 0 ? '[data-pane="detail"]' : 'main';
+          const tip = p.locator(`${scope} button.info`).first();
           const tipName = await tip.getAttribute('aria-label');
           await tip.scrollIntoViewIfNeeded();
           await tip.click();

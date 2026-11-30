@@ -108,6 +108,7 @@ import {
 import { tradeEmotionHref } from '../lib/review-trades';
 import { type Navigator, NavigatorContext } from '../lib/router';
 import { FROM_LABEL, screenLabel, titleOf } from '../lib/routes';
+import { splitDeleteNav } from '../lib/split-view';
 import { browserCodec } from '../lib/statement-image';
 import {
   type ChartView,
@@ -139,16 +140,22 @@ export function notFoundState(): JSX.Element {
   );
 }
 
-export function TradeDetail({ id }: { readonly id: string }) {
-  return <TradeDetailScreen id={id} notFound={notFoundState()} />;
+/**
+ * pane = 取引のタブの分割の右（#135・9.5）: 「‹ 取引」を置かない（一覧が左に見えている）。消した後は split-view.ts の
+ * splitDeleteNav（`/trades` ではその場 = 右が次の先頭に替わる、`/trades/{id}` では `/trades` へ戻る）
+ */
+export function TradeDetail({ id, pane }: { readonly id: string; readonly pane?: boolean }) {
+  return <TradeDetailScreen id={id} notFound={notFoundState()} pane={pane === true} />;
 }
 
 function TradeDetailScreen({
   id,
   notFound,
+  pane,
 }: {
   readonly id: string;
   readonly notFound: JSX.Element;
+  readonly pane: boolean;
 }) {
   const controller = useMemo(
     () =>
@@ -263,6 +270,8 @@ function TradeDetailScreen({
       ? detailHeading(state.trade, state.instrumentName, state.accounts)
       : null;
   useEffect(() => {
+    // 分割の右で `/trades` に出している先頭の取引（#135）は、タブの名前を一覧のまま（URL の画面と合わせる）
+    if (pane && nav?.current.route.name !== 'trade') return;
     if (heading) document.title = `${heading.title} ${heading.sub} — ${APP_NAME}`;
     else document.title = titleOf({ name: 'trade', id });
   }, [heading?.title, heading?.sub, id]);
@@ -270,7 +279,13 @@ function TradeDetailScreen({
     <TradeDetailView
       id={id}
       onInterview={chatHost ? () => chatHost.interview() : undefined}
-      back={backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)}
+      back={
+        // 分割の右（#135）は ‹ 取引 を置かない（一覧が左に見えている）。場所のシート（AI に聞く）から進んだときは、戻ると場所が
+        // 開き直すので ‹ AI に聞く を置く（#323）
+        pane && nav?.current.mark.from === undefined
+          ? null
+          : backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)
+      }
       state={state}
       sheet={sheet}
       onSheet={onSheet}
@@ -326,9 +341,11 @@ function TradeDetailScreen({
         // 確認を挟まずに消す（取り消しはトーストの [元に戻す]。P4）。前の画面（取引のタブなら一覧）へ戻る（9.7 の 6。
         // 置き換えると同じ URL の一覧が 2 段並ぶ。消した取引は印で隠れる）。操作のシートの段は back が先に巻き戻す
         setSheet(null);
+        const stay = pane && nav !== null && splitDeleteNav(nav.current.route) === 'stay';
         if (state.phase === 'ready') {
-          del?.remove(id, shortLabel(state.trade, state.instrumentName));
+          del?.remove(id, shortLabel(state.trade, state.instrumentName), { stay });
         }
+        if (stay) return;
         nav?.back('/trades');
       }}
       onReloadChart={(slot) => {
@@ -376,8 +393,8 @@ export interface TradeDetailViewProps {
   readonly id: string;
   /** ［この取引を振り返る］（#305・8.1 の聞き取り。判定が B・C の取引だけ出す。無ければ出さない） */
   readonly onInterview?: (() => void) | undefined;
-  /** 上の帯の「‹ 前の画面」（無ければ「‹ 取引」で一覧へのリンク） */
-  readonly back?: BackTarget;
+  /** 上の帯の「‹ 前の画面」（省けば「‹ 取引」で一覧へのリンク。null = 置かない = 分割の右。#135） */
+  readonly back?: BackTarget | null;
   readonly state: DetailState;
   readonly hidden: ReadonlySet<string>;
   readonly notFound: JSX.Element;
@@ -435,7 +452,8 @@ export const DETAIL_MORE_ID = 'detail-more';
 /** 上の帯（‹ 前の画面・題・［編集］・「…」）・決済の時刻の行・判定のカード・チャート・次の画面への行・シート（hook を持たない） */
 export function TradeDetailView(p: TradeDetailViewProps) {
   const { state } = p;
-  const back: BackTarget = p.back ?? { label: '取引', href: '/trades' };
+  const back: BackTarget | null =
+    p.back === undefined ? { label: '取引', href: '/trades' } : p.back;
   const plain = <TopBar back={back} title="取引の詳細" />;
   if (p.hidden.has(p.id) || state.phase === 'notFound') {
     return (

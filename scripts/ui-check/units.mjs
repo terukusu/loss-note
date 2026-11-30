@@ -276,6 +276,11 @@ export const CHANGE_RULES = [
   [/^ui\/src\/pages\/dev\//, () => ['shell']],
   // 画面の形（#134）: 形の規則と糊・形の単位そのもの
   [/form-factor|^scripts\/ui-check\/screens\/forms\.mjs$/, () => ['forms', 'shell']],
+  // 横・広いの 2 列と分割（#135）: 分割の規則・形の属性の読み・2 列の右の列・キーボードの寄せ
+  [
+    /split-view|view-transition|screen-motion|keyboard(-reveal)?\.ts$/,
+    () => ['forms', 'trades', 'detail'],
+  ],
   [
     /^ui\/public\/|InstallApp|install(-prompt|-context)?\.ts$|^ui\/src\/lib\/(routes|tab-nav|router|back-stack|back-layers|theme)\./,
     () => ['shell'],

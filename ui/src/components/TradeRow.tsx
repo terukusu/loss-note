@@ -22,10 +22,16 @@ export function TradeRow({
   row,
   note,
   badge,
+  current,
+  replace,
 }: {
   readonly row: Row;
   readonly note?: string | undefined;
   readonly badge?: string | undefined;
+  /** 取引のタブの分割で右に出している行（#135。aria-current と選択中の面） */
+  readonly current?: boolean | undefined;
+  /** 押すと積まずに置き換える（分割で詳細を開いている間。#135・9.7 の 7） */
+  readonly replace?: boolean | undefined;
 }) {
   const m = listRowModel(row);
   const noteEl = note ? <span class="traderow__note">{note}</span> : null;
@@ -34,6 +40,8 @@ export function TradeRow({
       href={row.href}
       class="traderow"
       aria-label={badge ? `${badge}、${row.label}` : row.label}
+      {...(current ? { 'aria-current': 'true' as const } : {})}
+      {...(replace ? { replace: true } : {})}
     >
       <span class={`traderow__mark traderow__mark--${m.tier}`}>
         <Icon name={m.symbol} />
@@ -87,8 +95,19 @@ export function TradeRow({
   );
 }
 
-/** 月の束（見出しと行の並び）。見出しの ID は月の鍵から作る */
-export function TradeMonth({ group }: { readonly group: MonthGroup }) {
+/**
+ * 月の束（見出しと行の並び）。見出しの ID は月の鍵から作る。selected・replace = 取引のタブの分割（#135。右に出している行と、
+ * 押したときに置き換えるか）。渡さない描画は今までと同じ DOM
+ */
+export function TradeMonth({
+  group,
+  selected,
+  replace,
+}: {
+  readonly group: MonthGroup;
+  readonly selected?: string | null | undefined;
+  readonly replace?: boolean | undefined;
+}) {
   const id = `trades-month-${group.key}`;
   return (
     <section class="tradelist-month" aria-labelledby={id}>
@@ -101,7 +120,7 @@ export function TradeMonth({ group }: { readonly group: MonthGroup }) {
       <ul class="tradelist" aria-label={`${group.title}の取引`}>
         {group.rows.map((r) => (
           <li key={r.id} class="tradelist__item">
-            <TradeRow row={r} />
+            <TradeRow row={r} current={selected === r.id} replace={replace} />
           </li>
         ))}
       </ul>

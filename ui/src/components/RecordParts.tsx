@@ -4,7 +4,7 @@
 // - MiniCharts: チャートの小さな 2 枠（横に並べる）と、その下のチャートの注意（常に出す。C38）。記録する画面は 2 段目のチャートの
 //   入れ口もこれ（明細のカードの外。#261・設計書 C74）
 // - VerdictLineButton: 下の帯の判定の 1 行（押すと判定のシート）。危ない勝ちは R の代わりに帯の文（#227）
-import { type ComponentChildren, Fragment } from 'preact';
+import { type ComponentChildren, Fragment, type JSX } from 'preact';
 import type { Timeframe } from '../../../core/trade';
 import { CHART_READ_NOTICE } from '../lib/chart-read';
 import type { ChartState, ChartsState } from '../lib/chart-slots';
@@ -397,6 +397,30 @@ export function MiniChart(p: {
         }}
       />
     </label>
+  );
+}
+
+/**
+ * 横・広いの形の 2 列の右の列（記録する画面の 2 段目・編集の画面。#135・#38・ui-guidelines 9.5）: 判定のカード（下のシートと同じ
+ * 中身）と状態の 1 行（「未入力: LC ほか 1」。読み上げの live region。判定が出ている間は読み上げだけ）。下の帯の中の先頭に置き、2 列の
+ * 間だけ描く（入力の欄を持たない。縦の形の下の帯の 1 行 = VerdictLineButton は 2 列では CSS で隠す）
+ */
+export function RecordAside(p: {
+  readonly verdict: JSX.Element;
+  readonly status: string;
+  /** 判定が出ている（状態の文は読み上げだけ。見た目は判定のカードが持つ。下の帯の 1 行と同じ） */
+  readonly judged: boolean;
+}) {
+  return (
+    <div class="record__aside">
+      {p.verdict}
+      <p
+        class={p.judged ? 'record__asidestatus sr-only' : 'record__asidestatus'}
+        aria-live="polite"
+      >
+        {p.status}
+      </p>
+    </div>
   );
 }
 

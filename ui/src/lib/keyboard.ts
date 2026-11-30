@@ -180,6 +180,20 @@ export function planReveal(
   return out;
 }
 
+/** 横の範囲（左右の端。CSS の px） */
+export interface XSpan {
+  readonly left: number;
+  readonly right: number;
+}
+
+/**
+ * 2 つの横の範囲が重なるか（端が接するだけは重ならない）。キーボードの寄せで、横に重ならない貼り付きの帯を覆いに数えない
+ * （横・広いの 2 列の右の列。#135・ui-guidelines 9.6）
+ */
+export function overlapsX(a: XSpan, b: XSpan): boolean {
+  return a.left < b.right && b.left < a.right;
+}
+
 /** 文字を入れる欄か（キーボードが出るもの）。input の type と要素の名前で決める */
 export function isTextEntry(tag: string, type: string | null, editable: boolean): boolean {
   if (editable) return true;

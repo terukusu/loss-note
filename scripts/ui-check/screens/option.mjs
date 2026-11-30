@@ -159,16 +159,18 @@ export async function flows(kit) {
       await settleSheet(p);
       await shot('opt-record-undo-full');
       await closeSheets(p);
-      // 10 本の取引の詳細: 幅 390 はカード、1440 は表。どちらも横 0
+      // 10 本の取引の詳細: 幅 390 はカード、1440 は取引のタブの分割の右（列 720px 未満。#135）でもカード（表は列の幅 720 以上の
+      // コンテナクエリ）。どちらも横 0
       await p.goto(`${base}/trades/x-opt10`);
       await waitDetail(p);
       await p.locator('.legtable').waitFor({ state: 'visible', timeout: 10000 });
       expectEq(await p.locator('.legtable__card').count(), 10, '10 本のカード');
       expectEq(await hscroll(), 0, '10 本の詳細の横（390）');
       await p.setViewportSize({ width: 1440, height: 900 });
+      await p.locator('.split__detail .legtable').waitFor({ state: 'visible', timeout: 10000 });
       await expectPollAsync(
-        async () => await p.locator('.legtable__table').isVisible(),
-        '1440 は表',
+        async () => (await p.locator('.split__detail .legtable__card').count()) === 10,
+        '1440 は分割の右でカード',
       );
       expectEq(await hscroll(), 0, '10 本の詳細の横（1440）');
       await p.locator('.legtable').scrollIntoViewIfNeeded();

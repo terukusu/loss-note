@@ -90,7 +90,10 @@ export interface Navigator {
    * keep = 場所のシート（AI に聞く）から進む: 開いている層がその場所だけなら、層の段を残したまま積む（#323。戻るで場所が開き直す）。
    * 行き先が今の積み重ねのちょうど 1 つ下と同じなら、積まずに戻る（#326。tab-nav.ts の isOneBelow。keep で残せたときはそちらが先）
    */
-  push(href: string, opts?: { readonly keep?: PushKeep | undefined }): void;
+  push(
+    href: string,
+    opts?: { readonly keep?: PushKeep | undefined; readonly replace?: boolean | undefined },
+  ): void;
   replace(href: string): void;
   /**
    * 前の画面へ（#75 の [キャンセル]・上の帯の「‹」）: 開いて閉じる層の段を巻き戻してから、アプリの中に前の画面があれば戻る、
@@ -480,6 +483,18 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     push(href, pushOpts) {
       runBoot();
       refresh();
+      // 積まずに今の段を置き換える（取引のタブの分割で詳細を開いている間に行を押す。#135・9.7 の 7）。印の無い起動の組み直しは
+      // 上の runBoot で済ませてから（replace() と違い、組み直しを捨てない）
+      if (pushOpts?.replace) {
+        afterUnwind(() => {
+          const from = before();
+          hooks.onNavigate?.();
+          env.replaceState(href, replaceMark(mark, href));
+          sync('replace');
+          announce(from);
+        });
+        return;
+      }
       const path = href.split(/[?#]/)[0] ?? '';
       const r = resolveNavigation(path, opts);
       // ほかのタブの根へ: そのタブへ根で替える（積まない。9.4 の「すべて ›」。検索部分つきの根 = 今月の規律のカードの
@@ -623,10 +638,12 @@ type AnchorProps = JSX.HTMLAttributes<HTMLAnchorElement> & {
   hrefAtClick?: () => string;
   /** 場所のシートから進む（#323。押した時点で決める。router の push の keep） */
   keep?: (() => PushKeep | undefined) | undefined;
+  /** 積まずに置き換える（取引のタブの分割で、詳細を開いている間に行を押す。#135・9.7 の 7） */
+  replace?: boolean | undefined;
 };
 
 /** アプリの中のリンク。左クリックだけを横取りして push（タブなら nav.tab）し、新しいタブ等はブラウザに任せる */
-export function Link({ href, onClick, tab, hrefAtClick, keep, ...rest }: AnchorProps) {
+export function Link({ href, onClick, tab, hrefAtClick, keep, replace, ...rest }: AnchorProps) {
   const nav = useContext(NavigatorContext);
   return (
     <a
@@ -637,6 +654,7 @@ export function Link({ href, onClick, tab, hrefAtClick, keep, ...rest }: AnchorP
         if (!nav || !shouldInterceptClick(e)) return;
         e.preventDefault();
         if (tab) nav.tab(tab);
+        else if (replace) nav.push(hrefAtClick ? hrefAtClick() : href, { replace: true });
         else nav.push(hrefAtClick ? hrefAtClick() : href, { keep: keep?.() });
       }}
     />

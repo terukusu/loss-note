@@ -49,6 +49,7 @@ import {
   MiniChart,
   MiniCharts,
   partIds,
+  RecordAside,
   SummaryCard,
   VerdictLineButton,
 } from '../components/RecordParts';
@@ -105,6 +106,7 @@ import {
 } from '../lib/emotion-controller';
 import { loadEmotionCounts } from '../lib/emotion-history';
 import { emotionSheetTitle, type SavedVerdict, savedCandidates } from '../lib/emotion-tags';
+import { FormContext } from '../lib/form-context';
 import { formatPrice, formatQuantity } from '../lib/format';
 import {
   editLeg,
@@ -156,6 +158,7 @@ import { createStageLayer, type StageLayer } from '../lib/record-stage-layer';
 import { createRequest } from '../lib/request';
 import { deliverShare } from '../lib/share-inbox';
 import { stepDismiss } from '../lib/sheet';
+import { isSplitForm } from '../lib/split-view';
 import { accountHintOf, learnedText, pnlFillOf } from '../lib/statement-account';
 import { ADD_LEGS_MSG, addLegsBlock, STAGE1_ADD_LEGS_LABEL } from '../lib/statement-add-legs';
 import {
@@ -347,6 +350,8 @@ export function RecordBarView(p: {
  */
 export function RecordScreen() {
   const ctx = useContext(DraftsContext);
+  // 横・広いの 2 列（#135）: 右の列の判定のカードを描くか（形の属性。App が渡す）
+  const form = useContext(FormContext);
   const draft = useRecordDraft();
   const own = useMemo(() => (draft ? null : createScreenController()), [draft]);
   const controller = draft?.controller ?? (own as RecordController);
@@ -762,6 +767,7 @@ export function RecordScreen() {
 
   return (
     <RecordView
+      twoCol={isSplitForm(form)}
       state={state}
       stageLayer={stageLayered}
       {...(aiMarks ? { aiMarks } : {})}
@@ -988,6 +994,11 @@ export function RecordScreen() {
 }
 
 export interface RecordViewProps {
+  /**
+   * 横・広いの形の 2 列（#135・#38）: 右の列に判定のカードを描き、判定のシートの中身は描かない（判定のカードはいつも 1 つ）。
+   * 省けば縦の形（下の帯の判定の 1 行と判定のシート）
+   */
+  readonly twoCol?: boolean;
   readonly state: RecordState;
   /** 欄の印「AI の案」（会話の案を押して入れた欄。#306。明細の印より前に出す。省けば無い） */
   readonly aiMarks?: Marks;
@@ -1172,6 +1183,8 @@ const SUBMIT_ID = 'record-submit';
 const STATEMENT_FILE_ID = 'record-statement-file';
 const STATEMENT_NOTICE_ID = 'record-statement-notice';
 const VERDICT_HINT_ID = 'record-verdict-hint';
+/** 横・広いの 2 列の右の列の判定のカードの見出し（下のシートの判定と ID を分ける。#135） */
+const ASIDE_VERDICT_TITLE_ID = 'record-aside-verdict-title';
 const STATEMENT_TITLE_ID = 'record-statement-title';
 /** 明細の行の動きの印を外すまでの時間（動きは --dur-base = 200ms 以下。animationend が来なかったときの保険。#166） */
 const READ_FLASH_CLEAR_MS = 600;
@@ -1362,7 +1375,13 @@ function RecordForm(p: RecordViewProps) {
   const reason = blockReason(read, errorLabels);
   // 3 つ目のタップの答えとチャートの時間足の違いの食い違い（#27。責めずに事実として並べる）
   const conflict = timeframeConflict(d.timeframeChange, read.preview.judgment?.reasons ?? []);
-  const describe = !read.canSave && reason !== null ? VERDICT_HINT_ID : undefined;
+  // 押せない理由の説明（2 列の間は右の列の判定のカードの説明。シートの中身は描かない。#135 レビュー S2）
+  const describe =
+    !read.canSave && reason !== null
+      ? p.twoCol
+        ? `${ASIDE_VERDICT_TITLE_ID}-hint`
+        : VERDICT_HINT_ID
+      : undefined;
   // 口座（#47）: 選んでいる口座と、2 つ以上のときの判定の枠の 1 行（U10）
   const accountId = selectedAccountId(d.accountId);
   const account = findAccount(accountId, state.accounts);
@@ -1461,6 +1480,17 @@ function RecordForm(p: RecordViewProps) {
   const choice = accountChoiceKind(state.accounts.length);
   const add = state.addAccount;
   const stage = stageOf(state);
+  // 判定のカード（下のシートと、横・広いの 2 列の右の列で同じ中身。#135・#38）
+  const verdictProps = {
+    summary: read.preview,
+    side: read.option?.autoSide ?? side ?? 'L',
+    ...(accountLine === undefined ? {} : { account: accountLine }),
+    pending: read.preview.judgment === undefined,
+    hasErrors: errorFields.length > 0,
+    hint: reason,
+    chartConflict: conflict?.verdictLine ?? null,
+  };
+  const bandStatus = line.kind === 'status' ? line.text : submitStatus(read, errorLabels);
 
   return (
     <form
@@ -1718,21 +1748,14 @@ function RecordForm(p: RecordViewProps) {
 
         <Sheet
           id={SHEET_ID.verdict}
-          open={sheet?.kind === 'verdict'}
+          // 2 列の間は判定のカードが右の列にあるので開かない（縦で開いたまま横・広いへ回しても空のシートを残さない。#135 レビュー S3）
+          open={sheet?.kind === 'verdict' && p.twoCol !== true}
           kind="info"
           title="判定"
           onDismiss={() => openSheet(null)}
         >
-          <Verdict
-            summary={read.preview}
-            side={read.option?.autoSide ?? side ?? 'L'}
-            {...(accountLine === undefined ? {} : { account: accountLine })}
-            pending={read.preview.judgment === undefined}
-            hasErrors={errorFields.length > 0}
-            hint={reason}
-            hintId={VERDICT_HINT_ID}
-            chartConflict={conflict?.verdictLine ?? null}
-          />
+          {/* 2 列の間は判定のカードが右の列にあるので、シートの中身は描かない（判定のカードはいつも 1 つ。#135） */}
+          {p.twoCol ? null : <Verdict {...verdictProps} hintId={VERDICT_HINT_ID} />}
         </Sheet>
       </fieldset>
 
@@ -1740,11 +1763,25 @@ function RecordForm(p: RecordViewProps) {
         <StageInputFoot {...p} />
       ) : (
         <div class="record__submit record__submit--bar">
+          {/* 横・広いの 2 列の右の列（#135・#38。縦の形は描かない = 下の帯の 1 行と判定のシートのまま）。入力の欄は形によらず同じ */}
+          {p.twoCol ? (
+            <RecordAside
+              verdict={
+                <Verdict
+                  {...verdictProps}
+                  titleId={ASIDE_VERDICT_TITLE_ID}
+                  hintId={`${ASIDE_VERDICT_TITLE_ID}-hint`}
+                />
+              }
+              status={bandStatus}
+              judged={line.kind === 'judged'}
+            />
+          ) : null}
           <SaveError {...p} />
           <VerdictLineButton
             id={VERDICT_LINE_ID}
             line={line}
-            status={line.kind === 'status' ? line.text : submitStatus(read, errorLabels)}
+            status={bandStatus}
             disabled={saving}
             onOpen={() => openSheet({ kind: 'verdict' })}
           />

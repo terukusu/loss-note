@@ -3,6 +3,8 @@ import { APP_NAME, Page, type PageProps } from '../../ui/src/App';
 import { createForbiddenFlag, onAuthKind } from '../../ui/src/auth/forbidden';
 import type { Route } from '../../ui/src/lib/routes';
 import { Login } from '../../ui/src/pages/Login';
+import { TradeDetail } from '../../ui/src/pages/TradeDetail';
+import { Trades, TradesSplit } from '../../ui/src/pages/Trades';
 
 /** 画面の中身を 1 段だけ展開して JSON にする（DOM のライブラリを使わない） */
 function pageTree(route: Route): string {
@@ -137,5 +139,25 @@ describe('設定のログアウトの失敗', () => {
     expect(tree).toContain('"disabled":true');
     expect(tree).toContain('"role":"alert"');
     expect(tree).toContain('ログアウトできませんでした');
+  });
+});
+
+describe('取引のタブの分割（#135）', () => {
+  const page = (route: Route, split: boolean) =>
+    Page({ route, theme: 'dark', onTheme: () => {}, onSignOut: () => {}, Parts: null, split }) as {
+      type: unknown;
+      props: { id?: string | null };
+    };
+  it('分割なら /trades と /trades/{id} は同じ部品（一覧を作り直さない）。id は URL で選んだ取引', () => {
+    const list = page({ name: 'trades' }, true);
+    const detail = page({ name: 'trade', id: 'b' }, true);
+    expect(list.type).toBe(TradesSplit);
+    expect(detail.type).toBe(TradesSplit);
+    expect(list.props.id).toBeNull();
+    expect(detail.props.id).toBe('b');
+  });
+  it('分割でなければ今のまま（一覧・詳細）', () => {
+    expect(page({ name: 'trades' }, false).type).toBe(Trades);
+    expect(page({ name: 'trade', id: 'b' }, false).type).toBe(TradeDetail);
   });
 });

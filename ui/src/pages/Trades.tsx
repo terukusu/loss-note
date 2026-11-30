@@ -17,8 +17,10 @@ import { InfoTip } from '../components/InfoTip';
 import { PageHeader } from '../components/PageHeader';
 import { TradeMonth } from '../components/TradeRow';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
+import { SplitPaneContext } from '../lib/form-context';
 import { groupRowInfo } from '../lib/position-group';
 import { NavigatorContext } from '../lib/router';
+import { splitRowNav, splitSelection } from '../lib/split-view';
 import { missingInfo, monthGroups } from '../lib/trade-list';
 import { countText, endText, LIST_PAGE, notesWhileLoading } from '../lib/trade-pages';
 import { missingNotes, sortTrades, tradeRow, visibleTrades } from '../lib/trade-view';
@@ -30,18 +32,35 @@ import {
   type TradesState,
 } from '../lib/trades-controller';
 
-export function Trades() {
+function tradesEmpty() {
   return (
-    <TradesScreen
-      empty={
-        <EmptyState
-          icon="list"
-          title="まだ取引がありません"
-          description="記録した取引がここに並びます。[記録] を押すと記録できます。"
-        />
-      }
+    <EmptyState
+      icon="list"
+      title="まだ取引がありません"
+      description="記録した取引がここに並びます。[記録] を押すと記録できます。"
     />
   );
+}
+
+export function Trades() {
+  return <TradesScreen empty={tradesEmpty()} />;
+}
+
+/**
+ * 取引のタブの一覧と詳細の分割（#135。横・広いの形の `/trades` と `/trades/{id}`。split-view.ts・ui-guidelines 9.5・9.7 の 7）。
+ * 一覧は 1 列のときと同じ部品（読み込み済みの分・窓のスクロールの位置・続きの読み込み）で、右に詳細を置く。`/trades` と
+ * `/trades/{id}` で同じ部品を描くので、行を押して URL が替わっても一覧は作り直さない（右だけ替わる）
+ */
+export function TradesSplit(p: SplitProps) {
+  return <TradesScreen empty={tradesEmpty()} split={p} />;
+}
+
+/** 分割の指定（#135）。詳細は App が渡す（この画面から詳細の画面を import しない = 循環させない） */
+export interface SplitProps {
+  /** URL で選んだ取引（`/trades` では null = 一覧の先頭） */
+  readonly id: string | null;
+  /** 右に描く詳細 */
+  readonly detail: (id: string) => JSX.Element;
 }
 
 /** 一覧・ホームの controller を作って購読する（開くたびに読む。keep = 一覧: 戻るで開いたら読み込み済みの分を戻す） */
@@ -90,7 +109,13 @@ export function useTrades(opts: { readonly pageSize: number; readonly keep?: boo
 /** 末尾の印が見えそうになったら（画面の下 600px の手前）続きを読む */
 const MORE_MARGIN = '0px 0px 600px 0px';
 
-function TradesScreen({ empty }: { readonly empty: JSX.Element }) {
+function TradesScreen({
+  empty,
+  split,
+}: {
+  readonly empty: JSX.Element;
+  readonly split?: SplitProps;
+}) {
   const { state, controller, hidden, restored } = useTrades({ pageSize: LIST_PAGE, keep: true });
   const cache = useContext(TradesCacheContext);
   const observer = useMemo(
@@ -159,11 +184,39 @@ function TradesScreen({ empty }: { readonly empty: JSX.Element }) {
       document.querySelector<HTMLElement>('.tradelist-end');
     target?.focus({ preventScroll: true });
   }, [more]);
-  return (
+  // 分割（#135）: 右に出す取引 = URL で選んだ取引、無ければ一覧に見えている行の先頭（split-view.ts の splitSelection）
+  const ids =
+    split && state.phase === 'ready'
+      ? sortTrades(visibleTrades(state.trades, hidden)).map((t) => t.id)
+      : [];
+  const selected = split ? splitSelection(split.id, ids) : null;
+  // 右の取引を殻へ知らせる（AI に聞くの文脈。#135 レビュー B2）。分割を離れたら null
+  const report = useContext(SplitPaneContext);
+  const splitOn = split !== undefined;
+  useEffect(() => {
+    if (splitOn) report?.(selected);
+  }, [selected, splitOn, report]);
+  useEffect(() => () => report?.(null), [report]);
+  // 右の取引が替わったら、右の列（自分でスクロールする）を先頭へ戻す（一覧の窓の位置は動かさない）
+  const pane = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    pane.current?.scrollTo?.(0, 0);
+  }, [selected]);
+  const view = (
     <TradesView
       state={state}
       hidden={hidden}
       empty={empty}
+      {...(split
+        ? {
+            selected,
+            // `/trades` から押すと積み、`/trades/{id}` から押すと置き換える（9.7 の 7）
+            replaceRows:
+              splitRowNav(
+                split.id === null ? { name: 'trades' } : { name: 'trade', id: split.id },
+              ) === 'replace',
+          }
+        : {})}
       onReload={() => {
         void controller.load();
       }}
@@ -180,6 +233,19 @@ function TradesScreen({ empty }: { readonly empty: JSX.Element }) {
       }}
     />
   );
+  if (!split) return view;
+  // 取引が 0 件（最後まで読んで空）なら分割しない（右の空の列を置かない。#135 の例 12）
+  if (split.id === null && state.phase === 'ready' && ids.length === 0 && state.more === 'done')
+    return view;
+  return (
+    <div class="split">
+      <div class="split__list">{view}</div>
+      {/* 一覧と詳細の 2 つの h1 を領域の名前でたどれるように（#135 レビュー N3） */}
+      <section class="split__detail" data-pane="detail" aria-label="選んだ取引" ref={pane}>
+        {selected !== null ? split.detail(selected) : null}
+      </section>
+    </div>
+  );
 }
 
 export interface TradesViewProps {
@@ -192,6 +258,10 @@ export interface TradesViewProps {
   readonly onMore?: () => void;
   /** 末尾の印（続きがあって読んでいないときだけ描く。見えそうになったら続きを読む） */
   readonly sentinelRef?: (el: HTMLDivElement | null) => void;
+  /** 取引のタブの分割で右に出している取引（#135。行に現在の印） */
+  readonly selected?: string | null;
+  /** 行を押すと置き換える（分割で詳細を開いている間。#135） */
+  readonly replaceRows?: boolean;
 }
 
 /** [続きを読み込む] の ID（読み込み中・失敗の後も同じボタンを残し、フォーカスを保つ） */
@@ -263,7 +333,7 @@ export function TradesView(p: TradesViewProps) {
       <TradesHead count={countText(rows.length, done)} info={missingInfo(notes)} />
       <section class="tradelist-card" aria-labelledby="trades-count">
         {monthGroups(rows, done).map((g) => (
-          <TradeMonth key={g.key} group={g} />
+          <TradeMonth key={g.key} group={g} selected={p.selected} replace={p.replaceRows} />
         ))}
         <MoreState {...p} />
         {end !== null ? (

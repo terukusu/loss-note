@@ -1052,14 +1052,14 @@ a.chip.chip--selected:active,
   border: 0;
 }
 
-/* イン・決済などの 2 つ並び（幅 480px 未満は縦に 1 列） */
+/* イン・決済などの 2 つ並び（列の幅 448px 未満 = 縦の窓の幅 480px 未満は縦に 1 列。列の幅のコンテナ col で決める。#135） */
 .record__pair {
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--sp-4);
 }
 
-@media (min-width: 480px) {
+@container col (min-width: 448px) {
   .record__pair {
     grid-template-columns: 1fr 1fr;
   }
@@ -1527,8 +1527,9 @@ a.chip.chip--selected:active,
   min-width: 0;
 }
 
-/* 外貨の口座の損益（「−50.00 USD」は長い）は、狭い幅では値の長さによらずいつも 2 段目の左に置く（#47 PR-2 デザイン 3） */
-@media (max-width: 479px) {
+/* 外貨の口座の損益（「−50.00 USD」は長い）は、狭い幅では値の長さによらずいつも 2 段目の左に置く（#47 PR-2 デザイン 3）。
+   幅は列の幅（col。縦の窓の 480px 未満 = 列 448px 未満。取引のタブの分割の右・記録するの右の列でも狭い形。#135） */
+@container col (max-width: 447.98px) {
   .verdict__stat--pnl-row {
     flex-basis: 100%;
   }
@@ -1838,8 +1839,8 @@ a.chip.chip--selected:active,
   white-space: nowrap;
 }
 
-/* 狭い幅で 2 行になると全丸の札が楕円に崩れるので、角の丸みを欄と同じにする */
-@media (max-width: 479px) {
+/* 狭い幅で 2 行になると全丸の札が楕円に崩れるので、角の丸みを欄と同じにする（列の幅で決める。#135） */
+@container col (max-width: 447.98px) {
   .taps__chip {
     border-radius: var(--radius-md);
   }

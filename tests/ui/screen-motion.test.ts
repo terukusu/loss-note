@@ -418,3 +418,26 @@ describe('router が渡す移り（AC-1・AC-4 の経路）', () => {
     expect(count() - n0).toBe(1);
   });
 });
+
+describe('取引のタブの分割の右だけの替わり（#135）', () => {
+  it('pane の印があれば一覧 → 詳細も動かさない', () => {
+    expect(motionOf({ ...change(LIST, DETAIL, 'push'), pane: true })).toBe('none');
+    expect(motionOf(change(LIST, DETAIL, 'push'))).toBe('forward');
+  });
+
+  it('糊: 形が広い・横なら一覧 → 詳細の移りを動かさない。縦・形が分からないなら今の forward', () => {
+    for (const [form, starts] of [
+      ['wide', 0],
+      ['landscape', 0],
+      ['compact', 1],
+      [null, 1],
+    ] as const) {
+      const d = new FakeDoc();
+      const env: MotionEnv = Object.assign(d, { form: () => form });
+      const m = createScreenMotion(env);
+      let n = 0;
+      m.run(change(LIST, DETAIL, 'push'), () => n++, {});
+      expect([form, n >= 0, d.starts]).toEqual([form, true, starts]);
+    }
+  });
+});

@@ -500,6 +500,7 @@ loss-note の画面が沿う原則と規則、そのよりどころにした世�
 | 時間帯の確かめの説明（`TZ_TEXT.lead`） | `TZ_TEXT.lead` | `明細の時刻にタイムゾーンが書かれていません。選んだタイムゾーンから日本時間に直して欄に入力します。` | 明細の枠のタイムゾーンの選択肢の上（#58）。選択肢は `日本時間（そのまま）`・`GMT（+9 時間）`・`ほかのタイムゾーン…` で、それぞれの横に欄に入る日本時間 |
 | 仮の値（`isProvisional`） | `PROVISIONAL_MARK` | `初期値のまま` | 設定の銘柄の印 |
 | 商品の形（`productForm`） | `INSTRUMENT_FIELD_LABEL.productForm` | `取引の形態` | 設定の銘柄の欄 |
+| 銘柄のまとまり（`instrumentGroups`。設計書 C89） | `INSTRUMENT_GROUP_TERM` | `同じ銘柄として数える` | 設定の銘柄の行の 1 行（2 銘柄以上のまとまりに入る行だけ。#140） |
 | チャートの枠（`entry`） | `CHART_SLOT_TEXT.entry` | `エントリー時` | チャートの欄 |
 | チャートの枠（`exit`） | `CHART_SLOT_TEXT.exit` | `決済時` | チャートの欄 |
 | 向き（`L`） | `SIDE_TEXT.L` | `L` | 欄の選択肢・一覧・詳細 |

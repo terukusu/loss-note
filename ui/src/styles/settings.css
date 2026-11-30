@@ -396,3 +396,17 @@
   color: var(--ink-2);
   font-size: var(--fs-sm);
 }
+
+/* 銘柄のまとまり（#140）: 編集のシートの価格の通貨の欄と、保存したらどの銘柄と一緒に数えるかの 1 行 */
+.setform__stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.setform__groupline {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  overflow-wrap: break-word;
+}

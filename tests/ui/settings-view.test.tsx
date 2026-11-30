@@ -875,3 +875,66 @@ describe('設定のシートの決定キー（#174 の例の表 #7・#8・#11）
     expect(added).toBe(1);
   });
 });
+
+describe('銘柄の画面の「同じ銘柄として数える」（#140 の AC-5〜AC-7）', () => {
+  // 例の表 #1 / #2（名前・値は架空）
+  const X40 = inst('i-x40', 'X40', { underlyingKind: 'index', priceCurrency: 'EUR' });
+  const XIDX = inst('i-xidx', '架空指数X', { underlyingKind: 'index', priceCurrency: 'EUR' });
+  const rowLines = (tree: Node[], name: string) => {
+    const edit = all(
+      tree,
+      (e) => e.type === 'button' && e.props['aria-label'] === `${name} を編集`,
+    )[0];
+    return all([edit ?? NONE], (e) => cls(e).split(' ').includes('setrow__line')).map(text);
+  };
+
+  it('AC-5: #1 の 2 行にまとまりの 1 行、#2 の 2 行には出ない', async () => {
+    const ex1 = renderInst(
+      await ready({ instruments: [{ ...X40, underlying: '架空指数X' }, XIDX] }),
+    );
+    expect(rowLines(ex1, 'X40')[2]).toBe(
+      '同じ銘柄として数える: 架空指数X · EUR（ほかに 架空指数X）',
+    );
+    expect(rowLines(ex1, '架空指数X')[2]).toBe(
+      '同じ銘柄として数える: 架空指数X · EUR（ほかに X40）',
+    );
+    const ex2 = renderInst(await ready({ instruments: [X40, XIDX] }));
+    expect(rowLines(ex2, 'X40')).toHaveLength(2);
+    expect(rowLines(ex2, '架空指数X')).toHaveLength(2);
+  });
+
+  it('AC-6・AC-7: 原資産の欄の候補と、打った後の 1 行・通貨を空にした後の案内', async () => {
+    const opened = await ready({ instruments: [X40, XIDX] }, (c) => c.openInstrument(X40.id));
+    const tree = renderInst(opened);
+    const input = byId(tree, 'settings-inst-underlying');
+    expect(input?.props.list).toBe('settings-inst-underlying-list');
+    const options = all(
+      [byId(tree, 'settings-inst-underlying-list') ?? NONE],
+      (e) => e.type === 'option',
+    ).map((e) => e.props.value);
+    expect(options).toEqual(['架空指数X']);
+    // 開いた直後は 1 行なし（読み上げの領域は置く）
+    const preview = byId(tree, 'settings-inst-group');
+    expect(preview?.props['aria-live']).toBe('polite');
+    expect(text(preview ?? NONE)).toBe('');
+    const typed = renderInst(
+      await ready({ instruments: [X40, XIDX] }, (c) => {
+        c.openInstrument(X40.id);
+        c.updateInstrument('underlying', '架空指数X');
+      }),
+    );
+    expect(text(byId(typed, 'settings-inst-group') ?? NONE)).toBe(
+      '架空指数X と同じ銘柄として数えます',
+    );
+    const unset = renderInst(
+      await ready({ instruments: [X40, XIDX] }, (c) => {
+        c.openInstrument(X40.id);
+        c.updateInstrument('underlying', '架空指数X');
+        c.updateInstrument('priceCurrency', '');
+      }),
+    );
+    expect(text(byId(unset, 'settings-inst-group') ?? NONE)).toBe(
+      '価格の通貨を選ぶと、同じ原資産の銘柄とまとめて数えます',
+    );
+  });
+});

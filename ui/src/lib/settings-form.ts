@@ -3,6 +3,8 @@
 // 下書き（欄ごとの文字列 + 選択）→ 欄ごとの誤り・警告・API に送る本文を返す純関数と、一覧・履歴の表示の整形。
 // DOM・通信・現在時刻に触れない（同じ入力に同じ出力）。数の読み方は記録する画面と同じ parseNum、
 // 名前の同一視は API の name_key と同じ nameKey、文字の規則（字数・制御文字）は record-form.ts と同じものを使う
+
+import { compareInstruments } from '../../../core/instrument-name';
 import type {
   CapitalHistoryEntry,
   InstrumentBody,
@@ -254,8 +256,8 @@ export function readAccountCurrency(raw: string): ReadResult<string> {
   return { ok: true, value: c.value };
 }
 
-/** 価格の通貨: 空 = 未設定（null）、英字 3 文字は大文字に */
-function readCurrency(raw: string): ReadResult<string | null> {
+/** 価格の通貨: 空 = 未設定（null）、英字 3 文字は大文字に（銘柄のまとまりのプレビュー（#140）も使う） */
+export function readCurrency(raw: string): ReadResult<string | null> {
   const s = raw.normalize('NFKC').trim();
   if (s === '') return { ok: true, value: null };
   if (!/^[A-Za-z]{3}$/.test(s)) return { ok: false, error: SETTINGS_MSG.currency };
@@ -308,10 +310,7 @@ export function readNewInstrumentName(
 
 /** 一覧の並び（API と同じ: 名前の同一視の鍵 → 名前 → ID） */
 export function sortInstruments(list: readonly InstrumentRecord[]): InstrumentRecord[] {
-  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  return [...list].sort(
-    (a, b) => cmp(nameKey(a.name), nameKey(b.name)) || cmp(a.name, b.name) || cmp(a.id, b.id),
-  );
+  return [...list].sort(compareInstruments);
 }
 
 /**

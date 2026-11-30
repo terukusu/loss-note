@@ -17,6 +17,7 @@ import {
   type GlossaryId,
   glossaryTerm,
 } from '../../ui/src/lib/glossary';
+import { INSTRUMENT_GROUP_TERM } from '../../ui/src/lib/instrument-group-view';
 import { FIELD_LABEL, MISSING_LABEL, MSG } from '../../ui/src/lib/record-form';
 import { FIELDS_SHEET_TITLE } from '../../ui/src/lib/record-screen';
 import { titleOf } from '../../ui/src/lib/routes';
@@ -160,6 +161,8 @@ function resolve(id: string): string | undefined {
       return PROVISIONAL_MARK;
     case 'INSTRUMENT_FIELD_LABEL':
       return pick(INSTRUMENT_FIELD_LABEL) as string | undefined;
+    case 'INSTRUMENT_GROUP_TERM':
+      return INSTRUMENT_GROUP_TERM;
     case 'CHART_SLOT_TEXT':
       return (pick(CHART_SLOT_TEXT) as { name: string } | undefined)?.name;
     case 'SIDE_TEXT':

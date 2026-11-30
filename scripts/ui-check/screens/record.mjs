@@ -2680,7 +2680,8 @@ export async function flows(kit) {
 
   // SH1（#78・ADR-0030）: 写真の「共有」。本番は API が POST /share の応答の index.html に画像を差し込む。ここでは受け口の URL
   // （/share）の文書を、開発サーバーの index.html に同じ形の差し込みを足したものに置き換えて開く（POST と OS の共有の画面は
-  // 本番の AC-8）。1 枚 = 読み込みの後に明細の読み取り → 2 段目・URL は /record・差し込みの要素は残らない。大きすぎた = 1 段目に
+  // 本番の AC-8）。1 枚 = 読み込みの後に明細の読み取り → 2 段目・URL は /record・差し込みの要素は残らない。3 枚 = 進み具合の
+  // シート → 明細とチャート 2 枚（例 #2）。大きすぎた = 1 段目に
   // 受け取れなかった 1 行（幅 360 で横スクロール 0）・読み取りは始めない
   await check('SH1', async () => {
     const out = [];
@@ -2719,6 +2720,44 @@ export async function flows(kit) {
         expectEq(reads, 1, '明細の読み取りの回数');
         expectEq(errors.length, 0, 'ページのエラー（1 枚）');
         out.push('1 枚: 2 段目・明細を読み取り 1 回・URL /record');
+      } finally {
+        await c.close();
+      }
+    }
+    {
+      // AC-4 の例 #2（レビュー N2）: 3 枚 → まとめて選んだのと同じ進み具合のシート（3 行）→ 2 段目に明細とチャート 2 枚
+      const { c, p, fake, errors } = await recordContext();
+      try {
+        await p.setViewportSize({ width: 360, height: 780 });
+        await p.goto(`${base}/`);
+        await waitReady(p, 'ホーム');
+        const bytes = Buffer.from(await makeImage(p, STATEMENT_SPEC, 'bytes'));
+        const chart = Buffer.from(await makeChart(p, 'bytes'));
+        fake.read = { status: 200, rows: [READ_E1], holdMs: 0 };
+        fake.chartTimeframes = ['4h', '1d'];
+        fake.chartRead = { status: 200, kind: 'chart', holdMs: 1200 };
+        await openShared(c, p, {
+          images: [bytes, chart, chart].map((b) => ({
+            type: 'image/png',
+            data: b.toString('base64'),
+          })),
+          dropped: 0,
+          error: null,
+        });
+        const batch = p.locator('#record-batch-sheet');
+        await batch.waitFor({ state: 'visible', timeout: 15000 });
+        expectEq(await batch.locator('.batch__row').count(), 3, '進み具合のシートの行（3 枚）');
+        await batch.waitFor({ state: 'hidden', timeout: 15000 });
+        await p.locator(READ_DONE).first().waitFor({ timeout: 10000 });
+        await p
+          .locator('.rsum__status--done', { hasText: '明細 1 枚・チャート 2 枚を読み取りました' })
+          .first()
+          .waitFor({ timeout: 5000 });
+        expectEq(path(p), '/record', '共有で開いた URL（3 枚）');
+        expectEq(fake.reads.length, 1, '明細の読み取りの回数（3 枚）');
+        expectEq(fake.chartReads, 2, 'チャートの読み取りの回数（3 枚）');
+        expectEq(errors.length, 0, 'ページのエラー（3 枚）');
+        out.push('3 枚: 進み具合のシート 3 行 → 明細 1 枚・チャート 2 枚');
       } finally {
         await c.close();
       }

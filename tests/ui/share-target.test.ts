@@ -2,8 +2,18 @@
 // 同じ流れ（AC-4〜AC-6）。画像は大きさで見分ける架空の PNG（record-bulk-pick.test.ts と同じ見分け方）
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { type BackEnv, createBackLayers } from '../../ui/src/lib/back-layers';
+import { backOf } from '../../ui/src/lib/back-stack';
+import { SOURCE_MAX_BYTES } from '../../ui/src/lib/image-limits';
 import { createRecordController } from '../../ui/src/lib/record-controller';
-import { createShareInbox, deliverShare, receiveShare } from '../../ui/src/lib/share-inbox';
+import { createStageLayer } from '../../ui/src/lib/record-stage-layer';
+import {
+  createShareInbox,
+  deliverShare,
+  receiveShare,
+  SHARE_HOLD_MS,
+  type ShareTimer,
+} from '../../ui/src/lib/share-inbox';
 import {
   parseSharePayload,
   SHARE_NOTICE,
@@ -167,6 +177,54 @@ describe('起動の受け取り（receiveShare）', () => {
     expect(inbox.has()).toBe(false);
   });
 
+  it('記録する画面を開かないまま SHARE_HOLD_MS たったら捨てる（レビュー N5）。取り出したら時計を止める', () => {
+    const timers: { fn: () => void; ms: number; live: boolean }[] = [];
+    const timer: ShareTimer = {
+      set: (fn, ms) => {
+        const t = { fn, ms, live: true };
+        timers.push(t);
+        return t;
+      },
+      clear: (h) => {
+        (h as { live: boolean }).live = false;
+      },
+    };
+    const inbox = createShareInbox(timer);
+    receiveShare(fakeEnv(payloadText([1001])).env, inbox);
+    expect(timers.map((t) => t.ms)).toEqual([SHARE_HOLD_MS]);
+    timers[0]?.fn();
+    expect(inbox.has()).toBe(false);
+    expect(inbox.take()).toBeNull();
+    // 取り出したら時計は止まる（後で動いても次に受け取ったものを捨てない）
+    receiveShare(fakeEnv(payloadText([1001])).env, inbox);
+    expect(inbox.take()).not.toBeNull();
+    expect(timers[1]?.live).toBe(false);
+  });
+
+  it('混み合っていた（API の busy）: 画像なしで 1 段目の 1 行', () => {
+    const busy = parseSharePayload(payloadText([], 0, 'busy'));
+    expect(busy?.error).toBe('busy');
+    expect(busy && shareNoticeOf(busy)).toBe(SHARE_NOTICE.busy);
+  });
+
+  it('上限は画面が選んだファイルを受ける上限（image-limits.ts の SOURCE_MAX_BYTES）を超えない（API の share_target.py）', () => {
+    const src = fs.readFileSync(
+      new URL('../../api/src/loss_note_api/share_target.py', import.meta.url),
+      'utf8',
+    );
+    const mib = (name: string) => {
+      const m = src.match(new RegExp(`^${name} = (\\d+) \\* 1024 \\* 1024$`, 'm'));
+      expect(m, name).not.toBeNull();
+      return Number(m?.[1]) * 1024 * 1024;
+    };
+    const one = mib('MAX_IMAGE_BYTES');
+    const total = mib('MAX_TOTAL_BYTES');
+    expect(one).toBeLessThanOrEqual(SOURCE_MAX_BYTES);
+    expect(one).toBeLessThanOrEqual(total);
+    // base64 で 4/3 倍の応答が Cloud Run の 32 MiB に収まる
+    expect((total * 4) / 3).toBeLessThan(32 * 1024 * 1024 - 1024 * 1024);
+  });
+
   it('AC-5: ログアウト（clear）で捨てる', () => {
     const inbox = createShareInbox();
     receiveShare(fakeEnv(payloadText([1001])).env, inbox);
@@ -230,6 +288,47 @@ describe('記録する画面へ渡す（deliverShare。AC-4）', () => {
     await settle();
     expect(aiCalls(fake)).toEqual([]);
     expect(c.getState().stage).toBe('input');
+  });
+});
+
+describe('共有で開いた 2 段目の戻るの層（レビュー N1・#327）', () => {
+  it('利用者の操作の外で 2 段目へ進むので、層を履歴に積まない（戻るは画面を離れる。Chrome に飛ばされる段を作らない）', async () => {
+    const entries: unknown[] = [null];
+    let index = 0;
+    const queue: (() => void)[] = [];
+    const env: BackEnv = {
+      readState: () => entries[index],
+      pushState: (st) => {
+        entries.splice(index + 1);
+        entries.push(st);
+        index++;
+      },
+      replaceState: (st) => {
+        entries[index] = st;
+      },
+      setScrollRestoration: () => {},
+      readScrollRestoration: () => 'auto',
+      go: () => {},
+      onPopState: () => () => {},
+      userActive: () => false,
+      defer: (fn) => {
+        queue.push(fn);
+        return () => {};
+      },
+    };
+    const layers = createBackLayers(env);
+    const inbox = createShareInbox();
+    receiveShare(fakeEnv(payloadText([1001])).env, inbox);
+    const { c } = await opened();
+    await c.load();
+    const stage = createStageLayer(c, { layers: () => layers, userActive: env.userActive });
+    expect(deliverShare(c, inbox)).toBeNull();
+    await settle();
+    for (const f of queue.splice(0)) f();
+    expect(c.getState().stage).toBe('review');
+    expect(backOf(entries[index])).toBe(0);
+    expect(entries.length).toBe(1);
+    stage.dispose();
   });
 });
 

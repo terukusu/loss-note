@@ -2,7 +2,8 @@
 // 仕組み）にもサーバーにも書かない。起動のとき（main.tsx が描く前に）receiveShare が API の差し込みを読んで要素を消し、
 // 受け箱に置く。記録する画面（pages/Record.tsx の hook の層）が読み込みの後に 1 回だけ take して、1 段目でまとめて選んだのと
 // 同じ流れ（controller の pickMany）に入れる。ログインしていなければ記録する画面が描かれないので、ログインの後に入る。
-// ログアウト（App）で clear する
+// ログアウト（App）で clear する。記録する画面を開かないまま SHARE_HOLD_MS が過ぎたら捨てる（使えないアカウント・ログインの後に
+// 別の画面へ移ったときに、画像を記憶に持ち続けず、後で ［＋ 記録］ を開いたときに唐突に入らないように。#78 のレビュー N5）
 import {
   parseSharePayload,
   SHARE_PATH,
@@ -29,25 +30,45 @@ export interface ShareInbox {
   clear(): void;
 }
 
-export function createShareInbox(): ShareInbox {
+/** 受け箱に持つ時間（起動からログイン・記録する画面の読み込みまでに足りる長さ） */
+export const SHARE_HOLD_MS = 10 * 60 * 1000;
+
+/** 時間で捨てる仕組み（テストは偽物を渡す） */
+export interface ShareTimer {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+const windowTimer: ShareTimer = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
+
+export function createShareInbox(timer: ShareTimer = windowTimer): ShareInbox {
   let held: SharedDelivery | null = null;
+  let expiry: unknown = null;
+  const drop = () => {
+    if (expiry !== null) timer.clear(expiry);
+    expiry = null;
+    held = null;
+  };
   return {
     put(p) {
+      drop();
       held = {
         files: p.images.map((i) => new Blob([i.bytes.slice().buffer], { type: i.type })),
         dropped: p.dropped,
         notice: shareNoticeOf(p),
       };
+      expiry = timer.set(drop, SHARE_HOLD_MS);
     },
     take() {
       const got = held;
-      held = null;
+      drop();
       return got;
     },
     has: () => held !== null,
-    clear() {
-      held = null;
-    },
+    clear: drop,
   };
 }
 

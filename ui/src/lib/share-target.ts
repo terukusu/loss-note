@@ -22,7 +22,8 @@ const TYPES = new Set([
   'application/octet-stream',
 ]);
 
-export type ShareError = 'tooLarge';
+/** API の誤りの語（share_target.py の ERRORS）: 大きすぎた / 同時の本数の上限で受け取らなかった */
+export type ShareError = 'tooLarge' | 'busy';
 
 export interface SharedImage {
   readonly type: string;
@@ -65,7 +66,7 @@ export function parseSharePayload(text: string): SharePayload | null {
     return null;
   }
   if (!isRecord(raw) || !Array.isArray(raw.images)) return null;
-  const error = raw.error === 'tooLarge' ? 'tooLarge' : null;
+  const error = raw.error === 'tooLarge' || raw.error === 'busy' ? raw.error : null;
   if (raw.error !== null && raw.error !== undefined && error === null) return null;
   const given = raw.dropped;
   let dropped = typeof given === 'number' && Number.isInteger(given) && given >= 0 ? given : 0;
@@ -88,10 +89,12 @@ export function parseSharePayload(text: string): SharePayload | null {
 export function shareNoticeOf(p: SharePayload): string | null {
   if (p.images.length > 0) return null;
   if (p.error === 'tooLarge') return SHARE_NOTICE.tooLarge;
+  if (p.error === 'busy') return SHARE_NOTICE.busy;
   return SHARE_NOTICE.empty;
 }
 
 export const SHARE_NOTICE = {
   tooLarge: '共有した画像が大きすぎて受け取れませんでした。［スクショを選ぶ］ から選んでください。',
   empty: '共有から画像を受け取れませんでした。［スクショを選ぶ］ から選んでください。',
+  busy: '混み合っていて共有の画像を受け取れませんでした。［スクショを選ぶ］ から選んでください。',
 } as const;

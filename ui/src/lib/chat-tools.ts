@@ -9,6 +9,12 @@
 // - 結果は UTF-8 で 6 KiB まで（resultText。いちばん長い配列の末尾から落として rows_truncated を立てる）
 
 import { EMOTION_TAG_IDS, type EmotionTagId, normalizeEmotions } from '../../../core/emotion-tags';
+import {
+  instrumentGroupIndexOf,
+  instrumentGroups,
+  UNKNOWN_GROUP_KEY,
+  underlyingTextOf,
+} from '../../../core/instrument-group';
 import type { Grade, Reason, ReasonKind } from '../../../core/judge';
 import { REASON_ORDER } from '../../../core/judge';
 import type { InstrumentRecord, StoredTrade } from '../../../core/record';
@@ -21,6 +27,7 @@ import {
   type ReviewItem,
   reviewAfterWinStreak,
   reviewByEmotion,
+  reviewByInstrument,
   reviewByReason,
   reviewByReflection,
   reviewPeriod,
@@ -43,7 +50,7 @@ import {
   unitExitTime,
   unitTrade,
 } from './review-units';
-import { instrumentNameOf, sideTextOf, tapAnswers } from './trade-view';
+import { instrumentNameOf, sideTextOf, tapAnswers, UNKNOWN_INSTRUMENT } from './trade-view';
 
 export const TOOL_NAMES = ['review_period', 'find_trades', 'trade_detail'] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -52,6 +59,8 @@ export const isToolName = (s: unknown): s is ToolName =>
 
 /** 結果の大きさの上限（UTF-8。API の chat_tools.MAX_RESULT_BYTES と同じ） */
 export const MAX_RESULT_BYTES = 6 * 1024;
+/** review_period の銘柄のまとまりの行の上限（API の chat_tools.MAX_INSTRUMENT_ROWS と同じ。#141） */
+export const MAX_INSTRUMENT_ROWS = 20;
 export const MAX_FIND_ROWS = 20;
 export const DEFAULT_FIND_ROWS = 10;
 /** 道具の往復の上限（本人の文の後。API の chat_request.MAX_TOOL_ROUNDS と同じ）。この回の呼び出しは実行せず tool_limit */
@@ -308,6 +317,13 @@ export interface ReviewPeriodResult {
     plan_rate_pct: number | null;
     discipline_cost_r: number;
   }[];
+  /** 銘柄のまとまり（同じ銘柄として数える。C89）ごとの行（#141・C91。件数の多い順・一覧に無い銘柄は最後） */
+  readonly by_instrument: readonly {
+    name: string;
+    trade_count: number;
+    plan_rate_pct: number | null;
+    discipline_cost_r: number;
+  }[];
   readonly more_topics: readonly { id: string; name: string; trade_count: number }[];
   readonly good_topics: readonly { id: string; name: string; trade_count: number }[];
   readonly after_win_streak: {
@@ -340,6 +356,7 @@ export function reviewPeriodResult(
   const items = insightUnitItems(unitsOf(data, env, range));
   const v = reviewPeriod(items, { includeImports });
   const streak = reviewAfterWinStreak(items, { includeImports });
+  const byInstrument = reviewByInstrument(items, env.instruments, { includeImports }).rows;
   return {
     period: periodOut(p, range),
     total_count: v.total,
@@ -368,6 +385,12 @@ export function reviewPeriodResult(
       plan_rate_pct: ratePct(row.review.rate),
       discipline_cost_r: costR(row.review),
     })),
+    by_instrument: byInstrument.slice(0, MAX_INSTRUMENT_ROWS).map((row) => ({
+      name: row.key === UNKNOWN_GROUP_KEY ? UNKNOWN_INSTRUMENT : clip(row.label, 40),
+      trade_count: row.review.total,
+      plan_rate_pct: ratePct(row.review.rate),
+      discipline_cost_r: costR(row.review),
+    })),
     more_topics: topicRows(items, 'more', includeImports),
     good_topics: topicRows(items, 'good', includeImports),
     after_win_streak:
@@ -378,7 +401,8 @@ export function reviewPeriodResult(
             plan_rate_pct: ratePct(streak.review.rate),
             discipline_cost_r: costR(streak.review),
           },
-    rows_truncated: false,
+    // 銘柄のまとまりの行を上限で切ったときも立てる（#141）
+    rows_truncated: byInstrument.length > MAX_INSTRUMENT_ROWS,
   };
 }
 
@@ -404,6 +428,24 @@ export interface FindTradesResult {
 
 /** 銘柄の名前の比べ方（大文字小文字・全角半角を同じに） */
 const nameKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+
+/**
+ * 銘柄の ID → 銘柄の文字で絞るときに見る文字（#141・C91）: その銘柄の名前に加えて、同じまとまり（同じ銘柄として数える。C89）の
+ * ほかの銘柄の名前・原資産（空なら名前）とまとまりの名前。比べ方の形（nameKey）にして持つ
+ */
+function instrumentTexts(instruments: readonly InstrumentRecord[]): Map<string, string[]> {
+  const byId = new Map(instruments.map((i) => [i.id, i]));
+  const out = new Map<string, string[]>();
+  for (const [id, g] of instrumentGroupIndexOf(instrumentGroups(instruments))) {
+    const texts = [g.label];
+    for (const mate of g.instrumentIds) {
+      const i = byId.get(mate);
+      if (i) texts.push(i.name, underlyingTextOf(i));
+    }
+    out.set(id, [...new Set(texts.map(nameKey))]);
+  }
+  return out;
+}
 
 function rowOut(
   trade: StoredTrade,
@@ -438,6 +480,7 @@ export function findTradesResult(
   const units = [...unitsOf(data, env, range)].sort(newestFirst);
   const items = insightUnitItems(units);
   const want = p.instrument === undefined ? null : nameKey(p.instrument);
+  const texts = want === null ? null : instrumentTexts(env.instruments);
   const rows: TradeRowOut[] = [];
   units.forEach((u, i) => {
     const item = items[i];
@@ -452,7 +495,13 @@ export function findTradesResult(
     if (p.breach !== undefined && !(item.reasons ?? []).includes(p.breach)) return;
     if (p.emotion !== undefined && !(item.emotions ?? []).includes(p.emotion)) return;
     const trade = unitTrade(u);
-    if (want !== null && !nameKey(instrumentNameOf(trade, env.instruments)).includes(want)) return;
+    if (
+      want !== null &&
+      !(
+        texts?.get(trade.record.instrumentId) ?? [nameKey(instrumentNameOf(trade, env.instruments))]
+      ).some((t) => t.includes(want))
+    )
+      return;
     rows.push(rowOut(trade, item, u.kind === 'group', unitExitTime(u), env.instruments));
   });
   return {

@@ -4,8 +4,8 @@ import type { TapPictoName } from '../lib/pictogram';
 
 export type IconName =
   | 'home'
+  | 'trades'
   | 'record'
-  | 'list'
   | 'settings'
   | 'circle'
   | 'triangle'
@@ -36,10 +36,22 @@ export type IconName =
   | TapPictoName;
 
 const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
+  // ── 行き先のタブ（#351・設計書 C101）。下のタブ・レール・サイドバーで同じ形。`icon__solid` は線を持たない面（開いているタブだけ
+  // 薄く塗る）、`icon__dot` は線の丸（開いているタブだけ塗りつぶす）。塗りは CSS（.appnav__link[aria-current="page"]）が決める
+  // ホーム: 屋根と、戸口のある家
   home: () => (
     <>
+      <path class="icon__solid" stroke="none" d="M5.5 8.9 12 3.5l6.5 5.4V20H14v-6h-4v6H5.5z" />
       <path d="M3.5 10.5 12 3.5l8.5 7" />
       <path d="M5.5 9v11h4.5v-6h4v6h4.5V9" />
+    </>
+  ),
+  // 取引: 罫線のあるノート（損失ノートの 1 枚）
+  trades: () => (
+    <>
+      <rect class="icon__solid" stroke="none" x="4.5" y="3.5" width="15" height="17" rx="3" />
+      <rect x="4.5" y="3.5" width="15" height="17" rx="3" />
+      <path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" />
     </>
   ),
   record: () => (
@@ -48,17 +60,12 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
       <path d="M12 8v8M8 12h8" />
     </>
   ),
-  list: () => (
-    <>
-      <path d="M9 6.5h11M9 12h11M9 17.5h11" />
-      <path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" />
-    </>
-  ),
+  // 設定: 2 本のつまみ（開いているタブはつまみを塗りつぶす）
   settings: () => (
     <>
       <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
-      <circle cx="15" cy="7" r="2" />
-      <circle cx="9" cy="17" r="2" />
+      <circle class="icon__dot" cx="15" cy="7" r="2" />
+      <circle class="icon__dot" cx="9" cy="17" r="2" />
     </>
   ),
   circle: () => <circle cx="12" cy="12" r="7" />,
@@ -75,9 +82,10 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
   back: () => <path d="M14.5 6l-6 6 6 6" />,
   // 押せる行・次の画面の向き（›）
   chevron: () => <path d="M9.5 6l6 6-6 6" />,
-  // 振り返りのタブ（軸と折れ線）
+  // 振り返りのタブ（軸と折れ線。開いているタブは線の下の面を塗る）
   review: () => (
     <>
+      <path class="icon__solid" stroke="none" d="M7.5 14.5 11 10.5l3 2.5 5-6v12.5H7.5z" />
       <path d="M4 4.5v15h16" />
       <path d="M7.5 14.5l3.5-4 3 2.5 5-6" />
     </>

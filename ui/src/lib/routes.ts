@@ -202,7 +202,7 @@ export interface TabItem {
 /** 4 つのタブ（タブの根へ 1 タップ。V6） */
 export const TAB_ITEMS: readonly TabItem[] = [
   { tab: 'home', href: '/', label: 'ホーム', icon: 'home' },
-  { tab: 'trades', href: '/trades', label: '取引', icon: 'list' },
+  { tab: 'trades', href: '/trades', label: '取引', icon: 'trades' },
   { tab: 'review', href: '/review', label: '振り返り', icon: 'review' },
   { tab: 'settings', href: '/settings', label: '設定', icon: 'settings' },
 ];

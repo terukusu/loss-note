@@ -787,6 +787,53 @@ a.chip.chip--selected:active,
   flex: 1 1 0;
 }
 
+/* 決済までの行動のタップの絵（記録する・編集の画面。#351・設計書 C101）: 絵（16px）を文字の上に重ね、✓ と文字は下の段に並べる。
+   項目の 44px の高さの中に収め（16 + 文字の 1 行）、幅は文字の幅のまま（絵は文字より狭い）= 幅も行も増やさない。
+   ✓ は列の空きではなく自分の右の余白で離す（✓ の無い項目の文字を中央からずらさない） */
+.seg--stack {
+  container-type: inline-size;
+}
+
+.seg--stack .seg__item {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  align-content: center;
+  align-items: center;
+  /* 段の間の空きは持たない（絵が 0・非表示のときも前の形と同じ高さ。#351 のレビュー S2） */
+  gap: 0;
+}
+
+.seg--stack .seg__item .seg__picto.icon {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  justify-self: center;
+  /* 絵の大きさは項目の文字の大きさ（1em = --fs-sm）で決める: 絵 16 + 文字の 1 行（1.5em）が 44px に収まる間（1em ≤ 18px 未満）
+     だけ 16px、それより大きい文字（文字の拡大）では 0 = 出さない（欄の幅によらず項目を高くしない。#351 のレビュー S1） */
+  width: clamp(0px, calc((18px - 1em) * 64), 16px);
+  height: clamp(0px, calc((18px - 1em) * 64), 16px);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.seg--stack .seg__item .seg__check {
+  grid-row: 2;
+  grid-column: 1;
+  margin-inline-end: var(--sp-1);
+}
+
+.seg--stack .seg__label {
+  grid-row: 2;
+  grid-column: 2;
+}
+
+/* 文字が項目の中で折り返す幅（文字の拡大。3 択の @container と同じ閾値）では絵を出さない（行を高くしない） */
+@container (max-width: 15em) {
+  .seg--stack .seg__item .seg__picto.icon {
+    display: none;
+  }
+}
+
 /* 3 択は 1 行に 3 等分で固定する（選んだ項目のチェックの記号の分で 2 + 1 段に折れない。#74 デザインレビュー 3）。
    左右の余白を詰めて、幅 360px でも 3 つが 1 行に入る */
 .seg[data-count="3"]:not(.seg--truncate) {
@@ -995,21 +1042,39 @@ a.chip.chip--selected:active,
   background: radial-gradient(420px 200px at 50% 0%, var(--glow), transparent 70%), var(--s1);
 }
 
-.empty__icon {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
+/* 場面の絵（#351・設計書 C101）: 箱は 96 × 56 + 下の余白 8 = 今までのアイコンの枠と同じ高さ（部品の高さを変えない）。
+   色はトークンだけ（線 = 薄い文字の色、主の線 = アクセント、面 = 面の色）。判定の段の色は使わない（P2） */
+.empty__art {
   margin-bottom: var(--sp-2);
-  border-radius: var(--radius-lg);
-  color: var(--accent);
-  background: var(--s3);
-  border: 1px solid var(--line-2);
+  color: var(--ink-3);
 }
 
-.empty__icon .icon {
-  width: 26px;
-  height: 26px;
+.eart {
+  display: block;
+  width: 96px;
+  height: 56px;
+}
+
+.eart__line {
+  stroke: var(--ink-3);
+}
+
+.eart__face {
+  fill: var(--s2);
+  stroke: var(--line-2);
+}
+
+.eart__focus {
+  stroke: var(--accent);
+}
+
+.eart__badge {
+  fill: var(--s1);
+}
+
+.eart__dot {
+  fill: var(--accent);
+  stroke: none;
 }
 
 .empty__title {

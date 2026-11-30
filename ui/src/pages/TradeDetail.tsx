@@ -129,7 +129,7 @@ import { LoadState } from './Trades';
 export function notFoundState(): JSX.Element {
   return (
     <EmptyState
-      icon="list"
+      art="notFound"
       title="この取引は見つかりません"
       description="削除されたか、URL が間違っている可能性があります。"
     >

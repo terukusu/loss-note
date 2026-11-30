@@ -12,6 +12,7 @@ import type { ComponentChildren } from 'preact';
 import type { AccountRecord, InstrumentRecord } from '../../../core/record';
 import type { ExitReason, TimeframeChange } from '../../../core/trade';
 import { ENTER_DONE, type EnterProps, enterChain, enterPropsOf } from '../lib/enter-chain';
+import { lcMovePicto, timeframePicto } from '../lib/pictogram';
 import {
   type Draft,
   type DraftAction,
@@ -32,7 +33,7 @@ import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { type LegAddView, LegList, type NextPosition } from './LegList';
 import { NumberField } from './NumberField';
-import { Segment } from './Segment';
+import { Segment, type SegmentOption } from './Segment';
 import { TextField } from './TextField';
 
 export interface TradeFieldsProps {
@@ -176,15 +177,18 @@ export const STOP_NOT_PLACED_MOVE_NOTE = '逆指値が未設定のため「取�
 export const STOP_NOT_PLACED_MOVE_NOTE_ID = 'record-lc-move-stop-note';
 
 /** LC を動かしたかの選択肢（L / S で同じ言葉。#56。取消 = 持っている間に逆指値の注文を取消。C56・#165） */
-const MOVE_OPTIONS: readonly { value: LcMoveKind; label: string }[] = (
+// 選択肢の絵は取引の詳細の答えの札と同じ（lib/pictogram.ts。#68・#351・設計書 C97・C101）
+export const MOVE_OPTIONS: readonly SegmentOption<LcMoveKind>[] = (
   ['none', 'tightened', 'widened', 'cancelled'] as const
-).map((k) => ({ value: k, label: lcMoveLabel(k) }));
+).map((k) => ({ value: k, label: lcMoveLabel(k), icon: lcMovePicto(k) }));
 
-const TIMEFRAME_OPTIONS: readonly { value: TimeframeChange; label: string }[] = [
-  { value: 'none', label: 'そのまま' },
-  { value: 'longer', label: '長い足へ' },
-  { value: 'shorter', label: '短い足へ' },
-];
+export const TIMEFRAME_OPTIONS: readonly SegmentOption<TimeframeChange>[] = (
+  [
+    ['none', 'そのまま'],
+    ['longer', '長い足へ'],
+    ['shorter', '短い足へ'],
+  ] as const
+).map(([value, label]) => ({ value, label, icon: timeframePicto(value) }));
 
 /**
  * 止まった LC の欄の読み上げの説明（ラベル「入る前に決めた LC」に続けて読む。#171）。「押す」= タップ・ダブルタップ・Enter
@@ -612,6 +616,7 @@ export function TapFields(p: TradeFieldsProps) {
                 groupId="record-lc-move"
                 error={e.lcMove}
                 info={<InfoTip term="lcMove" prefer="above" />}
+                stack
                 value={d.lcMove}
                 onChange={set('lcMove')}
                 options={
@@ -663,6 +668,7 @@ export function TapFields(p: TradeFieldsProps) {
         groupId="record-timeframe-change"
         error={e.timeframeChange}
         info={<InfoTip term="timeframeChange" prefer="above" />}
+        stack
         value={d.timeframeChange}
         onChange={set('timeframeChange')}
         options={TIMEFRAME_OPTIONS}

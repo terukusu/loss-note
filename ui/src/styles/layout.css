@@ -358,6 +358,17 @@ body:has(.shell--bare) {
   stroke-width: 2.2;
 }
 
+/* 開いているタブの形（#351・設計書 C101）: 色と太字に加えて、アイコンの面を薄く塗り・つまみを塗りつぶす（色だけに頼らない。P5）。
+   下のタブ・レール・サイドバーで同じ規則（置き場の CSS は大きさだけを替える）。ほかのタブは線だけ（svg の fill="none" を継ぐ） */
+.appnav__link[aria-current="page"] .icon__solid {
+  fill: currentColor;
+  fill-opacity: 0.24;
+}
+
+.appnav__link[aria-current="page"] .icon__dot {
+  fill: currentColor;
+}
+
 /* 真ん中の ［＋ 記録］: 丸いボタン（56px・帯から浮かせる・主のボタンと同じ藍のグラデーション。9.2） */
 .appnav__fab {
   display: grid;

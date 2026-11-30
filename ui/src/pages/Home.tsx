@@ -35,7 +35,7 @@ export function Home() {
     <HomeScreen
       empty={
         <EmptyState
-          icon="record"
+          art="firstRecord"
           title="最初の取引を記録しましょう"
           description="決済したら、その場で 30 秒。[記録] を押して、決済明細とチャートのスクショを貼り付け、LC と 2 つの質問に答えると判定が表示されます。"
         />

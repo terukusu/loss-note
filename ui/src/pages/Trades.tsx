@@ -35,7 +35,7 @@ import {
 function tradesEmpty() {
   return (
     <EmptyState
-      icon="list"
+      art="noTrades"
       title="まだ取引がありません"
       description="記録した取引がここに並びます。[記録] を押すと記録できます。"
     />

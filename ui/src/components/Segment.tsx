@@ -61,6 +61,11 @@ export interface SegmentProps<V extends string> {
    * 開いたシートを閉じた後のフォーカスを同じ要素に残す = Issue 142 のレビュー 1）
    */
   readonly keyByIndex?: boolean;
+  /**
+   * 項目の絵（option の icon）を文字の上に重ねる（記録する・編集の画面の決済までの行動のタップ。#351・設計書 C101）。項目の 44px の
+   * 高さの中に絵と 1 行の文字を積み、幅も行も増やさない。文字が項目の中で折り返す幅（文字の拡大）では絵を出さない（CSS）
+   */
+  readonly stack?: boolean;
 }
 
 export function Segment<V extends string>(p: SegmentProps<V>) {
@@ -95,7 +100,14 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
         {note}
       </div>
       <div
-        class={p.truncate ? (fit ? 'seg seg--truncate seg--fit' : 'seg seg--truncate') : 'seg'}
+        class={[
+          'seg',
+          p.truncate ? 'seg--truncate' : '',
+          fit ? 'seg--fit' : '',
+          p.stack ? 'seg--stack' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         role="radiogroup"
         {...(p.groupId ? { id: p.groupId } : {})}
         aria-label={p.label}
@@ -140,8 +152,10 @@ export function Segment<V extends string>(p: SegmentProps<V>) {
             ) : p.truncate ? (
               <Icon name="check" class="seg__check seg__check--off" />
             ) : null}
-            {o.icon ? <Icon name={o.icon} /> : null}
-            <span class={p.truncate ? 'seg__text' : undefined}>{o.label}</span>
+            {o.icon ? <Icon name={o.icon} {...(p.stack ? { class: 'seg__picto' } : {})} /> : null}
+            <span class={p.truncate ? 'seg__text' : p.stack ? 'seg__label' : undefined}>
+              {o.label}
+            </span>
           </label>
         ))}
       </div>

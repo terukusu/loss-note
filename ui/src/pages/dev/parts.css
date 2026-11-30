@@ -178,7 +178,7 @@
 }
 
 .icons__item {
-  padding: var(--sp-3) 0;
+  padding: var(--sp-3) var(--sp-1);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--s2);
@@ -252,4 +252,33 @@
 
 .swatch--tier-neutral {
   background: var(--tier-neutral-solid);
+}
+
+/* 行き先のアイコンの線だけ / 開いている形の並び（#351） */
+.nav-icon-pair {
+  display: flex;
+  gap: var(--sp-3);
+  color: var(--ink);
+}
+
+/* 名前は箱の中で折り返す（文字の拡大で隣の箱へはみ出さない。#351） */
+.icons__item code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+/* 空の状態の絵（96px）の並びは箱を広く（#351） */
+.icons--art {
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+}
+
+/* 開いているタブの形の見本（本番の規則は layout.css の .appnav__link[aria-current="page"]。同じ 2 つの宣言。#351） */
+.icons__item .icon--open .icon__solid {
+  fill: currentColor;
+  fill-opacity: 0.24;
+}
+
+.icons__item .icon--open .icon__dot {
+  fill: currentColor;
 }

@@ -1,11 +1,8 @@
-// 銘柄の名前の同一視（Issue #13 AC-8。設計書 4.1）。API の schema.name_key と同じ規則:
-// NFKC → casefold（Python）→ 前後の空白を除く。JS に casefold は無いので toUpperCase().toLowerCase() で寄せる
-// （ß → SS → ss、ς → Σ → σ）
+// 銘柄の名前の同一視（Issue #13 AC-8。設計書 4.1）。規則は core/instrument-name.ts（銘柄のまとまり（#140）と共有）
+import { nameKey } from '../../../core/instrument-name';
 import type { InstrumentRecord } from '../../../core/record';
 
-export function nameKey(name: string): string {
-  return name.normalize('NFKC').toUpperCase().toLowerCase().trim();
-}
+export { nameKey };
 
 /** 一覧から同じ名前の銘柄を探す（空の名前は探さない） */
 export function findInstrument(

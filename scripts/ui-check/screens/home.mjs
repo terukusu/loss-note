@@ -395,6 +395,7 @@ export async function flows(kit) {
       const guard = (await p.locator('#hold-guard').textContent()) ?? '';
       if (!guard.includes('LC を広げた') || !guard.includes('1.6R'))
         throw new Error(`ガード: ${guard}`);
+      await settle(p);
       expectEq(await wideOf(), 0, '横スクロール（360・ガード）');
       if (opts.shots)
         await p.screenshot({ path: join(opts.shots, '360x780-pl2-guard.png'), fullPage: true });
@@ -402,7 +403,7 @@ export async function flows(kit) {
       await p.locator('#hold-done').waitFor();
       expectEq(await p.locator('#hold-lc').inputValue(), '', '思いとどまった後の新しい LC');
       // 時間足を長い足へ
-      await p.locator('#hold-kind').getByText('時間足', { exact: true }).click();
+      await p.locator('#hold-kind').getByRole('radio', { name: '時間足', exact: true }).check();
       await p.locator('#hold-tf-to').selectOption('1d');
       await p.locator('#hold-guard').waitFor();
       const tf = (await p.locator('#hold-guard').textContent()) ?? '';

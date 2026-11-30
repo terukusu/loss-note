@@ -30,6 +30,7 @@ export const UNITS = [
   { id: 'record-fx', weight: 200 },
   { id: 'option', weight: 120 },
   { id: 'chat', weight: 150 },
+  { id: 'forms', weight: 400 },
 ];
 export const UNIT_IDS = UNITS.map((u) => u.id);
 
@@ -273,6 +274,8 @@ export const CHANGE_RULES = [
     () => ['login'],
   ],
   [/^ui\/src\/pages\/dev\//, () => ['shell']],
+  // 画面の形（#134）: 形の規則と糊・形の単位そのもの
+  [/form-factor|^scripts\/ui-check\/screens\/forms\.mjs$/, () => ['forms', 'shell']],
   [
     /^ui\/public\/|InstallApp|install(-prompt|-context)?\.ts$|^ui\/src\/lib\/(routes|tab-nav|router|back-stack|back-layers|theme)\./,
     () => ['shell'],

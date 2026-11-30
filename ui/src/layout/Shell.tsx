@@ -1,7 +1,8 @@
-// アプリの殻（docs/ui-guidelines.md 9.2・9.6・9.7。ADR-0021。#127）: 行き先のタブ 4 つ（ホーム・取引・振り返り・設定）と
-// 真ん中の ［＋ 記録］（作業の入口）。幅 720px 未満は下のタブ（親指で届く。下の安全域の分だけ内側）、それ以上は上の帯の中に
-// 横並び（画面の 3 つの形は U9（#134） で入れる）。全画面のシート（記録する・編集）の間は、幅 720px 未満の下のタブを隠す（下の帯を
-// 1 段にする）。今の「印 + 損失ノート」の帯は幅 720px 以上だけに置き、幅 720px 未満の画面ごとの帯（題・戻る・操作）は各画面の
+// アプリの殻（docs/ui-guidelines.md 9.2・9.5・9.6・9.7。ADR-0021。#127・#134）: 行き先のタブ 4 つ（ホーム・取引・振り返り・設定）と
+// 真ん中の ［＋ 記録］（作業の入口）。置き場は画面の形（<html data-form>・data-nav。lib/form-factor.ts）の CSS だけで替え、DOM は
+// 形によらず同じ（形が替わっても作り直さない）: 縦 = 下のタブ（親指で届く。下の安全域の分だけ内側）、横 = 左の縦のレール、
+// 広い = 左のサイドバー（幅 1280 未満はレール）で上に ［＋ 記録する］。全画面のシート（記録する・編集）の間は、縦の下のタブと
+// 横のレールを隠し、広いのサイドバーは残す。「印 + 損失ノート」は広い形の列にだけ出し、画面ごとの帯（題・戻る・操作）は各画面の
 // 上の帯（AppBar.tsx）と、タブの根の大きな題（PageHeader）が持つ。上の安全域には面を敷く（ライトのテーマでも状態のバーの白い
 // 文字が読めるよう暗くする。9.6）。ログイン画面には行き先を出さない。hook を持たない（テストは関数を呼んで木にする）
 import type { ComponentChildren } from 'preact';
@@ -29,15 +30,15 @@ export interface ShellProps {
   readonly emulator?: boolean;
   /** ログインの状態が分かるまでの面（行き先を出さない） */
   readonly bare?: boolean;
-  /** トースト（[元に戻す] など。#9。画面を移っても残る。幅 720 未満は下のタブ（シートの間は下の帯）の上、以上は右下） */
+  /** トースト（[元に戻す] など。#9。画面を移っても残る。縦の形は下のタブ（シートの間は下の帯）の上、横・広いは右下） */
   readonly toast?: ComponentChildren;
   /** 記録する画面の書きかけを残している（［＋ 記録］ に印の点。#75） */
   readonly recordDraft?: boolean;
   /** タブの根の小さな題（RootTitleBar。App が作る。タブの根の画面だけに置く） */
   readonly rootbar?: ComponentChildren;
   /**
-   * AI に聞くの入口（components/Chat.tsx の ChatButton。#303）。上の帯の行き先の右に置く。幅 720px 未満は窓の右上（画面ごとの
-   * 上の帯の高さ）に固定し、画面ごとの帯はその分だけ右を空ける（layout.css）
+   * AI に聞くの入口（components/Chat.tsx の ChatButton。#303）。行き先の後ろに置く。縦の形は窓の右上（画面ごとの上の帯の高さ）に
+   * 固定し、画面ごとの帯はその分だけ右を空ける。横・広いはレール・サイドバーの下の端（layout.css。#134）
    */
   readonly ai?: ComponentChildren;
 }
@@ -82,7 +83,11 @@ function RecordEntry({ current, draft }: { readonly current: boolean; readonly d
         <Icon name="plus" />
       </span>
       <span class="appnav__label">
-        <span aria-hidden="true">{RECORD_ENTRY.label}</span>
+        {/* 見える文字は「記録」。サイドバー（広い形）だけ「する」を続けて「記録する」（#134） */}
+        <span aria-hidden="true">
+          {RECORD_ENTRY.label}
+          <span class="appnav__more">{RECORD_ENTRY.name.slice(RECORD_ENTRY.label.length)}</span>
+        </span>
         <span class="sr-only">{RECORD_ENTRY.name}</span>
       </span>
       {draft ? <DraftDot text={DRAFT_DOT_TEXT} /> : null}
@@ -92,7 +97,7 @@ function RecordEntry({ current, draft }: { readonly current: boolean; readonly d
 
 /**
  * タブの根の小さな題（9.2）: 中身の先頭の大きな題（.pagehead__title）がスクロールで流れたら、上の帯に小さな題を残す。
- * 幅 720px 未満だけ（それ以上は上の帯がある）。読み上げからは隠す（題は h1 が持つ）。App が作って殻に渡す（殻は hook を持たない）
+ * 縦の形だけ（横・広いは CSS で隠す。上の帯を置かない）。読み上げからは隠す（題は h1 が持つ）。App が作って殻に渡す（殻は hook を持たない）
  */
 export function RootTitleBar({ title }: { readonly title: string }) {
   const [shown, setShown] = useState(false);

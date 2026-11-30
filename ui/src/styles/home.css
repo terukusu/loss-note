@@ -517,17 +517,14 @@
   }
 }
 
-/* 幅 720px 以上は上の帯に印と名前があるので、ホームの見出しの印と名前は見せず、日付だけを見せる（2 回出さない。画面の 3 つの形 =
-   U9（#134）でレールとサイドバーに替わるまでの手当て。デザイン a6）。h1 は読み上げの「（ホーム）」を持ったまま残す（見出しへの
-   フォーカスの先。中身が読み上げだけになっても箱が 0 にならないよう 1px の幅と高さを持たせる） */
-@media (min-width: 720px) {
-  .homehead__mark,
-  .homehead__name {
-    display: none;
-  }
+/* 広い形は左のサイドバー・レールに印（サイドバーは名前も）があるので、ホームの見出しの印と名前は見せず、日付だけを見せる（2 回
+   出さない。デザイン a6・#134。横のレールは印を置かないので見出しに出す）。h1 は読み上げの「（ホーム）」を持ったまま残す（見出し
+   へのフォーカスの先。中身が読み上げだけになっても箱が 0 にならないよう 1px の幅と高さを持たせる） */
+:root[data-form="wide"] :is(.homehead__mark, .homehead__name) {
+  display: none;
+}
 
-  .homehead__title {
-    min-block-size: 1px;
-    min-inline-size: 1px;
-  }
+:root[data-form="wide"] .homehead__title {
+  min-block-size: 1px;
+  min-inline-size: 1px;
 }

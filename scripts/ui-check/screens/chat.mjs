@@ -403,7 +403,7 @@ export async function flows(kit) {
     return '403 consent_required → 同意の段 → 同意 → もう一度で答え';
   });
 
-  // AI7（例 #14 の広い形）: 幅 1440 は入口が上の帯の中・シートは右のパネル（幅 420px 以下・右端そろえ）・横スクロール 0
+  // AI7（例 #14 の広い形）: 幅 1440 は入口が左のサイドバーの中（#134）・シートは右のパネル（幅 420px 以下・右端そろえ）・横スクロール 0
   await check('AI7', async () => {
     const { c, p } = await open({}, [1440, 900]);
     try {
@@ -413,7 +413,7 @@ export async function flows(kit) {
         (sel) => !!document.querySelector(sel)?.closest('.apphead__inner'),
         OPEN,
       );
-      expectEq(inHead, true, '入口が上の帯の中');
+      expectEq(inHead, true, '入口がサイドバーの中');
       await openChat(p);
       await askPreset(p);
       const r = await p.evaluate((sel) => {
@@ -604,7 +604,7 @@ export async function flows(kit) {
             );
             if (!r || r.l < 0 || r.t < 0 || r.r > r.w || r.b > r.h)
               throw new Error(`説明の枠が窓の外 ${JSON.stringify(r)}`);
-            // 広い形の吹き出し（data-form = wide。#134 が入るまでは付かない）か、下のシート・中央か
+            // 広い形の吹き出し（data-form = wide。#134）か、下のシート・中央か
             anchored = r.near ? 'リンクの吹き出し' : '下のシート / 中央';
           }
           if (how === 'back') {
@@ -1056,7 +1056,8 @@ export async function flows(kit) {
     return `詳細から about:blank まで 会話あり ${counts[0]} 回・なし ${counts[1]} 回（会話の段の 1 回だけ多い）`;
   });
 
-  // AI8（KEEP-5）: 幅 360 / 390 / 768 / 1440 で、固定の入口が画面ごとの上の帯の操作・題・ホームの日付・殻の行き先と重ならない
+  // AI8（KEEP-5）: 幅 360 / 390 / 768 / 1440 と横の 844×390・広いのレールの 1024×768（#134）で、入口が画面ごとの上の帯の
+  // 操作・題・ホームの日付・殻の行き先と重ならない
   await check('AI8', async () => {
     const hits = [];
     for (const size of [
@@ -1064,6 +1065,8 @@ export async function flows(kit) {
       [390, 844],
       [768, 1024],
       [1440, 900],
+      [844, 390],
+      [1024, 768],
     ]) {
       const { c, p } = await open({}, size);
       try {
@@ -1102,6 +1105,6 @@ export async function flows(kit) {
       }
     }
     if (hits.length > 0) throw new Error(`重なり: ${hits.slice(0, 4).join(' / ')}`);
-    return '幅 360・390・768・1440 の 7 画面で入口と帯の操作・題・行き先の重なり 0';
+    return '幅 360・390・768・1440・844×390・1024×768 の 7 画面で入口と帯の操作・題・行き先の重なり 0';
   });
 }

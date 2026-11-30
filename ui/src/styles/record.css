@@ -21,11 +21,9 @@
   padding-bottom: var(--kbd-room);
 }
 
-/* 幅 720px 未満は上の帯が貼り付き、下の帯を窓の下の端に付ける（中身が短くても帯は下。幅 720 以上の帯は浮かせた形のまま） */
-@media (max-width: 719.98px) {
-  .record--one {
-    min-height: calc(100dvh - var(--safe-top) - var(--topbar-h));
-  }
+/* 縦の形は上の帯が貼り付き、下の帯を窓の下の端に付ける（中身が短くても帯は下。横・広いの帯は浮かせた形のまま。#134） */
+:root:not([data-form="landscape"], [data-form="wide"]) .record--one {
+  min-height: calc(100dvh - var(--safe-top) - var(--topbar-h));
 }
 
 .record--one > .record__fields {

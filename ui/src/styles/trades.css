@@ -52,12 +52,10 @@
   border-bottom: 1px solid var(--line);
 }
 
-@media (min-width: 720px) {
-  /* 幅 720 以上の上の帯（行き先の帯）は中身の幅の外まで広がるので、月の見出しも中身の列の幅のまま敷く */
-  .tradelist-month__head {
-    margin-inline: 0;
-    padding-inline: var(--sp-1);
-  }
+/* 横・広いの形（#134）は左に行き先の列があるので、月の見出しは窓の端まで広げず中身の列の幅のまま敷く */
+:root:is([data-form="landscape"], [data-form="wide"]) .tradelist-month__head {
+  margin-inline: 0;
+  padding-inline: var(--sp-1);
 }
 
 .tradelist-month__title {

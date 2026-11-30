@@ -17,12 +17,10 @@
   border-bottom: 1px solid var(--line);
 }
 
-@media (min-width: 720px) {
-  /* 幅 720 以上の上の帯（行き先の帯）は中身の幅の外まで広がるので、期間の帯も中身の列の幅のまま敷く */
-  .review__period-bar {
-    margin-inline: 0;
-    padding-inline: 0;
-  }
+/* 横・広いの形（#134）は左に行き先の列があるので、期間の帯は窓の端まで広げず中身の列の幅のまま敷く */
+:root:is([data-form="landscape"], [data-form="wide"]) .review__period-bar {
+  margin-inline: 0;
+  padding-inline: 0;
 }
 
 /* 「数で見る ›」（次の画面へ。まとめた一覧の 1 行） */

@@ -7,6 +7,7 @@ import { DEV_AUTH_DEFAULTS } from './auth/devDefaults';
 import { UNAVAILABLE } from './auth/errors';
 import { type AuthSession, createFirebaseSession, unavailableSession } from './auth/session';
 import { createBackLayers, installBackLayers, windowBackEnv } from './lib/back-layers';
+import { installFormFactor } from './lib/form-factor-watch';
 import { InstallContext } from './lib/install-context';
 import { createInstallStore } from './lib/install-prompt';
 import { installKeyboardReveal } from './lib/keyboard-reveal';
@@ -22,6 +23,9 @@ import './styles/components.css';
 const storage = safeStorage(() => window.localStorage);
 const theme = readTheme(storage);
 applyTheme(document.documentElement, theme);
+// 画面の形（縦・横・広い）とナビの段を描く前に <html data-form>・data-nav に書き、窓の大きさ・向きの変化で書き直す（#134。
+// ui-guidelines 9.5）
+installFormFactor(window);
 
 const dev = import.meta.env.DEV;
 // 既定値（架空のプロジェクトとエミュレーター）は開発のビルドのときだけ。本番は変数で受け取る（ADR-0003）

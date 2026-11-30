@@ -1115,10 +1115,9 @@ a.chip.chip--selected:active,
   box-shadow: var(--shadow-2);
 }
 
-@media (min-width: 720px) {
-  .record__submit {
-    bottom: var(--sp-4);
-  }
+/* 横・広いの形は下のタブが無いので、帯を下の端から浮かせる（#134。下の安全域の分も上げる） */
+:root:is([data-form="landscape"], [data-form="wide"]) .record__submit {
+  bottom: calc(var(--sp-4) + var(--safe-bottom));
 }
 
 .record__missing:empty {
@@ -1127,7 +1126,7 @@ a.chip.chip--selected:active,
 
 /* 記録する画面の帯は 1 段（1 行の状態の文 + [記録する]）。幅 360px で 64px 以下（Issue #33 AC-1）。
    保存の失敗の知らせ（[ログインし直す] を含む）が出ている間だけ折り返して伸びてよい。
-   幅 720px 未満は幅いっぱい・不透明で下部の行き先に付ける（下の文字を透かさない。浮かせる余白を取らない） */
+   縦の形は幅いっぱい・不透明で下部の行き先に付ける（下の文字を透かさない。浮かせる余白を取らない） */
 .record__submit--bar {
   bottom: var(--below);
   flex-direction: row;
@@ -1145,15 +1144,13 @@ a.chip.chip--selected:active,
   box-shadow: none;
 }
 
-@media (min-width: 720px) {
-  .record__submit--bar {
-    bottom: var(--sp-4);
-    margin-inline: 0;
-    padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
-    border-width: 1px;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-2);
-  }
+:root:is([data-form="landscape"], [data-form="wide"]) .record__submit--bar {
+  bottom: calc(var(--sp-4) + var(--safe-bottom));
+  margin-inline: 0;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  border-width: 1px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
 }
 
 .record__submit--bar .notice {
@@ -1326,11 +1323,8 @@ a.chip.chip--selected:active,
   scroll-margin-bottom: calc(var(--submitbar-h) + var(--below) + var(--below-pad) + var(--sp-3));
 }
 
-@media (min-width: 720px) {
-  .verdict,
-  .verdict__stats {
-    scroll-margin-bottom: calc(var(--submitbar-h) + var(--sp-4) + var(--sp-3));
-  }
+:root:is([data-form="landscape"], [data-form="wide"]) :is(.verdict, .verdict__stats) {
+  scroll-margin-bottom: calc(var(--submitbar-h) + var(--sp-4) + var(--safe-bottom) + var(--sp-3));
 }
 
 /* 左の帯は角丸の曲がりに入らない（上下を空け、端を丸める。Issue #33 例 R6） */
@@ -2048,7 +2042,7 @@ a.chip.chip--selected:active,
   flex: none;
 }
 
-/* ── 根拠の足のチャートの枠（#12）。720px 未満は縦に、以上は横に 2 つ。枠を選ぶ（フォーカス）と輪と「ここに貼れます」 ── */
+/* ── 根拠の足のチャートの枠（#12）。幅 800px 未満は縦に、以上は横に 2 つ。枠を選ぶ（フォーカス）と輪と「ここに貼れます」 ── */
 /* 外側のカードを持たない（見出し + 2 つの点線の枠。Issue #33 AC-5） */
 .charts.section {
   padding: var(--sp-1) 0;
@@ -2060,9 +2054,15 @@ a.chip.chip--selected:active,
   gap: var(--sp-4);
 }
 
-@media (min-width: 720px) {
+/* 幅 800px 以上で横に 2 つ（縦のタブレットの 640px の列・ページの拡大の 720×450 は縦に。#134）。広い形の中央のダイアログ
+   （480px）の中は縦のまま。置き場の幅のコンテナクエリにするのは #135 */
+@media (min-width: 800px) {
   .charts__grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  :root[data-form="wide"] .sheet--form .charts__grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2595,7 +2595,7 @@ a.chip.chip--selected:active,
 }
 
 /* 取引の一覧の行・月の束・末尾の段は styles/trades.css（#132。pages/Trades.tsx が読み込む） */
-/* ── 取引の詳細（#9）。チャートの枠は 720px 未満は縦、以上は横に 2 つ（.charts__grid） ── */
+/* ── 取引の詳細（#9）。チャートの枠は幅 800px 未満は縦、以上は横に 2 つ（.charts__grid） ── */
 .detail {
   display: flex;
   flex-direction: column;
@@ -3523,10 +3523,8 @@ a.chip.chip--selected:active,
   padding-inline: var(--sp-3);
 }
 
-/* 幅 720 未満のトーストは、本文を 1 行目に独りで置き、操作と閉じるは 2 行目（[元に戻す] の左の余白 0 で細くなっても、
+/* 縦の形のトーストは、本文を 1 行目に独りで置き、操作と閉じるは 2 行目（[元に戻す] の左の余白 0 で細くなっても、
    本文の横に入り込んで並びが崩れない。#75 R4） */
-@media (max-width: 719.98px) {
-  .toast__text {
-    flex-basis: 100%;
-  }
+:root:not([data-form="landscape"], [data-form="wide"]) .toast__text {
+  flex-basis: 100%;
 }

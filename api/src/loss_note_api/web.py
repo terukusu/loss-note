@@ -15,6 +15,8 @@
   （``default-src 'none'`` のまま止める）
 - 数字の書体（#237・ADR-0026）: 同梱の woff2（``/assets/`` の名前にハッシュの付いたファイル）を読むため、CSP に
   ``font-src 'self'`` を持つ（data: と外部は許さない）
+- 写真の「共有」（#78・ADR-0030）: manifest の share_target の ``POST /share`` を受け、記録する画面の index.html に
+  画像を差し込んで同じ応答で返す（``share_target.py``。保存しない・``no-store``。サービスワーカーは置かないまま）
 - ログインの許可（#43・ADR-0003「縦切り 2 で決めたこと」）: Google ログインのポップアップが使う 4 つだけを
   ``login_csp_extra`` で足す（gapi の script・authDomain の iframe・Identity Toolkit と Secure Token の API）。
   authDomain は環境変数 ``FIREBASE_AUTH_DOMAIN`` から受け、ホスト名の形だけを通す（``valid_auth_domain``）
@@ -24,8 +26,10 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from flask import Flask, Response, send_from_directory
+from flask import Flask, Response, redirect, request, send_from_directory
+from werkzeug.exceptions import RequestEntityTooLarge
 
+from loss_note_api import logs, share_target
 from loss_note_api.runtime import StartupRefused
 
 STATIC_DIR_VAR = "STATIC_DIR"
@@ -168,4 +172,41 @@ def register_static(app: Flask, static_dir: str) -> StaticSite:
     for name in ROOT_FILES:
         app.add_url_rule(f"/{name}", f"root_file_{name}", root_file, methods=["GET"], defaults={"name": name})
 
-    return StaticSite(root)
+    site = StaticSite(root)
+    # 写真の「共有」（#78・ADR-0030）。index.html は起動の 1 回だけ読む（版が替わるのはデプロイのときだけ）
+    index_html = (root / "index.html").read_text(encoding="utf-8")
+
+    @app.get(share_target.SHARE_PATH)
+    def share_page():
+        # 受け口の URL を GET で開いた（読み直し・履歴）: 画面の URL と同じ index.html（画面が記録する画面へ移す）
+        return site.index()
+
+    @app.post(share_target.SHARE_PATH)
+    def share():
+        if not share_target.accepts_site(request.headers.get("Sec-Fetch-Site")):
+            # 別のサイトのフォームからの送信は受け取らず、空の記録する画面へ（本文を読まない）
+            return redirect(share_target.RECORD_PATH, code=303)
+        images: list[bytes] = []
+        dropped = 0
+        error: str | None = None
+        size = request.content_length
+        if size is not None and size > share_target.MAX_TOTAL_BYTES:
+            error = share_target.TOO_LARGE
+        else:
+            request.max_content_length = share_target.MAX_TOTAL_BYTES
+            request.max_form_parts = share_target.MAX_PARTS
+            request.max_form_memory_size = share_target.MAX_FORM_MEMORY
+            try:
+                files = [f.read() for f in request.files.getlist(share_target.FILES_PART)]
+            except RequestEntityTooLarge:
+                files = []
+                error = share_target.TOO_LARGE
+            images, dropped = share_target.pick_images(files)
+            del files
+        logs.log_event(event="share", images=len(images), dropped=dropped, reason=error)
+        body = share_target.inject(index_html, share_target.payload_json(images, dropped, error))
+        res = Response(body, status=200, mimetype="text/html")
+        res.headers["Cache-Control"] = "no-store"
+        return res
+
+    return site

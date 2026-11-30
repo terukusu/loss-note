@@ -271,9 +271,10 @@ export function screenLabel(href: string, opts: RouteOptions): string | null {
 }
 
 /**
- * 場所のシートの段を残して進んだ画面の「‹ 前の画面の名前」（#323。戻ると場所が開き直す。chat = 会話のシートの題と同じ）
+ * 場所のシートの段を残して進んだ画面の「‹ 前の画面の名前」（#323。戻ると場所が開き直す。chat = 会話のシートの題と同じ・info =
+ * 説明のシートの ［用語集で見る］ から来た用語集（#325））
  */
-export const FROM_LABEL = { chat: 'AI に聞く' } as const;
+export const FROM_LABEL = { chat: 'AI に聞く', info: '用語の説明' } as const;
 
 export interface Resolved {
   readonly route: Route;

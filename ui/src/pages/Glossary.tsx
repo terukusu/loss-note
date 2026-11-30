@@ -4,7 +4,7 @@
 // URL のパス + 検索が変わらない戻るで画面を変えない）。上の「‹ 〈来た画面〉」は用語集の中でたどった段を飛ばして来た画面へ戻る
 // （「i」の「用語集で見る」から来たとき = ?from=〈パス〉。それ以外は設定へ）。
 // 文はテキストのノードとリンクの部品だけ（HTML の文字列にしない）。GlossaryView は hook を持たない（テストは関数を呼んで木にする）
-import { useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useState } from 'preact/hooks';
 import { TopBar } from '../components/AppBar';
 import { Chip } from '../components/Button';
 import { GlossaryText } from '../components/GlossaryText';
@@ -18,8 +18,9 @@ import {
   isGlossaryId,
 } from '../lib/glossary';
 import { glossaryAnchor, relatedIds } from '../lib/glossary-text';
-import { depthOf } from '../lib/router';
-import { glossaryBack } from '../lib/routes';
+import { InfoContext } from '../lib/info-context';
+import { depthOf, NavigatorContext } from '../lib/router';
+import { FROM_LABEL, glossaryBack } from '../lib/routes';
 import { inPageStepState } from '../lib/tab-nav';
 
 function Term({ t, current }: { readonly t: GlossaryTerm; readonly current: boolean }) {
@@ -149,6 +150,13 @@ function reveal(id: GlossaryId, focus: boolean) {
 export function Glossary() {
   const [current, setCurrent] = useState<GlossaryId | null>(null);
   const back = glossaryBack(window.location.search, { dev: import.meta.env.DEV });
+  // 説明のシートの段を残して来た（#325）: 戻ると説明が開き直すので、‹ の名前は「用語の説明」（開き直せないなら来た画面の名前）
+  const mark = useContext(NavigatorContext)?.current.mark;
+  const info = useContext(InfoContext);
+  const fromInfo =
+    mark?.from === 'info' &&
+    mark.fromToken !== undefined &&
+    (info?.canReturn(mark.fromToken) ?? false);
 
   useEffect(() => {
     // 開いたとき: URL の項目へ寄せる（殻の先頭へのスクロールの後）
@@ -195,7 +203,7 @@ export function Glossary() {
   return (
     <GlossaryView
       current={current}
-      backLabel={back?.label ?? '設定'}
+      backLabel={fromInfo ? FROM_LABEL.info : (back?.label ?? '設定')}
       // 来た画面へ: 用語集の中でたどった数 + 用語集に入った 1 つを戻る（直接開いても履歴は [/, /settings, /glossary] に
       // 組み直してあるので設定へ戻る。アプリの中に前の画面が無い古い履歴だけ設定へのリンク）
       onBack={

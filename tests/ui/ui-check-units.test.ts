@@ -120,4 +120,16 @@ describe('戻るの仕組みの変更で流す単位（#323）', () => {
     }
     expect(unitsForChanges(['ui/src/lib/back-layers.ts']).units).not.toContain('detail');
   });
+
+  it('#325: 説明のシート・開き直しの控え・場所の登録・用語集の画面は chat・sheets', () => {
+    for (const f of [
+      'ui/src/components/InfoSheet.tsx',
+      'ui/src/lib/info-resume.ts',
+      'ui/src/lib/place-resume.ts',
+      'ui/src/pages/Glossary.tsx',
+    ]) {
+      const units = new Set(unitsForChanges([f]).units);
+      for (const u of ['chat', 'sheets']) expect(units.has(u)).toBe(true);
+    }
+  });
 });

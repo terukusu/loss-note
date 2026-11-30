@@ -8,6 +8,7 @@ import {
   setupContext,
   TAP,
   THEMES,
+  waitBack,
   waitDetail,
   waitReady,
 } from '../base.mjs';
@@ -246,7 +247,10 @@ export async function flows(kit) {
         await waitReady(p, '記録する');
         await toReview(p);
       }
-      // 開いたままシートの中の ［用語集で見る］ で画面を移る → 用語集。戻る 1 回で記録する画面（N8 b）
+      // 開いたままシートの中の ［用語集で見る］ で画面を移る → 用語集。戻る 1 回で記録する画面（N8 b）。説明の段を残して進むので、
+      // 戻ると説明が開き直し（#325）、もう 1 回の戻るで説明だけ閉じる。1 段目から進んだ 2 段目なら、その戻るの層（#327）も
+      // 説明の下に残り（段の数は 1 つ深い）、説明を閉じた後の戻るは 1 段目へ
+      const staged = (await p.locator('form.record[data-stage-layer]').count()) > 0 ? 1 : 0;
       await openInfo(p, TF);
       await p.locator(`${OPEN_SHEET} .info__glossary`).click();
       await waitReady(p, '用語集');
@@ -259,14 +263,38 @@ export async function flows(kit) {
         '戻る 1 回で記録する画面',
       );
       await waitReady(p, '記録する');
-      expectEq(await popCount(p), 0, '戻った後のシート');
+      await p.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
+      await waitBack(p, 1 + staged);
+      expectEq(await popCount(p), 1, '戻った後の説明（開き直す）');
+      if (staged) {
+        expectEq(
+          await p.locator('form.record[data-stage-layer]').count(),
+          1,
+          '戻った後も 2 段目の戻るの層（#327）',
+        );
+      }
+      await p.goBack();
+      await waitBack(p, staged);
+      await expectPollAsync(async () => (await popCount(p)) === 0, '2 回目の戻るで説明が閉じる');
+      expectEq(new URL(p.url()).pathname, '/record', '説明を閉じた後の URL');
+      if (staged) {
+        expectEq(
+          await p.locator('#record-lc').inputValue(),
+          '99.50',
+          '説明を閉じた後も 2 段目の下書き',
+        );
+        await p.goBack();
+        await waitBack(p, 0);
+        await p.locator('#record-statement-file').waitFor({ state: 'attached', timeout: 5000 });
+        expectEq(new URL(p.url()).pathname, '/record', '3 回目の戻るは 1 段目（#327）');
+      }
       // B2（再レビュー）: 開いたまま移って戻った後も、その画面の戻るの位置の復元は効く（scrollRestoration が manual で残らない）
       await expectRestore(p, '開いたまま一覧へ移って戻った後');
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();
     }
-    return '開いて戻る → シートだけ閉じ、URL /record・画面・下書き・フォーカス（「i」）はそのまま。スクロールした所で開いて外を押す・戻る → 位置は変わらない（B1）。✕ / Esc / 外で閉じた後の戻るでホームへ（1 段目から進んだ 2 段目は 1 段目を経て。#327）。開いたまま用語集へ移り、戻る 1 回で記録する画面';
+    return '開いて戻る → シートだけ閉じ、URL /record・画面・下書き・フォーカス（「i」）はそのまま。スクロールした所で開いて外を押す・戻る → 位置は変わらない（B1）。✕ / Esc / 外で閉じた後の戻るでホームへ（1 段目から進んだ 2 段目は 1 段目を経て。#327）。開いたまま用語集へ移り、戻る 1 回で記録する画面（説明が開き直し、もう 1 回で閉じる。#325。2 段目の戻るの層も残り、次の戻るで 1 段目。#327）';
   });
 
   // ── 下のシート（#129。ui-guidelines 9.3・9.6・9.10）。説明のシートで流す
@@ -668,13 +696,24 @@ export async function flows(kit) {
         return r ? r.top >= 0 && r.top < window.innerHeight / 2 : false;
       });
       expectEq(seen, true, '用語集の項目が見える');
+      // 用語集の上の帯の ‹ は「用語の説明」（戻ると説明が開き直す。#325）
+      expectEq(
+        (await p.locator('.appbar__back .appbar__backlabel').first().textContent())?.trim(),
+        '用語の説明',
+        '用語集の ‹ の名前',
+      );
       await p.goBack();
       await waitDetail(p);
+      await p.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
+      await waitBack(p, 1);
+      expectEq(await sheetTitle(p), 'LC の物差し', '戻ると説明が開き直す');
+      await p.goBack();
+      await waitBack(p, 0);
       await p.waitForTimeout(300);
       expectEq(
         await p.evaluate(() => history.scrollRestoration),
         'auto',
-        '「用語集で見る」から戻った後の scrollRestoration',
+        '「用語集で見る」から戻って説明を閉じた後の scrollRestoration',
       );
       // 「用語集で見る」→ 用語集の中で 2 回たどる → 上の「‹ 取引の詳細」で 1 回で詳細へ（たどった段を飛ばす）
       await openInfo(p, RULER);
@@ -694,9 +733,14 @@ export async function flows(kit) {
       await expectNoSheetShown(p, '用語集へ移った後');
       if (opts.shots)
         await p.screenshot({ path: join(opts.shots, '360x780-dark-glossary-from.png') });
-      await p.locator('button.appbar__back', { hasText: '取引の詳細' }).click();
+      await p.locator('button.appbar__back', { hasText: '用語の説明' }).click();
       await waitDetail(p);
-      expectEq(new URL(p.url()).pathname.startsWith('/trades/'), true, '‹ 取引の詳細 の行き先');
+      expectEq(new URL(p.url()).pathname.startsWith('/trades/'), true, '‹ 用語の説明 の行き先');
+      // 説明が開き直している: Esc で閉じる（段 0）
+      await p.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
+      await waitBack(p, 1);
+      await p.keyboard.press('Escape');
+      await waitBack(p, 0);
       // 説明のシートから用語集へ移った後に下のタブを替えて戻る → ホーム（層の段を巻き戻してから積む。#129 のレビュー N6）
       await openInfo(p, RULER);
       await p.locator(`${OPEN_SHEET} .info__glossary`).click();
@@ -710,10 +754,48 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '判定 → LC → 1R → R と 3 段たどる（履歴 +4）→ 戻るで 1R → LC → 判定 → 閉じる（記録する画面・下書きのまま）→ 次の戻るでホーム。[‹ 前の説明]・Esc でも 1 つずつ。記録する画面にも「用語集で見る」がある。詳細の「用語集で見る」で用語集の項目 → 戻るで詳細（auto）、用語集の中で 2 回たどってから「‹ 取引の詳細」で 1 回で詳細';
+    return '判定 → LC → 1R → R と 3 段たどる（履歴 +4）→ 戻るで 1R → LC → 判定 → 閉じる（記録する画面・下書きのまま）→ 次の戻るでホーム。[‹ 前の説明]・Esc でも 1 つずつ。記録する画面にも「用語集で見る」がある。詳細の「用語集で見る」で用語集の項目（‹ は「用語の説明」）→ 戻るで詳細の上に説明が開き直す → もう 1 回で閉じる（auto）、用語集の中で 2 回たどってから「‹ 用語の説明」で 1 回で詳細の説明（#325）';
   });
 
-  // DR1（#75）: 記録する画面の書きかけ。入力 → 「用語集で見る」で用語集へ（「記録の入力は残っています」）→ 戻ると同じ値。
+  // IG2（#325 の例 8・レビュー N5）: その場で終わるシート（記録する画面の判定のシート）の中の「i」→ ［用語集で見る］ → 戻る →
+  // 説明は開き直さない（層の段を巻き戻してから進む今の道。判定のシートも閉じている）・段 0・書きかけは残る
+  await check('IG2', async () => {
+    const { c, p, errors } = await recordContext();
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/`);
+      await waitReady(p, 'ホーム');
+      await p.locator('.appnav a[href="/record"]').click();
+      await waitReady(p, '記録する');
+      await toReview(p);
+      await fillRecord(p, EX_E1);
+      await p.locator('.vline .badge', { hasText: 'B 悪い損失' }).waitFor();
+      await openVerdict(p);
+      await openInfo(p, '「判定」の説明');
+      await p.locator(`${OPEN_SHEET} .info__glossary`).click();
+      await waitReady(p, '用語集');
+      expectEq(
+        (await p.locator('.appbar__back .appbar__backlabel').first().textContent())?.trim() ===
+          '用語の説明',
+        false,
+        '用語集の ‹ が「用語の説明」でない',
+      );
+      await p.goBack();
+      await waitReady(p, '記録する');
+      await waitBack(p, 0);
+      await settle(p);
+      expectEq(await p.locator('dialog.sheet[open]').count(), 0, '戻った後のシート（説明・判定）');
+      expectEq(new URL(p.url()).pathname, '/record', '戻った先の URL');
+      await toReview(p);
+      expectEq(await p.locator('#record-entry').inputValue(), '100.00', '書きかけ');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '判定のシートの中の「i」→ ［用語集で見る］ → 戻ると /record・シートなし・段 0・書きかけのまま（今の道）';
+  });
+
+  // DR1（#75）: 記録する画面の書きかけ。入力 → 「用語集で見る」で用語集へ（説明の段を残すので「残っています」は出さない。#325）→ 戻ると同じ値。
   // [キャンセル] は見出しの右・360 で横スクロール 0・当たり 44 以上。押すと前の画面（一覧）+「記録の入力を破棄しました」と
   // [元に戻す]（フォーカス）→ 押すと記録する画面に同じ値。入力が無い [キャンセル] はトーストなしで一覧へ。
   // 入力がある間の再読み込みだけブラウザの確認（beforeunload）
@@ -748,14 +830,22 @@ export async function flows(kit) {
       expectEq(bar.h >= 44, true, '✕ の当たり 44 以上');
       expectEq(bar.over <= 0, true, '360 の横スクロール 0');
       if (opts.shots) await p.screenshot({ path: join(opts.shots, '360x780-dark-dr1-bar.png') });
-      // 「用語集で見る」で移って戻る → 書きかけが残る
+      // 「用語集で見る」で移って戻る → 書きかけが残る。説明の段を残して進むので「残っています」は出さず、戻ると説明が開き直す
+      // （#325。#323 の会話の札と同じ）
+      // 1 段目から進んだ 2 段目なら、その戻るの層（#327）も説明の下に残る（段の数は 1 つ深い）
+      const staged = (await p.locator('form.record[data-stage-layer]').count()) > 0 ? 1 : 0;
       await openInfo(p, '「時間足を変えたか」の説明');
       await p.locator(`${OPEN_SHEET} .info__glossary`).click();
       await waitReady(p, '用語集');
-      await toast('記録の入力は残っています').waitFor({ timeout: 5000 });
+      await p.waitForTimeout(500);
+      expectEq(await toast('記録の入力は残っています').count(), 0, '「残っています」の知らせ');
       if (opts.shots) await p.screenshot({ path: join(opts.shots, '360x780-dark-dr1-kept.png') });
       await p.goBack();
       await waitReady(p, '記録する');
+      await p.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
+      await waitBack(p, 1 + staged);
+      await p.keyboard.press('Escape');
+      await waitBack(p, staged);
       await toReview(p);
       expectEq(await p.locator('#record-lc').inputValue(), '100.5', '戻った後の下書き');
       // 記録している間は下のタブを隠す（下の帯は 1 段。#127・A2。今いる画面のナビを押す #75 B1 は routes.test.ts）
@@ -809,7 +899,7 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '入力 → 用語集へ（残っています）→ 戻ると同じ値。キャンセルは左上の ✕・当たり 44 以上・360 で横スクロール 0・下のタブを隠す。押すと一覧 + 破棄のトースト（[元に戻す] にフォーカス）→ [元に戻す] で同じ値。入力がある再読み込みだけ beforeunload の確認、入力が無い [キャンセル] はトーストなしで一覧・URL を直接開いたときはホーム';
+    return '入力 → 用語集へ（説明の段を残すので「残っています」は出さない）→ 戻ると説明が開き直し、同じ値。キャンセルは左上の ✕・当たり 44 以上・360 で横スクロール 0・下のタブを隠す。押すと一覧 + 破棄のトースト（[元に戻す] にフォーカス）→ [元に戻す] で同じ値。入力がある再読み込みだけ beforeunload の確認、入力が無い [キャンセル] はトーストなしで一覧・URL を直接開いたときはホーム';
   });
 
   // DR2（#75 レビュー後）: 書きかけの知らせと戻った後の画面を 360 / 1440 × ダーク / ライトで測って撮る。記録: 入力して離れる

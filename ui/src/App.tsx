@@ -515,7 +515,7 @@ export function App(props: AppProps) {
                   }}
                 >
                   {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
-                  <InfoHost pathKey={hrefOf(route)}>
+                  <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
                     {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
                     <ChatHost
                       controller={chat}

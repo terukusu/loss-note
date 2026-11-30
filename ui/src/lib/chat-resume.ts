@@ -13,6 +13,11 @@ export interface ChatParked {
   readonly scrollTop: number;
   /** 押した札が会話の中の何番目の札か（0 から。開き直したらそこへフォーカス） */
   readonly card: number;
+  /**
+   * 説明のシートを重ねたまま進んだ（#325）: 説明を開いた用語のリンクが会話の中の何番目か（0 から）。あればフォーカスは札でなく
+   * このリンクへ（開き直す説明のシートが閉じたときの戻り先になる）
+   */
+  readonly term?: number;
   /** 控えたときの会話（最初の発言の ID。会話を新しくすると替わる） */
   readonly conversation: number | null;
 }

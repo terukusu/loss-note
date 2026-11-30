@@ -1240,6 +1240,13 @@ describe('場所のシートの段を残して進んだ印（#323。ui-guideline
     expect('appFrom' in markState(cur)).toBe(false);
   });
 
+  it('#325: 説明のシートから来た印（from info）も書いて読む', () => {
+    const m = pushMarkOver(cur, '/glossary?from=%2Ftrades#glossary-lc', 2, 'info') as NavMark;
+    expect(m.from).toBe('info');
+    expect(m.depth).toBe(4);
+    expect(readMark(markState(m), '/glossary?from=%2Ftrades#glossary-lc', PROD)).toEqual(m);
+  });
+
   it('memoryOf: 残した段（同じ URL の続き）は 1 段にまとめる → [/trades, /trades/x]', () => {
     const m = pushMarkOver(cur, '/trades/x', 1, 'chat') as NavMark;
     expect(memoryOf(m, [0, 300, 300, 0], PROD)).toEqual({

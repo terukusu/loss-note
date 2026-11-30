@@ -34,6 +34,8 @@ export function isAppleMobile(ua: string, platform: string, maxTouchPoints: numb
 
 export const APP_INSTALL_LABEL = 'ホーム画面のアプリ';
 export const APP_INSTALL_BUTTON = 'インストール';
+/** ブラウザのインストールの画面が開いている間のボタンの文字（10.4 の 3） */
+export const APP_INSTALL_BUSY = '開いています…';
 /** ボタンの読み上げの名前 */
 export const APP_INSTALL_BUTTON_LABEL = 'アプリとしてインストール';
 

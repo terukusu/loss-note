@@ -9,6 +9,7 @@
 import type { ComponentChildren } from 'preact';
 import type { LegDraft, LegField } from '../lib/legs-form';
 import {
+  LEG_ADD_FULL,
   LEG_UNDO_FULL,
   legCardText,
   legReadText,
@@ -97,6 +98,8 @@ export const nextPositionLine = (n: NextPosition) =>
   n.legs >= 2 ? `${n.head}（ほか ${n.legs - 1} 本）` : n.head;
 
 export const LEG_UNDO_ID = `${LEG_LIST_ID}-undo`;
+/** ［＋ 足］ を押せない理由の 1 行 */
+export const LEG_ADD_FULL_ID = `${LEG_LIST_ID}-full`;
 
 /** 行の右の添え（誤り > 未入力 > 明細から読んだ印「読み取り · 年を補った」。#118） */
 export function legMeta(
@@ -119,7 +122,11 @@ export function LegList(p: LegListProps) {
       id={`${LEG_LIST_ID}-add`}
       label="足を追加"
       disabled={full}
-      {...(p.error && p.errorAt === 'add' ? { describedBy: LEG_ERROR_ID, invalid: true } : {})}
+      {...(p.error && p.errorAt === 'add'
+        ? { describedBy: LEG_ERROR_ID, invalid: true }
+        : full
+          ? { describedBy: LEG_ADD_FULL_ID }
+          : {})}
       onClick={p.onAdd}
     >
       足
@@ -206,6 +213,11 @@ export function LegList(p: LegListProps) {
         />
       ) : null}
       {p.fromStatement ? <FromStatement view={p.fromStatement} add={addButton} /> : addButton}
+      {full ? (
+        <p class="field__hint" id={LEG_ADD_FULL_ID}>
+          {LEG_ADD_FULL}
+        </p>
+      ) : null}
     </div>
   );
 }

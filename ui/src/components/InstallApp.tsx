@@ -3,6 +3,7 @@
 // - InstallAppView: hook を持たない。行（ラベル + ［インストール］ か状態の文）と、行の下の手順の 1 行。状態の文は読み上げの領域
 import { useContext, useEffect, useState } from 'preact/hooks';
 import {
+  APP_INSTALL_BUSY,
   APP_INSTALL_BUTTON,
   APP_INSTALL_BUTTON_LABEL,
   APP_INSTALL_LABEL,
@@ -56,7 +57,7 @@ export function InstallAppView({ kind, busy, onInstall }: InstallAppViewProps) {
             disabled={busy}
             onClick={onInstall}
           >
-            {APP_INSTALL_BUTTON}
+            {busy ? APP_INSTALL_BUSY : APP_INSTALL_BUTTON}
           </Button>
         ) : null}
         <span class="setinstall__status" role="status">

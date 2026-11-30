@@ -147,6 +147,7 @@ export function GroupPickerBody(p: GroupPickerProps) {
           size="sm"
           onClick={p.onSwap}
           disabled={state.saving || p.members.length < 2}
+          {...(p.members.length < 2 ? { describedBy: `${p.prefix}-pick-verdict` } : {})}
         >
           入れ替える
         </Button>

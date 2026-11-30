@@ -5,10 +5,13 @@
 // - 作ったバイト列を送る前に imageInfo で確かめ、形式・寸法・バイト数が上限の外なら使わない（ブラウザの差の守り）
 // - プレビューは送るものと同じバイト列を canvas に描く。object URL・data URL を作らない（CSP の img-src を広げない）
 // - 画像は記憶の中だけ（端末の保存先に書かない）。元の画像は描き終えたら閉じ、プレビューは使い終わったら close する
+// - 上限の内側の大きな画像は断らずに縮める。復号から描き終えるまでは変換器ごとに 1 枚ずつ（複数枚を選んでも、
+//   端末が同時に持つ復号した画像は 1 枚分。#343・設計書 C94）
 import {
   ENCODE_STEPS,
   type EncodeStep,
   fitLongEdge,
+  heavyToDecode,
   type ImageType,
   imageInfo,
   isPngOrJpeg,
@@ -62,23 +65,80 @@ export type PrepareResult =
 /** 見出しとして読む先頭のバイト数 */
 const HEAD_BYTES = 65_536;
 
+/** 変換器ごとの順番待ち（前の画像の復号・描き直しが終わってから次を始める。#343） */
+const turns = new WeakMap<Codec, Promise<unknown>>();
+
+function oneAtATime<T>(codec: Codec, run: () => Promise<T>): Promise<T> {
+  const prev = turns.get(codec) ?? Promise.resolve();
+  const next = prev.then(run, run);
+  // 失敗しても次の画像は進める
+  turns.set(
+    codec,
+    next.catch(() => undefined),
+  );
+  return next;
+}
+
+/** 復号の締め切り（ms）。返らない復号で順番待ちの後ろの画像がすべて止まらないようにする（#343） */
+export const DECODE_DEADLINE_MS = 30_000;
+
+/** 締め切りまでに復号が返らなければ投げる。遅れて返った画像は閉じる */
+function decodeWithin(codec: Codec, file: Blob, ms: number): Promise<DecodedImage> {
+  return new Promise((ok, ng) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      ng(new Error('復号の締め切り'));
+    }, ms);
+    codec.decode(file).then(
+      (img) => {
+        clearTimeout(timer);
+        if (late) img.close();
+        else ok(img);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        ng(e);
+      },
+    );
+  });
+}
+
 /**
  * 選んだ・貼った画像を送る形に作り直す。画像として読めない → not_image、大きすぎて復号の前に断った・
- * 段を下げきっても上限を超えた → too_large
+ * 段を下げきっても上限を超えた・見出しの大きな画像が復号できない → too_large。
+ * 見出しの読み込みから描き終えるまでを順番待ちの中で行う（選んだ順に 1 枚ずつ）
  */
-export async function prepareImage(file: Blob, codec: Codec): Promise<PrepareResult> {
-  if (file.size === 0) return { ok: false, error: 'not_image' };
-  let head: Uint8Array;
-  try {
-    head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
-  } catch {
-    return { ok: false, error: 'not_image' };
-  }
-  if (tooBigToDecode(file.size, head)) return { ok: false, error: 'too_large' };
+export function prepareImage(
+  file: Blob,
+  codec: Codec,
+  decodeMs = DECODE_DEADLINE_MS,
+): Promise<PrepareResult> {
+  if (file.size === 0) return Promise.resolve({ ok: false, error: 'not_image' });
+  return oneAtATime(codec, async () => {
+    let head: Uint8Array;
+    try {
+      head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
+    } catch {
+      return { ok: false, error: 'not_image' };
+    }
+    if (tooBigToDecode(file.size, head)) return { ok: false, error: 'too_large' };
+    return decodeAndEncode(file, head, codec, decodeMs);
+  });
+}
+
+async function decodeAndEncode(
+  file: Blob,
+  head: Uint8Array,
+  codec: Codec,
+  decodeMs: number,
+): Promise<PrepareResult> {
   let src: DecodedImage;
   try {
-    src = await codec.decode(file);
+    src = await decodeWithin(codec, file, decodeMs);
   } catch {
+    // 見出しの寸法が大きい PNG / JPEG の復号の失敗は、端末の記憶・ブラウザの上限のせいとみなす（#343）
+    if (heavyToDecode(head)) return { ok: false, error: 'too_large' };
     // PNG / JPEG 以外の画像と名乗るファイル（HEIC など）が復号できなければ、読めない形式として断る。
     // PNG / JPEG と名乗る・署名を持つのに復号できないもの、画像と名乗らないものは「画像を読み込めませんでした」
     const otherImage =

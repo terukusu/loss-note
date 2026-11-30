@@ -165,6 +165,7 @@ describe('足す行（R2。例 #1・#3・#4）', () => {
       raw: 0,
       unit: [0],
       yearInferred: false,
+      prices: '["sell","1","200","260"]',
       sheet: 1,
       pnl: -60_500,
       fee: 500,
@@ -398,7 +399,6 @@ describe('明細の損益・手数料（R5・4.7・C73。例 #1・#8・#9）', (
     const noMain = p.legs.slice(2);
     expect(statementPnlWithLegs(89_000, noMain, parsed(noMain), MULT, 1, JPY).dropped).toBe(true);
   });
-
   it('性質: 行の損益 = 導出 − 手数料 の明細なら、明細の損益 + 手数料 = 足の導出の合計（1 枚目 + 2 枚目 + 3 枚目・L/S・利益 / 損失。300 通り）', () => {
     let seed = 7;
     const rnd = () => {
@@ -716,5 +716,70 @@ describe('［元に戻す］ と決済の時点の戻し（共有の純関数。
     expect(back.draft.exitOrderType).toBe('stop');
     expect(back.draft.stopOrderPlaced).toBe('placed');
     expect(back.draft.exitTime).toBe(added.exitTime);
+  });
+});
+
+describe('#336: 1 枚目の明細の足を消して足し直した・損益に効く欄を直した → 足の合計に切り替える（4.7）', () => {
+  // 1 枚目 = ADD_A（売り P 36,000 300 → 120）+ ADD_B（買い P 35,000 150 → 60）・明細の損益 89,000（架空）
+  const manualLegs = (): LegDraft[] => mainLegs().map(({ read: _r, ...l }) => ({ ...l }));
+
+  it('1 枚目の足をすべて消して同じ足を手で足し直した: ポジションの明細なら足の合計（手入力の打った損益とは分ける）', () => {
+    const legs = manualLegs();
+    expect(statementPnlWithLegs(89_000, legs, parsed(legs), MULT, 1, JPY, true)).toEqual({
+      pnl: undefined,
+      dropped: true,
+    });
+    // 明細が無い（手入力）・先物の明細なら打った損益のまま（KEEP-1）
+    expect(statementPnlWithLegs(89_000, legs, parsed(legs), MULT, 1, JPY)).toEqual({
+      pnl: 89_000,
+      dropped: false,
+    });
+  });
+
+  it('未決済で読んだ足（決済値なし）に決済値を入れた → 足の合計。決済値を入れた足の導出 = +1 × (35 − 150) × 1,000 = −115,000', () => {
+    const raw = rowsOf([ADD_A, { ...ADD_B, exit: null as unknown as number, pnl: 0 }]);
+    const row = unitRows(raw, initialUnits(raw))[0] as ReadRow;
+    const read = unitLegs([], row, null);
+    expect(read[1]?.exitPrice).toBe('');
+    const filled = read.map((l, i) => (i === 1 ? { ...l, exitPrice: '35' } : l));
+    const legs = parsed(filled);
+    expect(statementPnlWithLegs(179_500, filled, legs, MULT, 1, JPY)).toEqual({
+      pnl: undefined,
+      dropped: true,
+    });
+    expect(legs.reduce((s, l) => s + legPnlPrice(l, MULT), 0)).toBe(180_000 - 115_000);
+  });
+
+  it('売買・枚数・建値・決済値のどれかを直したら足の合計、直して読んだ値に戻したら明細の損益。限月・行使価格・時刻の直しでは切り替えない', () => {
+    const base = mainLegs();
+    const at = (patch: Partial<LegDraft>) => base.map((l, i) => (i === 0 ? { ...l, ...patch } : l));
+    for (const patch of [
+      { side: 'buy' as const },
+      { quantity: '2' },
+      { entryPrice: '310' },
+      { exitPrice: '110' },
+    ]) {
+      const legs = at(patch);
+      expect(statementPnlWithLegs(89_000, legs, parsed(legs), MULT, 1, JPY).dropped).toBe(true);
+    }
+    for (const patch of [
+      { exitPrice: '120.0' },
+      { contractMonth: '2027-02' },
+      { strike: '36500' },
+      { exitTime: (base[0]?.exitTime ?? 0) + 60_000 },
+    ]) {
+      const legs = at(patch);
+      expect(statementPnlWithLegs(89_000, legs, parsed(legs), MULT, 1, JPY)).toEqual({
+        pnl: 89_000,
+        dropped: false,
+      });
+    }
+  });
+
+  it('足した明細の足の決済値を直した → 足の合計（足した明細の行の損益も合わなくなる）', () => {
+    const p = plan(mainLegs(), rowsOf([ADD_C]));
+    if (p.kind !== 'added') throw new Error('足せない');
+    const legs = p.legs.map((l, i) => (i === 2 ? { ...l, exitPrice: '250' } : l));
+    expect(statementPnlWithLegs(89_000, legs, parsed(legs), MULT, 1, JPY).dropped).toBe(true);
   });
 });

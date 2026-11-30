@@ -61,6 +61,11 @@ export interface LegRead {
   readonly currency?: string;
   /** 足した明細の行の注文の種類（#260。決済の時点を決める足になったら、ポジションの注文の種類にする = C54・C26） */
   readonly orderType?: ExitOrderType;
+  /**
+   * 読んだときの損益に効く 4 欄（売買・枚数・建値・決済値）の写し（legPnlKey）。本人がどれかを直したら、明細の損益はその足の
+   * 分と合わないので足の合計に切り替える（未決済で読んだ足に決済値を入れた、など。4.7・#336）。無い = 前からの下書き（比べない）
+   */
+  readonly prices?: string;
 }
 
 /** 1 枚目の明細から読んだ足か（手で追加した足・足した明細の足ではない。#118・#260） */
@@ -78,6 +83,15 @@ function numKey(s: string): string {
 }
 
 const minute = (ms: number) => Math.floor(ms / 60_000);
+
+/** 足の損益に効く 4 欄（売買・枚数・建値・決済値）を比べる形（LegRead.prices。#336） */
+export function legPnlKey(d: LegDraft): string {
+  return JSON.stringify([d.side, numKey(d.quantity), numKey(d.entryPrice), numKey(d.exitPrice)]);
+}
+
+/** 明細から読んだ足の損益に効く欄を、読んだ後に直したか（#336。写しの無い足は直していないとみなす） */
+export const legPricesEdited = (d: LegDraft): boolean =>
+  d.read?.prices !== undefined && legPnlKey(d) !== d.read.prices;
 
 /** 同じ足か（#260 の R3。7 欄 + 両方にある時刻を分まで。追加と 1 枚目の明細の入れ替えの両方で使う） */
 export function isSameLeg(a: LegDraft, b: LegDraft): boolean {

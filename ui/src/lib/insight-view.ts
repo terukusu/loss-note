@@ -8,8 +8,11 @@
 // 崩れ方（#239・C68）も同じ対象・同じ行の文の規則で、判定の崩れの理由ごとの部分集合を数える（core の reviewByReason）。
 // 行の取引はすべて崩れで計画どおり率がいつも 0% なので、率と分数は出さない（件数と規律コストだけ）
 // 両建てのまとまり（#268・6.5）は review-units.ts の単位で 1 件（心理・Good / More はメンバーの和、崩れ方はまとまりの判定の理由）
+// 銘柄（#141・C91）も同じ対象・同じ行の文の規則で、銘柄のまとまり（C89）ごとの部分集合を数える（core の reviewByInstrument）。
+// 1 件はちょうど 1 行に入る（重なりの 1 行は無い）。両建てのまとまりの銘柄は最初の本玉の取引の銘柄
 import { CALM, type EmotionTagId, normalizeEmotions } from '../../../core/emotion-tags';
-import type { StoredTrade } from '../../../core/record';
+import { UNKNOWN_GROUP_KEY } from '../../../core/instrument-group';
+import type { InstrumentRecord, StoredTrade } from '../../../core/record';
 import {
   isEmptyReflection,
   normalizeReflection,
@@ -24,6 +27,7 @@ import {
   type ReviewItem,
   reviewAfterWinStreak,
   reviewByEmotion,
+  reviewByInstrument,
   reviewByReason,
   reviewByReflection,
   WIN_STREAK_MIN,
@@ -34,7 +38,13 @@ import type { PeriodRange } from './period';
 import { BREACH_NAME } from './reasons';
 import { REFLECTION_SIDE_TEXT, REFLECTION_TOPIC_NAME } from './reflection';
 import type { ReviewState } from './review-controller';
-import { type GroupSource, type ReviewUnit, reviewUnits, unitItem } from './review-units';
+import {
+  type GroupSource,
+  type ReviewUnit,
+  reviewUnits,
+  unitItem,
+  unitTrade,
+} from './review-units';
 import {
   breachItemOf,
   HEADLINE_LEAD,
@@ -43,6 +53,7 @@ import {
   REVIEW_ONLY_IMPORTS,
   reviewItemOf,
 } from './review-view';
+import { UNKNOWN_INSTRUMENT } from './trade-view';
 
 export const INSIGHT_TITLE = '心理ごとの規律';
 /** 判定の出た取引が 5 件未満の行（6.1。率・分数・規律コストを出さない） */
@@ -218,6 +229,30 @@ export interface ReasonInsight {
   readonly few: readonly ReasonInsightRow[];
 }
 
+/** 銘柄のまとまりの 1 行（#141・C91。key = まとまりの鍵、trailId = 押した先の期間の取引の絞り方の銘柄の ID） */
+export interface InstrumentInsightRow extends InsightRowText {
+  readonly key: string;
+  readonly trailId: string;
+}
+
+/** 銘柄の切り口（#141・C91） */
+export interface InstrumentInsight {
+  /** 「11 件 · 3 銘柄」 */
+  readonly headText: string;
+  /** すべての行（件数の多い順 → まとまりの並び。一覧に無い銘柄の行は最後） */
+  readonly rows: readonly InstrumentInsightRow[];
+  /** 値を出す行（判定の出た取引が 5 件以上） */
+  readonly main: readonly InstrumentInsightRow[];
+  /** 件数が少ない行 */
+  readonly few: readonly InstrumentInsightRow[];
+}
+
+/**
+ * 一覧に無い銘柄の行の絞り方の値（`&instrument=_unknown`。銘柄の ID は英数字だけなので重ならない。#141）。
+ * 期間の取引の画面はこの値で、銘柄が一覧に無い取引を出す
+ */
+export const UNKNOWN_INSTRUMENT_TRAIL = '_unknown';
+
 export const REASON_NONE = 'この期間に崩れの取引はありません';
 /** 2 つ以上の崩れ方がある取引がある期間だけ（訳は「i」の中。C70・#254） */
 export const REASON_OVERLAP_NOTE = '行の件数と失った R の和は合計より大きくなります';
@@ -249,6 +284,8 @@ export interface InsightModel {
   readonly next?: NextModel | null;
   /** 崩れ方（#239。対象が 0 件なら null。省いた組み立ては切り口の中身を出さない） */
   readonly reason?: ReasonInsight | null;
+  /** 銘柄（#141。対象が 0 件なら null。省いた組み立て・銘柄の一覧を渡さない組み立ては切り口の中身を出さない） */
+  readonly instrument?: InstrumentInsight | null;
 }
 
 /** 「次はこうする」の段（#228。設計書 9.2・C60） */
@@ -536,6 +573,31 @@ function reasonOf(items: readonly ReviewItem[], includeImports: boolean): Reason
   };
 }
 
+/** 銘柄の切り口の表示の形（#141）。行の文は心理の行と同じ規則（基準の行は無い） */
+export function instrumentInsightOf(
+  items: readonly ReviewItem[],
+  instruments: readonly InstrumentRecord[],
+  includeImports: boolean,
+): InstrumentInsight {
+  const v = reviewByInstrument(items, instruments, { includeImports });
+  const rows = v.rows.map((r): InstrumentInsightRow => {
+    const unknown = r.key === UNKNOWN_GROUP_KEY;
+    return {
+      key: r.key,
+      trailId: unknown
+        ? UNKNOWN_INSTRUMENT_TRAIL
+        : (r.instrumentIds[0] ?? UNKNOWN_INSTRUMENT_TRAIL),
+      ...rowTextOf(unknown ? UNKNOWN_INSTRUMENT : r.label, r.review, false),
+    };
+  });
+  return {
+    headText: `${v.total} 件 · ${rows.length} 銘柄`,
+    rows,
+    main: rows.filter((r) => !r.few),
+    few: rows.filter((r) => r.few),
+  };
+}
+
 function rowOf(id: EmotionTagId, v: PeriodReview): InsightRow {
   return { id, ...rowTextOf(EMOTION_TEXT[id].name, v, id === CALM) };
 }
@@ -633,9 +695,15 @@ export function insightItems(
   return insightUnitItems(reviewUnits(trades, opts));
 }
 
-/** 集計の単位 → 気づきの集計の 1 件（まとまりはまとまりの 1 件 = 心理・Good / More の和と判定の崩れの理由。#268・6.5） */
+/**
+ * 集計の単位 → 気づきの集計の 1 件（まとまりはまとまりの 1 件 = 心理・Good / More の和と判定の崩れの理由。#268・6.5）。
+ * 銘柄の ID（#141）は取引の銘柄・両建てのまとまりは最初の本玉の取引の銘柄
+ */
 export function insightUnitItems(units: readonly ReviewUnit[]): ReviewItem[] {
-  return units.map((u) => unitItem(u, insightItemOf));
+  return units.map((u) => ({
+    ...unitItem(u, insightItemOf),
+    instrumentId: unitTrade(u).record.instrumentId,
+  }));
 }
 
 /** 期間の取引（範囲つきの一覧の応答）→ 気づきの表示（規律の reviewModel と同じ対象）。range があれば範囲の外を落とす */
@@ -647,6 +715,8 @@ export function insightModel(
     readonly range?: { readonly from: number; readonly to: number };
     /** 次はこうするの日付の年を出すかの基準（無ければ年を出さない） */
     readonly now?: number;
+    /** 銘柄の一覧（銘柄の切り口のまとまり。#141。無ければ銘柄の切り口を作らない） */
+    readonly instruments?: readonly InstrumentRecord[];
   },
 ): InsightModel {
   const items = insightItems(trades, opts);
@@ -664,6 +734,7 @@ export function insightModel(
       reflection: null,
       next: null,
       reason: null,
+      instrument: null,
     };
   }
   const rows = v.rows.map((r) => rowOf(r.id, r.review));
@@ -679,6 +750,9 @@ export function insightModel(
     reflection: reflectionOf(items, opts.includeImports),
     next: nextOf(items, { includeImports: opts.includeImports, now: opts.now }),
     reason: reasonOf(items, opts.includeImports),
+    ...(opts.instruments === undefined
+      ? {}
+      : { instrument: instrumentInsightOf(items, opts.instruments, opts.includeImports) }),
   };
 }
 
@@ -690,6 +764,7 @@ export function insightModelFor(
     readonly hidden: ReadonlySet<string>;
     readonly includeImports: boolean;
     readonly now?: number;
+    readonly instruments?: readonly InstrumentRecord[];
   },
 ): InsightModel | null {
   if (state.phase !== 'ready' || !range.ok) return null;

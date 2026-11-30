@@ -6,6 +6,8 @@
 // Good / More（#221）: 話題（`&good=<ID>` / `&more=<ID>`。その側の一覧（C58）の ID だけ）と自分で書いた行（`&notes=good|more`）
 // 崩れの取引（#228。`&tier=off`。判定が B・危ない勝ち・C = core の runKindOf が off。振り返りの「崩れの取引を見る ›」から）
 // 崩れ方（#239・C68。`&reason=<種類>`。判定の崩れの理由がその種類の取引。崩れの理由の 8 種の ID だけ通す。要約は率を出さない）
+// 銘柄（#141・C91。`&instrument=<銘柄の ID>`。その銘柄の今のまとまり（C89）の取引。一覧に無い銘柄の取引は `&instrument=_unknown`。
+// 値は銘柄の ID の形（英数字 40 字まで）か `_unknown` だけ通す。題はまとまりの名前）
 // 両建てのまとまり（#268・6.5）: 気づきと同じ単位で 1 件。行は最初の本玉の 1 行（まとまりの判定の札・R・リスク・決済の日付、
 // 銘柄の後ろに「· 両建て」）で、ほかのメンバーの行は出さない（行の数 = 要約の件数）。並びはまとまりの決済の時刻。押すと最初の本玉の詳細
 import {
@@ -14,6 +16,7 @@ import {
   normalizeEmotions,
   OVERCONFIDENT,
 } from '../../../core/emotion-tags';
+import { instrumentGroupIndexOf, instrumentGroups } from '../../../core/instrument-group';
 import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../../core/record';
 import {
   isTopicOf,
@@ -44,6 +47,7 @@ import {
   STREAK_NONE,
   STREAK_TITLE,
   summaryOf,
+  UNKNOWN_INSTRUMENT_TRAIL,
 } from './insight-view';
 import {
   type PeriodRange,
@@ -66,7 +70,7 @@ import {
   unitTrade,
 } from './review-units';
 import { GROUP_SUFFIX, TRUNCATED } from './review-view';
-import { MISSING, SIDE_TEXT, type TradeRow, tradeRow } from './trade-view';
+import { MISSING, SIDE_TEXT, type TradeRow, tradeRow, UNKNOWN_INSTRUMENT } from './trade-view';
 
 /** 経路の名前（上の帯の「‹ 期間の取引」・知らない絞り方の題） */
 export const REVIEW_TRADES_NAME = '期間の取引';
@@ -87,6 +91,8 @@ export type TrailFilter =
   | { readonly kind: 'winStreak' }
   | { readonly kind: 'off' }
   | { readonly kind: 'reason'; readonly id: BreachKind }
+  /** 銘柄のまとまり（#141。id = まとまりの中の銘柄の ID か UNKNOWN_INSTRUMENT_TRAIL） */
+  | { readonly kind: 'instrument'; readonly id: string }
   | { readonly kind: 'topic'; readonly side: ReflectionSide; readonly id: ReflectionTopicId }
   | { readonly kind: 'notes'; readonly side: ReflectionSide };
 
@@ -94,11 +100,15 @@ const AFTER_WIN_STREAK = 'winStreak';
 const NOTES = 'notes';
 const TIER = 'tier';
 const REASON = 'reason';
+const INSTRUMENT = 'instrument';
+/** 銘柄の ID の形（API の ID_PATTERN と同じ） */
+const INSTRUMENT_ID = /^[A-Za-z0-9]{1,40}$/;
 const TIER_OFF = 'off';
 
 /**
- * URL の検索部分 → 絞り方（心理は一覧の ID だけ、話題はその側の一覧の ID だけ、崩れ方は崩れの理由の 8 種だけ。前から 心理 → Good →
- * More → 自分で書いた行 → 崩れ方 → 崩れの取引 → 連勝の後 の順に最初にある鍵で決め、その値が通らなければ null。どれでもなければ null）
+ * URL の検索部分 → 絞り方（心理は一覧の ID だけ、話題はその側の一覧の ID だけ、崩れ方は崩れの理由の 8 種だけ、銘柄は銘柄の ID の形か
+ * `_unknown` だけ。前から 心理 → Good → More → 自分で書いた行 → 崩れ方 → 銘柄 → 崩れの取引 → 連勝の後 の順に最初にある鍵で決め、
+ * その値が通らなければ null。どれでもなければ null）
  */
 export function parseTrail(search: string): TrailFilter | null {
   const q = new URLSearchParams(search);
@@ -116,6 +126,12 @@ export function parseTrail(search: string): TrailFilter | null {
   }
   const reason = q.get(REASON);
   if (reason !== null) return isBreachKind(reason) ? { kind: 'reason', id: reason } : null;
+  const instrument = q.get(INSTRUMENT);
+  if (instrument !== null) {
+    return instrument === UNKNOWN_INSTRUMENT_TRAIL || INSTRUMENT_ID.test(instrument)
+      ? { kind: 'instrument', id: instrument }
+      : null;
+  }
   const tier = q.get(TIER);
   if (tier !== null) return tier === TIER_OFF ? { kind: 'off' } : null;
   return q.get('after') === AFTER_WIN_STREAK ? { kind: 'winStreak' } : null;
@@ -123,10 +139,11 @@ export function parseTrail(search: string): TrailFilter | null {
 
 /**
  * 絞り方 → 戻る先の振り返りの「何で崩れたか」の切り替え（#228）: More / Good の行から来たらその側、崩れ方の行から来たら崩れ方
- * （#239）、ほか（心理・連勝の後・崩れの取引・知らない絞り方）は心理
+ * （#239）、銘柄の行から来たら銘柄（#141）、ほか（心理・連勝の後・崩れの取引・知らない絞り方）は心理
  */
 export function whyOfTrail(filter: TrailFilter | null): WhyKey {
   if (filter?.kind === 'reason') return 'reason';
+  if (filter?.kind === 'instrument') return 'instrument';
   return filter && (filter.kind === 'topic' || filter.kind === 'notes') ? filter.side : 'emotion';
 }
 
@@ -157,6 +174,7 @@ export function reviewTradesHref(
   else if (filter.kind === 'topic') q.set(filter.side, filter.id);
   else if (filter.kind === 'notes') q.set(NOTES, filter.side);
   else if (filter.kind === 'reason') q.set(REASON, filter.id);
+  else if (filter.kind === 'instrument') q.set(INSTRUMENT, filter.id);
   else if (filter.kind === 'off') q.set(TIER, TIER_OFF);
   else q.set('after', AFTER_WIN_STREAK);
   if (opts.fromTrade) q.set(VIA, VIA_TRADE);
@@ -207,8 +225,30 @@ export function notesTitle(side: ReflectionSide): string {
   return `${REFLECTION_SIDE_TEXT[side].name} の${NOTES_ROW_NAME}`;
 }
 
-/** 絞り方の題（心理の名前・「連勝の後」・話題の名前・「More の自分で書いた行」。知らない絞り方は「期間の取引」） */
-export function trailTitle(filter: TrailFilter | null): string {
+/**
+ * 銘柄の絞り方のまとまり（#141）: 一覧に無い銘柄の行 = unknown、銘柄の ID がまとまりにある = そのまとまり、ほか（一覧に無い ID・
+ * 銘柄の一覧が読めていない）= null
+ */
+function instrumentTrailOf(
+  id: string,
+  instruments: readonly InstrumentRecord[],
+):
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'group'; readonly key: string; readonly label: string }
+  | null {
+  if (id === UNKNOWN_INSTRUMENT_TRAIL) return { kind: 'unknown' };
+  const g = instrumentGroupIndexOf(instrumentGroups(instruments)).get(id);
+  return g ? { kind: 'group', key: g.key, label: g.label } : null;
+}
+
+/**
+ * 絞り方の題（心理の名前・「連勝の後」・話題の名前・「More の自分で書いた行」・銘柄のまとまりの名前。知らない絞り方は「期間の取引」）。
+ * 銘柄は銘柄の一覧で名前を決める（一覧が無い・当たらなければ「期間の取引」）
+ */
+export function trailTitle(
+  filter: TrailFilter | null,
+  instruments: readonly InstrumentRecord[] = [],
+): string {
   if (filter === null) return REVIEW_TRADES_NAME;
   switch (filter.kind) {
     case 'emotion':
@@ -223,6 +263,10 @@ export function trailTitle(filter: TrailFilter | null): string {
       return OFF_TITLE;
     case 'reason':
       return BREACH_NAME[filter.id];
+    case 'instrument': {
+      const t = instrumentTrailOf(filter.id, instruments);
+      return t === null ? REVIEW_TRADES_NAME : t.kind === 'unknown' ? UNKNOWN_INSTRUMENT : t.label;
+    }
   }
 }
 
@@ -251,8 +295,17 @@ export interface ReviewTradesModel {
 }
 
 /** 該当なしの文（絞りが分かるときは何で絞ったかを言う。#185 デザインレビュー 7） */
-function noneTextOf(filter: TrailFilter | null): string {
+function noneTextOf(
+  filter: TrailFilter | null,
+  instruments: readonly InstrumentRecord[] = [],
+): string {
   if (filter === null) return REVIEW_TRADES_NONE;
+  if (filter.kind === 'instrument') {
+    const title = trailTitle(filter, instruments);
+    return title === REVIEW_TRADES_NAME
+      ? REVIEW_TRADES_NONE
+      : `この期間に「${title}」の取引はありません`;
+  }
   if (filter.kind === 'winStreak') return STREAK_NONE;
   if (filter.kind === 'off') return `この期間に${OFF_TITLE}はありません`;
   if (filter.kind === 'reason') return `この期間に「${trailTitle(filter)}」の取引はありません`;
@@ -318,8 +371,19 @@ function pick(
   items: readonly ReviewItem[],
   filter: TrailFilter,
   includeImports: boolean,
+  instruments: readonly InstrumentRecord[],
 ): ReviewItem[] {
   const target = includeImports ? [...items] : items.filter((i) => !i.imported);
+  if (filter.kind === 'instrument') {
+    // 銘柄のまとまり（#141）: 振り返りの銘柄の行と同じまとまり（銘柄の今の値。C89 の R5）
+    const t = instrumentTrailOf(filter.id, instruments);
+    if (t === null) return [];
+    const index = instrumentGroupIndexOf(instrumentGroups(instruments));
+    return target.filter((i) => {
+      const g = index.get(i.instrumentId ?? '');
+      return t.kind === 'unknown' ? g === undefined : g?.key === t.key;
+    });
+  }
   if (filter.kind === 'emotion') return target.filter((i) => i.emotions?.includes(filter.id));
   if (filter.kind === 'topic') {
     return target.filter((i) => i.reflection?.[filter.side].topics.includes(filter.id));
@@ -412,7 +476,7 @@ export function reviewTradesModel(
     readonly origin?: string | null;
   },
 ): ReviewTradesModel {
-  const title = trailTitle(opts.filter);
+  const title = trailTitle(opts.filter, opts.instruments);
   const truncatedText = opts.truncated ? TRUNCATED : null;
   const none: ReviewTradesModel = {
     title,
@@ -422,7 +486,7 @@ export function reviewTradesModel(
     rows: [],
     notes: {},
     empty: true,
-    emptyText: noneTextOf(opts.filter),
+    emptyText: noneTextOf(opts.filter, opts.instruments),
     truncatedText,
     origin: null,
   };
@@ -430,7 +494,7 @@ export function reviewTradesModel(
   const units = reviewUnits(trades, opts);
   const items = insightUnitItems(units);
   const importCount = items.filter((i) => i.imported).length;
-  const picked = pick(items, opts.filter, opts.includeImports);
+  const picked = pick(items, opts.filter, opts.includeImports, opts.instruments);
   if (picked.length === 0) return { ...none, importCount };
   const ids = new Set(picked.map((i) => i.id));
   const filter = opts.filter;

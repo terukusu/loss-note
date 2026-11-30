@@ -207,6 +207,7 @@ const CHAT_SCREENS = new Set([
   'review',
   'reviewTable',
   'reviewTrades',
+  'reviewNotes',
   'trade',
   'tradeEdit',
   'tradeFields',

@@ -212,6 +212,7 @@ const SCREENS: readonly ChatScreen[] = [
   'review',
   'reviewTable',
   'reviewTrades',
+  'reviewNotes',
   'trade',
   'tradeEdit',
   'tradeFields',

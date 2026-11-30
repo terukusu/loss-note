@@ -1,0 +1,176 @@
+/* 気づきの画面（#86・設計書 9.2・C96）。カードの並び・書くシートの欄と関係する取引の候補。色は付けない（C34） */
+
+.notes__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes__item {
+  min-width: 0;
+}
+
+.notes__card,
+.notes__empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.notes__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.notes__date {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+/* 書いた改行を保ち、長い語（URL など）も枠の中で折る（幅 360px で横スクロール 0） */
+.notes__text {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-md);
+  line-height: 1.7;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.notes__trades {
+  margin: 0;
+  padding: var(--sp-2) 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.notes__removed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.notes__removed-text {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.notes__removed-error {
+  flex-basis: 100%;
+}
+
+/* ── 書く・直すシート ── */
+
+.notesheet__fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* 部品の CSS より先に読まれても効くよう、2 つのクラスで指す */
+.numfield.textfield--area {
+  align-items: stretch;
+  padding-block: var(--sp-3);
+}
+
+.numfield__input.textfield__area {
+  min-height: 7.5em;
+  font-family: inherit;
+  font-variant-numeric: normal;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.field__count {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.notesheet__trades {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+
+.notesheet__trades-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.notesheet__trades-title {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.notesheet__picks {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notesheet__pick {
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  padding-block: var(--sp-2);
+}
+
+.notesheet__pick--off {
+  opacity: 0.55;
+}
+
+.notesheet__pick-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.notesheet__pick-main {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+}
+
+.notesheet__pick-sub {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+/* ［保存］・［削除］ はシートの下に貼り付ける（設定の口座のシートと同じ形） */
+.notesheet__actions {
+  position: sticky;
+  bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+  margin-bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  padding-block: var(--sp-3) calc(var(--sp-3) + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--s2);
+}

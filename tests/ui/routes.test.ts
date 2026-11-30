@@ -1112,6 +1112,18 @@ describe('振り返りの「数で見る」と今月の規律のカード（#128
   });
 });
 
+describe('振り返りの「気づき」（#86。C96）', () => {
+  it('/review/notes は次の画面「気づき」（振り返りのタブ）。直接開くと [/, /review, /review/notes]', () => {
+    expect(parseRoute('/review/notes', PROD)).toEqual({ name: 'reviewNotes' });
+    expect(hrefOf({ name: 'reviewNotes' })).toBe('/review/notes');
+    expect(tabOfRoute({ name: 'reviewNotes' })).toBe('review');
+    expect(screenKindOf({ name: 'reviewNotes' })).toBe('push');
+    expect(screenLabel('/review/notes', PROD)).toBe('気づき');
+    expect(titleOf({ name: 'reviewNotes' })).toBe('気づき — 損失ノート');
+    expect(bootStack('/review/notes', PROD)).toEqual(['/', '/review', '/review/notes']);
+  });
+});
+
 describe('振り返りの「期間の取引」（#185。AC-4。ui-guidelines 9.3・9.7）', () => {
   const LIST = '/review/trades?period=7d&emotion=recoup';
   const INSIGHT = '/review?period=7d';

@@ -12,6 +12,8 @@ export type Route =
   | { readonly name: 'reviewTable' }
   /** 振り返りの次の画面「期間の取引」（気づきの心理の行・連勝の後から。#185。設計書 9.2） */
   | { readonly name: 'reviewTrades' }
+  /** 振り返りの次の画面「気づき」（取引と別に書いた気づきの一覧。#86・設計書 9.2・C96） */
+  | { readonly name: 'reviewNotes' }
   | { readonly name: 'trade'; readonly id: string }
   | { readonly name: 'tradeEdit'; readonly id: string }
   /** 詳細の次の画面「すべての欄」と「総評」（#131。設計書 9.2・ui-guidelines 9.3） */
@@ -49,6 +51,7 @@ const FIXED: Readonly<Record<string, Route>> = {
   '/review': { name: 'review' },
   '/review/table': { name: 'reviewTable' },
   '/review/trades': { name: 'reviewTrades' },
+  '/review/notes': { name: 'reviewNotes' },
   '/settings': { name: 'settings' },
   '/settings/accounts': { name: 'settingsAccounts' },
   '/settings/instruments': { name: 'settingsInstruments' },
@@ -98,6 +101,8 @@ export function hrefOf(route: Route): string {
       return '/review/table';
     case 'reviewTrades':
       return '/review/trades';
+    case 'reviewNotes':
+      return '/review/notes';
     case 'trade':
       return `/trades/${route.id}`;
     case 'tradeEdit':
@@ -135,6 +140,7 @@ const NAMES: Readonly<Record<RouteName, string>> = {
   review: '振り返り',
   reviewTable: '数で見る',
   reviewTrades: '期間の取引',
+  reviewNotes: '気づき',
   trade: '取引の詳細',
   tradeEdit: '取引を編集',
   tradeFields: 'すべての欄',
@@ -219,6 +225,7 @@ export function tabOfRoute(route: Route): Tab {
     case 'review':
     case 'reviewTable':
     case 'reviewTrades':
+    case 'reviewNotes':
       return 'review';
     case 'settings':
     case 'settingsAccounts':

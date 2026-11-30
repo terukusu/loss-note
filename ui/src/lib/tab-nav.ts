@@ -138,6 +138,9 @@ export function bootStack(href: string, opts: RouteOptions): string[] {
     case 'settingsEmotions':
     case 'settingsExport':
       return ['/', '/settings', href];
+    case 'reviewNotes':
+      // 気づき（#86）は期間を持たない: 根は既定の期間の振り返り
+      return ['/', '/review', href];
     case 'reviewTable': {
       // 振り返りの根は同じ期間（検索部分）で開く（#128。戻ると見ていた期間の振り返り）
       const q = href.indexOf('?');

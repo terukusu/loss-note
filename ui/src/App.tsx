@@ -34,6 +34,7 @@ import { Home } from './pages/Home';
 import { Login } from './pages/Login';
 import { Record } from './pages/Record';
 import { Review, ReviewTablePage } from './pages/Review';
+import { ReviewNotesPage } from './pages/ReviewNotes';
 import { ReviewTradesPage } from './pages/ReviewTrades';
 import { Settings, SettingsAiUsage, SettingsEmotions } from './pages/Settings';
 import { SettingsAccounts } from './pages/SettingsAccounts';
@@ -92,6 +93,8 @@ export function Page(p: PageProps) {
       return <ReviewTablePage />;
     case 'reviewTrades':
       return <ReviewTradesPage />;
+    case 'reviewNotes':
+      return <ReviewNotesPage />;
     case 'trade':
       return <TradeDetail id={route.id} />;
     case 'tradeEdit':

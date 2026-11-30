@@ -112,3 +112,8 @@
 .next__more .rowlink:active {
   color: var(--ink-2);
 }
+
+/* 振り返りの流れの最後の「気づき ›」（#86。期間によらない次の画面） */
+.review__notes {
+  margin-top: var(--sp-3);
+}

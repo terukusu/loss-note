@@ -480,6 +480,7 @@ const PRESET_GROUP: Readonly<Record<ChatScreen, PresetGroup>> = {
   review: 'review',
   reviewTable: 'review',
   reviewTrades: 'review',
+  reviewNotes: 'review',
   trade: 'trade',
   tradeEdit: 'edit',
   tradeFields: 'trade',

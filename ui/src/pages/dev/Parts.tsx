@@ -368,7 +368,7 @@ export function Parts() {
           <Button variant="secondary">記録する</Button>
         </EmptyState>
         {/* 場面の絵（#351）: 最初の記録・取引 0 件・振り返り 0 件・見つからない */}
-        <ul class="icons">
+        <ul class="icons icons--art">
           {EMPTY_ARTS.map((name) => (
             <li key={name} class="icons__item">
               <EmptyArt name={name} />

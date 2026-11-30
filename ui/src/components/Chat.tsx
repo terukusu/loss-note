@@ -80,6 +80,7 @@ import type { TradeRef } from '../lib/chat-tools';
 import type { GlossaryId } from '../lib/glossary';
 import { glossaryHref } from '../lib/glossary-text';
 import { InfoContext } from '../lib/info-context';
+import { RECORD_STAGE_LAYER } from '../lib/record-screen';
 import { Link, type PushKeep } from '../lib/router';
 import { shouldInterceptClick } from '../lib/routes';
 import '../styles/chat.css';
@@ -810,7 +811,8 @@ export function ChatHost(p: ChatHostProps) {
           conversation: conversationOf(controller.getState()),
         };
         parked.current = addParked(parked.current, entry);
-        return { ids: [CHAT_SHEET_ID], token: entry.token, from: 'chat' };
+        // 記録する画面の 2 段目の戻るの層（#327）が会話の下にあれば一緒に残す（戻ると画面が引き取って開き直す）
+        return { ids: [CHAT_SHEET_ID, RECORD_STAGE_LAYER], token: entry.token, from: 'chat' };
       },
       close: () => setOpen(false),
     }),

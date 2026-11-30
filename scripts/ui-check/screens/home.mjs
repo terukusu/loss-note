@@ -8,7 +8,7 @@ import {
   zoomHomeGroup,
   zoomPagesGroup,
 } from '../groups.mjs';
-import { toReview } from '../helpers.mjs';
+import { backOutOfRecord, toReview } from '../helpers.mjs';
 
 /**
  * 画面の検査の単位「ホーム」: ホームの画面（口座 2 つ・直近の流れ ST1・今月の取引ありの文字の拡大）と、
@@ -164,7 +164,7 @@ export async function flows(kit) {
           await p.locator('#appnav-record').click();
           await toReview(p);
           await p.locator('#record-lc').fill('99.5');
-          await p.goBack();
+          await backOutOfRecord(p);
           await p.locator('.homedraft a.rowlink[href="/record"]').waitFor({ timeout: 15000 });
           await p.locator('.homemonth .num--title').first().waitFor({ timeout: 15000 });
           m = await measureHome();

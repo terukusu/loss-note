@@ -151,6 +151,7 @@ import {
   tradeSummary,
   verdictLine,
 } from '../lib/record-screen';
+import { createStageLayer, type StageLayer } from '../lib/record-stage-layer';
 import { createRequest } from '../lib/request';
 import { stepDismiss } from '../lib/sheet';
 import { accountHintOf, learnedText, pnlFillOf } from '../lib/statement-account';
@@ -653,6 +654,37 @@ export function RecordScreen() {
     }
   });
 
+  // 2 段目の戻るの層（#327・ui-guidelines 9.4・9.7 の 4）: 1 段目から進んだ 2 段目の間だけ 1 段積み、戻るで 1 段目へ（［スクショ］ と
+  // 同じ。入力は保つ）。開いたときに 2 段目（書きかけを借り直した）なら積まない。controller の購読の中で開け閉めする = 段を進めた
+  // 操作の中で積む（利用者の操作の外で開いた層は履歴に積まない）。［明細なしで手入力］ は取引の欄のシートと同時に開くので、
+  // 描画の後に開くシートより先に積み、戻るはシート → 1 段目の順になる
+  // 明細のスクショを選ぶ画面と ［記録する］ は、選ぶ・保存の応答が操作の外になりうるので、押した操作の中で先に積む（予約）。
+  // 開け閉めは record-stage-layer.ts（テストも同じものを流す）
+  const [stageLayered, setStageLayered] = useState(false);
+  const stageLayer = useRef<StageLayer | null>(null);
+  // 描く前に（会話のシートの開き直しより先に。画面は ChatHost の子なので子の効果が先）開け閉めを始める
+  useLayoutEffect(() => {
+    const layer = createStageLayer(controller, {
+      layers: backLayers,
+      userActive: () => navigator.userActivation?.isActive ?? false,
+      onMarker: setStageLayered,
+      resumeLayered: leftStageLayered.get(controller) === true,
+    });
+    leftStageLayered.delete(controller);
+    stageLayer.current = layer;
+    return () => {
+      stageLayer.current = null;
+      leftStageLayered.set(controller, layer.dispose());
+    };
+  }, [controller]);
+  // 保存の後の心理のシートを閉じたら、保存の予約を外す
+  const prevSheetKind = useRef(sheet?.kind);
+  useEffect(() => {
+    const before = prevSheetKind.current;
+    prevSheetKind.current = sheet?.kind;
+    if (before === 'emotion' && sheet?.kind !== 'emotion') stageLayer.current?.savedSheetClosed();
+  }, [sheet?.kind]);
+
   /** シートを開く・替える・閉じる。名指した欄から開いたら、開いた後にその欄へフォーカスを移す */
   const onSheet = (next: RecordSheet | null) => {
     setSheet(next);
@@ -716,6 +748,7 @@ export function RecordScreen() {
   return (
     <RecordView
       state={state}
+      stageLayer={stageLayered}
       {...(aiMarks ? { aiMarks } : {})}
       sheet={sheet}
       onSheet={onSheet}
@@ -799,8 +832,11 @@ export function RecordScreen() {
             st?.phase === 'preparing' || st?.phase === 'reading' || s.legAdd?.phase === 'reading',
           lossPlanUp: s.read.option?.lossPlanUp === true,
         });
-        if (press.kind === 'save') void controller.save();
-        else if (press.kind === 'fix') {
+        if (press.kind === 'save') {
+          // 押した操作の中で戻るの層を持つ（保存の後の心理のシートを戻るで閉じられるように。R6・#327）
+          stageLayer.current?.reserveSave();
+          void controller.save();
+        } else if (press.kind === 'fix') {
           setAttempt(attemptKeyOf(s));
           if (press.target) goToFix(press.target);
         }
@@ -816,6 +852,8 @@ export function RecordScreen() {
         // ログアウトすると門がログイン画面へ置き換える（戻り先はこの画面）
         void signOutActive();
       }}
+      onPickStart={() => stageLayer.current?.reserve()}
+      onPickEnd={() => stageLayer.current?.release()}
       onPickFile={(file) => {
         void controller.readImage(file);
       }}
@@ -958,6 +996,12 @@ export interface RecordViewProps {
   readonly onManual?: () => void;
   /** 段を替える（［振り返りへ進む］・［スクショを選ぶ］。2026-11-21） */
   readonly onStage?: (stage: RecordStage) => void;
+  /** 明細のスクショを選ぶ画面を開いた（押した操作の中。2 段目の戻るの層を先に積む。#327） */
+  readonly onPickStart?: () => void;
+  /** 選ぶ画面が閉じた（選んだ後・選ばずに閉じた cancel。1 段目のままなら先に積んだ層を外す。#327） */
+  readonly onPickEnd?: () => void;
+  /** 2 段目の戻るの層を履歴に積んでいる（#327。印 data-stage-layer を付けるだけ。画面の検査が層の段の数を待つのに使う） */
+  readonly stageLayer?: boolean;
   readonly onUpdate: (action: DraftAction) => void;
   readonly onSave: () => void;
   /**
@@ -1077,6 +1121,11 @@ const TZ_MARK_ID = 'record-tz-mark';
 const VERDICT_LINE_ID = 'record-verdict-line';
 /** 取引の欄のシートの段 2（ほかの欄）の戻るの層 */
 const MORE_LAYER = `${SHEET_ID.fields}~more`;
+/**
+ * 画面を離れたときに 2 段目の戻るの層を持っていたか（controller ごと）。AI に聞くの札で会話の段と一緒に残して（#323 の park）進み、
+ * 戻るで引き取りの途中に開き直すときだけ使う
+ */
+const leftStageLayered = new WeakMap<RecordController, boolean>();
 /** 借り直した書きかけの 1 行（#75） */
 export const RESUMED_ID = 'record-resumed';
 const SUBMIT_ID = 'record-submit';
@@ -1377,6 +1426,7 @@ function RecordForm(p: RecordViewProps) {
     <form
       class={`record record--one record--${stage}`}
       data-stage={stage}
+      {...(p.stageLayer ? { 'data-stage-layer': '' } : {})}
       noValidate
       onPointerDown={notePress}
       onPointerUp={notePress}
@@ -1947,6 +1997,8 @@ function StatementPick(p: {
   readonly multiple?: boolean;
   readonly onPickFile?: ((file: File) => void) | undefined;
   readonly onPickFiles?: ((files: File[]) => void) | undefined;
+  readonly onPickStart?: (() => void) | undefined;
+  readonly onPickEnd?: (() => void) | undefined;
 }) {
   return (
     <label
@@ -1969,7 +2021,11 @@ function StatementPick(p: {
           input.value = '';
           if (files.length >= 2 && p.multiple && p.onPickFiles) p.onPickFiles(files);
           else if (files[0]) p.onPickFile?.(files[0]);
+          p.onPickEnd?.();
         }}
+        // 選ぶ画面を開く押した操作の中（label を押すと input の click が同じ操作で届く）
+        onClick={() => p.onPickStart?.()}
+        onCancel={() => p.onPickEnd?.()}
       />
     </label>
   );
@@ -2240,6 +2296,8 @@ function StageInput(p: RecordViewProps) {
                 multiple
                 onPickFile={p.onPickFile}
                 onPickFiles={p.onPickFiles}
+                onPickStart={p.onPickStart}
+                onPickEnd={p.onPickEnd}
               />
               {/* 読めた明細だけを削除できる（読み取り中は ［読み取りをキャンセル］。#184 例 #11） */}
               {ready ? (

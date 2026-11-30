@@ -11,6 +11,7 @@ import { type Draft, EMPTY_DRAFT, readDraft } from '../../ui/src/lib/record-form
 import {
   chartSlotLine,
   chartSlotParts,
+  editingStageOf,
   focusLcAfterRead,
   joinParts,
   NAMED_LEAD,
@@ -24,6 +25,7 @@ import {
   sentencesOf,
   showProceed,
   stage1Statement,
+  stageLayerNext,
   stageOf,
   statementArea,
   statementRow,
@@ -695,5 +697,43 @@ describe('#282 のレビュー F1・F2: 足を持つ取引の 4 行目', () => {
     expect(s.line4).toBe('損益 — · 手数料 120円');
     expect(s.spoken).toContain(`損益 ${PNL_LEGS_EDITED_SPOKEN}`);
     expect(s.spoken).not.toContain('損益 未入力');
+  });
+});
+
+describe('2 段目の戻るの層（#327・規則 B3）', () => {
+  it('1 段目から 2 段目へ進んだら積む（例 #1・#2）', () => {
+    expect(stageLayerNext(false, 'input', 'review')).toBe(true);
+  });
+  it('開いたときに 2 段目・保存の失敗で 2 段目へ戻ったときは積まない（例 #4）', () => {
+    expect(stageLayerNext(false, 'review', 'review')).toBe(false);
+    expect(stageLayerNext(false, null, 'review')).toBe(false);
+  });
+  it('2 段目の中の移り（読み取り・次の行）は今のまま', () => {
+    expect(stageLayerNext(true, 'review', 'review')).toBe(true);
+  });
+  it('1 段目へ戻った・保存を押した（入力中でない）は外す（例 #5・#7）', () => {
+    expect(stageLayerNext(true, 'review', 'input')).toBe(false);
+    expect(stageLayerNext(true, 'review', null)).toBe(false);
+  });
+  it('1 段目のまま・読み込み中は積まない（例 #9）', () => {
+    expect(stageLayerNext(false, 'input', 'input')).toBe(false);
+    expect(stageLayerNext(false, null, 'input')).toBe(false);
+    expect(stageLayerNext(false, null, null)).toBe(false);
+  });
+  it('選ぶ画面の予約: 1 段目のまま保つ間（hold）だけ残し、終われば外す。2 段目へ進めばそのまま', () => {
+    expect(stageLayerNext(true, 'input', 'input', true)).toBe(true);
+    expect(stageLayerNext(true, 'input', 'input', false)).toBe(false);
+    expect(stageLayerNext(true, 'input', 'review', false)).toBe(true);
+    // 予約していなければ hold だけでは積まない・入力中でなければ外す
+    expect(stageLayerNext(false, 'input', 'input', true)).toBe(false);
+    // 保存の予約: 保存中・保存の後（入力中でない）も hold の間は保つ
+    expect(stageLayerNext(true, 'review', null, true)).toBe(true);
+    expect(stageLayerNext(false, 'review', null, true)).toBe(false);
+  });
+  it('入力中の段は editing のときだけ', () => {
+    expect(editingStageOf({ phase: 'editing', stage: 'input' })).toBe('input');
+    expect(editingStageOf({ phase: 'editing' })).toBe('review');
+    for (const phase of ['loading', 'saving', 'saved', 'error'])
+      expect(editingStageOf({ phase, stage: 'review' })).toBeNull();
   });
 });

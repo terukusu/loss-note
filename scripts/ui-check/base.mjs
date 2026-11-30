@@ -761,11 +761,11 @@ export async function settleLayers(page) {
   await page
     .waitForFunction(
       () => {
-        const b = history.state?.back;
-        return (
-          !(typeof b === 'number' && b > 0) &&
-          document.querySelectorAll('dialog.sheet[open]').length === 0
-        );
+        const raw = history.state?.back;
+        const b = typeof raw === 'number' && raw > 0 ? raw : 0;
+        // 記録する画面の 2 段目の層（1 段目から進んだ間だけ 1 段。印 data-stage-layer。#327）はシートを閉じても残る
+        const want = document.querySelector('form.record[data-stage-layer]') ? 1 : 0;
+        return b === want && document.querySelectorAll('dialog.sheet[open]').length === 0;
       },
       null,
       { timeout: 3000 },

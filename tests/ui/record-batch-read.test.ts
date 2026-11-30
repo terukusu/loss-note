@@ -11,6 +11,7 @@ import type { ApiFn } from '../../ui/src/lib/request';
 import { defaultAccount } from './helpers/accounts';
 import { createFakeApi, type ReadScript } from './helpers/fake-api';
 import { US30 } from './helpers/record-drafts';
+import { trackStageLayer } from './helpers/stage-layer';
 import {
   ADD_A,
   ADD_B,
@@ -322,5 +323,40 @@ describe('［スクショを変更］ で複数枚（#299 例 #10）', () => {
     expect(s.statement).toBe(before.statement);
     expect(s.draft).toBe(before.draft);
     expect(s.stage).toBe(before.stage);
+  });
+});
+
+describe('2 段目の戻るの層の予約（#327）: まとめて読む間は 1 段目のまま保つ', () => {
+  it('読み終えて 2 段目へ移っても積み直さない（選ぶ画面を開いた操作の中で積んだ段のまま）', async () => {
+    const { fake, c } = await opened([fut], [tf('4h')]);
+    const t = trackStageLayer(c);
+    t.reserve();
+    fake.holdReads();
+    const p = c.pickMany([img(F), img(P)]);
+    t.release();
+    await tick();
+    expect(c.getState().batch).toBeDefined();
+    expect(c.getState().stage).toBe('input');
+    expect(t.log).toEqual(['open']);
+    fake.releaseReads();
+    await p;
+    expect(c.getState().stage).toBe('review');
+    expect(t.log).toEqual(['open']);
+  });
+
+  it('まとめて読むのをやめて 1 段目のままなら外す', async () => {
+    const { fake, c } = await opened([fut], [tf('4h')]);
+    const t = trackStageLayer(c);
+    t.reserve();
+    fake.holdReads();
+    const p = c.pickMany([img(F), img(P)]);
+    t.release();
+    await tick();
+    c.cancelBatch();
+    expect(c.getState().stage).toBe('input');
+    expect(t.log).toEqual(['open', 'close']);
+    fake.releaseReads();
+    await p;
+    expect(t.log).toEqual(['open', 'close']);
   });
 });

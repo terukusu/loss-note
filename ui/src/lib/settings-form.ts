@@ -5,6 +5,7 @@
 // 名前の同一視は API の name_key と同じ nameKey、文字の規則（字数・制御文字）は record-form.ts と同じものを使う
 
 import { compareInstruments } from '../../../core/instrument-name';
+import { OVER_RISK_PCT } from '../../../core/pnl';
 import type {
   CapitalHistoryEntry,
   InstrumentBody,
@@ -28,7 +29,8 @@ import {
 /** 許容リスクの範囲（%。API の RISK_TOLERANCE_RANGE と同じ）と、過剰リスクの線（判定 B。C8） */
 export const RISK_MIN = 0.5;
 export const RISK_MAX = 3;
-export const OVER_RISK_PCT = 2;
+export { OVER_RISK_PCT };
+
 const UNDERLYING_MAX = 40;
 
 export const SETTINGS_MSG = {

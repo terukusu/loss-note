@@ -198,6 +198,9 @@ const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
   規律コストとは何ですか: ['rules:7.2', 'glossary:disciplineCost'],
   計画どおり率とは何ですか: ['rules:7.1', 'glossary:planRate'],
   許容リスクとは何ですか: ['glossary:riskTolerance', 'guide:9.1'],
+  // 入る前の計算（#6）
+  適正の数量はどう計算していますか: ['guide:2.2', 'rules:2.3'],
+  過剰リスクとは何ですか: ['rules:3.2', 'glossary:risk'],
   口座と資金の設定の仕方を教えてください: ['guide:9.1'],
   'AI チャットの上限を教えてください': ['guide:11.2', 'guide:9.4'],
   'LC と TP の違いは何ですか': ['glossary:lc', 'glossary:tp'],
@@ -208,6 +211,7 @@ const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
 const SCREENS: readonly ChatScreen[] = [
   'home',
   'record',
+  'plan',
   'trades',
   'review',
   'reviewTable',

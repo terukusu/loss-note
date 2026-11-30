@@ -345,7 +345,8 @@ describe('AC-7: ホーム（例 H1。#128 で直近 3 件の詰めた行）', ()
       />,
     );
     expect(text(tree).endsWith('空')).toBe(true);
-    expect(all(tree, (e) => e.type === 'a')).toEqual([]);
+    // 見出しの行の入る前の計算（#6）のほかにリンクを足さない
+    expect(all(tree, (e) => e.type === 'a' && e.props.href !== '/plan')).toEqual([]);
     const home = JSON.stringify(Home());
     expect(home).toContain('最初の取引を記録しましょう');
     expect(home).not.toContain('"href":"/record"');

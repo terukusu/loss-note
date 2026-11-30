@@ -36,6 +36,7 @@ import { Forbidden } from './pages/Forbidden';
 import { Glossary } from './pages/Glossary';
 import { Home } from './pages/Home';
 import { Login } from './pages/Login';
+import { Plan } from './pages/Plan';
 import { Record } from './pages/Record';
 import { Review, ReviewTablePage } from './pages/Review';
 import { ReviewNotesPage } from './pages/ReviewNotes';
@@ -96,6 +97,8 @@ export function Page(p: PageProps) {
       return <Home />;
     case 'record':
       return <Record />;
+    case 'plan':
+      return <Plan />;
     case 'trades':
       return p.split ? <TradesSplit id={null} detail={paneDetail} /> : <Trades />;
     case 'review':

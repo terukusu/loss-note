@@ -216,6 +216,7 @@ describe('chatPresets（AC-11）', () => {
   const screens: ChatScreen[] = [
     'home',
     'record',
+    'plan',
     'trades',
     'review',
     'reviewTable',

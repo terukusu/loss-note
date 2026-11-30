@@ -1,5 +1,6 @@
 // ホームの部品（#128。設計書 9.2 のホーム・ui-guidelines 9.4・9.12）。hook を持たない。表示の形は lib/home-view.ts。
-// - HomeHead: 小さな見出し（印 + 「損失ノート」と今日の日付。大きな題「ホーム」は見せず、読み上げの h1 に入れる）
+// - HomeHead: 小さな見出し（印 + 「損失ノート」と今日の日付・入る前の計算のアイコンのボタン（#6）。大きな題「ホーム」は見せず、
+//   読み上げの h1 に入れる）
 // - DraftRow: 書きかけがあるときの「記録の書きかけがあります ›」（押せる行）
 // - MonthCard: 今月の規律（計画どおり率と規律コストの 2 つの主役の数字と小さな曲線）。カードを押すと振り返りのタブを今月で
 // - HomeRecent: 直近の取引 3 件の詰めた行と「すべての取引 ›」（押せる行）
@@ -8,11 +9,12 @@
 import type { CurvePoint } from '../../../core/review';
 import { APP_NAME } from '../lib/app-name';
 import { compactRowModel, DRAFT_ROW, type MonthSlot, RECENT_TITLE } from '../lib/home-view';
+import { PLAN_TEXT } from '../lib/plan-form';
 import { curveGeometry } from '../lib/review-chart';
 import { Link } from '../lib/router';
 import type { TradeRow } from '../lib/trade-view';
 import '../styles/home.css';
-import { Button, RowLink } from './Button';
+import { Button, IconButton, RowLink } from './Button';
 import { Icon } from './Icon';
 import { SplitNum } from './Num';
 
@@ -26,7 +28,17 @@ export function HomeHead({ today }: { readonly today: string }) {
         <span class="homehead__name">{APP_NAME}</span>
         <span class="sr-only">（ホーム）</span>
       </h1>
-      <p class="homehead__date">{today}</p>
+      <div class="homehead__end">
+        <p class="homehead__date">{today}</p>
+        {/* 入る前の計算（保存しない計算機。#6・C100）。見出しの行の高さを増やさないアイコンのボタン */}
+        <IconButton
+          href="/plan"
+          icon="calc"
+          label={PLAN_TEXT.entry}
+          class="homehead__plan"
+          id="home-plan"
+        />
+      </div>
     </header>
   );
 }

@@ -21,6 +21,7 @@ from . import chat_docs
 SCREEN_NAMES: dict[str, str] = {
     "home": "ホーム（下のタブ）",
     "record": "記録する（下のタブの真ん中の ［＋ 記録］ から開く全画面のシート）",
+    "plan": "入る前の計算（ホームの次の画面）",
     "trades": "取引（下のタブ。取引の一覧）",
     "review": "振り返り（下のタブ）",
     "reviewTable": "数で見る（振り返りの次の画面）",

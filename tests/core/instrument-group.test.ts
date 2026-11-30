@@ -123,7 +123,7 @@ const trade = (id: string, instrumentId: string): StoredTrade =>
   stored(id, { instrumentId }, { createdAt: 1_700_000_000_000 });
 
 describe('AC-3: 取引をまとまりに分けた件数', () => {
-  it('#10・#12: 「架空指数X · EUR」5 件・「銘柄不明」1 件', () => {
+  it('#10・#12: 「架空指数X · EUR」5 件・「銘柄が見つかりません」1 件', () => {
     const trades = [
       trade('t1', 'a'),
       trade('t2', 'b'),

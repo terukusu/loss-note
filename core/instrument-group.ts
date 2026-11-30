@@ -6,7 +6,7 @@
 // - R4: 原資産はたどらない
 // - R5: まとまりは銘柄の今の値で決める（取引の snapshot ではなく、一覧の銘柄の値）
 // - R6: 名前 = 原資産（空なら名前）の書き方 + 「 · 」+ 通貨。書き方は一覧の並びで先の銘柄のもの。オプションは「 オプション」を足す
-// - R7: 一覧に無い銘柄の取引は「銘柄不明」
+// - R7: 一覧に無い銘柄の取引は「銘柄が見つかりません」（取引の一覧・詳細と同じ言葉。#141 で「銘柄不明」から寄せた）
 // - R8: 通貨が未設定の銘柄は 1 つだけのまとまりで、名前はその銘柄の名前
 import { compareInstruments, nameKey } from './instrument-name';
 import type { InstrumentRecord } from './record';
@@ -28,7 +28,7 @@ export interface InstrumentGroup {
 
 /** 一覧に無い銘柄の取引のまとまり（R7） */
 export const UNKNOWN_GROUP_KEY = 'unknown';
-export const UNKNOWN_GROUP_LABEL = '銘柄不明';
+export const UNKNOWN_GROUP_LABEL = '銘柄が見つかりません';
 
 const OPTION_WORD = 'オプション';
 
@@ -99,7 +99,7 @@ export interface GroupedItems<T> {
 
 /**
  * 取引をまとまりに分ける（R5・R7）。並びはまとまりの並び（instrumentGroups）で、取引の無いまとまりは出さない。
- * 一覧に無い銘柄の取引は最後の「銘柄不明」。各まとまりの中の取引は渡した順のまま。件数の合計は渡した取引の数と等しい
+ * 一覧に無い銘柄の取引は最後の「銘柄が見つかりません」。各まとまりの中の取引は渡した順のまま。件数の合計は渡した取引の数と等しい
  */
 export function groupByInstrument<T>(
   items: readonly T[],

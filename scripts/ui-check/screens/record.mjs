@@ -2110,9 +2110,10 @@ export async function flows(kit) {
     return `保存の後のシートの短い形（${out.join(' / ')}）`;
   });
 
-  // TP1（#351・設計書 C101 の AC-5・AC-6）: 記録する画面の 2 段目の 2 つのタップ（LC を動かしたか・時間足を変えたか）の各項目に
-  // 答えの絵が見え（16px・項目の中）、絵を隠した状態と比べて項目の幅・高さ・位置と行の数が同じ（差 0px）。360 / 390 / 1440 ×
-  // 両テーマ。文字の拡大 200% では絵を出さない（display: none）
+  // TP1（#351・設計書 C101 の AC-5・AC-6。レビュー S1・S2）: 記録する画面の 2 段目の 2 つのタップ（LC を動かしたか・時間足を変えたか）の
+  // 各項目に答えの絵が見え（16px・項目の中）、前の形（積む形のクラスと絵を外した = 変更前の DOM）と比べて項目の幅・高さ・位置と行の数が
+  // 同じ（差 0.1px 以内）。360 / 390 / 1440 × 両テーマ。文字の拡大 200% は 390 / 768 / 1440（欄が 15em より広い置き場を含む）で
+  // 絵の大きさ 0（または非表示）・前の形と同じ
   await check('TP1', async () => {
     const tapBoxes = (p) =>
       p.evaluate(() =>
@@ -2136,12 +2137,34 @@ export async function flows(kit) {
                 pr.bottom <= r.bottom + 0.5 &&
                 pr.left >= r.left - 0.5 &&
                 pr.right <= r.right + 0.5,
-              size: pr ? Math.round(pr.width) : 0,
+              size: pr ? Math.round(pr.width * 10) / 10 : 0,
             };
           });
           return { name, rows: new Set(boxes.map((b) => b.y)).size, boxes };
         }),
       );
+    /** 前の形（変更前の DOM: 積む形のクラスと絵の要素が無い）にして測り、今の形と比べる */
+    const compareWithOld = async (p, where, shown) => {
+      await p.evaluate(() => {
+        for (const g of document.querySelectorAll('.seg--stack')) g.classList.remove('seg--stack');
+        for (const e of document.querySelectorAll('.seg__picto')) e.remove();
+      });
+      await settle(p);
+      const old = await tapBoxes(p);
+      for (const [i, g] of shown.entries()) {
+        const og = old[i];
+        if (g.rows !== og.rows)
+          throw new Error(`${where}: ${g.name} の行の数 ${g.rows}（前の形 ${og.rows}）`);
+        for (const [j, b] of g.boxes.entries()) {
+          const ob = og.boxes[j];
+          for (const k of ['x', 'y', 'w', 'h'])
+            if (Math.abs(b[k] - ob[k]) > 0.1)
+              throw new Error(
+                `${where}: ${g.name} の項目 ${j + 1} の ${k} ${b[k]}（前の形 ${ob[k]}）`,
+              );
+        }
+      }
+    };
     const out = [];
     for (const [w, h, theme] of [
       [360, 780, 'dark'],
@@ -2175,49 +2198,43 @@ export async function flows(kit) {
         }
         if (opts.shots && theme === 'dark')
           await p.screenshot({ path: join(opts.shots, `${w}x${h}-${theme}-record-tap-picto.png`) });
-        await p.addStyleTag({ content: '.seg__picto { display: none !important; }' });
-        await settle(p);
-        const hidden = await tapBoxes(p);
-        for (const [i, g] of shown.entries()) {
-          const hg = hidden[i];
-          if (g.rows !== hg.rows)
-            throw new Error(
-              `${w}x${h} ${theme}: ${g.name} の行の数 ${g.rows}（絵なし ${hg.rows}）`,
-            );
-          for (const [j, b] of g.boxes.entries()) {
-            const hb = hg.boxes[j];
-            for (const k of ['x', 'y', 'w', 'h'])
-              if (Math.abs(b[k] - hb[k]) > 0.1)
-                throw new Error(
-                  `${w}x${h} ${theme}: ${g.name} の項目 ${j + 1} の ${k} ${b[k]}（絵なし ${hb[k]}）`,
-                );
-          }
-        }
+        await compareWithOld(p, `${w}x${h} ${theme}`, shown);
         out.push(`${w}x${h} ${theme} ${shown.map((g) => `${g.rows} 行`).join('/')}`);
       } finally {
         await c.close();
       }
     }
-    // 文字の拡大 200%（3 択の項目の中で文字が折り返す幅）: 絵を出さない
-    const c = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      storageState: signedIn,
-      reducedMotion: 'reduce',
-    });
-    try {
-      await setupContext(c, 'dark', true);
-      await installFakeApi(c);
-      const p = await c.newPage();
-      await openRecord(p, base);
-      await fillRecord(p, EX_E1);
-      await settle(p);
-      const zoomed = await tapBoxes(p);
-      const shownZ = zoomed.flatMap((g) => g.boxes).filter((b) => b.picto !== 'none');
-      expectEq(shownZ.length, 0, '文字の拡大 200% で見えるタップの絵');
-    } finally {
-      await c.close();
+    // 文字の拡大 200%: 欄の幅によらず絵を出さず（大きさ 0 か非表示）、項目は前の形と同じ
+    const zoomed = [];
+    for (const [w, h] of [
+      [390, 844],
+      [768, 1024],
+      [1440, 900],
+    ]) {
+      const c = await browser.newContext({
+        viewport: { width: w, height: h },
+        storageState: signedIn,
+        reducedMotion: 'reduce',
+      });
+      try {
+        await setupContext(c, 'dark', true);
+        await installFakeApi(c);
+        const p = await c.newPage();
+        await openRecord(p, base);
+        await fillRecord(p, EX_E1);
+        await settle(p);
+        const shown = await tapBoxes(p);
+        const visible = shown
+          .flatMap((g) => g.boxes)
+          .filter((b) => b.picto !== 'none' && b.size > 0);
+        expectEq(visible.length, 0, `${w}x${h} 文字の拡大 200% で見えるタップの絵`);
+        await compareWithOld(p, `${w}x${h} 拡大`, shown);
+        zoomed.push(`${w}x${h} ${shown.map((g) => `${g.rows} 行`).join('/')}`);
+      } finally {
+        await c.close();
+      }
     }
-    return `絵は 16px・項目の中、絵を隠しても項目の位置・大きさ・行の数が同じ（${out.join('・')}）、文字の拡大 200% では絵なし`;
+    return `絵は 16px・項目の中、前の形と項目の位置・大きさ・行の数が同じ（${out.join('・')}）、文字の拡大 200% は絵なしで前の形と同じ（${zoomed.join('・')}）`;
   });
 
   await check('R13', async () => {

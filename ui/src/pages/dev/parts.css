@@ -272,3 +272,13 @@
 .icons--art {
   grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
 }
+
+/* 開いているタブの形の見本（本番の規則は layout.css の .appnav__link[aria-current="page"]。同じ 2 つの宣言。#351） */
+.icons__item .icon--open .icon__solid {
+  fill: currentColor;
+  fill-opacity: 0.24;
+}
+
+.icons__item .icon--open .icon__dot {
+  fill: currentColor;
+}

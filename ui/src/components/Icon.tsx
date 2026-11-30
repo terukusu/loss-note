@@ -6,7 +6,6 @@ export type IconName =
   | 'home'
   | 'trades'
   | 'record'
-  | 'list'
   | 'settings'
   | 'circle'
   | 'triangle'
@@ -59,12 +58,6 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
     <>
       <rect x="3.5" y="3.5" width="17" height="17" rx="5" />
       <path d="M12 8v8M8 12h8" />
-    </>
-  ),
-  list: () => (
-    <>
-      <path d="M9 6.5h11M9 12h11M9 17.5h11" />
-      <path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" />
     </>
   ),
   // 設定: 2 本のつまみ（開いているタブはつまみを塗りつぶす）

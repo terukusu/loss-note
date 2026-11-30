@@ -106,14 +106,22 @@ describe('空の状態の絵（AC-2・R4）', () => {
 
 describe('記録する画面のタップの絵（AC-4・R5）', () => {
   it('LC を動かしたか・時間足を変えたかの選択肢の絵は、取引の詳細の答えの札と同じ選び方', () => {
-    expect(MOVE_OPTIONS.map((o) => [o.value, o.icon])).toEqual(
-      (['none', 'tightened', 'widened', 'cancelled'] as const).map((k) => [k, lcMovePicto(k)]),
-    );
-    expect(TIMEFRAME_OPTIONS.map((o) => [o.value, o.label, o.icon])).toEqual([
-      ['none', 'そのまま', timeframePicto('none')],
-      ['longer', '長い足へ', timeframePicto('longer')],
-      ['shorter', '短い足へ', timeframePicto('shorter')],
-    ]);
+    // 対応は文字で固定する（例の表 #7・#8。詳細の札の表 = pictogram.test.ts の例の表 #8〜#17 と同じ。#351 のレビュー N1）
+    const want = [
+      ['none', 'lcKeep'],
+      ['tightened', 'lcTighten'],
+      ['widened', 'lcWiden'],
+      ['cancelled', 'lcCancel'],
+    ];
+    expect(MOVE_OPTIONS.map((o) => [o.value, o.icon])).toEqual(want);
+    expect(want.map(([k]) => [k, lcMovePicto(k as 'none')])).toEqual(want);
+    const tf = [
+      ['none', 'そのまま', 'tfKeep'],
+      ['longer', '長い足へ', 'tfLonger'],
+      ['shorter', '短い足へ', 'tfShorter'],
+    ];
+    expect(TIMEFRAME_OPTIONS.map((o) => [o.value, o.label, o.icon])).toEqual(tf);
+    expect(tf.map(([k, l]) => [k, l, timeframePicto(k as 'none')])).toEqual(tf);
   });
 
   it('積む形（stack）は絵を文字の上の段に置くクラスを付け、選んだ項目のチェックは残す（KEEP-2）', () => {
@@ -140,6 +148,26 @@ describe('記録する画面のタップの絵（AC-4・R5）', () => {
       }),
     );
     expect(plain).not.toMatch(/seg--stack|seg__picto|seg__label/);
+  });
+});
+
+describe('タップの絵の大きさ（R5・#351 のレビュー S1）', () => {
+  it('絵の大きさは文字の大きさから決め、1em が 18px 以上（文字の拡大）なら 0 = 項目を高くしない', () => {
+    const b = cssBlocks('ui/src/styles/components.css', /seg__picto\.icon$/).find((x) =>
+      x.sel.startsWith('.seg--stack'),
+    );
+    const size = 'clamp(0px, calc((18px - 1em) * 64), 16px)';
+    expect(b?.body).toContain(`width: ${size}`);
+    expect(b?.body).toContain(`height: ${size}`);
+    // 計算: 14px（等倍）→ 16px、28px（200%）→ 0。絵 16 + 1.5em が 44px（--tap）以下
+    const px = (em: number) => Math.min(16, Math.max(0, (18 - em) * 64));
+    expect([px(14), px(17.75), px(18), px(28)]).toEqual([16, 16, 0, 0]);
+    expect(16 + 1.5 * 17.75).toBeLessThanOrEqual(44);
+    // 積む形は行の高さを替えない（文字の拡大で折れた項目がほかの 2〜3 択より詰まらない。レビュー S2）
+    const item =
+      cssBlocks('ui/src/styles/components.css', /^\.seg--stack \.seg__item$/)[0]?.body ?? '';
+    expect(item).not.toMatch(/line-height/);
+    expect(item).toMatch(/gap:\s*0;/);
   });
 });
 

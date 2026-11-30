@@ -360,14 +360,12 @@ body:has(.shell--bare) {
 
 /* 開いているタブの形（#351・設計書 C101）: 色と太字に加えて、アイコンの面を薄く塗り・つまみを塗りつぶす（色だけに頼らない。P5）。
    下のタブ・レール・サイドバーで同じ規則（置き場の CSS は大きさだけを替える）。ほかのタブは線だけ（svg の fill="none" を継ぐ） */
-.appnav__link[aria-current="page"] .icon__solid,
-.icon--open.icon .icon__solid {
+.appnav__link[aria-current="page"] .icon__solid {
   fill: currentColor;
   fill-opacity: 0.24;
 }
 
-.appnav__link[aria-current="page"] .icon__dot,
-.icon--open.icon .icon__dot {
+.appnav__link[aria-current="page"] .icon__dot {
   fill: currentColor;
 }
 

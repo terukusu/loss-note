@@ -799,16 +799,19 @@ a.chip.chip--selected:active,
   grid-template-columns: auto auto;
   justify-content: center;
   align-content: center;
-  gap: 1px 0;
-  line-height: 1.25;
+  align-items: center;
+  /* 段の間の空きは持たない（絵が 0・非表示のときも前の形と同じ高さ。#351 のレビュー S2） */
+  gap: 0;
 }
 
 .seg--stack .seg__item .seg__picto.icon {
   grid-row: 1;
   grid-column: 1 / -1;
   justify-self: center;
-  width: 16px;
-  height: 16px;
+  /* 絵の大きさは項目の文字の大きさ（1em = --fs-sm）で決める: 絵 16 + 文字の 1 行（1.5em）が 44px に収まる間（1em ≤ 18px 未満）
+     だけ 16px、それより大きい文字（文字の拡大）では 0 = 出さない（欄の幅によらず項目を高くしない。#351 のレビュー S1） */
+  width: clamp(0px, calc((18px - 1em) * 64), 16px);
+  height: clamp(0px, calc((18px - 1em) * 64), 16px);
   stroke-width: 2;
   pointer-events: none;
 }

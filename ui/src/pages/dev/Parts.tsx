@@ -96,7 +96,6 @@ const SWATCHES: readonly string[] = [
 
 const ICONS: readonly IconName[] = [
   'record',
-  'list',
   'circle',
   'triangle',
   'cross',

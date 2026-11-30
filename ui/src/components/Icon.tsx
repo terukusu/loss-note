@@ -1,5 +1,6 @@
 // 記号（SVG）。色は currentColor（文字の色を継ぐ）、読み上げからは隠す（名前は親の文字・aria-label が持つ）
 import type { JSX } from 'preact';
+import type { TapPictoName } from '../lib/pictogram';
 
 export type IconName =
   | 'home'
@@ -30,7 +31,8 @@ export type IconName =
   | 'chevron'
   | 'more'
   | 'download'
-  | 'sparkle';
+  | 'sparkle'
+  | TapPictoName;
 
 const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
   home: () => (
@@ -141,6 +143,54 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
     <>
       <path d="M10.5 4 12.3 8.7 17 10.5l-4.7 1.8L10.5 17l-1.8-4.7L4 10.5l4.7-1.8z" />
       <path d="M18 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" />
+    </>
+  ),
+  // ── 決済までの行動の答えの札の絵（#68・設計書 C97。選び方は lib/pictogram.ts）。判定の記号 ○ △ × − と別の形
+  // LC を入る前に決めていた: 線の上に立てたピン
+  lcSet: () => (
+    <>
+      <path d="M4 18.5h16" />
+      <circle cx="12" cy="8" r="2.5" />
+      <path d="M12 10.5v8" />
+    </>
+  ),
+  // 決めていない: 破線の上のピン（線が決まっていない）
+  lcUnset: () => (
+    <>
+      <path d="M4 18.5h3M10.5 18.5h3M17 18.5h3" />
+      <circle cx="12" cy="8" r="2.5" />
+      <path d="M12 10.5v5" />
+    </>
+  ),
+  // LC そのまま: 幅の両端の縦の線と、その間の線（幅が同じ）
+  lcKeep: () => <path d="M5 7v10M19 7v10M8.5 12h7" />,
+  // 狭めた: 外から内の線へ向く 2 つの矢印
+  lcTighten: () => <path d="M10 7v10M14 7v10M3 12h4M5.5 10l2 2-2 2M21 12h-4M18.5 10l-2 2 2 2" />,
+  // 広げた: 内から外の線へ向く 2 つの矢印
+  lcWiden: () => <path d="M4 7v10M20 7v10M10.5 12h-4M8.5 10l-2 2 2 2M13.5 12h4M15.5 10l2 2-2 2" />,
+  // 逆指値の取消: 幅の両端の線の間を斜めに消す
+  lcCancel: () => <path d="M5 7v10M19 7v10M8.5 15.5l7-7" />,
+  // 逆指値 未設定: 破線だけ
+  stopUnset: () => <path d="M4 12h3M10.5 12h3M17 12h3" />,
+  // 時間足 そのまま: 虫めがねの中が「=」
+  tfKeep: () => (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15 15l5 5M8.5 9.3h4M8.5 11.7h4" />
+    </>
+  ),
+  // 長い足へ: 虫めがねの中が「−」（引いて見る）
+  tfLonger: () => (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15 15l5 5M8 10.5h5" />
+    </>
+  ),
+  // 短い足へ: 虫めがねの中が「+」（寄って見る）
+  tfShorter: () => (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15 15l5 5M8 10.5h5M10.5 8v5" />
     </>
   ),
   // アプリの印: 下げたあと、決めた所で止まって上を向く線

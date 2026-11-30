@@ -38,7 +38,7 @@ import {
 
 /**
  * 画面の検査の単位「取引の詳細」: 詳細（物差し・口座 2 つ・外貨建て・心理・Good / More・チャート 7 枚）と、
- * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326
+ * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・判定のピクトグラム D68・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326
  */
 export const id = 'detail';
 export const title = '取引の詳細';
@@ -56,7 +56,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D131・R231） */
+/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D68・D131・R231） */
 export async function flows(kit) {
   const {
     base,
@@ -455,6 +455,69 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
+  });
+
+  // #68 AC-5（設計書 C97）: 判定のピクトグラムは見出しの行の余った幅だけを取り、行を増やさない。360 / 390 / 1440 × ダーク / ライトで、
+  // A（x-l1）・B（x-d1）・危ない勝ち（x-r1）・LC なし（x-l3）・S（x-r3）の詳細の見出しの行の高さが、絵を消したときと同じ（1px 以内）・
+  // 横スクロール 0。1440 では 5 件とも絵が見える（隠れたまま = 置いていないのと同じ、を見逃さない）
+  await check('D68', async () => {
+    const out = [];
+    const ids = ['x-l1', 'x-d1', 'x-r1', 'x-l3', 'x-r3'];
+    for (const theme of THEMES) {
+      const { c, p, errors } = await recordContext();
+      try {
+        await setupContext(c, theme);
+        for (const [w, h] of [
+          [360, 780],
+          [390, 844],
+          [1440, 900],
+        ]) {
+          await p.setViewportSize({ width: w, height: h });
+          let shown = 0;
+          for (const tid of ids) {
+            await p.goto(`${base}/trades/${tid}`);
+            await waitDetail(p);
+            const m = await p.evaluate(() => {
+              const head = document.querySelector('.verdict__head');
+              const svg = document.querySelector('.verdict__head .gpicto__svg');
+              const withPicto = head ? head.getBoundingClientRect().height : -1;
+              const visible = !!svg && getComputedStyle(svg).display !== 'none';
+              const st = document.createElement('style');
+              st.textContent = '.verdict__head > .gpicto { display: none !important; }';
+              document.head.append(st);
+              const without = head ? head.getBoundingClientRect().height : -1;
+              st.remove();
+              return {
+                withPicto,
+                without,
+                visible,
+                has: !!svg,
+                overflow: Math.max(document.documentElement.scrollWidth - window.innerWidth, 0),
+              };
+            });
+            if (!m.has) throw new Error(`${theme} ${w}: ${tid} に判定のピクトグラムが無い`);
+            if (Math.abs(m.withPicto - m.without) > 1)
+              throw new Error(
+                `${theme} ${w}: ${tid} の見出しの行 ${m.withPicto}px（絵なし ${m.without}px）`,
+              );
+            expectEq(m.overflow, 0, `${theme} ${w} ${tid}: 横スクロール`);
+            if (w === 1440 && !m.visible) throw new Error(`${theme} 1440: ${tid} の絵が隠れている`);
+            if (m.visible) shown++;
+          }
+          if (opts.shots && w === 390) {
+            await p.goto(`${base}/trades/x-r1`);
+            await waitDetail(p);
+            await p.mouse.move(0, 0);
+            await p.screenshot({ path: join(opts.shots, `390x844-${theme}-detail-picto.png`) });
+          }
+          out.push(`${theme} ${w}: 見える ${shown}/${ids.length}`);
+        }
+        expectEq(errors.length, 0, 'ページのエラー');
+      } finally {
+        await c.close();
+      }
+    }
+    return `判定のピクトグラムで見出しの行が増えない・横スクロール 0（${out.join(' / ')}）`;
   });
 
   // #131 AC-4・AC-7（ui-guidelines 9.2・設計書 9.2）: 等倍の文字の 390×844 × ダーク / ライトで、詳細の 1 画面目に判定のカードと

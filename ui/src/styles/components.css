@@ -1417,6 +1417,65 @@ a.chip.chip--selected:active,
   margin-inline-start: auto;
 }
 
+/* 判定のピクトグラム（#68・設計書 C97）: バッジの左。見出しの行の余った幅だけを取り（伸びる基準 0・最小 0 なので折り返しの
+   原因にならない）、幅が足りなければ図を隠す（行を増やさない）。列の間の空き（--sp-3）は右の余白と負の外側の余白で打ち消し、
+   幅 0 のときに空きの分だけバッジを次の行へ押し出さない。図は縦 28px（バッジ・題の行の高さを越えない） */
+.verdict__head > .gpicto {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: calc(42px + var(--sp-3));
+  margin-inline: auto calc(-1 * var(--sp-3));
+  padding-inline-end: var(--sp-3);
+  box-sizing: border-box;
+  container-type: inline-size;
+}
+
+.verdict__head > .gpicto + .badge {
+  margin-inline-start: 0;
+}
+
+.gpicto__svg {
+  display: block;
+  width: 42px;
+  height: 28px;
+  margin-inline-start: auto;
+  color: var(--ink-2);
+}
+
+@container (max-width: 36px) {
+  .gpicto__svg {
+    display: none;
+  }
+}
+
+.gpicto__lc {
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+
+.gpicto__path {
+  stroke-width: 2;
+}
+
+.gpicto__end {
+  fill: var(--ink);
+  stroke: none;
+}
+
+/* 崩れの区間（LC を越えた値動き・LC の無い値動き）だけ段の塗り。物差しの崩れの区間と同じ（C66） */
+.gpicto__breach {
+  stroke: var(--ink);
+  stroke-width: 2.6;
+}
+
+.gpicto--break .gpicto__breach {
+  stroke: var(--tier-break-solid);
+}
+
+.gpicto--worst .gpicto__breach {
+  stroke: var(--tier-worst-solid);
+}
+
 .verdict__title {
   font-size: var(--fs-lg);
   font-weight: var(--fw-bold);
@@ -1804,6 +1863,12 @@ a.chip.chip--selected:active,
   width: 16px;
   height: 16px;
   stroke-width: 2.2;
+}
+
+/* 答えの絵（#68・C97）は文字の 2 番目の色（外れの印・外れた札の文字より控えめ）。線は札の記号と同じ太さ */
+.taps__chip .taps__picto {
+  color: var(--ink-2);
+  stroke-width: 1.9;
 }
 
 /* 任意の欄の畳み */

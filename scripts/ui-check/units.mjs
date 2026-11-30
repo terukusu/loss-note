@@ -294,6 +294,8 @@ export const CHANGE_RULES = [
     () => ['detail', 'edit'],
   ],
   [/TradeEdit|edit-(form|screen|controller)/, () => ['edit']],
+  // 判定のピクトグラム・答えの札の絵（#68・C97）: 詳細の D68・判定のカード（記録する・編集の判定のシート）
+  [/GradePicto|pictogram/, () => ['detail', 'edit', 'record']],
   // 両建てのまとまり（#267）: 詳細の「…」の ［両建てに結ぶ］・まとまりの画面・メンバーの詳細と一覧の行（G267 は詳細の単位）
   [
     /TradeGroup|GroupParts|group-(controller|text)|position-group|groups\.css|^core\/position-group\.ts$/,

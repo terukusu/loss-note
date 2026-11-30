@@ -5,6 +5,7 @@ import { useState } from 'preact/hooks';
 import type { Grade } from '../../../../core/judge';
 import { Button, Chip, IconButton, RowLink } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
+import { GradePictoView } from '../../components/GradePicto';
 import { Icon, type IconName } from '../../components/Icon';
 import { InfoTip } from '../../components/InfoTip';
 import { JudgeBadge } from '../../components/JudgeBadge';
@@ -14,7 +15,21 @@ import { PageHeader } from '../../components/PageHeader';
 import { Segment } from '../../components/Segment';
 import { TextField } from '../../components/TextField';
 import { badgeModel, TIER_NAME } from '../../lib/badge';
+import { gradePictoOf, type TapPictoName } from '../../lib/pictogram';
 import './parts.css';
+
+const TAP_PICTOS: readonly TapPictoName[] = [
+  'lcSet',
+  'lcUnset',
+  'lcKeep',
+  'lcTighten',
+  'lcWiden',
+  'lcCancel',
+  'stopUnset',
+  'tfKeep',
+  'tfLonger',
+  'tfShorter',
+];
 
 const BADGES: readonly { id: string; grade: Grade | null }[] = [
   { id: 'J1', grade: 'A' },
@@ -137,6 +152,36 @@ export function Parts() {
               </li>
             );
           })}
+        </ul>
+      </Section>
+
+      <Section
+        title="判定のピクトグラムと答えの絵"
+        note="値動きと LC の関係を描きます（#68）。崩れの区間だけ段の色。S は上下を反転します。"
+      >
+        <ul class="badge-list">
+          {BADGES.map((b) => {
+            const l = gradePictoOf(b.grade, 'L');
+            const s = gradePictoOf(b.grade, 'S');
+            return (
+              <li key={b.id} class="badge-list__row">
+                <span class="badge-list__id mono">{b.id}</span>
+                {l ? <GradePictoView picto={l} /> : null}
+                {s ? <GradePictoView picto={s} /> : null}
+                <JudgeBadge grade={b.grade} />
+              </li>
+            );
+          })}
+        </ul>
+        <ul class="taps__list">
+          {TAP_PICTOS.map((name) => (
+            <li key={name} class="taps__item">
+              <span class="taps__chip">
+                <Icon name={name} class="taps__picto" />
+                <span class="mono">{name}</span>
+              </span>
+            </li>
+          ))}
         </ul>
       </Section>
 

@@ -1,0 +1,91 @@
+// 画面の形の糊（#134。docs/ui-guidelines.md 9.5）。規則は form-factor.ts の純関数。
+// - 描く前に main.tsx が 1 回入れ、<html data-form="compact|landscape|wide"> と data-nav="tabs|rail|sidebar" を書く
+//   （テーマと同じく描く前。CSS は形とナビの段を窓の幅のメディアクエリでなく、この 2 つの属性で切り替える）
+// - 窓の resize・orientationchange・screen.orientation の change を聞き、rAF で 1 フレーム 1 回にまとめて決め直す
+// - キーボードの開閉で高さだけが変わった間（幅が同じで、キーボードの印か文字の欄のフォーカスがある）は形を替えない。
+//   フォーカスが外れたら、キーボードが下がり終わる頃に今の大きさで決め直す（PC で入力中に窓の高さだけを変えた後も追いつく）
+// - 属性は替わったときだけ書く（同じ値を書き直してスタイルを計算し直させない）
+import {
+  type FormFactor,
+  type FormState,
+  formStateOf,
+  type NavKind,
+  nextFormState,
+  sameForm,
+} from './form-factor';
+import { isTextEntry } from './keyboard';
+
+/** フォーカスが外れてから決め直すまで（ms。キーボードが下がりきって窓が戻る頃） */
+export const BLUR_SETTLE_MS = 600;
+
+interface AttrRoot {
+  setAttribute(name: string, value: string): void;
+}
+
+/** 形とナビの段を属性に書く */
+export function applyForm(root: AttrRoot, state: { form: FormFactor; nav: NavKind }): void {
+  root.setAttribute('data-form', state.form);
+  root.setAttribute('data-nav', state.nav);
+}
+
+/** 窓の大きさ（CSS の px。メディアクエリと同じ innerWidth / innerHeight。ページの拡大では小さくなる） */
+function sizeOf(win: Window) {
+  return { width: win.innerWidth, height: win.innerHeight };
+}
+
+export function installFormFactor(win: Window): () => void {
+  const doc = win.document;
+  const root = doc.documentElement;
+  let state: FormState = formStateOf(sizeOf(win));
+  applyForm(root, state);
+  let frame: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** 向きが変わった知らせを受け、まだ新しい大きさで決め直していない */
+  let rotated = false;
+
+  const typing = (): boolean => {
+    if (root.hasAttribute('data-keyboard')) return true;
+    const a = doc.activeElement as HTMLElement | null;
+    if (!a || typeof a.getAttribute !== 'function') return false;
+    return isTextEntry(a.tagName, a.getAttribute('type'), a.isContentEditable === true);
+  };
+
+  const run = () => {
+    frame = undefined;
+    const size = sizeOf(win);
+    const next = nextFormState(state, { ...size, typing: typing(), rotated });
+    if (rotated && (size.width !== state.size.width || size.height !== state.size.height)) {
+      rotated = false;
+    }
+    if (!sameForm(state, next)) applyForm(root, next);
+    state = next;
+  };
+  const schedule = () => {
+    if (frame === undefined) frame = win.requestAnimationFrame(run);
+  };
+  const onRotate = () => {
+    rotated = true;
+    schedule();
+  };
+  const onBlur = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      schedule();
+    }, BLUR_SETTLE_MS);
+  };
+
+  win.addEventListener('resize', schedule);
+  win.addEventListener('orientationchange', onRotate);
+  const orientation = win.screen?.orientation;
+  orientation?.addEventListener?.('change', onRotate);
+  doc.addEventListener('focusout', onBlur);
+  return () => {
+    win.removeEventListener('resize', schedule);
+    win.removeEventListener('orientationchange', onRotate);
+    orientation?.removeEventListener?.('change', onRotate);
+    doc.removeEventListener('focusout', onBlur);
+    if (frame !== undefined) win.cancelAnimationFrame(frame);
+    if (timer !== undefined) clearTimeout(timer);
+  };
+}

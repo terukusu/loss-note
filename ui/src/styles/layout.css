@@ -1,7 +1,9 @@
 /*
- * アプリの殻と幅の段（docs/ui-guidelines.md 9.2・9.6・P7。Issue #127）。
- * 幅 720px 未満 = 下のタブ（ホーム・取引・［＋ 記録］・振り返り・設定）と、画面ごとの上の帯（.appbar）。全画面のシート（記録する・
- * 編集）の間は下のタブを隠す。幅 720px 以上 = 上の帯の中に印と横並びの行き先（画面の 3 つの形は U9 #134 で入れる）。
+ * アプリの殻と画面の形（docs/ui-guidelines.md 9.2・9.5・9.6・P7。Issue #127・#134）。
+ * 形は <html data-form="compact|landscape|wide"> とナビの段 data-nav="tabs|rail|sidebar"（lib/form-factor.ts が決め、
+ * form-factor-watch.ts が書く）で切り替え、窓の幅のメディアクエリで形を決めない。
+ * 縦（compact。属性の無いときも）= 下のタブ（ホーム・取引・［＋ 記録］・振り返り・設定）と、画面ごとの上の帯（.appbar）。全画面の
+ * シート（記録する・編集）の間は下のタブを隠す。横（landscape）= 左の縦のレール、広い（wide）= 左のサイドバー（後半の節）。
  * 安全域は --safe-*（tokens.css）を通す。面は端まで敷き、押せるものは安全域の内側に寄せる（9.6）
  */
 
@@ -17,6 +19,9 @@ body {
   --below: calc(var(--tabbar-h) + var(--safe-bottom));
   --below-pad: 0px;
   --above: calc(var(--safe-top) + var(--topbar-h));
+  /* 左の行き先の列（横・広いの形）の幅と、中身の左に足す安全域（列があれば列が安全域を持つので 0） */
+  --nav-w: 0px;
+  --edge-left: var(--safe-left);
 }
 
 /* 全画面のシートの間は下のタブが無い（下の帯は 1 段。9.2） */
@@ -93,7 +98,7 @@ body {
   font-weight: var(--fw-bold);
 }
 
-/* 幅 720px 未満: 上の帯（印 + 損失ノート）は置かず、行き先だけを下のタブにする */
+/* 縦の形: 上の帯（印 + 損失ノート）は置かず、行き先だけを下のタブにする（横・広いは後半の節で左の列にする） */
 .apphead,
 .apphead__inner {
   display: contents;
@@ -137,7 +142,7 @@ body {
   max-width: var(--content-max);
   margin: 0 auto;
   padding: calc(var(--safe-top) + var(--sp-4)) calc(var(--gutter) + var(--safe-right))
-    calc(var(--below) + var(--below-pad) + var(--sp-8)) calc(var(--gutter) + var(--safe-left));
+    calc(var(--below) + var(--below-pad) + var(--sp-8)) calc(var(--gutter) + var(--edge-left));
   display: flex;
   flex-direction: column;
   gap: var(--sp-5);
@@ -173,10 +178,10 @@ body:has(.shell--bare) {
   align-items: center;
   gap: var(--sp-2);
   min-height: calc(var(--safe-top) + var(--topbar-h));
-  margin-inline: calc(-1 * (var(--gutter) + var(--safe-left)))
+  margin-inline: calc(-1 * (var(--gutter) + var(--edge-left)))
     calc(-1 * (var(--gutter) + var(--safe-right)));
   padding: var(--safe-top) calc(var(--sp-2) + var(--safe-right)) 0
-    calc(var(--sp-2) + var(--safe-left));
+    calc(var(--sp-2) + var(--edge-left));
   background: color-mix(in srgb, var(--bg) 94%, transparent);
   backdrop-filter: saturate(160%) blur(16px);
   -webkit-backdrop-filter: saturate(160%) blur(16px);
@@ -277,7 +282,7 @@ body:has(.shell--bare) {
   padding-inline-end: calc(var(--gutter) - var(--sp-2));
 }
 
-/* 行き先（幅 720px 未満: 下のタブ。56px + 下の安全域。面は端まで、押せるものは安全域の内側） */
+/* 行き先（縦の形: 下のタブ。56px + 下の安全域。面は端まで、押せるものは安全域の内側） */
 .appnav {
   position: fixed;
   left: 0;
@@ -397,7 +402,7 @@ body:has(.shell--bare) {
   display: none;
 }
 
-/* AI に聞くの入口（#303・設計書 C88）: 幅 720px 未満は窓の右上（画面ごとの上の帯の高さの中）に固定する。殻に 1 つ（画面ごとに
+/* AI に聞くの入口（#303・設計書 C88）: 縦の形は窓の右上（画面ごとの上の帯の高さの中）に固定する。殻に 1 つ（画面ごとに
    置かない = 入れ忘れない）。画面ごとの上の帯・タブの根の題は、その分だけ右を空ける（帯の操作と重ねない） */
 .apphead__ai {
   position: fixed;
@@ -421,255 +426,346 @@ body:has(.shell--bare) {
   padding-inline-end: max(0px, calc(var(--ai-room) + var(--sp-2) + var(--sp-3) - var(--gutter)));
 }
 
+/* 幅 720px 以上は中身の左右の余白を広げる（形ではなく余白の段。縦のタブレット・横・広いで同じ） */
 @media (min-width: 720px) {
   :root {
     --gutter: 32px;
   }
+}
 
-  .shell {
-    --below: 0px;
-    --below-pad: 0px;
-    --above: var(--apphead-h);
+/* 縦の形（compact）: 中身は 640px の 1 列で中央（縦のタブレットでも 2 列にしない。9.5）。属性の無いとき（描く前・検査）も縦 */
+:root:not([data-form="landscape"], [data-form="wide"]) {
+  --content-max: 640px;
+}
+
+/*
+ * 横（landscape）と広い（wide）の形（#134・ui-guidelines 9.2・9.5）: 行き先は左の縦の列（.apphead）。横 = 60px のレール、
+ * 広い = 1024〜1279 は 72px のレール・1280 以上は 232px のラベルつきのサイドバー（<html data-nav>）。列の幅 --nav-w の分だけ
+ * 殻の左を空け、中身は残りの面の中央。列の面は左の端まで敷き、押せるものは左の安全域の内側（列の幅に左の安全域を足す）。
+ * 上の帯は置かない（画面の題と ‹ 戻るは中身の先頭の行。上に貼り付かない）
+ */
+:root:is([data-form="landscape"], [data-form="wide"]) .shell {
+  --below: 0px;
+  --below-pad: 0px;
+  --above: var(--safe-top);
+  --edge-left: 0px;
+  padding-inline-start: var(--nav-w);
+}
+
+:root[data-form="landscape"] .shell {
+  --nav-w: calc(60px + var(--safe-left));
+}
+
+:root[data-nav="rail"][data-form="wide"] .shell {
+  --nav-w: calc(72px + var(--safe-left));
+}
+
+:root[data-nav="sidebar"][data-form="wide"] .shell {
+  --nav-w: calc(232px + var(--safe-left));
+}
+
+/* 横の形の全画面のシート（記録する・編集）はレールを隠し、窓の幅いっぱいを中身に使う（9.5。AI に聞くの入口だけ右上に残す） */
+:root[data-form="landscape"] .shell--sheet {
+  --nav-w: 0px;
+  --edge-left: var(--safe-left);
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .apphead {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 20;
+  display: block;
+  inline-size: var(--nav-w);
+  padding: calc(var(--safe-top) + var(--sp-2)) 0 calc(var(--safe-bottom) + var(--sp-2))
+    var(--safe-left);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  background: color-mix(in srgb, var(--s1) 96%, transparent);
+  border-inline-end: 1px solid var(--line);
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .apphead__inner {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+  min-block-size: 100%;
+  padding-inline: var(--sp-1);
+}
+
+:root[data-nav="sidebar"] .apphead__inner {
+  padding-inline: var(--sp-3);
+}
+
+/* 印: 横のレールは置かない（縦の場所を行き先に使う）。広い形のレールは印だけ、サイドバーは印と名前 */
+:root[data-form="wide"] .apphead__brand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1) var(--sp-3);
+  min-block-size: var(--tap);
+  margin-block-end: var(--sp-2);
+}
+
+:root[data-nav="sidebar"] .apphead__brand {
+  justify-content: flex-start;
+  padding-inline: var(--sp-2);
+}
+
+:root[data-nav="rail"] .brand__name,
+:root[data-nav="rail"] .envchip {
+  display: none;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .appnav {
+  position: static;
+  padding: 0;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .appnav::before {
+  content: none;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .appnav__list {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-1);
+  height: auto;
+  max-width: none;
+  margin: 0;
+}
+
+/* 横のレールは上下の真ん中に並べ、［＋ 記録］ はレールの真ん中（縦のタブと同じ順） */
+:root[data-form="landscape"] .appnav {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* 広い形は ［＋ 記録する］ を上に（行き先の前）置く（9.5） */
+:root[data-form="wide"] .appnav__item--record {
+  order: -1;
+  margin-block-end: var(--sp-2);
+}
+
+/* レールの行き先: アイコンの下に小さなラベル（ラベルは常に出す。9.2・P5） */
+:root[data-nav="rail"] .appnav__link {
+  min-block-size: 52px;
+  padding: var(--sp-1) 2px;
+}
+
+:root[data-nav="rail"] .appnav__icon {
+  width: 24px;
+  height: 24px;
+}
+
+:root[data-nav="rail"] .appnav__link[aria-current="page"]:not(.appnav__record) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+@media (hover: hover) {
+  :root[data-nav="rail"] .appnav__link:not(.appnav__record):hover,
+  :root[data-nav="sidebar"] .appnav__link:not(.appnav__record):hover {
+    color: var(--ink);
+    background: var(--s2);
   }
+}
 
-  /* 上の帯（印と横並びの行き先） */
-  .apphead {
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    display: block;
-    min-height: var(--apphead-h);
-    padding-top: var(--safe-top);
-  }
+/* レールの ［＋ 記録］: 浮かせない 44px の丸いボタン */
+:root[data-nav="rail"] .appnav__fab {
+  width: var(--tap);
+  height: var(--tap);
+  margin-top: 0;
+  box-shadow: var(--shadow-1);
+}
 
-  /* 帯のすりガラスは疑似要素に置く（祖先に backdrop-filter があると、固定配置の子の基準が帯になるため） */
-  .apphead::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    /* ぼかしが効かない環境でも下の文字が透けないよう、面はほぼ不透明にする（#9 のデザインレビュー） */
-    background: color-mix(in srgb, var(--bg) 94%, transparent);
-    backdrop-filter: saturate(160%) blur(16px);
-    -webkit-backdrop-filter: saturate(160%) blur(16px);
-    border-bottom: 1px solid var(--line);
-  }
+:root[data-nav="rail"] .appnav__fab .icon {
+  width: 24px;
+  height: 24px;
+}
 
-  .apphead__inner {
-    position: relative;
-    display: flex;
-    /* 入りきらないとき（文字を大きくした端末の開発の印など）は次の行へ（横にはみ出さない。#79） */
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-2) var(--sp-4);
-    min-height: var(--apphead-h);
-    max-width: var(--content-max);
-    margin: 0 auto;
-    padding: 0 calc(var(--gutter) + var(--safe-right)) 0 calc(var(--gutter) + var(--safe-left));
-  }
+:root[data-nav="rail"] .appnav__record .draftdot {
+  top: var(--sp-1);
+  left: calc(50% + 14px);
+}
 
-  .apphead__brand {
-    display: flex;
-    /* 開発の印（envchip）は入りきらないときだけ次の行へ（#79） */
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sp-1) var(--sp-3);
-    min-width: 0;
-  }
+/* サイドバー: アイコンと名前の横並びの行（当たり 44px） */
+:root[data-nav="sidebar"] .appnav__link {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: var(--sp-3);
+  min-block-size: var(--tap);
+  padding: 0 var(--sp-3);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
 
-  .rootbar {
-    display: none;
-  }
+:root[data-nav="sidebar"] .appnav__icon {
+  width: 20px;
+  height: 20px;
+}
 
-  .appnav {
-    position: static;
-    padding: 0;
-  }
+:root[data-nav="sidebar"] .appnav__link[aria-current="page"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 
-  .appnav::before {
-    content: none;
-  }
+/* サイドバーの ［＋ 記録する］: 主のボタンと同じ藍のピル（見える文字も「記録する」） */
+:root[data-nav="sidebar"] .appnav__record,
+:root[data-nav="sidebar"] .appnav__record[aria-current="page"] {
+  justify-content: center;
+  gap: var(--sp-2);
+  border-radius: var(--radius-pill);
+  color: var(--on-primary);
+  font-weight: var(--fw-bold);
+  background: linear-gradient(135deg, var(--primary-from), var(--primary-to));
+  transition:
+    color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    scale var(--dur-fast) var(--ease);
+}
 
-  .shell--sheet .appnav {
-    display: block;
-  }
+/* 開いている間（選択中）は輪を足す（押しても同じ画面） */
+:root[data-nav="sidebar"] .appnav__record[aria-current="page"] {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--accent);
+}
 
-  .appnav__list {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-1);
-    height: auto;
-    max-width: none;
-  }
-
-  /* ［＋ 記録］ は右端（行き先の後ろ） */
-  .appnav__item--record {
-    order: 1;
-    margin-inline-start: var(--sp-2);
-  }
-
-  .appnav__link {
-    flex-direction: row;
-    gap: var(--sp-2);
-    height: auto;
-    padding: 0 var(--sp-4);
-    border-radius: var(--radius-pill);
-    font-size: var(--fs-sm);
-    color: var(--ink-2);
-  }
-
-  @media (hover: hover) {
-    .appnav__link:hover {
-      color: var(--ink);
-      background: var(--s2);
-    }
-  }
-
-  .appnav__icon {
-    width: 18px;
-    height: 18px;
-  }
-
-  .appnav__link[aria-current="page"] {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 14%, transparent);
-  }
-
-  .appnav__record,
-  .appnav__record[aria-current="page"] {
+@media (hover: hover) {
+  :root[data-nav="sidebar"] .appnav__record:hover {
     color: var(--on-primary);
-    background: linear-gradient(135deg, var(--primary-from), var(--primary-to));
-  }
-
-  @media (hover: hover) {
-    .appnav__record:hover {
-      color: var(--on-primary);
-      background: linear-gradient(135deg, var(--primary-to), var(--primary-to));
-    }
-  }
-
-  /* 押した手応え（9.8・#136）: 広い形の ［＋ 記録］ はピル自体を 0.97 倍にし、面を 1 段（主のボタンと同じ。面は即時） */
-  .appnav__record {
-    transition:
-      color var(--dur-fast) var(--ease),
-      background-color var(--dur-fast) var(--ease),
-      scale var(--dur-fast) var(--ease);
-  }
-
-  .appnav__record:active {
-    scale: 0.97;
     background: linear-gradient(135deg, var(--primary-to), var(--primary-to));
   }
-
-  .appnav__fab {
-    width: auto;
-    height: auto;
-    margin: 0;
-    background: none;
-    box-shadow: none;
-  }
-
-  .appnav__fab .icon {
-    width: 18px;
-    height: 18px;
-  }
-
-  /* 中の入れ物（アイコン）は縮めない（ピルが縮む） */
-  .appnav__record:active .appnav__fab {
-    scale: none;
-  }
-
-  .appnav__record .draftdot {
-    position: static;
-    width: 6px;
-    height: 6px;
-    box-shadow: none;
-    background: var(--on-primary);
-  }
-
-  .content {
-    padding-top: var(--sp-8);
-    padding-bottom: var(--sp-8);
-    gap: var(--sp-6);
-  }
-
-  .content--push,
-  .content--sheet {
-    padding-top: var(--sp-6);
-  }
-
-  /* 幅 720px 以上の画面ごとの帯は、中身の先頭の題の行（貼り付けない・面を敷かない） */
-  .appbar {
-    position: static;
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
-    min-height: 0;
-    margin-inline: 0;
-    padding: 0;
-    background: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    border-bottom: 0;
-  }
-
-  .appbar__end {
-    padding-inline-end: 0;
-  }
-
-  .appbar__titles {
-    justify-items: start;
-  }
-
-  .appbar__sub {
-    text-align: start;
-  }
-
-  .appbar__title {
-    text-align: start;
-    white-space: normal;
-    font-size: var(--fs-title);
-    font-weight: var(--fw-heavy);
-    letter-spacing: -0.01em;
-  }
-
-  /* AI に聞くの入口は上の帯の右端（窓の右上に固定。行き先の並びを折り返させない）。画面ごとの帯は右を空けない */
-  .apphead__ai {
-    top: calc(var(--safe-top) + (var(--apphead-h) - var(--tap)) / 2);
-    right: calc(var(--gutter) + var(--safe-right));
-  }
-
-  .shell--ai .appbar {
-    padding-inline-end: 0;
-  }
-
-  .shell--ai .pagehead,
-  .shell--ai .homehead {
-    padding-inline-end: 0;
-  }
 }
 
-/* 幅 720〜1023px（タブレットの縦など）: 上の帯を 1 行に収める（名前を隠して印だけ・行き先の余白を詰める。画面の 3 つの形を
-   入れる U9（#134）までの手当て。#127 デザイン a2） */
-@media (min-width: 720px) and (max-width: 1023.98px) {
-  .brand__name {
-    display: none;
-  }
-
-  .apphead__inner {
-    flex-wrap: nowrap;
-  }
-
-  /* 上の帯が窓の幅いっぱいの間は、右端の AI に聞くの入口の分だけ行き先を内側へ（重ねない。#303） */
-  .shell--ai .apphead__inner {
-    padding-inline-end: calc(var(--gutter) + var(--safe-right) + var(--ai-room));
-  }
-
-  .appnav__link {
-    gap: var(--sp-1);
-    padding: 0 var(--sp-3);
-  }
+:root[data-nav="sidebar"] .appnav__fab {
+  width: auto;
+  height: auto;
+  margin: 0;
+  background: none;
+  box-shadow: none;
 }
 
-/* トースト（#9）: 幅 720px 未満は下のタブ（全画面のシートの間は下の帯）のすぐ上、それ以上は右下。画面の幅を超えない */
+:root[data-nav="sidebar"] .appnav__record:active {
+  scale: 0.97;
+  background: linear-gradient(135deg, var(--primary-to), var(--primary-to));
+}
+
+:root[data-nav="sidebar"] .appnav__record:active .appnav__fab {
+  scale: none;
+}
+
+:root[data-nav="sidebar"] .appnav__fab .icon {
+  width: 18px;
+  height: 18px;
+}
+
+:root[data-nav="sidebar"] .appnav__record .draftdot {
+  position: static;
+  width: 6px;
+  height: 6px;
+  box-shadow: none;
+  background: var(--on-primary);
+}
+
+/* 見える文字の「する」はサイドバーだけ（ほかは「記録」。読み上げの名前はどの形も「記録する」） */
+.appnav__more {
+  display: none;
+}
+
+:root[data-nav="sidebar"] .appnav__more {
+  display: inline;
+}
+
+/* AI に聞くの入口（#303）: 列の下の端（上の帯が無いので窓の右上に浮かせない = 画面の題の行の操作に重ねない） */
+:root:is([data-form="landscape"], [data-form="wide"]) .apphead__ai {
+  position: static;
+  display: flex;
+  justify-content: center;
+  margin-block-start: auto;
+}
+
+:root[data-nav="sidebar"] .apphead__ai {
+  justify-content: flex-start;
+  padding-inline: var(--sp-1);
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .rootbar {
+  display: none;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .content {
+  padding-top: calc(var(--safe-top) + var(--sp-8));
+  padding-bottom: calc(var(--sp-8) + var(--safe-bottom));
+  gap: var(--sp-6);
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) :is(.content--push, .content--sheet) {
+  padding-top: calc(var(--safe-top) + var(--sp-6));
+}
+
+/* 横の形は縦が 400px 前後なので、上下の余白を詰める */
+:root[data-form="landscape"] .content {
+  padding-top: calc(var(--safe-top) + var(--sp-4));
+  gap: var(--sp-5);
+}
+
+:root[data-form="landscape"] :is(.content--push, .content--sheet) {
+  padding-top: calc(var(--safe-top) + var(--sp-2));
+}
+
+/* 横と広いの画面ごとの帯は、中身の先頭の題の行（貼り付けない・面を敷かない） */
+:root:is([data-form="landscape"], [data-form="wide"]) .appbar {
+  position: static;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  min-height: 0;
+  margin-inline: 0;
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 0;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .appbar__end {
+  padding-inline-end: 0;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .appbar__titles {
+  justify-items: start;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .appbar__sub {
+  text-align: start;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .appbar__title {
+  text-align: start;
+  white-space: normal;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-heavy);
+  letter-spacing: -0.01em;
+}
+
+/* 横・広いは入口が列の中にあるので、帯・見出しの右を空けない */
+:root:is([data-form="landscape"], [data-form="wide"]) .shell--ai .appbar,
+:root:is([data-form="landscape"], [data-form="wide"]) .shell--ai .pagehead,
+:root:is([data-form="landscape"], [data-form="wide"]) .shell--ai .homehead {
+  padding-inline-end: 0;
+}
+
+/* 横の形の題は 1 段小さく（縦 400px 前後で中身に場所を残す） */
+:root[data-form="landscape"] .appbar__title {
+  font-size: var(--fs-lg);
+}
+
+/* トースト（#9）: 縦の形は下のタブ（全画面のシートの間は下の帯）のすぐ上、横・広いは右下。画面の幅を超えない */
 .toast-region {
   position: fixed;
   left: calc(var(--gutter) + var(--safe-left));
@@ -698,14 +794,12 @@ body:has(.shell--bare) {
   gap: var(--sp-2);
 }
 
-@media (min-width: 720px) {
-  .toast-region,
-  .shell--sheet .toast-region {
-    left: auto;
-    right: calc(var(--sp-6) + var(--safe-right));
-    bottom: calc(var(--sp-6) + var(--safe-bottom));
-    width: min(420px, calc(100vw - 2 * var(--sp-6)));
-  }
+:root:is([data-form="landscape"], [data-form="wide"])
+  :is(.toast-region, .shell--sheet .toast-region) {
+  left: auto;
+  right: calc(var(--sp-6) + var(--safe-right));
+  bottom: calc(var(--sp-6) + var(--safe-bottom));
+  width: min(420px, calc(100vw - var(--nav-w) - 2 * var(--sp-6)));
 }
 
 /* 画面の移りの動き（View Transitions。#136・ui-guidelines 9.8・設計書 C64）。<html data-motion> は動きの間だけ付く
@@ -841,39 +935,37 @@ body:has(.shell--bare) {
   }
 }
 
-/* 幅 720px 以上: 横いっぱいに滑らせず、薄く替えながら少しだけずらす（向きは同じ）。上の帯は動かさない */
-@media (min-width: 720px) {
-  :root[data-motion] .appnav {
-    view-transition-name: none;
-  }
+/* 横と広い: 行き先の列（.apphead）は動かさない。広い形は横いっぱいに滑らせず、薄く替えながら少しだけずらす（向きは同じ） */
+:root:is([data-form="landscape"], [data-form="wide"])[data-motion] .appnav {
+  view-transition-name: none;
+}
 
-  :root[data-motion] .apphead {
-    view-transition-name: apphead;
-  }
+:root:is([data-form="landscape"], [data-form="wide"])[data-motion] .apphead {
+  view-transition-name: apphead;
+}
 
-  :root[data-motion="forward"]::view-transition-new(root) {
-    animation-name: vt-wide-from-right;
-  }
+:root[data-form="wide"][data-motion="forward"]::view-transition-new(root) {
+  animation-name: vt-wide-from-right;
+}
 
-  :root[data-motion="forward"]::view-transition-old(root) {
-    animation-name: vt-wide-to-left;
-  }
+:root[data-form="wide"][data-motion="forward"]::view-transition-old(root) {
+  animation-name: vt-wide-to-left;
+}
 
-  :root[data-motion="back"]::view-transition-old(root) {
-    animation-name: vt-wide-to-right;
-  }
+:root[data-form="wide"][data-motion="back"]::view-transition-old(root) {
+  animation-name: vt-wide-to-right;
+}
 
-  :root[data-motion="back"]::view-transition-new(root) {
-    animation-name: vt-wide-from-left;
-  }
+:root[data-form="wide"][data-motion="back"]::view-transition-new(root) {
+  animation-name: vt-wide-from-left;
+}
 
-  :root[data-motion="up"]::view-transition-new(root) {
-    animation-name: vt-wide-from-bottom;
-  }
+:root[data-form="wide"][data-motion="up"]::view-transition-new(root) {
+  animation-name: vt-wide-from-bottom;
+}
 
-  :root[data-motion="down"]::view-transition-old(root) {
-    animation-name: vt-wide-to-bottom;
-  }
+:root[data-form="wide"][data-motion="down"]::view-transition-old(root) {
+  animation-name: vt-wide-to-bottom;
 }
 
 @keyframes vt-wide-from-right {
@@ -916,4 +1008,39 @@ body:has(.shell--bare) {
     opacity: 0;
     translate: 0 var(--sp-7);
   }
+}
+
+/* 横の形の全画面のシート（記録する・編集。#134）: レールを隠す（列の幅は .shell--sheet の --nav-w = 0）。AI に聞くの入口だけを
+   縦の形と同じ窓の右上に残し、題の行の右を空ける（選択子の強さの順のためファイルの最後に置く） */
+:root[data-form="landscape"] .shell--sheet .apphead,
+:root[data-form="landscape"] .shell--sheet .apphead__inner {
+  display: contents;
+}
+
+:root[data-form="landscape"] .shell--sheet .appnav {
+  display: none;
+}
+
+:root[data-form="landscape"] .shell--sheet .apphead__ai {
+  position: fixed;
+  top: calc(var(--safe-top) + var(--sp-2));
+  right: calc(var(--sp-2) + var(--safe-right));
+  z-index: 25;
+  margin: 0;
+}
+
+:root[data-form="landscape"] .shell--ai.shell--sheet .appbar {
+  padding-inline-end: var(--ai-room);
+}
+
+/* 広い形は全画面のシート（記録する・編集）の間もサイドバーを残す（［＋ 記録する］ は選択中の表示） */
+:root[data-form="wide"] .shell--sheet .appnav {
+  display: block;
+}
+
+/* レールの ［＋ 記録］ が選択中（記録する画面を開いている間。広い形のレール）は丸いボタンに輪を足す */
+:root[data-nav="rail"] .appnav__record[aria-current="page"] .appnav__fab {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--accent);
 }

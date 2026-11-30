@@ -47,6 +47,17 @@ export const SIZES = [
   [768, 1024],
   [1440, 900],
 ];
+/**
+ * 横と広いの形の窓（#134。ui-guidelines 9.10）。画面の形の単位（screens/forms.mjs）が全部の画面を測る（全部の単位の SIZES に
+ * 足すと全体の時間が 2 倍になるため）
+ */
+export const FORM_SIZES = [
+  [844, 390],
+  [932, 430],
+  [1024, 768],
+  [1280, 800],
+  [1280, 600],
+];
 export const THEMES = ['dark', 'light'];
 export const TAP = 44;
 /**
@@ -68,7 +79,7 @@ export const THEME_KEY = 'loss-note.theme';
 export const ZOOM = 2;
 /**
  * 拡大の窓。text = 文字の拡大（トークン 2 倍・窓の幅はそのまま）。text が false の 720×450（DPR 2）は 1440×900 の窓を
- * ブラウザのページの拡大で 200% にしたもの（窓がちょうど PC の並びの境 720px になる。文字は等倍のトークン）
+ * ブラウザのページの拡大で 200% にしたもの（窓は高さ 500 未満なので横の形 = 左のレール。#134。文字は等倍のトークン）
  */
 export const ZOOM_SIZES = [
   { w: 360, h: 780, text: true },
@@ -573,7 +584,7 @@ export async function measure(page, withTargets, tap, slack = 1) {
       const at = new URL(page.url()).pathname;
       const vw = page.viewportSize()?.width ?? 0;
       for (const d of m.linkish) LINKISH.add(`${at} ${d}`);
-      // ［記録する］ は 1 か所まで（縦の形 = 幅 720 未満。広い形の上の帯の ［＋ 記録］ と画面の主のボタンは U9・U10）
+      // ［記録する］ は 1 か所まで（縦の形の幅 720 未満で見る。広い形のサイドバーの ［＋ 記録する］ と画面の主のボタンは #134・#135）
       if (vw < 720 && m.recordEntries > 1 && !at.startsWith('/dev/'))
         RECORD_DUP.add(`${vw}px ${at}: ${m.recordEntries} か所`);
       return m;

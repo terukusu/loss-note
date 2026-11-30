@@ -25,25 +25,23 @@
   padding-block-end: 0;
 }
 
-/* 幅 720px 以上（と、高さの低い横向きの端末）は右のパネル（高さいっぱい。後ろは暗くする = 会話の間は後ろを操作しない）。
-   形（<html data-form>。#134）が入るまでは幅と向きで替える */
-@media (min-width: 720px), (orientation: landscape) and (max-height: 500px) {
-  .sheet.sheet--chat {
-    inset: 0 0 0 auto;
-    inline-size: min(100%, calc(420px + var(--safe-right)));
-    margin: 0;
-    border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
+/* 横・広いの形（<html data-form>。#134）は右のパネル（高さいっぱい。後ろは暗くする = 会話の間は後ろを操作しない）。縦の形は
+   窓いっぱい */
+:root:is([data-form="landscape"], [data-form="wide"]) .sheet.sheet--chat {
+  inset: 0 0 0 auto;
+  inline-size: min(100%, calc(420px + var(--safe-right)));
+  margin: 0;
+  border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
+  translate: 100% 0;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .sheet.sheet--chat[open] {
+  translate: 0 0;
+}
+
+@starting-style {
+  :root:is([data-form="landscape"], [data-form="wide"]) .sheet.sheet--chat[open] {
     translate: 100% 0;
-  }
-
-  .sheet.sheet--chat[open] {
-    translate: 0 0;
-  }
-
-  @starting-style {
-    .sheet.sheet--chat[open] {
-      translate: 100% 0;
-    }
   }
 }
 

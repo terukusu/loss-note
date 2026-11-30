@@ -288,7 +288,7 @@ export async function flows(kit) {
       await p.locator('a.homerow').first().click();
       await p.locator('main h1', { hasText: '·' }).first().waitFor({ timeout: 15000 });
       if (!path(p).startsWith('/trades/')) throw new Error(`直近の行 → ${path(p)}`);
-      // 幅 720 以上は上の帯に印と名前があるので、ホームの見出しの印と名前は見せない（2 回出さない。デザイン a6）
+      // 広い形は左のサイドバーに印と名前があるので、ホームの見出しの印と名前は見せない（2 回出さない。デザイン a6・#134）
       await p.setViewportSize({ width: 1440, height: 900 });
       await p.goto(`${base}/`);
       await waitReady(p, 'ホーム');

@@ -189,6 +189,12 @@ import {
 } from './statement-positions';
 import { type KeptAnswer, restoreStatement, stripStatement } from './statement-remove';
 import {
+  createSheetPreviews,
+  type SheetPreview,
+  sheetRemovedNotice,
+  withoutSheet,
+} from './statement-shots';
+import {
   applyZone,
   isOtherZone,
   type TzField,
@@ -467,6 +473,11 @@ export interface RecordState {
   readonly chartDropped?: number;
   /** チャートの枠で複数枚を選んで、上限・ログイン切れで読まずに入れなかった枚数（#301 のレビュー N4。消え方は chartDropped と同じ） */
   readonly chartUnread?: number;
+  /**
+   * 足に追加した 2 枚目からの明細の画像（#339。記憶の中だけ。見せるのは足が残っている明細だけ = statement-shots.ts の
+   * statementShots）。次の行・空の下書き・次の取引・離れたら捨てる
+   */
+  readonly sheetPreviews?: readonly SheetPreview[];
 }
 
 /** AI の入力の案の ［元に戻す］ の戻し先（欄の値・明細の印・触った印・窓・滑りの答え。#306 のレビュー B2） */
@@ -549,6 +560,11 @@ export interface RecordController {
   cancelLegRead(): void;
   /** 足した直後の ［元に戻す］: 足す前の足・時刻・注文の種類・決済の理由に戻す（AI へ送らない） */
   undoAddLegs(): void;
+  /**
+   * 明細のプレビューの ✕（2 枚目から。#339）: その明細から追加した足を取り除く（足の削除と同じ規則で損益・手数料・決済の時点が
+   * 戻る）。知らせと ［元に戻す］ は place の場所（省略 = 足の一覧）。1 枚目の明細の ✕ は removeStatement
+   */
+  removeAddedSheet(sheet: number, place?: LegAddPlace): void;
   /** 足の一覧の知らせと ［元に戻す］ を消す（シートを閉じた。読み取り中は続ける。明細の場所の知らせは消さない。#288） */
   dismissLegAdd(): void;
   /** ［明細なしで手入力］: 明細の場所を要約の状態にする（取引の欄のシートを開くのは画面。#130） */
@@ -758,6 +774,21 @@ export function createRecordController(deps: {
   let legAbort: AbortController | null = null;
   /** 今のポジションに足した明細の数（足した足の LegRead.sheet の通し番号。次の行・空の下書きで 0） */
   let legSheets = 0;
+  /** 足に追加した明細の画像（#339。通し番号ごと。閉じるのは入れ物だけ） */
+  const sheetShots = createSheetPreviews();
+  /** 通し番号を 0 に戻し、追加した明細の画像を捨てる（次の行・空の下書き・次の取引） */
+  const resetSheets = () => {
+    legSheets = 0;
+    sheetShots.clear();
+    if (state.sheetPreviews) {
+      const { sheetPreviews: _gone, ...rest } = state;
+      state = rest;
+    }
+  };
+  /** 入れ物の今の画像を状態に写す（次の set で知らせる） */
+  const syncShots = () => {
+    state = { ...state, sheetPreviews: sheetShots.list() };
+  };
   /** 今の ［明細から足す］ の知らせの場所（#288。null = 足の一覧） */
   let legPlace: LegAddPlace | null = null;
   /** まとめて読んでいる読み取り（#299・C87。進み具合のシートが開いている間だけ。画像のプレビューは反映するか捨てるまで持つ） */
@@ -995,7 +1026,7 @@ export function createRecordController(deps: {
       const accounts = sortAccounts(a.items);
       defaults = defaultsFrom(t.items, i.items, now(), accounts);
       endLegAdd();
-      legSheets = 0;
+      resetSheets();
       manualTouched = new Set();
       const { addAccount: _closed, ...rest } = state;
       state = rest;
@@ -1324,7 +1355,7 @@ export function createRecordController(deps: {
     touched = new Set();
     // 足した明細の足は今の件のもの（次の件へ持ち越さない。#260）
     endLegAdd();
-    legSheets = 0;
+    resetSheets();
     clearCharts();
     // 次の行は前の行の口座を引き継ぐ（#47 R4・B6）。外貨の口座では損益・手数料を入れない（PR-2・R7）
     const filled = withZone(
@@ -1755,7 +1786,8 @@ export function createRecordController(deps: {
       if (item.read?.kind === 'ok') chartsRead++;
       placed.set(slot, item.file);
     }
-    // 使わなかった画像（足に入れた・枠に入らなかった）のプレビューは閉じる
+    // 足に入れる明細の画像は足に入ったら持つ（#339）。使わなかった画像（枠に入らなかった）のプレビューは閉じる
+    for (const x of legItems) if (x.image) run.previews.delete(x.image.preview);
     for (const p of run.previews) p.close();
     run.previews.clear();
     bulk = { statement, slots: placed };
@@ -1764,7 +1796,10 @@ export function createRecordController(deps: {
     if (legItems.length > 0) {
       legPlace = 'statement';
       if (legItems.some((x) => x.leg?.kind === 'auth')) auth = true;
-      addedSheets = applyLegSheets(legItems.map((x) => x.leg ?? null));
+      addedSheets = applyLegSheets(
+        legItems.map((x) => x.leg ?? null),
+        legItems.map((x) => x.image?.preview ?? null),
+      );
     }
     const ready = state.statement;
     if (ready?.phase === 'ready') {
@@ -1792,19 +1827,24 @@ export function createRecordController(deps: {
    * まとめて読んだ明細を足に追加する（#299。選んだ順に、#260 の規則で。［元に戻す］ は 1 回で全部戻す）。null = 送らなかった
    */
   /** 足に入れた明細の枚数を返す */
-  const applyLegSheets = (fetches: readonly (StatementFetch | null)[]): number => {
+  const applyLegSheets = (
+    fetches: readonly (StatementFetch | null)[],
+    previews: readonly (PreviewHandle | null)[] = [],
+  ): number => {
     const outcomes: LegSheetOutcome[] = [];
     let legs = state.draft.legs;
     let sheets = 0;
-    for (const f of fetches) {
+    const kept: { sheet: number; preview: PreviewHandle }[] = [];
+    /** 1 枚を足に入れる（入れられなければ null。知らせは outcomes に） */
+    const applyLegSheet = (f: StatementFetch | null): true | null => {
       if (f === null || f.kind !== 'ok') {
         const message = f?.kind === 'failed' ? f.message : READ_MSG.failed;
         outcomes.push({ kind: 'none', notice: failedText(message) });
-        continue;
+        return null;
       }
       if (legs.length >= MAX_LEGS) {
         outcomes.push({ kind: 'none', notice: ADD_LEGS_MSG.full });
-        continue;
+        return null;
       }
       const plan = planAddLegs({
         legs,
@@ -1816,11 +1856,21 @@ export function createRecordController(deps: {
       });
       if (plan.kind !== 'added') {
         outcomes.push({ kind: 'none', notice: plan.notice });
-        continue;
+        return null;
       }
       legs = plan.legs;
       sheets++;
       outcomes.push({ kind: 'added', added: plan.added, notice: plan.notice });
+      return true;
+    };
+    for (const [i, f] of fetches.entries()) {
+      const preview = previews[i] ?? null;
+      const added = applyLegSheet(f);
+      if (added === null) {
+        preview?.close();
+        continue;
+      }
+      if (preview) kept.push({ sheet: legSheets + sheets, preview });
     }
     const notice = batchLegsNotice(outcomes);
     if (sheets === 0) {
@@ -1828,6 +1878,8 @@ export function createRecordController(deps: {
       return 0;
     }
     legSheets += sheets;
+    for (const k of kept) sheetShots.add(k.sheet, k.preview);
+    syncShots();
     commitAddedLegs(legs, notice, sheets);
     return sheets;
   };
@@ -1848,12 +1900,14 @@ export function createRecordController(deps: {
       files.map((): BatchRow => ({ kind: 'statement', phase: 'waiting', result: null })),
     );
     await chartIdle();
+    const shots: (PreviewHandle | null)[] = files.map(() => null);
+    const held = run.previews;
     const results = await Promise.all(
       files.map(async (file, i): Promise<StatementFetch | null> => {
         const prepared = await safePrepare(file);
-        // プレビューは持たない（足の一覧に画像は出さない）
-        if (prepared.ok) prepared.image.preview.close();
-        if (batchRun !== run) return null;
+        // プレビューは足に入ったら明細の並びに出す（#339。反映するか捨てるまで持つ）
+        if (!holdPrepared(run, prepared)) return null;
+        if (prepared.ok) shots[i] = prepared.image.preview;
         if (!prepared.ok) {
           batchRow(run, i, { phase: 'failed', result: BATCH_RESULT.notImage });
           return { kind: 'failed', message: prepareFailText(prepared) };
@@ -1873,8 +1927,14 @@ export function createRecordController(deps: {
     );
     if (batchRun !== run || disposed) return;
     endBatch(run);
-    if (state.phase !== 'editing') return;
-    applyLegSheets(results);
+    for (const p of shots) if (p) held.delete(p);
+    for (const p of held) p.close();
+    held.clear();
+    if (state.phase !== 'editing') {
+      for (const p of shots) p?.close();
+      return;
+    }
+    applyLegSheets(results, shots);
     if (results.some((r) => r?.kind === 'auth')) set({ error: AUTH_EXPIRED, errorKind: 'auth' });
     pump();
   };
@@ -2163,6 +2223,8 @@ export function createRecordController(deps: {
     ctl: AbortController,
     prepare: (file: Blob) => Promise<PrepareResult>,
   ) => {
+    // 足に入ったら明細の並びに出す画像（#339。入らなければ finally で閉じる）
+    let shot: PreviewHandle | null = null;
     try {
       let prepared: PrepareResult;
       try {
@@ -2170,8 +2232,7 @@ export function createRecordController(deps: {
       } catch {
         prepared = { ok: false, error: 'not_image' };
       }
-      // プレビューは持たない（足の一覧に画像は出さない）
-      if (prepared.ok) prepared.image.preview.close();
+      if (prepared.ok) shot = prepared.image.preview;
       if (gen !== legGen) return;
       if (!prepared.ok) {
         legFailed(
@@ -2228,6 +2289,11 @@ export function createRecordController(deps: {
         return;
       }
       legSheets++;
+      if (shot) {
+        sheetShots.add(legSheets, shot);
+        shot = null;
+        syncShots();
+      }
       commitAddedLegs(plan.legs, plan.notice, 1);
     } catch (e) {
       if (gen !== legGen) return;
@@ -2239,6 +2305,7 @@ export function createRecordController(deps: {
       if (kindOf(e) === 'network') warm(true);
       legFailed(gen, failedText(READ_MSG.failed));
     } finally {
+      shot?.close();
       if (legAbort === ctl) legAbort = null;
       pump();
     }
@@ -2271,6 +2338,10 @@ export function createRecordController(deps: {
       marks = m;
     }
     legSheets = Math.max(0, legSheets - u.sheets);
+    if (u.sheets > 0) {
+      sheetShots.trim(legSheets);
+      syncShots();
+    }
     if (!((back.legs as Draft['legs'] | undefined) ?? state.draft.legs).some(fromAddedStatement)) {
       pointBase = null;
     }
@@ -2412,7 +2483,7 @@ export function createRecordController(deps: {
     draftGen++;
     dropBulk();
     endLegAdd();
-    legSheets = 0;
+    resetSheets();
     manualTouched = new Set();
     set(
       {
@@ -2664,7 +2735,7 @@ export function createRecordController(deps: {
     }
   };
 
-  return {
+  const self: RecordController = {
     getState: () => state,
     readAfter(action) {
       const next = { ...state, draft: applyDraft(state.draft, action) };
@@ -2958,7 +3029,7 @@ export function createRecordController(deps: {
       // 最後の行を飛ばした: 読み取りを終えて、空の下書き（既定 = 今保存した取引か開いたとき）に戻す
       endStatement();
       endLegAdd();
-      legSheets = 0;
+      resetSheets();
       manualTouched = new Set();
       clearCharts();
       set({
@@ -3014,6 +3085,34 @@ export function createRecordController(deps: {
       pump();
     },
     undoAddLegs,
+    removeAddedSheet(sheet, place) {
+      if (state.phase !== 'editing' || batchRun || state.legAdd?.phase === 'reading') return;
+      const before = state.draft;
+      const legs = withoutSheet(before.legs, sheet);
+      const removed = before.legs.length - legs.length;
+      if (removed === 0) return;
+      const marksBefore = state.statement?.marks ?? null;
+      // 足の削除と同じ道（決済の時点の戻し・損益の切り替え。#260 のレビュー N2・#336）
+      self.update({ type: 'set', field: 'legs', value: legs });
+      if (state.draft === before) return;
+      legPlace = place ?? null;
+      legUndo = {
+        before: pointFields(before),
+        after: pointFields(state.draft),
+        marksBefore,
+        marksAfter: state.statement?.marks ?? null,
+        sheets: 0,
+      };
+      set({
+        legAdd: {
+          phase: 'done',
+          notice: sheetRemovedNotice(`明細 ${sheet + 1}`, removed),
+          undo: true,
+          removed: true,
+          ...legPlaceOf(),
+        },
+      });
+    },
     dismissLegAdd() {
       if (!state.legAdd || state.legAdd.phase === 'reading') return;
       if (state.legAdd.place === 'statement') return;
@@ -3051,6 +3150,8 @@ export function createRecordController(deps: {
       endLegAdd();
       endStatement();
       clearCharts();
+      sheetShots.clear();
     },
   };
+  return self;
 }

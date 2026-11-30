@@ -533,3 +533,89 @@ describe('手入力・外貨の口座・時間帯（例 #8・#9・#10・AC-6）'
     expect(c.getState().draft).toMatchObject({ exitOrderType: 'stop', exitReason: 'lc' });
   });
 });
+
+describe('#339: 追加した明細の画像と ✕', () => {
+  async function added() {
+    const previews: ReturnType<typeof fakePreview>[] = [];
+    const fake = createFakeApi({
+      instruments: [XYZ],
+      accounts: [defaultAccount(20_000_000)],
+      reads: [read([ADD_A, ADD_B]), read([ADD_C])],
+    });
+    const c = createRecordController({
+      api: fake.api,
+      now: () => NOW,
+      prepare: async () => {
+        const p = fakePreview();
+        previews.push(p);
+        return { ok: true, image: preparedImage(p) };
+      },
+    });
+    await c.load();
+    await c.readImage(file());
+    typePlan(c);
+    const before = c.getState();
+    await c.addStatementLegs(file());
+    return { fake, c, before, previews };
+  }
+
+  it('2 枚目の画像は足に入ったら持つ（閉じない）・並びは 1 枚目と明細 2', async () => {
+    const { c, previews } = await added();
+    const s = c.getState();
+    expect(previews).toHaveLength(2);
+    expect(s.statement?.preview).toBe(previews[0]);
+    expect(s.sheetPreviews).toEqual([{ sheet: 1, preview: previews[1] }]);
+    expect(previews[1]?.closed()).toBe(false);
+  });
+
+  it('✕ で明細 2 を消す → 足・明細の損益・手数料・決済の時点・保存の門が追加する前と同じ。［元に戻す］ で追加した後と同じ', async () => {
+    const { fake, c, before } = await added();
+    const withAdded = c.getState();
+    expect(withAdded.read.body?.statementPnlYen).toBe(28_500);
+    c.removeAddedSheet(1, 'statement');
+    const s = c.getState();
+    expect(s.draft.legs).toEqual(before.draft.legs);
+    expect(s.read.body?.statementPnlYen).toBe(89_000);
+    expect(s.read.body?.fees).toEqual(before.read.body?.fees);
+    expect(s.draft.exitTime).toBe(before.draft.exitTime);
+    expect(s.draft.exitOrderType).toBe('stop');
+    expect(s.read.canSave).toBe(before.read.canSave);
+    expect(s.read.body).toEqual(before.read.body);
+    expect(s.legAdd).toEqual({
+      phase: 'done',
+      notice: '明細 2 を削除し、その明細から追加した足 1 本を取り除きました',
+      undo: true,
+      removed: true,
+      place: 'statement',
+    });
+    // 画像は ［元に戻す］ のために持つ（並びには出さない = 足が無い）
+    expect(s.sheetPreviews).toHaveLength(1);
+    c.undoAddLegs();
+    const back = c.getState();
+    expect(back.draft.legs).toEqual(withAdded.draft.legs);
+    expect(back.read.body).toEqual(withAdded.read.body);
+    expect(back.legAdd).toBeUndefined();
+    // 送信は増えない
+    expect(reads(fake)).toBe(2);
+  });
+
+  it('足の無い通し番号の ✕ は何もしない（下書きはそのまま）', async () => {
+    const { c } = await added();
+    const legs = c.getState().draft.legs;
+    c.removeAddedSheet(9);
+    expect(c.getState().draft.legs).toBe(legs);
+  });
+
+  it('離れると画像を閉じる', async () => {
+    const { c, previews } = await added();
+    c.dispose();
+    expect(previews[1]?.closed()).toBe(true);
+  });
+
+  it('追加の ［元に戻す］ で番号を戻したら、その画像を閉じる', async () => {
+    const { c, previews } = await added();
+    c.undoAddLegs();
+    expect(previews[1]?.closed()).toBe(true);
+    expect(c.getState().sheetPreviews).toEqual([]);
+  });
+});

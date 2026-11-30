@@ -22,6 +22,7 @@ import {
 } from '../lib/sheet';
 import { SheetsContext } from '../lib/sheets-context';
 import { IconButton } from './Button';
+import '../styles/viewer.css';
 
 /**
  * info = 説明と小さな操作（広い形は押した所の吹き出し）、form = 入力のあるもの（広い形は中央のダイアログ）、

@@ -268,6 +268,8 @@ export interface LegAddState {
   readonly notice: string | null;
   /** ［元に戻す］ が押せる（追加した直後だけ） */
   readonly undo: boolean;
+  /** 明細のプレビューの ✕ で追加した明細を消した知らせ（［元に戻す］ は消す前に戻す。#339） */
+  readonly removed?: true;
   /**
    * 知らせを出す場所（#288・C84）: 省略 = 足の一覧（［明細から追加］）、statement = 明細の場所（1 段目の明細の枠の ［明細を追加］ と、
    * まとめて選んだ 2 枚目からの明細。1 段目の明細の枠と 2 段目の入れたもののカード）

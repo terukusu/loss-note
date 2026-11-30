@@ -1,0 +1,199 @@
+/* 明細の画像の並びと全画面で見る層の中身（#339。部品 components/StatementShots.tsx が読み込む） */
+
+.shots {
+  display: flex;
+  flex-wrap: wrap;
+  /* 角の ✕ の押せる所（44px）が隣の画像に重ならない間 */
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 10px 10px 0 0;
+  list-style: none;
+}
+
+.shots__item {
+  position: relative;
+  inline-size: 72px;
+  block-size: 72px;
+}
+
+/* 取引の欄のシート: 1 枚目を大きく、2 枚目からは小さく横に */
+.shots--lead .shots__item:first-child {
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 240px;
+}
+
+.shots__open {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--s2);
+  line-height: 0;
+  cursor: zoom-in;
+}
+
+.shots__open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.shots__canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.shots--lead .shots__item:first-child .shots__canvas {
+  block-size: auto;
+  max-block-size: 238px;
+  object-fit: contain;
+}
+
+/* 並びの中の番号（左下の小さな札） */
+.shots__label {
+  position: absolute;
+  inset-block-end: 4px;
+  inset-inline-start: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--s1) 88%, transparent);
+  pointer-events: none;
+}
+
+/* 角の ✕: 見た目は 24px、押せる大きさは 44px（右上の角に重ねる。画像を開く押す所とは別のボタン） */
+.shots__remove {
+  position: absolute;
+  inset-block-start: -10px;
+  inset-inline-end: -10px;
+  display: grid;
+  place-items: center;
+  inline-size: var(--tap);
+  block-size: var(--tap);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+}
+
+.shots__x {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: var(--s1);
+  box-shadow: var(--shadow-card);
+}
+
+.shots__x .icon {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.shots__remove:focus-visible {
+  outline: none;
+}
+
+.shots__remove:focus-visible .shots__x {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* 全画面で見る層: 明細は窓の幅いっぱいに（縦に長い明細は層の中でスクロール。拡大はブラウザのピンチ） */
+.sheet--viewer .sheet__body:has(.shotview) {
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow-y: auto;
+}
+
+.shotview {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  min-block-size: 100%;
+}
+
+.shotview__stage {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  /* 縦のスクロールとピンチはブラウザ、左右に払うのはこちら */
+  touch-action: pan-y pinch-zoom;
+}
+
+.shotview__canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.shotview__nav {
+  position: sticky;
+  inset-block-end: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-4);
+  padding-block: var(--sp-2);
+  background: color-mix(in srgb, var(--viewer-bg) 80%, transparent);
+}
+
+.shotview__count {
+  min-inline-size: 4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--viewer-ink);
+}
+
+.shotview__step {
+  display: grid;
+  place-items: center;
+  inline-size: var(--tap);
+  block-size: var(--tap);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--viewer-ink);
+  background: color-mix(in srgb, var(--viewer-ink) 16%, transparent);
+}
+
+.shotview__step:disabled {
+  opacity: 0.35;
+}
+
+.shotview__step:focus-visible {
+  outline: 2px solid var(--viewer-ink);
+  outline-offset: 2px;
+}
+
+/* 1 段目の明細の枠の絵の所（1 枚目の明細。絵と同じ正方形） */
+.shots--art {
+  padding: 0;
+}
+
+.shots--art .shots__item {
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 1;
+}
+
+/* 1 段目の明細の枠の下（2 枚目から） */
+.shots--more {
+  padding-block-start: 0;
+}
+
+/* 編集の画面の足のカード（［明細から追加］ の下） */
+.legs__shots {
+  margin-block-start: var(--sp-2);
+}

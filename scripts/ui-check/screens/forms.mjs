@@ -56,7 +56,7 @@ const TAB_ROOTS = [
 function navState(page) {
   return page.evaluate(() => {
     const d = document.documentElement;
-    const shown = [...document.querySelectorAll('nav')].filter((n) => {
+    const shown = [...document.querySelectorAll('nav.appnav')].filter((n) => {
       const r = n.getBoundingClientRect();
       const cs = getComputedStyle(n);
       return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && n.checkVisibility();

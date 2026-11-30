@@ -174,3 +174,19 @@
   border-top: 1px solid var(--line);
   background: var(--s2);
 }
+
+/* 書きかけのまま閉じた気づきの 1 行（#86 のレビュー S4） */
+.notes__stashed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
+.notes__stashed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}

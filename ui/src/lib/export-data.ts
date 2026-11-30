@@ -90,7 +90,7 @@ export const EXPORT_TEXT = {
   title: 'データの書き出し',
   json: {
     label: 'JSON で書き出す',
-    note: '設定・口座・銘柄・取引のすべて',
+    note: '設定・口座・銘柄・取引・気づきのすべて',
   },
   csv: {
     label: 'CSV で書き出す',

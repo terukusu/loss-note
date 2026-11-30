@@ -66,6 +66,10 @@ export const NOTES_TEXT = {
   saveFailed: '保存できませんでした。通信状況を確認して、もう一度 ［保存］ を押してください。',
   removeFailed: '削除できませんでした。通信状況を確認して、もう一度操作してください。',
   notFound: '結ぶ取引か気づきが見つかりませんでした。画面を読み直してください。',
+  invalid: '内容に保存できない文字があります。内容を確認してください。',
+  stashed: '書きかけの気づきがあります',
+  resume: '続きを書く',
+  discard: '破棄',
   truncated: '新しい 1,000 件だけを表示しています。',
 } as const;
 
@@ -160,9 +164,16 @@ export const NOTE_ERRORS = {
   tradesMany: `関係する取引は ${NOTE_MAX_TRADES} 件までです。`,
 } as const;
 
-/** 改行を \n にそろえ、前後の空白を除く（API と同じ） */
+/**
+ * 改行を \n にそろえ、API が受けない見えない文字（書式文字 = ゼロ幅スペース・BOM・ソフトハイフン・双方向の上書きなど。絵文字を組む
+ * ZWJ は残す）と改行・タブのほかの制御文字を除き、行と段落の区切り（U+2028・U+2029）は改行にして、前後の空白を除く。
+ * Web やメモから貼った文に混ざりやすく、残すと API が 400 で保存しない（#86 のレビュー S2）
+ */
 export function normalizeText(raw: string): string {
-  return raw.replace(/\r\n?/g, '\n').trim();
+  return raw
+    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(/\p{Cf}|\p{Cc}|\p{Cs}/gu, (c) => (c === '\u200d' || c === '\n' || c === '\t' ? c : ''))
+    .trim();
 }
 
 /** コードポイントの数（API の len と同じ数え方） */

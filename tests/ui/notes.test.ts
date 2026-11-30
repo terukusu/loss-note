@@ -138,6 +138,14 @@ describe('下書きの検査（AC-6・E4〜E6）', () => {
     expect(draftChanged(d, { ...d, text: 'y' })).toBe(true);
     expect(normalizeText('a\rb')).toBe('a\nb');
   });
+  it('S2: 見えない書式文字・制御文字は除き（ZWJ は残す）、行の区切りは改行に', () => {
+    expect(normalizeText('\ufeff押し目\u200b買い\u00ad\u202e\u0007')).toBe('押し目買い');
+    expect(normalizeText('a\u2028b\u2029c\td')).toBe('a\nb\nc\td');
+    expect(normalizeText('👨\u200d👩')).toBe('👨\u200d👩');
+    expect(
+      readNoteDraft({ date: '2026-11-20', text: '\u200b\u200b', tradeIds: [] }).errors.text,
+    ).toBe(NOTE_ERRORS.textRequired);
+  });
 });
 
 describe('カードの形（AC-5・E2・E8）', () => {
@@ -250,7 +258,8 @@ const CONTROLLER = {
   save: async () => true,
   remove: async () => true,
   undo: async () => true,
-  dismissRemoved: noop,
+  resume: noop,
+  discard: noop,
 };
 const TRADES: TradesState = {
   phase: 'ready',
@@ -282,7 +291,9 @@ describe('気づきの画面（AC-5・AC-9 の形）', () => {
     trades: [],
     truncated: false,
     sheet: null,
+    stashed: null,
     removed: null,
+    restoredId: null,
     ...over,
   });
   it('0 件は案内と ［気づきを書く］', () => {
@@ -302,6 +313,23 @@ describe('気づきの画面（AC-5・AC-9 の形）', () => {
     const links = all(nodes, (e) => e.type === 'a').map((a) => a.props.href);
     expect(links).toContain(`/trades/${L1.id}`);
     expect(text(nodes)).toContain('削除した取引 1 件');
+  });
+  it('S4: 書きかけのまま閉じたら ［続きを書く］ ［破棄］', () => {
+    const draft = { date: '2026-11-25', text: '書きかけ', tradeIds: [] };
+    const stashed = {
+      id: null,
+      draft,
+      initial: { ...draft, text: '' },
+      saving: false,
+      attempted: false,
+      error: null,
+      dropped: 0,
+    };
+    const t = text(view(ready({ notes: [note('a', '2026-11-20', 1)], stashed })));
+    expect(t).toContain('書きかけの気づきがあります');
+    expect(t).toContain('続きを書く');
+    expect(t).toContain('破棄');
+    expect(text(view(ready({ stashed })))).toContain('続きを書く');
   });
   it('消した位置に「気づきを削除しました」と ［元に戻す］', () => {
     const nodes = view(

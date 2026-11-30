@@ -70,6 +70,11 @@ export function ReviewNotesPage() {
   useEffect(() => {
     if (removedShown) document.getElementById(NOTE_UNDO_ID)?.focus();
   }, [removedShown]);
+  // ［元に戻す］ で戻ったら、戻った気づきの見出しへフォーカスを移す（押したボタンが消えるため。#86 のレビュー N3）
+  const restoredId = state.phase === 'ready' ? state.restoredId : null;
+  useEffect(() => {
+    if (restoredId) document.getElementById(`note-${restoredId}-date`)?.focus();
+  }, [restoredId]);
   return (
     <ReviewNotesView
       state={state}
@@ -108,7 +113,8 @@ export interface ReviewNotesViewProps {
     | 'save'
     | 'remove'
     | 'undo'
-    | 'dismissRemoved'
+    | 'resume'
+    | 'discard'
   >;
   readonly onReload: () => void;
   readonly onRelogin: () => void;
@@ -144,6 +150,7 @@ export function ReviewNotesView(p: ReviewNotesViewProps) {
   } else if (s.notes.length === 0 && s.removed === null) {
     body = (
       <section class="card section notes__empty">
+        {s.stashed ? <StashedLine c={c} /> : null}
         <p class="review__empty">{NOTES_TEXT.empty}</p>
         <div>
           <Button icon="plus" onClick={() => c.openNew()}>
@@ -191,6 +198,11 @@ export function ReviewNotesView(p: ReviewNotesViewProps) {
     }
     body = (
       <>
+        {s.stashed ? (
+          <div class="card notes__removed">
+            <StashedLine c={c} />
+          </div>
+        ) : null}
         <ol class="notes__list" aria-label={NOTES_TEXT.title}>
           {items}
         </ol>
@@ -241,11 +253,33 @@ export function ReviewNotesView(p: ReviewNotesViewProps) {
   );
 }
 
+/** 書きかけのまま閉じた気づきの 1 行（［続きを書く］ ［破棄］。#86 のレビュー S4） */
+function StashedLine({ c }: { readonly c: Pick<NotesController, 'resume' | 'discard'> }) {
+  return (
+    <div class="notes__stashed" role="status">
+      <p class="notes__removed-text">{NOTES_TEXT.stashed}</p>
+      <div class="notes__stashed-actions">
+        <Button variant="tonal" size="sm" icon="edit" onClick={() => c.resume()}>
+          {NOTES_TEXT.resume}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          label="書きかけの気づきを破棄"
+          onClick={() => c.discard()}
+        >
+          {NOTES_TEXT.discard}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function NoteCard({ m, onEdit }: { readonly m: NoteCardModel; readonly onEdit: () => void }) {
   return (
     <article class="card notes__card" aria-labelledby={`note-${m.id}-date`}>
       <div class="notes__head">
-        <h2 class="notes__date" id={`note-${m.id}-date`}>
+        <h2 class="notes__date" id={`note-${m.id}-date`} tabIndex={-1}>
           <time dateTime={m.dateIso}>{m.dateText}</time>
         </h2>
         <Button

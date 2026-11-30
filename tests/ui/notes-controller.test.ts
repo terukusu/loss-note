@@ -20,6 +20,10 @@ function fakeNotesApi(init: NoteRecord[] = [], existing = new Set(['t1', 't2']))
     calls.push(`${method} ${path}`);
     const f = fail.get(key);
     if (f !== undefined) return new Response(null, { status: f });
+    if (method === 'GET' && path.startsWith('/api/trades/')) {
+      const tid = decodeURIComponent(path.slice('/api/trades/'.length));
+      return existing.has(tid) ? json(200, { id: tid }) : new Response(null, { status: 404 });
+    }
     if (method === 'GET' && path === '/api/notes') {
       const ids = new Set(notes.flatMap((n) => n.tradeIds));
       return json(200, {
@@ -72,7 +76,6 @@ describe('notes-controller', () => {
     expect(ready(c.getState()).sheet?.draft.tradeIds).toEqual(['t1']);
     c.edit({ text: '  押し目買いは上位足の向きだけ  ', date: '2026-11-20' });
     c.toggleTrade('t2');
-    expect(c.dirty()).toBe(true);
     expect(await c.save()).toBe(true);
     await flush();
     let s = ready(c.getState());
@@ -144,6 +147,7 @@ describe('notes-controller', () => {
     expect(await c.save()).toBe(false);
     expect(ready(c.getState()).sheet?.error).toContain('見つかりませんでした');
     c.close();
+    c.discard();
     f.fail.set('POST /api/notes', 401);
     c.openNew();
     c.edit({ text: 'x' });
@@ -157,6 +161,104 @@ describe('notes-controller', () => {
     f.fail.set('POST /api/notes', 503);
     expect(await c.undo()).toBe(false);
     expect(ready(c.getState()).removed?.failed).toBe(true);
+  });
+
+  it('S1: 保存の後の読み直しが失敗しても、保存した結び付きを直す・消すで外さない', async () => {
+    const f = fakeNotesApi([], new Set(['t1', 't3']));
+    const c = createNotesController({ api: f.api, now: () => NOW });
+    await c.load();
+    c.openNew();
+    c.edit({ text: '候補から結んだ' });
+    c.toggleTrade('t3');
+    f.fail.set('GET /api/notes', 503); // 保存の後の読み直しが失敗する
+    expect(await c.save()).toBe(true);
+    await flush();
+    const s = ready(c.getState());
+    expect(s.trades).toEqual([]); // 一覧の trades は古いまま
+    const id = s.notes[0]?.id ?? '';
+    c.openEdit(id);
+    expect(ready(c.getState()).sheet?.draft.tradeIds).toEqual(['t3']);
+    expect(ready(c.getState()).sheet?.dropped).toBe(0);
+    expect(await c.remove()).toBe(true);
+    expect(ready(c.getState()).removed?.body.tradeIds).toEqual(['t3']);
+  });
+
+  it('S1: 読み直しが届いたら、その後に消えた取引は外す', async () => {
+    const existing = new Set(['t1']);
+    const f = fakeNotesApi([], existing);
+    const c = createNotesController({ api: f.api, now: () => NOW });
+    await c.load();
+    c.openNew(['t1']);
+    c.edit({ text: 'x' });
+    expect(await c.save()).toBe(true);
+    await flush();
+    existing.delete('t1');
+    await c.load();
+    const id = ready(c.getState()).notes[0]?.id ?? '';
+    c.openEdit(id);
+    expect(ready(c.getState()).sheet?.dropped).toBe(1);
+  });
+
+  it('S4: 書きかけのまま閉じたら覚え、［＋ 気づき］・［続きを書く］ で戻る・［破棄］ で捨てる。変えていなければ覚えない', async () => {
+    const f = fakeNotesApi();
+    const c = createNotesController({ api: f.api, now: () => NOW });
+    await c.load();
+    c.openNew();
+    c.close();
+    expect(ready(c.getState()).stashed).toBeNull();
+    c.openNew();
+    c.edit({ text: '長い書きかけ' });
+    c.close();
+    expect(ready(c.getState()).sheet).toBeNull();
+    expect(ready(c.getState()).stashed?.draft.text).toBe('長い書きかけ');
+    c.openNew();
+    expect(ready(c.getState()).sheet?.draft.text).toBe('長い書きかけ');
+    expect(ready(c.getState()).stashed).toBeNull();
+    c.close();
+    c.resume();
+    expect(ready(c.getState()).sheet?.draft.text).toBe('長い書きかけ');
+    c.close();
+    c.discard();
+    expect(ready(c.getState()).stashed).toBeNull();
+    c.openNew();
+    expect(ready(c.getState()).sheet?.draft.text).toBe('');
+  });
+
+  it('N4: 戻す間に結んだ取引が消えて 404 なら、今ある取引だけで送り直して内容を失わない。戻った気づきの ID を知らせる', async () => {
+    const existing = new Set(['t1', 't2']);
+    const f = fakeNotesApi(
+      [
+        {
+          id: 'a1',
+          date: '2026-11-20',
+          text: '残す',
+          tradeIds: ['t1', 't2'],
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      existing,
+    );
+    const c = createNotesController({ api: f.api, now: () => NOW });
+    await c.load();
+    c.openEdit('a1');
+    await c.remove();
+    existing.delete('t2');
+    expect(await c.undo()).toBe(true);
+    const s = ready(c.getState());
+    expect(s.notes.map((n) => [n.text, n.tradeIds])).toEqual([['残す', ['t1']]]);
+    expect(s.restoredId).toBe(s.notes[0]?.id);
+  });
+
+  it('API の 400 は内容の文字の文', async () => {
+    const f = fakeNotesApi();
+    f.fail.set('POST /api/notes', 400);
+    const c = createNotesController({ api: f.api, now: () => NOW });
+    await c.load();
+    c.openNew();
+    c.edit({ text: 'x' });
+    expect(await c.save()).toBe(false);
+    expect(ready(c.getState()).sheet?.error).toContain('保存できない文字');
   });
 
   it('読めなければ failed', async () => {

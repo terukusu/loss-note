@@ -248,7 +248,9 @@ export async function flows(kit) {
         await toReview(p);
       }
       // 開いたままシートの中の ［用語集で見る］ で画面を移る → 用語集。戻る 1 回で記録する画面（N8 b）。説明の段を残して進むので、
-      // 戻ると説明が開き直し（#325）、もう 1 回の戻るで説明だけ閉じる
+      // 戻ると説明が開き直し（#325）、もう 1 回の戻るで説明だけ閉じる。1 段目から進んだ 2 段目なら、その戻るの層（#327）も
+      // 説明の下に残り（段の数は 1 つ深い）、説明を閉じた後の戻るは 1 段目へ
+      const staged = (await p.locator('form.record[data-stage-layer]').count()) > 0 ? 1 : 0;
       await openInfo(p, TF);
       await p.locator(`${OPEN_SHEET} .info__glossary`).click();
       await waitReady(p, '用語集');
@@ -262,19 +264,37 @@ export async function flows(kit) {
       );
       await waitReady(p, '記録する');
       await p.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
-      await waitBack(p, 1);
+      await waitBack(p, 1 + staged);
       expectEq(await popCount(p), 1, '戻った後の説明（開き直す）');
+      if (staged) {
+        expectEq(
+          await p.locator('form.record[data-stage-layer]').count(),
+          1,
+          '戻った後も 2 段目の戻るの層（#327）',
+        );
+      }
       await p.goBack();
-      await waitBack(p, 0);
+      await waitBack(p, staged);
       await expectPollAsync(async () => (await popCount(p)) === 0, '2 回目の戻るで説明が閉じる');
       expectEq(new URL(p.url()).pathname, '/record', '説明を閉じた後の URL');
+      if (staged) {
+        expectEq(
+          await p.locator('#record-lc').inputValue(),
+          '99.50',
+          '説明を閉じた後も 2 段目の下書き',
+        );
+        await p.goBack();
+        await waitBack(p, 0);
+        await p.locator('#record-statement-file').waitFor({ state: 'attached', timeout: 5000 });
+        expectEq(new URL(p.url()).pathname, '/record', '3 回目の戻るは 1 段目（#327）');
+      }
       // B2（再レビュー）: 開いたまま移って戻った後も、その画面の戻るの位置の復元は効く（scrollRestoration が manual で残らない）
       await expectRestore(p, '開いたまま一覧へ移って戻った後');
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();
     }
-    return '開いて戻る → シートだけ閉じ、URL /record・画面・下書き・フォーカス（「i」）はそのまま。スクロールした所で開いて外を押す・戻る → 位置は変わらない（B1）。✕ / Esc / 外で閉じた後の戻るでホームへ（1 段目から進んだ 2 段目は 1 段目を経て。#327）。開いたまま用語集へ移り、戻る 1 回で記録する画面（説明が開き直し、もう 1 回で閉じる。#325）';
+    return '開いて戻る → シートだけ閉じ、URL /record・画面・下書き・フォーカス（「i」）はそのまま。スクロールした所で開いて外を押す・戻る → 位置は変わらない（B1）。✕ / Esc / 外で閉じた後の戻るでホームへ（1 段目から進んだ 2 段目は 1 段目を経て。#327）。開いたまま用語集へ移り、戻る 1 回で記録する画面（説明が開き直し、もう 1 回で閉じる。#325。2 段目の戻るの層も残り、次の戻るで 1 段目。#327）';
   });
 
   // ── 下のシート（#129。ui-guidelines 9.3・9.6・9.10）。説明のシートで流す
@@ -812,6 +832,8 @@ export async function flows(kit) {
       if (opts.shots) await p.screenshot({ path: join(opts.shots, '360x780-dark-dr1-bar.png') });
       // 「用語集で見る」で移って戻る → 書きかけが残る。説明の段を残して進むので「残っています」は出さず、戻ると説明が開き直す
       // （#325。#323 の会話の札と同じ）
+      // 1 段目から進んだ 2 段目なら、その戻るの層（#327）も説明の下に残る（段の数は 1 つ深い）
+      const staged = (await p.locator('form.record[data-stage-layer]').count()) > 0 ? 1 : 0;
       await openInfo(p, '「時間足を変えたか」の説明');
       await p.locator(`${OPEN_SHEET} .info__glossary`).click();
       await waitReady(p, '用語集');
@@ -821,9 +843,9 @@ export async function flows(kit) {
       await p.goBack();
       await waitReady(p, '記録する');
       await p.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
-      await waitBack(p, 1);
+      await waitBack(p, 1 + staged);
       await p.keyboard.press('Escape');
-      await waitBack(p, 0);
+      await waitBack(p, staged);
       await toReview(p);
       expectEq(await p.locator('#record-lc').inputValue(), '100.5', '戻った後の下書き');
       // 記録している間は下のタブを隠す（下の帯は 1 段。#127・A2。今いる画面のナビを押す #75 B1 は routes.test.ts）

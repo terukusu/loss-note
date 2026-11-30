@@ -2492,7 +2492,8 @@ export async function flows(kit) {
           .locator('.toast', { hasText: '記録の入力は残っています' })
           .waitFor({ timeout: 5000 });
         out.push('［スクショ］ で段 0 · 1 段目の戻る = 取引');
-        // 例 #4（AC-5）: 2 段目のまま離れて（説明のシートの ［用語集で見る］）戻ると、2 段目で開き直すので積まない
+        // #325 との組み合わせ: 2 段目の説明のシートの ［用語集で見る］ は説明の段と 2 段目の戻るの層を残して進み、戻ると両方が
+        // 開き直す（説明を閉じた後の戻るは 1 段目、もう 1 回で取引）
         await p.locator('.appnav a[href="/record"]').click();
         await waitReady(p, '記録する');
         await p.locator('#record-proceed').click();
@@ -2503,8 +2504,38 @@ export async function flows(kit) {
         await waitReady(p, '用語集');
         await p.goBack();
         await waitReady(p, '記録する');
+        await p.locator(OPEN_SHEET).waitFor({ timeout: 5000 });
+        await waitBack(p, 2, '用語集から戻ると説明と 2 段目の層が開き直す');
+        expectEq(
+          await p.locator('form.record[data-stage-layer]').count(),
+          1,
+          '用語集から戻った後の 2 段目の層',
+        );
+        await p.goBack();
+        await p.locator(OPEN_SHEET).waitFor({ state: 'detached', timeout: 5000 });
+        await waitBack(p, 1, '戻るで説明だけ閉じる');
+        expectEq(await p.locator('#record-lc').isVisible(), true, '説明を閉じた後は 2 段目');
+        await p.goBack();
+        await p.locator('#record-statement-file').waitFor({ state: 'attached', timeout: 5000 });
+        await waitBack(p, 0, '次の戻るで 1 段目');
+        await p.goBack();
+        await waitReady(p, '取引');
+        out.push('用語集から戻る = 説明と 2 段目の層が開き直す（#325）');
+        // 例 #4（AC-5）: 2 段目のまま離れて（説明のシートの ［用語集で見る］ → 取引のタブ）、［＋ 記録］ で借り直すと、2 段目で
+        // 開き直すので積まない
+        await p.locator('.appnav a[href="/record"]').click();
+        await waitReady(p, '記録する');
+        await p.locator('#record-proceed').click();
+        await waitBack(p, 1, '借り直して 2 段目へ（AC-5）');
+        await openInfo(p, '「時間足を変えたか」の説明');
+        await p.locator(`${OPEN_SHEET} .info__glossary`).click();
+        await waitReady(p, '用語集');
+        await p.locator('.appnav a[href="/trades"]').click();
+        await waitReady(p, '取引');
+        await p.locator('.appnav a[href="/record"]').click();
+        await waitReady(p, '記録する');
         await p.locator('#record-lc').waitFor({ state: 'visible', timeout: 5000 });
-        expectEq(path(p), '/record', '用語集から戻った URL');
+        expectEq(path(p), '/record', '借り直した URL');
         await p.waitForTimeout(300);
         expectEq(await backOf(p), 0, '2 段目で開き直した直後の段');
         await p.goBack();

@@ -20,6 +20,7 @@ import { InfoContext, type InfoHostValue, type InfoRequest } from '../lib/info-c
 import { addInfoParked, type InfoParked, infoParkedFor, infoParkToken } from '../lib/info-resume';
 import { type InfoContent, infoContent, infoTrail } from '../lib/info-tip';
 import { appResumeHolds, parkPlaces } from '../lib/place-resume';
+import { RECORD_STAGE_LAYER } from '../lib/record-screen';
 import type { PushKeep } from '../lib/router';
 import { layerPlan, type SheetDismiss, sheetDismiss } from '../lib/sheet';
 import { Button } from './Button';
@@ -159,8 +160,9 @@ export function InfoHost({
       trail: trailRef.current,
       scrollTop: body?.scrollTop ?? 0,
     });
-    // 下に開いているほかの場所（AI に聞く）も同じ札で控え、その段も残す
-    return { ids: [id, ...parkPlaces(token)], token, from: 'info' };
+    // 下に開いているほかの場所（AI に聞く）も同じ札で控え、その段も残す。記録する画面の 2 段目の戻るの層（#327）が下にあれば
+    // それも残す（戻ると記録する画面が引き取って開き直す。AI に聞くの札と同じ）
+    return { ids: [id, ...parkPlaces(token), RECORD_STAGE_LAYER], token, from: 'info' };
   };
   const value = useMemo<InfoHostValue>(
     () => ({

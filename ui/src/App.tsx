@@ -18,11 +18,14 @@ import { createDeletions, type DeletionsState } from './lib/deletions';
 import { DeletionsContext } from './lib/deletions-context';
 import { createDrafts, type DraftsState, editKey, recordKey } from './lib/drafts';
 import { DraftsContext, DraftsKeptContext, type DraftsValue } from './lib/drafts-context';
+import type { FormFactor } from './lib/form-factor';
+import { readForm, watchForm } from './lib/form-factor-watch';
 import { groupHref } from './lib/position-group';
 import { type Navigator, NavigatorContext, useCurrent } from './lib/router';
 import { hrefOf, type Route, titleOf } from './lib/routes';
 import { shareInbox } from './lib/share-inbox';
 import { createSheetsHost, SheetsContext } from './lib/sheets-context';
+import { isPaneChange, splitOf } from './lib/split-view';
 import { applyTheme, type StorageLike, type Theme, writeTheme } from './lib/theme';
 import { createTradesCache, TradesCacheContext } from './lib/trades-cache';
 import { createUnlinks, type UnlinksState } from './lib/unlinks';
@@ -44,7 +47,7 @@ import { TradeDetail } from './pages/TradeDetail';
 import { TradeEdit } from './pages/TradeEdit';
 import { TradeGroup } from './pages/TradeGroup';
 import { TradeCommentPage, TradeFieldsPage } from './pages/TradeNotes';
-import { Trades } from './pages/Trades';
+import { Trades, TradesSplit } from './pages/Trades';
 
 export { APP_NAME } from './lib/app-name';
 
@@ -72,6 +75,13 @@ export interface PageProps {
   /** ログイン中のアカウントのメール（設定の「アカウント」に出すだけ。#167） */
   readonly accountEmail?: string | null;
   readonly Parts: ComponentType | null;
+  /** 取引のタブを一覧と詳細の分割で描く（#135。横・広いの形。split-view.ts の splitOf） */
+  readonly split?: boolean;
+}
+
+/** 分割の右の詳細（#135。取引ごとに作り直す） */
+function paneDetail(id: string) {
+  return <TradeDetail key={id} id={id} pane />;
 }
 
 /** 門を通った後の画面の中身（hooks を持たない。テストで直接呼べる） */
@@ -86,7 +96,7 @@ export function Page(p: PageProps) {
     case 'record':
       return <Record />;
     case 'trades':
-      return <Trades />;
+      return p.split ? <TradesSplit id={null} detail={paneDetail} /> : <Trades />;
     case 'review':
       return <Review />;
     case 'reviewTable':
@@ -96,7 +106,12 @@ export function Page(p: PageProps) {
     case 'reviewNotes':
       return <ReviewNotesPage />;
     case 'trade':
-      return <TradeDetail id={route.id} />;
+      // 分割（#135）: 一覧の `/trades` と同じ部品を描く（行を押して URL が替わっても一覧を作り直さない）
+      return p.split ? (
+        <TradesSplit id={route.id} detail={paneDetail} />
+      ) : (
+        <TradeDetail id={route.id} />
+      );
     case 'tradeEdit':
       return <TradeEdit id={route.id} />;
     case 'tradeFields':
@@ -188,6 +203,18 @@ export function App(props: AppProps) {
   const first = useRef(true);
   /** 前の画面のパス（同じ画面の検索部分だけの置き換え = 振り返りの期間（#88・#128）ではフォーカスを動かさない） */
   const lastHref = useRef(hrefOf(route));
+  /** 前の画面（取引のタブの分割の右だけの替わりを見分ける。#135） */
+  const lastRoute = useRef(route);
+  // 画面の形（<html data-form>。#134 の form-factor-watch.ts が書く）。取引のタブの分割を描くかに使う（#135）
+  const [form, setForm] = useState<FormFactor | null>(() =>
+    typeof document === 'undefined' ? null : readForm(document.documentElement),
+  );
+  useEffect(
+    () =>
+      typeof document === 'undefined' ? undefined : watchForm(document.documentElement, setForm),
+    [],
+  );
+  const split = splitOf(form, route) !== null;
   // 取引を消す + [元に戻す]（Issue #9。ADR-0007）: アプリの殻に 1 つ。画面を移っても取り消せる
   // 書きかけの置き場（Issue #75。ADR-0019）: 記録する画面・編集の画面の書きかけを、画面を移っても同じタブの記憶に残す
   const drafts = useMemo(
@@ -388,6 +415,8 @@ export function App(props: AppProps) {
     const href = hrefOf(route);
     const samePage = href === lastHref.current;
     lastHref.current = href;
+    const prevRoute = lastRoute.current;
+    lastRoute.current = route;
     if (first.current) {
       first.current = false;
       return;
@@ -396,8 +425,16 @@ export function App(props: AppProps) {
     if (via === 'replace' && samePage) return;
     const undo = focusUndo.current ? document.getElementById(focusUndo.current) : null;
     focusUndo.current = null;
+    // 取引のタブの分割で右だけが替わった（#135。行を押した・消して戻った）: 一覧の位置は動かさず、フォーカスは右の詳細の見出しへ
+    const pane = isPaneChange(form, prevRoute, route) && via !== 'tab' && via !== 'retap';
     if (undo) undo.focus({ preventScroll: true });
+    else if (pane)
+      (
+        document.querySelector<HTMLElement>('[data-pane="detail"] h1') ??
+        document.querySelector<HTMLElement>('main h1')
+      )?.focus({ preventScroll: true });
     else document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+    if (pane) return;
     if (via === 'push' || via === 'retap') window.scrollTo(0, 0);
     // タブを替えて記憶の画面を積み直した: 積み直した項目はブラウザが位置を戻さないので、覚えていた位置へ殻が戻す
     // （中身が読み込まれて高さが足りるまで、1 秒の間だけ毎フレーム試す。利用者がスクロールしたらやめる。9.7 の 2）
@@ -435,6 +472,7 @@ export function App(props: AppProps) {
     body = (
       <Shell
         route={route}
+        split={split}
         tab={mark.tab}
         rootbar={<RootTitleBar title={tabLabel(mark.tab)} />}
         ai={<ChatButton />}
@@ -502,6 +540,7 @@ export function App(props: AppProps) {
           signOutError={signOutError}
           accountEmail={auth.kind === 'signedIn' ? (auth.email ?? null) : null}
           Parts={Parts}
+          split={split}
         />
       </Shell>
     );

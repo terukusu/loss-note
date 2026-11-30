@@ -1,0 +1,118 @@
+// 取引のタブの一覧と詳細の分割（#135。ui/src/lib/split-view.ts）。例は Issue #135 の例の表（取引は架空の ID）
+import { describe, expect, it } from 'vitest';
+import type { FormFactor } from '../../ui/src/lib/form-factor';
+import type { Route } from '../../ui/src/lib/routes';
+import {
+  isPaneChange,
+  isSplitForm,
+  isSplitRoute,
+  splitDeleteNav,
+  splitOf,
+  splitRowNav,
+  splitSelection,
+} from '../../ui/src/lib/split-view';
+import { rng } from '../core/helpers/prng';
+
+const LIST: Route = { name: 'trades' };
+const A: Route = { name: 'trade', id: 'a' };
+const B: Route = { name: 'trade', id: 'b' };
+const OTHERS: Route[] = [
+  { name: 'home' },
+  { name: 'record' },
+  { name: 'review' },
+  { name: 'settings' },
+  { name: 'tradeEdit', id: 'a' },
+  { name: 'tradeFields', id: 'a' },
+  { name: 'tradeComment', id: 'a' },
+  { name: 'tradeGroup', id: 'g' },
+];
+const FORMS: FormFactor[] = ['compact', 'landscape', 'wide'];
+
+describe('splitOf（R1・R3）', () => {
+  it('例 5: 広いの /trades は分割・選んだ取引なし', () => {
+    expect(splitOf('wide', LIST)).toEqual({ id: null });
+  });
+  it('例 8: 横の /trades/b は分割・b', () => {
+    expect(splitOf('landscape', B)).toEqual({ id: 'b' });
+  });
+  it('例 9: 縦は分割しない', () => {
+    expect(splitOf('compact', B)).toBeNull();
+    expect(splitOf('compact', LIST)).toBeNull();
+  });
+  it('属性が無い（描く前・テスト）は分割しない', () => {
+    expect(splitOf(null, LIST)).toBeNull();
+    expect(splitOf(undefined, A)).toBeNull();
+  });
+  it('KEEP-4: 詳細の次の画面・編集・ほかのタブは分割しない', () => {
+    for (const f of FORMS) for (const r of OTHERS) expect(splitOf(f, r)).toBeNull();
+  });
+  it('isSplitForm・isSplitRoute', () => {
+    expect(FORMS.map(isSplitForm)).toEqual([false, true, true]);
+    expect([LIST, A, ...OTHERS].map(isSplitRoute)).toEqual([
+      true,
+      true,
+      ...OTHERS.map(() => false),
+    ]);
+  });
+});
+
+describe('splitSelection（R5）', () => {
+  it('例 5: /trades の右は一覧の先頭', () => {
+    expect(splitSelection(null, ['a', 'b', 'c'])).toBe('a');
+  });
+  it('例 6: URL で選んだ取引が先', () => {
+    expect(splitSelection('b', ['a', 'b', 'c'])).toBe('b');
+  });
+  it('例 10: 先頭を消した後（消した印で隠れた）は次の先頭', () => {
+    expect(splitSelection(null, ['b', 'c'])).toBe('b');
+  });
+  it('例 12: 一覧が空なら null', () => {
+    expect(splitSelection(null, [])).toBeNull();
+  });
+  it('性質: URL で選んでいなければ、出すのはいつも一覧に見えている行（空なら null）', () => {
+    const r = rng(135);
+    for (let i = 0; i < 300; i += 1) {
+      const n = r.int(0, 8);
+      const ids = Array.from({ length: n }, (_, k) => `t${k}-${r.int(0, 99)}`);
+      const got = splitSelection(null, ids);
+      if (n === 0) expect(got).toBeNull();
+      else expect(ids).toContain(got);
+      const picked = `x${r.int(0, 9)}`;
+      expect(splitSelection(picked, ids)).toBe(picked);
+    }
+  });
+});
+
+describe('splitRowNav（R4・9.7 の 7）', () => {
+  it('例 6: /trades から押すと積む（[/, /trades, /trades/b]）', () => {
+    expect(splitRowNav(LIST)).toBe('push');
+  });
+  it('例 7: /trades/b から押すと置き換える（[/, /trades, /trades/c]）', () => {
+    expect(splitRowNav(B)).toBe('replace');
+  });
+});
+
+describe('isPaneChange', () => {
+  it('分割の形で一覧 ↔ 詳細・詳細 ↔ 詳細は右だけの替わり', () => {
+    expect(isPaneChange('wide', LIST, B)).toBe(true);
+    expect(isPaneChange('landscape', A, B)).toBe(true);
+    expect(isPaneChange('wide', B, LIST)).toBe(true);
+  });
+  it('性質: 縦の形・分割でない画面が片方でもあれば右だけの替わりでない', () => {
+    for (const f of FORMS)
+      for (const x of [LIST, A, ...OTHERS])
+        for (const y of [LIST, B, ...OTHERS]) {
+          const want = f !== 'compact' && isSplitRoute(x) && isSplitRoute(y);
+          expect(isPaneChange(f, x, y)).toBe(want);
+        }
+  });
+});
+
+describe('splitDeleteNav（例 10・11）', () => {
+  it('/trades で消したらその場', () => {
+    expect(splitDeleteNav(LIST)).toBe('stay');
+  });
+  it('/trades/b で消したら /trades へ戻る', () => {
+    expect(splitDeleteNav(B)).toBe('back');
+  });
+});

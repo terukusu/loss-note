@@ -154,6 +154,12 @@ body {
   padding-top: 0;
 }
 
+/* 中身の列は列の幅のコンテナ（col。#135）: 画面の中の並びの段（判定のカードの損益の行・答えの札・欄の 2 つ並び）を、窓でなく
+   この列の幅で決める（取引のタブの分割の列・記録するの右の列も col。trades.css・record.css）。入口の画面（中身の幅で決まる）は除く */
+.content:not(.content--center) {
+  container: col / inline-size;
+}
+
 .content--center {
   min-height: 100dvh;
   justify-content: center;
@@ -726,6 +732,22 @@ body:has(.shell--bare) {
 
 :root[data-form="landscape"] :is(.content--push, .content--sheet) {
   padding-top: calc(var(--safe-top) + var(--sp-2));
+}
+
+/* 取引のタブの分割（#135）: 中身の面いっぱい（左右の余白の内側）。`/trades/{id}` も根の `/trades` と同じ上の余白（右だけ替わる
+   ので、一覧の位置を動かさない） */
+:root:is([data-form="landscape"], [data-form="wide"]) .content--split {
+  max-width: none;
+  padding-top: calc(var(--safe-top) + var(--sp-8));
+}
+
+:root[data-form="landscape"] .content--split {
+  padding-top: calc(var(--safe-top) + var(--sp-4));
+}
+
+/* 記録する・編集の全画面のシート（#135・#38）: 広い形は 2 列の分だけ 1200px まで（右の列 420px に判定と ［記録する］） */
+:root[data-form="wide"] .content--sheet {
+  --content-max: 1200px;
 }
 
 /* 横と広いの画面ごとの帯は、中身の先頭の題の行（貼り付けない・面を敷かない） */

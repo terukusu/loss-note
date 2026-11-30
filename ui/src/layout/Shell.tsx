@@ -41,6 +41,8 @@ export interface ShellProps {
    * 固定し、画面ごとの帯はその分だけ右を空ける。横・広いはレール・サイドバーの下の端（layout.css。#134）
    */
   readonly ai?: ComponentChildren;
+  /** 取引のタブを一覧と詳細の分割で描いている（#135。中身の面いっぱい・`/trades/{id}` でも根と同じ余白） */
+  readonly split?: boolean;
 }
 
 function Brand() {
@@ -134,6 +136,7 @@ export function Shell({
   recordDraft,
   rootbar,
   ai,
+  split,
 }: ShellProps) {
   if (route.name === 'login' || bare) {
     return (
@@ -177,7 +180,7 @@ export function Shell({
           {ai ? <div class="apphead__ai">{ai}</div> : null}
         </div>
       </header>
-      <main id="main" class={`content content--${kind}`}>
+      <main id="main" class={`content content--${kind}${split ? ' content--split' : ''}`}>
         {children}
       </main>
       {toast ?? null}

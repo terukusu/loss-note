@@ -40,6 +40,7 @@ import {
   MiniCharts,
   PartTitle,
   partIds,
+  RecordAside,
   SummaryCard,
   VerdictLineButton,
 } from '../components/RecordParts';
@@ -699,6 +700,29 @@ function TradeEditBody(p: TradeEditViewProps) {
   const account = findAccount(accountId, state.accounts);
   const line = editVerdictLine(read, state.preview, errorLabels);
   const status = line.kind === 'status' ? line.text : submitStatus(read, errorLabels);
+  // 判定のカード（下のシートと、横・広いの 2 列の右の列で同じ中身。見出しの ID だけ分ける。#135・#38）
+  const verdict = (titleId?: string) => (
+    <Verdict
+      {...(titleId ? { titleId } : {})}
+      summary={state.preview}
+      side={read.option?.autoSide ?? d.side ?? 'L'}
+      pending={state.preview.judgment === undefined}
+      hasErrors={errorFields.length > 0}
+      before={state.before}
+      legsEdited={read.option?.legsEdited === true}
+      addedNotSummed={read.option?.addedNotSummed === true}
+      note={editValuesNote(refresh)}
+      {...(offer?.nearVerdict && !refresh
+        ? {
+            asideAction: (
+              <Button variant="secondary" onClick={() => p.onRecalcNow?.()}>
+                {RESNAPSHOT_LABEL}
+              </Button>
+            ),
+          }
+        : {})}
+    />
+  );
   return (
     <form
       class="record record--one record--edit"
@@ -906,25 +930,7 @@ function TradeEditBody(p: TradeEditViewProps) {
           title="判定"
           onDismiss={() => openSheet(null)}
         >
-          <Verdict
-            summary={state.preview}
-            side={read.option?.autoSide ?? d.side ?? 'L'}
-            pending={state.preview.judgment === undefined}
-            hasErrors={errorFields.length > 0}
-            before={state.before}
-            legsEdited={read.option?.legsEdited === true}
-            addedNotSummed={read.option?.addedNotSummed === true}
-            note={editValuesNote(refresh)}
-            {...(offer?.nearVerdict && !refresh
-              ? {
-                  asideAction: (
-                    <Button variant="secondary" onClick={() => p.onRecalcNow?.()}>
-                      {RESNAPSHOT_LABEL}
-                    </Button>
-                  ),
-                }
-              : {})}
-          />
+          {verdict()}
         </Sheet>
 
         <Sheet
@@ -943,6 +949,11 @@ function TradeEditBody(p: TradeEditViewProps) {
       </fieldset>
 
       <div class="record__submit record__submit--bar edit__submit">
+        {/* 横・広いの 2 列の右の列（#135。縦の形は CSS で隠す） */}
+        <RecordAside
+          verdict={verdict('edit-aside-verdict-title')}
+          status={line.kind === 'status' ? status : null}
+        />
         {state.error ? (
           <div class="notice notice--error" role="alert">
             <p>{state.error}</p>

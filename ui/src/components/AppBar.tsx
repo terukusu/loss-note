@@ -39,7 +39,8 @@ export function BackButton({ back }: { readonly back: BackTarget }) {
 }
 
 export interface TopBarProps {
-  readonly back: BackTarget;
+  /** null = 戻るを置かない（取引のタブの分割の右の詳細。一覧が左に見えている。#135） */
+  readonly back: BackTarget | null;
   readonly title: string;
   /** 帯の右の操作（［編集］など） */
   readonly actions?: ComponentChildren;
@@ -48,9 +49,7 @@ export interface TopBarProps {
 export function TopBar(p: TopBarProps) {
   return (
     <header class="appbar">
-      <div class="appbar__start">
-        <BackButton back={p.back} />
-      </div>
+      <div class="appbar__start">{p.back ? <BackButton back={p.back} /> : null}</div>
       <h1 class="appbar__title" tabIndex={-1}>
         {p.title}
       </h1>

@@ -1549,3 +1549,48 @@ describe('1 つ下と同じ行き先へは積まずに戻る（#326・規則 B2�
     expect(backTargetOf(nav, '/trades').label).toBe('取引');
   });
 });
+
+describe('取引のタブの分割で行を押す（#135・ui-guidelines 9.7 の 7。例 6〜8）', () => {
+  it('例 6・7: /trades から押すと積み、/trades/{id} から押すと置き換える。戻ると /trades', () => {
+    const b = new MarkBrowser('/');
+    const nav = createNavigator(b, PROD);
+    nav.tab('trades');
+    nav.push('/trades/b');
+    expect(b.stack).toEqual(['/', '/trades', '/trades/b']);
+    const len = b.entries.length;
+    nav.push('/trades/c', { replace: true });
+    expect(b.stack).toEqual(['/', '/trades', '/trades/c']);
+    expect(b.entries.length).toBe(len);
+    expect(nav.current.via).toBe('replace');
+    expect(nav.current.mark).toEqual({
+      depth: 2,
+      tab: 'trades',
+      stack: ['/', '/trades', '/trades/c'],
+    });
+    b.back();
+    expect(nav.current.route).toEqual({ name: 'trades' });
+  });
+
+  it('例 8: 直接開いた /trades/b で行を押す（置き換え）: 印の無い起動の組み直しを捨てずに [/, /trades, /trades/c]', () => {
+    const b = new MarkBrowser('/trades/b');
+    const nav = createNavigator(b, PROD);
+    nav.push('/trades/c', { replace: true });
+    expect(b.stack).toEqual(['/', '/trades', '/trades/c']);
+    expect(nav.current.mark.depth).toBe(2);
+  });
+
+  it('殻への知らせは置き換え（動きなし）', () => {
+    const seen: string[] = [];
+    const b = new MarkBrowser('/');
+    const nav = createNavigator(b, PROD, {
+      transition: (c: { via: string }, update: () => void) => {
+        seen.push(c.via);
+        update();
+      },
+    });
+    nav.tab('trades');
+    nav.push('/trades/b');
+    nav.push('/trades/c', { replace: true });
+    expect(seen.at(-1)).toBe('replace');
+  });
+});

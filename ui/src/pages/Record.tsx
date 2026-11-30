@@ -49,6 +49,7 @@ import {
   MiniChart,
   MiniCharts,
   partIds,
+  RecordAside,
   SummaryCard,
   VerdictLineButton,
 } from '../components/RecordParts';
@@ -1172,6 +1173,8 @@ const SUBMIT_ID = 'record-submit';
 const STATEMENT_FILE_ID = 'record-statement-file';
 const STATEMENT_NOTICE_ID = 'record-statement-notice';
 const VERDICT_HINT_ID = 'record-verdict-hint';
+/** 横・広いの 2 列の右の列の判定のカードの見出し（下のシートの判定と ID を分ける。#135） */
+const ASIDE_VERDICT_TITLE_ID = 'record-aside-verdict-title';
 const STATEMENT_TITLE_ID = 'record-statement-title';
 /** 明細の行の動きの印を外すまでの時間（動きは --dur-base = 200ms 以下。animationend が来なかったときの保険。#166） */
 const READ_FLASH_CLEAR_MS = 600;
@@ -1461,6 +1464,17 @@ function RecordForm(p: RecordViewProps) {
   const choice = accountChoiceKind(state.accounts.length);
   const add = state.addAccount;
   const stage = stageOf(state);
+  // 判定のカード（下のシートと、横・広いの 2 列の右の列で同じ中身。#135・#38）
+  const verdictProps = {
+    summary: read.preview,
+    side: read.option?.autoSide ?? side ?? 'L',
+    ...(accountLine === undefined ? {} : { account: accountLine }),
+    pending: read.preview.judgment === undefined,
+    hasErrors: errorFields.length > 0,
+    hint: reason,
+    chartConflict: conflict?.verdictLine ?? null,
+  };
+  const bandStatus = line.kind === 'status' ? line.text : submitStatus(read, errorLabels);
 
   return (
     <form
@@ -1723,16 +1737,7 @@ function RecordForm(p: RecordViewProps) {
           title="判定"
           onDismiss={() => openSheet(null)}
         >
-          <Verdict
-            summary={read.preview}
-            side={read.option?.autoSide ?? side ?? 'L'}
-            {...(accountLine === undefined ? {} : { account: accountLine })}
-            pending={read.preview.judgment === undefined}
-            hasErrors={errorFields.length > 0}
-            hint={reason}
-            hintId={VERDICT_HINT_ID}
-            chartConflict={conflict?.verdictLine ?? null}
-          />
+          <Verdict {...verdictProps} hintId={VERDICT_HINT_ID} />
         </Sheet>
       </fieldset>
 
@@ -1740,11 +1745,22 @@ function RecordForm(p: RecordViewProps) {
         <StageInputFoot {...p} />
       ) : (
         <div class="record__submit record__submit--bar">
+          {/* 横・広いの 2 列の右の列（#135・#38。縦の形は CSS で隠す = 下の帯の 1 行と判定のシートのまま）。DOM は形によらず同じ */}
+          <RecordAside
+            verdict={
+              <Verdict
+                {...verdictProps}
+                titleId={ASIDE_VERDICT_TITLE_ID}
+                hintId={`${ASIDE_VERDICT_TITLE_ID}-hint`}
+              />
+            }
+            status={line.kind === 'status' ? bandStatus : null}
+          />
           <SaveError {...p} />
           <VerdictLineButton
             id={VERDICT_LINE_ID}
             line={line}
-            status={line.kind === 'status' ? line.text : submitStatus(read, errorLabels)}
+            status={bandStatus}
             disabled={saving}
             onOpen={() => openSheet({ kind: 'verdict' })}
           />

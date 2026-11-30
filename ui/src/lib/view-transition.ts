@@ -2,7 +2,10 @@
 // 包む。種類は screen-motion.ts の純関数で決め、<html data-motion> に写してから startViewTransition を始め、終わったら外す。
 // 新しい画面の撮影は App が描き終えた（見出しへのフォーカスとスクロールの位置を決めた）ときに解ける Promise の後
 // （Preact には flushSync が無い）。動きを減らす設定・View Transitions が無いブラウザ・none では update() だけ（今の即時の差し替え）
+import type { FormFactor } from './form-factor';
+import { readForm } from './form-factor-watch';
 import { type Motion, motionOf, type ScreenChange } from './screen-motion';
+import { isPaneChange } from './split-view';
 
 /** startViewTransition の返す値の最小限 */
 export interface TransitionHandle {
@@ -21,6 +24,8 @@ export interface MotionEnv {
   mark(motion: Motion | null): void;
   /** ms 後に呼ぶ（描き終わりの知らせが来ないときの保険） */
   defer(fn: () => void, ms: number): void;
+  /** 今の画面の形（<html data-form>。取引のタブの分割の右だけの替わりを動かさない。#135。無ければ縦） */
+  form?(): FormFactor | null;
 }
 
 export interface ScreenMotion {
@@ -63,7 +68,8 @@ export function createScreenMotion(env: MotionEnv): ScreenMotion {
     run(change, update, target) {
       const seq = ++next;
       order.set(target, seq);
-      const motion = motionOf(change);
+      const pane = isPaneChange(env.form?.(), change.from.route, change.to.route);
+      const motion = motionOf(pane ? { ...change, pane } : change);
       if (motion === 'none' || env.reduced()) {
         update();
         return;
@@ -123,6 +129,7 @@ export function windowMotionEnv(win: Window): MotionEnv {
       return typeof d.startViewTransition === 'function' ? d.startViewTransition(update) : null;
     },
     reduced: () => query?.matches === true,
+    form: () => readForm(doc.documentElement),
     mark: (motion) => {
       if (motion) doc.documentElement.setAttribute('data-motion', motion);
       else doc.documentElement.removeAttribute('data-motion');

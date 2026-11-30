@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
 import { LEG_ERROR_ID, LegList } from '../../ui/src/components/LegList';
 import { numberFieldKeyOf, unlockKeyOf } from '../../ui/src/components/NumberField';
-import { SummaryCard } from '../../ui/src/components/RecordParts';
+import { RecordAside, SummaryCard } from '../../ui/src/components/RecordParts';
 import { LossPlanField } from '../../ui/src/components/TradeFields';
 import { CHART_READ_MARK, CHART_READ_MSG, CHART_READ_NOTICE } from '../../ui/src/lib/chart-read';
 import { GLOSSARY } from '../../ui/src/lib/glossary';
@@ -80,6 +80,8 @@ function expand(v: unknown): Node[] {
   if (typeof v === 'string' || typeof v === 'number') return [String(v)];
   if (Array.isArray(v)) return v.flatMap(expand);
   const vn = v as VNode<Record<string, unknown>>;
+  // 横・広いの 2 列の右の列（#135）は縦の形では CSS で隠れる。縦の形の木として読む（中身は record-aside.test.tsx）
+  if (vn.type === (RecordAside as unknown)) return [];
   const tip = closedInfoTip(vn);
   if (tip) return expand(tip);
   if (typeof vn.type === 'function') {

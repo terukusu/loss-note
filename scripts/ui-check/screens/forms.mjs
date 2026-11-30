@@ -157,6 +157,30 @@ async function measurePage(p, pg, w, h, bad) {
 /** 開発サーバーの URL（measurePage が使う） */
 let base_ = '';
 
+/** 2 列の右の列と左の列の位置（記録する・編集。#135） */
+function twoCols(page, prefix) {
+  return page.evaluate((pre) => {
+    const r = (q) => {
+      const e = document.querySelector(q);
+      if (!e) return null;
+      const b = e.getBoundingClientRect();
+      const cs = getComputedStyle(e);
+      if (b.width === 0 || b.height === 0 || cs.display === 'none') return null;
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+    };
+    return {
+      fields: r(`form.record .record__fields`),
+      verdict: r(`#${pre}-aside-verdict-title`),
+      card: r(`.record__aside .verdict`),
+      submit: r(`#${pre}-submit`),
+      line: r(`#${pre}-verdict-line`),
+      vh: window.innerHeight,
+      vw: document.documentElement.clientWidth,
+      over: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  }, prefix);
+}
+
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq } = kit;
   base_ = base;
@@ -443,5 +467,202 @@ export async function flows(kit) {
       }
     }
     return out.join('・');
+  });
+
+  // FF8（#135 AC-1・AC-2）: 横・広いの記録する画面の 2 段目と編集の画面は 2 列（判定のカードと ［記録する］ / ［保存］ が欄の右・
+  // 開いた直後に窓の中）。縦は右の列が見えず、下の帯の判定の 1 行のまま
+  await check('FF8', async () => {
+    const out = [];
+    const bad = [];
+    for (const [w, h] of [
+      [844, 390],
+      [932, 430],
+      [1280, 800],
+      [1440, 900],
+      [390, 844],
+      [768, 1024],
+    ]) {
+      const { c, p, errors } = await newPage(browser, signedIn, w, h);
+      try {
+        for (const [path, h1, pre] of [
+          ['/record', '記録する', 'record'],
+          ['/trades/x-d1/edit', '取引を編集', 'edit'],
+        ]) {
+          await p.goto(base + path);
+          await waitReady(p, h1);
+          if (pre === 'record') await toReview(p);
+          await settle(p);
+          const g = await twoCols(p, pre);
+          const where = `${w}x${h} ${path}`;
+          if (g.over > 0) bad.push(`${where}: 横スクロール ${g.over}px`);
+          const two = w > h;
+          if (two) {
+            if (!g.card || !g.submit || !g.fields) {
+              bad.push(`${where}: 右の列が無い`);
+              continue;
+            }
+            if (g.card.left < g.fields.right - 0.5)
+              bad.push(
+                `${where}: 判定のカードが欄の右に無い（${g.card.left} < ${g.fields.right}）`,
+              );
+            if (g.verdict.top < 0 || g.verdict.bottom > g.vh)
+              bad.push(`${where}: 判定の見出しが窓の外`);
+            if (g.submit.bottom > g.vh + 0.5 || g.submit.top < 0)
+              bad.push(`${where}: ボタンが窓の外（${Math.round(g.submit.bottom)}/${g.vh}）`);
+            if (g.line) bad.push(`${where}: 判定の 1 行が見える`);
+          } else {
+            if (g.card) bad.push(`${where}: 縦なのに右の列の判定のカードが見える`);
+            if (!g.line) bad.push(`${where}: 縦の判定の 1 行が無い`);
+          }
+          if (opts.shots)
+            await p.screenshot({
+              path: join(opts.shots, `${w}x${h}-dark-form-2col-${pre}.png`),
+            });
+        }
+        for (const e of errors) bad.push(`${w}x${h}: ページのエラー ${e}`);
+        out.push(`${w}x${h} ${w > h ? '2 列' : '1 列'}`);
+      } finally {
+        await c.close();
+      }
+    }
+    for (const x of bad) console.log(`    ${x}`);
+    if (bad.length > 0) throw new Error(`${bad.length} 件: ${bad.slice(0, 6).join(' / ')}`);
+    return out.join('・');
+  });
+
+  // FF9（#135 AC-3〜AC-6）: 横・広いの取引のタブは一覧と詳細の分割。/trades の右は先頭の取引、行を押すと右だけ替わり（一覧の
+  // 位置・履歴の深さは 1 列と同じ）、フォーカスは詳細の見出し。縦に替えると詳細だけ（‹ 取引）
+  await check('FF9', async () => {
+    const out = [];
+    for (const [w, h] of [
+      [1440, 900],
+      [844, 390],
+    ]) {
+      const { c, p, errors } = await newPage(browser, signedIn, w, h);
+      try {
+        const st = () =>
+          p.evaluate(() => {
+            const list = document.querySelector('.split__list')?.getBoundingClientRect();
+            const pane = document.querySelector('.split__detail');
+            const pr = pane?.getBoundingClientRect();
+            const cur = [...document.querySelectorAll('a.traderow[aria-current="true"]')].map((a) =>
+              a.getAttribute('href'),
+            );
+            return {
+              path: location.pathname,
+              len: history.length,
+              depth: history.state?.appDepth ?? null,
+              y: Math.round(window.scrollY),
+              split: !!pane,
+              listRight: list?.right ?? null,
+              paneLeft: pr?.left ?? null,
+              title: pane?.querySelector('h1')?.textContent ?? null,
+              back: !!pane?.querySelector('.appbar__back'),
+              focus:
+                document.activeElement?.closest?.('[data-pane="detail"]') !== null &&
+                document.activeElement?.tagName === 'H1',
+              cur,
+              over: document.documentElement.scrollWidth - window.innerWidth,
+            };
+          });
+        await p.goto(`${base}/`);
+        await waitReady(p, 'ホーム');
+        await p.locator('#appnav-trades').click();
+        await waitReady(p, '取引');
+        await p.locator('.split__detail h1').first().waitFor({ timeout: 15000 });
+        await settle(p);
+        const rows = p.locator('a.traderow');
+        const firstHref = await rows.first().getAttribute('href');
+        let s0 = await st();
+        const where = `${w}x${h}`;
+        if (!s0.split) throw new Error(`${where}: /trades が分割でない`);
+        if (s0.paneLeft < s0.listRight - 0.5) throw new Error(`${where}: 詳細が一覧の右に無い`);
+        if (s0.back) throw new Error(`${where}: 分割の詳細に ‹ 取引 がある`);
+        expectEq(s0.cur.join(','), firstHref, `${where} /trades の現在の印 = 先頭の行`);
+        if (s0.over > 0) throw new Error(`${where}: 横スクロール ${s0.over}px`);
+        await p.evaluate(() => window.scrollTo(0, 120));
+        await settle(p);
+        s0 = await st();
+        const third = await rows.nth(2).getAttribute('href');
+        await rows.nth(2).click();
+        await p.waitForFunction((h) => location.pathname === h, third);
+        await settle(p);
+        const s1 = await st();
+        expectEq(s1.depth, 2, `${where} 1 つ目の行の後の深さ`);
+        expectEq(s1.len, s0.len + 1, `${where} 1 つ目の行で積む`);
+        if (Math.abs(s1.y - s0.y) > 1)
+          throw new Error(`${where}: 一覧の位置が動いた ${s0.y} → ${s1.y}`);
+        expectEq(s1.focus, true, `${where} フォーカスが詳細の見出し`);
+        expectEq(s1.cur.join(','), third, `${where} 現在の印`);
+        const fourth = await rows.nth(3).getAttribute('href');
+        await rows.nth(3).click();
+        await p.waitForFunction((h) => location.pathname === h, fourth);
+        await settle(p);
+        const s2 = await st();
+        expectEq(s2.len, s1.len, `${where} 詳細から押すと置き換える`);
+        expectEq(s2.depth, 2, `${where} 置き換えの後の深さ`);
+        await p.goBack();
+        await p.waitForFunction(() => location.pathname === '/trades');
+        await settle(p);
+        const s3 = await st();
+        expectEq(s3.cur.join(','), firstHref, `${where} 戻った /trades の右 = 先頭`);
+        // 縦に替える（/trades/{id}）: 詳細だけ・‹ 取引 で一覧へ
+        await rows.nth(1).click();
+        const second = await rows.nth(1).getAttribute('href');
+        await p.waitForFunction((h) => location.pathname === h, second);
+        await p.setViewportSize({ width: 390, height: 844 });
+        await settle(p);
+        await p.waitForTimeout(300);
+        const s4 = await st();
+        expectEq(s4.split, false, `${where} → 390x844 で分割が外れる`);
+        await p.locator('main .appbar__back').first().click();
+        await waitReady(p, '取引');
+        expectEq(await p.evaluate(() => location.pathname), '/trades', `${where} ‹ で一覧`);
+        expectEq(errors.length, 0, `${where} のページのエラー`);
+        if (opts.shots)
+          await p.screenshot({ path: join(opts.shots, `${where}-dark-form-split.png`) });
+        out.push(`${where} 積む → 置き換え → 戻ると先頭・縦で詳細だけ`);
+      } finally {
+        await c.close();
+      }
+    }
+    return out.join('・');
+  });
+
+  // FF10（#135 AC-8・9.6）: 横 844×390 の 2 列の記録するで LC にフォーカスしてキーボードの状態（窓が 844×200 に縮む）にしても、
+  // 形は横のまま・右の列は貼り付いたまま ［記録する］ が窓の中・LC の欄も窓の中
+  await check('FF10', async () => {
+    const { c, p } = await newPage(browser, signedIn, 844, 390);
+    try {
+      await p.goto(`${base}/record`);
+      await waitReady(p, '記録する');
+      await toReview(p);
+      await p.locator('#record-lc').focus();
+      await p.setViewportSize({ width: 844, height: 200 });
+      await settle(p);
+      await p.waitForTimeout(500);
+      const g = await p.evaluate(() => {
+        const r = (q) => document.querySelector(q)?.getBoundingClientRect();
+        const bar = document.querySelector('.record__submit--bar');
+        return {
+          form: document.documentElement.getAttribute('data-form'),
+          kb: document.documentElement.getAttribute('data-keyboard'),
+          pos: bar ? getComputedStyle(bar).position : null,
+          lc: r('#record-lc'),
+          submit: r('#record-submit'),
+          vh: window.innerHeight,
+        };
+      });
+      expectEq(g.form, 'landscape', '844x200 の形');
+      expectEq(g.kb, 'resize', 'キーボードの印');
+      expectEq(g.pos, 'sticky', '右の列の帯');
+      if (g.lc.top < 0 || g.lc.bottom > g.vh)
+        throw new Error(`LC の欄が窓の外（${g.lc.top}〜${g.lc.bottom}）`);
+      if (g.submit.top < 0 || g.submit.bottom > g.vh + 0.5)
+        throw new Error(`［記録する］ が窓の外（${g.submit.top}〜${g.submit.bottom}）`);
+      return `844x200: 横のまま・右の列は貼り付き・LC と ［記録する］ が窓の中`;
+    } finally {
+      await c.close();
+    }
   });
 }

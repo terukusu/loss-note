@@ -42,15 +42,18 @@ export interface ScreenChange {
   readonly via: MotionVia;
   /** via が pop のときの出どころ（ほかは null） */
   readonly cause: PopCause | null;
+  /** 取引のタブの分割の中で右だけが替わる（#135。split-view.ts の isPaneChange）。動かさない */
+  readonly pane?: boolean;
 }
 
 /**
- * 移りの動き（9.8）。順に: 開いた・置き換え・先頭へ送る・同じ URL・ログインの画面との間は動かさない → 戻る / 進むは端末が
+ * 移りの動き（9.8）。順に: 開いた・置き換え・先頭へ送る・分割の右だけの替わり（#135）・同じ URL・ログインの画面との間は動かさない → 戻る / 進むは端末が
  * 動きを付けた・付けたか分からないなら動かさない（二重の動きにしない）→ 全画面のシートへ入る = up・出る = down → タブの
  * 切り替え = fade → 深さが増えた = forward・減った = back・同じ = fade
  */
 export function motionOf(c: ScreenChange): Motion {
   if (c.via === 'init' || c.via === 'replace' || c.via === 'retap') return 'none';
+  if (c.pane === true) return 'none';
   if (c.from.href === c.to.href) return 'none';
   const from = screenKindOf(c.from.route);
   const to = screenKindOf(c.to.route);

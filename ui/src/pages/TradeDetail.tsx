@@ -108,6 +108,7 @@ import {
 import { tradeEmotionHref } from '../lib/review-trades';
 import { type Navigator, NavigatorContext } from '../lib/router';
 import { FROM_LABEL, screenLabel, titleOf } from '../lib/routes';
+import { splitDeleteNav } from '../lib/split-view';
 import { browserCodec } from '../lib/statement-image';
 import {
   type ChartView,
@@ -139,16 +140,22 @@ export function notFoundState(): JSX.Element {
   );
 }
 
-export function TradeDetail({ id }: { readonly id: string }) {
-  return <TradeDetailScreen id={id} notFound={notFoundState()} />;
+/**
+ * pane = 取引のタブの分割の右（#135・9.5）: 「‹ 取引」を置かない（一覧が左に見えている）。消した後は split-view.ts の
+ * splitDeleteNav（`/trades` ではその場 = 右が次の先頭に替わる、`/trades/{id}` では `/trades` へ戻る）
+ */
+export function TradeDetail({ id, pane }: { readonly id: string; readonly pane?: boolean }) {
+  return <TradeDetailScreen id={id} notFound={notFoundState()} pane={pane === true} />;
 }
 
 function TradeDetailScreen({
   id,
   notFound,
+  pane,
 }: {
   readonly id: string;
   readonly notFound: JSX.Element;
+  readonly pane: boolean;
 }) {
   const controller = useMemo(
     () =>
@@ -270,7 +277,7 @@ function TradeDetailScreen({
     <TradeDetailView
       id={id}
       onInterview={chatHost ? () => chatHost.interview() : undefined}
-      back={backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)}
+      back={pane ? null : backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)}
       state={state}
       sheet={sheet}
       onSheet={onSheet}
@@ -329,6 +336,7 @@ function TradeDetailScreen({
         if (state.phase === 'ready') {
           del?.remove(id, shortLabel(state.trade, state.instrumentName));
         }
+        if (pane && nav && splitDeleteNav(nav.current.route) === 'stay') return;
         nav?.back('/trades');
       }}
       onReloadChart={(slot) => {
@@ -376,8 +384,8 @@ export interface TradeDetailViewProps {
   readonly id: string;
   /** ［この取引を振り返る］（#305・8.1 の聞き取り。判定が B・C の取引だけ出す。無ければ出さない） */
   readonly onInterview?: (() => void) | undefined;
-  /** 上の帯の「‹ 前の画面」（無ければ「‹ 取引」で一覧へのリンク） */
-  readonly back?: BackTarget;
+  /** 上の帯の「‹ 前の画面」（省けば「‹ 取引」で一覧へのリンク。null = 置かない = 分割の右。#135） */
+  readonly back?: BackTarget | null;
   readonly state: DetailState;
   readonly hidden: ReadonlySet<string>;
   readonly notFound: JSX.Element;
@@ -435,7 +443,8 @@ export const DETAIL_MORE_ID = 'detail-more';
 /** 上の帯（‹ 前の画面・題・［編集］・「…」）・決済の時刻の行・判定のカード・チャート・次の画面への行・シート（hook を持たない） */
 export function TradeDetailView(p: TradeDetailViewProps) {
   const { state } = p;
-  const back: BackTarget = p.back ?? { label: '取引', href: '/trades' };
+  const back: BackTarget | null =
+    p.back === undefined ? { label: '取引', href: '/trades' } : p.back;
   const plain = <TopBar back={back} title="取引の詳細" />;
   if (p.hidden.has(p.id) || state.phase === 'notFound') {
     return (

@@ -598,6 +598,76 @@
   text-align: right;
 }
 
+/* 「数で見る」の指標のカード（#48・C95）: 名前の列は折り返し、数の列は折らない。360px でも 3 列のまま（横に送らない） */
+.metrics__table {
+  width: 100%;
+  margin-top: var(--sp-2);
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.metrics__table th,
+.metrics__table td {
+  padding: var(--sp-1) 0 var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.metrics__table th:first-child {
+  padding-left: 0;
+}
+
+.metrics__table th {
+  /* 日本語の語の途中で折らない（折れる所は部品が <wbr> で決める）。文字の拡大で入らないときだけ語の中で折る（横に送らない） */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.metrics__table thead th {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.metrics__table tbody th {
+  color: var(--ink-2);
+  font-weight: var(--fw-regular);
+}
+
+.metrics__table td {
+  color: var(--ink);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.metrics__table thead th:not(:first-child) {
+  text-align: right;
+}
+
+.metrics__table .metrics__few {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.metrics .review__note {
+  /* 折るのは空白の所だけ（「期待値 −0.0R」は名前と数の間を詰めない空白で結ぶ）。入らないときだけ語の中で折る */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.metrics__sub {
+  margin-top: var(--sp-3);
+}
+
+.metrics__sizing {
+  margin: var(--sp-1) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+
 @media (max-width: 719.98px) {
   /* 狭い幅は累積の 2 列を外し、主役の「差」を 1 画面目に（日付・銘柄・判定・R・差） */
   .review__table th:nth-child(5),

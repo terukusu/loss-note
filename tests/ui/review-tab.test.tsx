@@ -212,9 +212,11 @@ describe('振り返りの段の並びと中身（S1）', () => {
     expect(text(all(t, hasClass('appbar__back')))).toContain('振り返り');
     expect(all(t, hasClass('appbar__back'))[0]?.props.href).toBe('/review?period=7d');
     expect(text(all(t, hasClass('review__meta')))).toBe('11/13〜11/19 · 7 件');
-    const head = all(t, (e) => e.type === 'th').map(text);
+    // 表の箱の中だけを見る（上の指標のカード（#48）にも表がある）
+    const table = all(t, hasClass('review__table'));
+    const head = all(table, (e) => e.type === 'th').map(text);
     expect(head).toEqual(['日付', '銘柄', '判定', 'R', '実際の累積', '計画どおりの累積', '差']);
-    const rows = all(t, (e) => e.type === 'tbody')
+    const rows = all(table, (e) => e.type === 'tbody')
       .flatMap((b) => all([b], (e) => e.type === 'tr'))
       .map((tr) => all([tr], (e) => e.type === 'td').map(text));
     expect(rows).toHaveLength(6);
@@ -225,6 +227,8 @@ describe('振り返りの段の並びと中身（S1）', () => {
     expect([box.type, box.props.tabIndex]).toEqual(['section', 0]);
     expect(box.props['aria-labelledby']).toBe('review-table-caption');
     expect(text(all(t, (e) => e.type === 'caption'))).toContain('決済の古い順');
+    // 表の上に指標のカード（#48・C95）
+    expect(text(all(t, hasClass('metrics')))).toContain('PF1.091.32');
     // 0 件・読み込み中・失敗は短い文
     const empty = expand(
       <ReviewTableView

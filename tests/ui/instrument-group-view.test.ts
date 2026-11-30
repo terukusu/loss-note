@@ -9,8 +9,11 @@ import {
   underlyingCandidates,
 } from '../../ui/src/lib/instrument-group-view';
 import { findInstrument } from '../../ui/src/lib/instrument-name';
+import { resolveInstrument } from '../../ui/src/lib/instrument-resolve';
+import { createRequest } from '../../ui/src/lib/request';
 import { instrumentDraftOf } from '../../ui/src/lib/settings-form';
 import { tradeRow } from '../../ui/src/lib/trade-view';
+import { createFakeApi } from './helpers/fake-api';
 import { L1, stored } from './helpers/trade-examples';
 
 function inst(id: string, name: string, over: Partial<InstrumentRecord> = {}): InstrumentRecord {
@@ -113,7 +116,8 @@ describe('AC-7: 保存したらどの銘柄と一緒に数えるか', () => {
   });
   it('今は一緒に数えている銘柄を、どれともまとめない値に直すと知らせる', () => {
     const d1 = instrumentDraftOf(X40_U);
-    expect(groupPreview('a', d1, EX1)).toBe('架空指数X と同じ銘柄として数えます');
+    // 保存済みと同じまとまりの間は出さない（N6。一覧の行に出ている）
+    expect(groupPreview('a', d1, EX1)).toBeNull();
     expect(groupPreview('a', { ...d1, priceCurrency: 'USD' }, EX1)).toBe(GROUP_LEAVES);
   });
 });
@@ -123,6 +127,17 @@ describe('KEEP-1: 記録する・直す画面の銘柄の当て方は名前だ�
     const x40 = X40_U;
     expect(findInstrument('架空指数X', [x40])).toBeUndefined();
     expect(findInstrument('架空指数X', EX1)?.id).toBe('b');
+  });
+  it('記録の道: 一覧に「架空指数X」が無ければ、原資産「架空指数X」の X40 に当てず名前だけで足す', async () => {
+    const fake = createFakeApi({ instruments: [X40_U] });
+    const request = createRequest(fake.api);
+    const matched = findInstrument('架空指数X', [X40_U])?.id;
+    const out = await resolveInstrument(request, '架空指数X', matched, [X40_U]);
+    expect(out.id).not.toBe(X40_U.id);
+    expect(fake.calls.filter((c) => c.method === 'POST')).toEqual([
+      expect.objectContaining({ path: '/api/instruments', body: { name: '架空指数X' } }),
+    ]);
+    expect(out.instruments.map((i) => i.name)).toEqual(['X40', '架空指数X']);
   });
 });
 

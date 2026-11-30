@@ -83,7 +83,9 @@ export function instrumentGroups(list: readonly GroupedInstrument[]): Instrument
 }
 
 /** 銘柄の ID → まとまり */
-export function groupIndexOf(groups: readonly InstrumentGroup[]): Map<string, InstrumentGroup> {
+export function instrumentGroupIndexOf(
+  groups: readonly InstrumentGroup[],
+): Map<string, InstrumentGroup> {
   const m = new Map<string, InstrumentGroup>();
   for (const g of groups) for (const id of g.instrumentIds) m.set(id, g);
   return m;
@@ -105,7 +107,7 @@ export function groupByInstrument<T>(
   list: readonly GroupedInstrument[],
 ): GroupedItems<T>[] {
   const groups = instrumentGroups(list);
-  const index = groupIndexOf(groups);
+  const index = instrumentGroupIndexOf(groups);
   const buckets = new Map<string, T[]>();
   const unknown: T[] = [];
   for (const item of items) {

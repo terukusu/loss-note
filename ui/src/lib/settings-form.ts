@@ -256,8 +256,8 @@ export function readAccountCurrency(raw: string): ReadResult<string> {
   return { ok: true, value: c.value };
 }
 
-/** 価格の通貨: 空 = 未設定（null）、英字 3 文字は大文字に */
-function readCurrency(raw: string): ReadResult<string | null> {
+/** 価格の通貨: 空 = 未設定（null）、英字 3 文字は大文字に（銘柄のまとまりのプレビュー（#140）も使う） */
+export function readCurrency(raw: string): ReadResult<string | null> {
   const s = raw.normalize('NFKC').trim();
   if (s === '') return { ok: true, value: null };
   if (!/^[A-Za-z]{3}$/.test(s)) return { ok: false, error: SETTINGS_MSG.currency };

@@ -26,7 +26,7 @@ import { Link } from '../../ui/src/lib/router';
 import { createTradeDetailController } from '../../ui/src/lib/trade-detail-controller';
 import { notFoundState, TradeDetailView } from '../../ui/src/pages/TradeDetail';
 import { TradeEditView } from '../../ui/src/pages/TradeEdit';
-import { account } from './helpers/accounts';
+import { account, defaultAccount } from './helpers/accounts';
 import { createFakeApi } from './helpers/fake-api';
 import { closedInfoTip } from './helpers/info-tip';
 import { blobOf, fakePreview, pngBytes, preparedImage } from './helpers/statement-rows';
@@ -755,5 +755,15 @@ describe('詳細の比較（#131）: detailOffer・?values=current', () => {
     const link = all([sheet], (e) => e.type === 'a')[0] as El;
     expect(link.props.href).toBe('/trades/x1/edit?values=current');
     expect(text(link)).toBe('編集で今の値にする');
+  });
+});
+
+describe('#140 の KEEP-2: 原資産だけを直した銘柄では「今の値と比べる」の違いが 0 件', () => {
+  it('原資産を足した・変えた銘柄でも、比べる値・判定の 前 → 後 は出ない', () => {
+    const accs = [defaultAccount(1_000_000)];
+    expect(detailOffer(X6, [IDX], accs)).toBeNull();
+    for (const underlying of ['架空指数Z', '架空指数A']) {
+      expect(detailOffer(X6, [{ ...IDX, underlying }], accs)).toBeNull();
+    }
   });
 });

@@ -16,7 +16,7 @@ import { SetAddRow, SetRow, SettingsLoad, SettingsNotice } from '../components/S
 import { Sheet } from '../components/Sheet';
 import { TextField } from '../components/TextField';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
-import { groupPreview, groupRowLine, underlyingCandidates } from '../lib/instrument-group-view';
+import { groupPreview, groupRowLines, underlyingCandidates } from '../lib/instrument-group-view';
 import { commitFocusedEntry, notePress, takeSubmit } from '../lib/keyboard-reveal';
 import { NavigatorContext } from '../lib/router';
 import {
@@ -121,6 +121,7 @@ export function SettingsInstrumentsView(p: SettingsInstrumentsViewProps) {
   const rec = ed ? (state.instruments.find((i) => i.id === ed.id) ?? null) : null;
   const sheetOpen = ed !== null || state.addOpen;
   const busy = ed?.saving === true || state.instrumentSaving || state.adding;
+  const rowLines = groupRowLines(state.instruments);
   return (
     <>
       <TopBar back={back} title="銘柄" />
@@ -139,7 +140,7 @@ export function SettingsInstrumentsView(p: SettingsInstrumentsViewProps) {
               <li key={i.id} class="setlist__item">
                 <InstrumentRow
                   rec={i}
-                  group={groupRowLine(i.id, state.instruments)}
+                  group={rowLines.get(i.id) ?? null}
                   busy={busy}
                   onOpen={p.onOpen}
                 />

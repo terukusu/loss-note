@@ -3,14 +3,13 @@
 // `groupPreview`。DOM・通信に触れない純関数
 import {
   type GroupedInstrument,
-  groupIndexOf,
   instrumentGroupKey,
   instrumentGroups,
   underlyingTextOf,
 } from '../../../core/instrument-group';
 import { compareInstruments, nameKey } from '../../../core/instrument-name';
 import type { InstrumentRecord } from '../../../core/record';
-import type { InstrumentDraft } from './settings-form';
+import { type InstrumentDraft, readCurrency } from './settings-form';
 
 /** 画面の言葉（ui-guidelines 8.3。内部の呼び名は「銘柄のまとまり」） */
 export const INSTRUMENT_GROUP_TERM = '同じ銘柄として数える';
@@ -34,11 +33,21 @@ function namesText(names: readonly string[]): string {
  * 1 銘柄だけのまとまり・通貨が未設定の銘柄は null
  */
 export function groupRowLine(id: string, list: readonly InstrumentRecord[]): string | null {
-  const g = groupIndexOf(instrumentGroups(list)).get(id);
-  if (!g || g.instrumentIds.length < 2) return null;
+  return groupRowLines(list).get(id) ?? null;
+}
+
+/** 一覧のすべての行の 1 行（銘柄の ID → 文。出す行だけ）。一覧の描画で 1 回だけ作る */
+export function groupRowLines(list: readonly InstrumentRecord[]): Map<string, string> {
   const byId = new Map(list.map((i) => [i.id, i]));
-  const others = g.instrumentIds.filter((x) => x !== id).map((x) => byId.get(x)?.name ?? '');
-  return `${INSTRUMENT_GROUP_TERM}: ${g.label}（ほかに ${namesText(others)}）`;
+  const out = new Map<string, string>();
+  for (const g of instrumentGroups(list)) {
+    if (g.instrumentIds.length < 2) continue;
+    for (const id of g.instrumentIds) {
+      const others = g.instrumentIds.filter((x) => x !== id).map((x) => byId.get(x)?.name ?? '');
+      out.set(id, `${INSTRUMENT_GROUP_TERM}: ${g.label}（ほかに ${namesText(others)}）`);
+    }
+  }
+  return out;
 }
 
 /**
@@ -64,27 +73,22 @@ export function underlyingCandidates(selfId: string, list: readonly InstrumentRe
   return out;
 }
 
-/** 下書きの価格の通貨（空 = null・形の誤り = undefined。誤りは欄の誤りの文が言うので 1 行を出さない） */
-function draftCurrency(raw: string): string | null | undefined {
-  const s = raw.normalize('NFKC').trim();
-  if (s === '') return null;
-  return /^[A-Za-z]{3}$/.test(s) ? s.toUpperCase() : undefined;
-}
-
 /**
  * 保存したらどの銘柄と一緒に数えるか（AC-7）。編集中の下書きを、ほかの銘柄の今の値と比べる。
  * - 一緒に数える銘柄がある → 「〈名前〉 と同じ銘柄として数えます」
  * - 価格の通貨が未設定で、通貨をそろえれば一緒に数える銘柄がある → GROUP_NEEDS_CURRENCY
  * - 今（保存済み）は一緒に数えている銘柄があるのに、下書きではどれともまとめない → GROUP_LEAVES
- * - それ以外・通貨の形が誤り → null（出さない）
+ * - まとまりが保存済みの値と同じ間・通貨の形が誤り・それ以外 → null（出さない。通貨が未設定の案内は保存済みと同じでも出す）
  */
 export function groupPreview(
   selfId: string,
   draft: Pick<InstrumentDraft, 'name' | 'underlying' | 'productForm' | 'priceCurrency'>,
   list: readonly InstrumentRecord[],
 ): string | null {
-  const currency = draftCurrency(draft.priceCurrency);
-  if (currency === undefined) return null;
+  // 通貨の形が誤りの間は出さない（欄の誤りの文が言う）
+  const read = readCurrency(draft.priceCurrency);
+  if (!read.ok) return null;
+  const currency = read.value;
   const saved = list.find((i) => i.id === selfId);
   const others = [...list].filter((i) => i.id !== selfId).sort(compareInstruments);
   const name = draft.name.trim() !== '' ? draft.name : (saved?.name ?? '');
@@ -105,6 +109,8 @@ export function groupPreview(
     return near ? GROUP_NEEDS_CURRENCY : null;
   }
   const key = instrumentGroupKey(mine);
+  // まとまりが保存済みの値と同じ間は出さない（一覧の行に同じことが出ている。P1）
+  if (saved && key === instrumentGroupKey(saved)) return null;
   const mates = others.filter((o) => instrumentGroupKey(o) === key);
   if (mates.length > 0) return `${namesText(mates.map((o) => o.name))} と同じ銘柄として数えます`;
   const savedMates = saved ? groupRowLine(saved.id, list) : null;

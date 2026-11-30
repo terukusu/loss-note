@@ -425,9 +425,11 @@ export async function reviewGroup(vp, unit) {
           tp,
           path.startsWith('/review/table')
             ? '数で見る'
-            : path.startsWith('/review/trades')
-              ? REVIEW_TRADES_TITLE[slug]
-              : '振り返り',
+            : path.startsWith('/review/notes')
+              ? '気づき'
+              : path.startsWith('/review/trades')
+                ? REVIEW_TRADES_TITLE[slug]
+                : '振り返り',
         );
         await tp.locator(wait).first().waitFor({ timeout: 15000 });
         if (after) await after(tp);

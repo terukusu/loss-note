@@ -46,6 +46,11 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 メンバーの向きを変えると 409 ``inPositionGroup``、ほかの欄ならまとまりの時刻の写しを直す。取引の DELETE はまとまりから
 外し、役割の組が崩れたらまとまりを消して残りの逆参照も外す。決済の時刻の範囲の一覧は、時刻の写しの幅が範囲と重なる
 まとまり ``positionGroups`` と範囲の外のメンバーの取引 ``groupMembers`` も返す（6.5）。
+
+気づき（Issue #86・設計書 C96・4.4・ADR-0031）: ``users/{uid}/notes/{id}``。入口は ``GET`` / ``POST /api/notes``・
+``PUT`` / ``DELETE /api/notes/{id}``。本文 ``{date, text, tradeIds}``。結ぶ取引は本人の今ある取引だけ（無い・ほかの
+利用者の取引は 404 で何も書かない）。取引の文書は書かない（取引の削除・PUT の経路は変えない）。一覧は日付の新しい順で、
+結ぶ取引のうち今あるものを ``trades`` に一覧の API と同じ形で添える（消えた取引は画面が数える）。
 """
 
 from collections.abc import Callable
@@ -62,6 +67,7 @@ from loss_note_api import (
     chat,
     emotion_tags,
     export,
+    notes,
     position_groups,
     reflection,
     schema,
@@ -772,6 +778,75 @@ def make_blueprint(
             return error(404, "not_found")
         return Response(status=204)
 
+    # ── 気づき（Issue #86・C96・ADR-0031）──
+    # 読む・書くのは本人の users/{uid} の下だけ。ほかの利用者の気づき・取引は「無い」と同じ 404
+    @bp.get(notes.PATH)
+    def list_notes():
+        got = store.list_notes(g.uid, notes.MAX_LIST + 1)
+        items = sorted(got, key=notes.sort_key)
+        truncated = len(items) > notes.MAX_LIST
+        items = items[: notes.MAX_LIST]
+        ids = notes.referenced_ids(items)
+        found = sorted(store.get_trades(g.uid, ids), key=trade_sort_key) if ids else []
+        return {
+            "items": [notes.note_response(nid, doc) for nid, doc in items],
+            "trades": [trade_response(tid, doc) for tid, doc in found],
+            "truncated": truncated,
+        }
+
+    def read_note_body() -> tuple[dict | None, Response | None]:
+        body, err = read_body()
+        if err:
+            return None, err
+        value, issues, bad_id = schema.validate_note(body)
+        if bad_id:
+            # 取引の ID の形が崩れている: 経路の ID と同じく、保存先に触れずに「無い」
+            return None, error(404, "not_found")
+        if value is None:
+            return None, invalid(issues)
+        return value, None
+
+    @bp.post(notes.PATH)
+    def create_note():
+        value, err = read_note_body()
+        if err:
+            return err
+        got = store.create_note(g.uid, value["tradeIds"], lambda _prev: notes.build_note(value, clock()))
+        if got is None:
+            # 結ぶ取引が 1 件でも無い（ほかの利用者の取引も「無い」と同じ）: 何も書いていない
+            return error(404, "not_found")
+        res = jsonify(notes.note_response(*got))
+        res.status_code = 201
+        return res
+
+    @bp.put(f"{notes.PATH}/<path:note_id>")
+    def update_note(note_id: str):
+        if not valid_id(note_id):
+            return error(404, "not_found")
+        value, err = read_note_body()
+        if err:
+            return err
+        try:
+            doc = store.update_note(g.uid, note_id, value["tradeIds"],
+                                    lambda prev: notes.build_note(value, clock(), prev))  # fmt: skip
+        except UnknownSchemaVersion:
+            return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
+        if doc is None:
+            return error(404, "not_found")
+        return notes.note_response(note_id, doc)
+
+    @bp.delete(f"{notes.PATH}/<path:note_id>")
+    def delete_note(note_id: str):
+        if not valid_id(note_id):
+            return error(404, "not_found")
+        try:
+            done = store.delete_note(g.uid, note_id)
+        except UnknownSchemaVersion:
+            return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
+        if not done:
+            return error(404, "not_found")
+        return Response(status=204)
+
     # ── 銘柄 ──
     @bp.get("/instruments")
     def list_instruments():
@@ -998,6 +1073,8 @@ def make_blueprint(
             {"hidden": emotion_tags.hidden_of(store.get_emotion_settings(g.uid))},
             [position_groups.group_response(gid, doc)
              for gid, doc in sorted(store.list_position_groups(g.uid, None), key=position_groups.sort_key)],
+            [notes.note_response(nid, doc)
+             for nid, doc in sorted(store.list_notes(g.uid, None), key=notes.sort_key)],
         )
         res = jsonify(body)
         res.headers["Cache-Control"] = "no-store"
@@ -1037,6 +1114,8 @@ def make_unconfigured_blueprint() -> Blueprint:
     @bp.route(EMOTION_SETTINGS_PATH, methods=["GET", "PUT"])
     @bp.route(GROUPS_PATH, methods=["GET", "POST"])
     @bp.route(f"{GROUPS_PATH}/<path:_id>", methods=["PUT", "DELETE"])
+    @bp.route(notes.PATH, methods=["GET", "POST"])
+    @bp.route(f"{notes.PATH}/<path:_id>", methods=["PUT", "DELETE"])
     @bp.route(f"{STATEMENT_PROFILES_PATH}/<path:_id>", methods=["PUT"])
     @bp.route(statement_read.PATH, methods=["POST"])
     @bp.route(chart_read.PATH, methods=["POST"])

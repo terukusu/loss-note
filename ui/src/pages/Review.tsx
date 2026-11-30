@@ -12,12 +12,14 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { InstrumentRecord } from '../../../core/record';
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
+import { RowLink } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { MetricsCard } from '../components/MetricsCard';
 import { PageHeader } from '../components/PageHeader';
 import type { PeriodSheetSlot } from '../components/PeriodPicker';
 import { ReviewSection, type ReviewSlot, ReviewTable } from '../components/ReviewSummary';
 import { type InsightModel, insightModelFor } from '../lib/insight-view';
+import { NOTES_HREF, NOTES_TEXT } from '../lib/notes';
 import {
   type PeriodRange,
   type PeriodSelection,
@@ -302,12 +304,33 @@ export interface ReviewViewProps {
   readonly onRelogin: () => void;
 }
 
-/** 振り返りの 1 本の流れ（hook を持たない。取引が 0 件なら空の状態） */
+/**
+ * 振り返りの 1 本の流れ（hook を持たない。取引が 0 件なら空の状態）。流れの最後（次はの後）に、期間によらない次の画面
+ * 「気づき ›」（#86・C96。取引が 0 件でも出す = 取引と結ばない気づきも書ける）
+ */
 export function ReviewView(p: ReviewViewProps) {
   const { state } = p;
   if (state.phase !== 'ready') return <LoadState {...p} />;
-  if (visibleTrades(state.trades, p.hidden).length === 0) return p.empty;
-  return <ReviewSection {...p.review} />;
+  if (visibleTrades(state.trades, p.hidden).length === 0) {
+    return (
+      <>
+        {p.empty}
+        <NotesLink />
+      </>
+    );
+  }
+  return <ReviewSection {...p.review} tail={<NotesLink />} />;
+}
+
+/** 振り返りの流れの最後の「気づき ›」（#86） */
+export function NotesLink() {
+  return (
+    <div class="review__noteslink">
+      <div class="review__more review__which">
+        <RowLink href={NOTES_HREF}>{NOTES_TEXT.title}</RowLink>
+      </div>
+    </div>
+  );
 }
 
 /** 次の画面「数で見る」（`/review/table?period=…`。上の帯「‹ 振り返り」。戻ると同じ期間の振り返り） */

@@ -42,7 +42,7 @@ export function unitOfPath(path) {
   if (p === '/trades') return 'trades';
   if (p === '/dev/parts') return 'shell';
   if (p === '/review') return 'review';
-  if (p === '/review/table') return 'review-more';
+  if (p === '/review/table' || p === '/review/notes') return 'review-more';
   if (p === '/review/trades') return 'review-insight';
   if (p === '/settings/accounts' || p === '/settings/instruments') return 'settings-accounts';
   if (p === '/settings' || p.startsWith('/settings/')) return 'settings';
@@ -304,6 +304,8 @@ export const CHANGE_RULES = [
     /Review|review|PeriodPicker|period\.ts|DisciplineCurve/,
     () => ['review', 'review-more', 'review-insight', 'home'],
   ],
+  // 気づき（#86）の画面と、その複数行の欄
+  [/lib\/notes|notes\.css|TextField/, () => ['review-more']],
   // なぜ・次はの段は振り返りのタブの根にも出る（#228）
   [/InsightCard|WhyCard|insight-view|StreakCard/, () => ['review', 'review-insight']],
   [

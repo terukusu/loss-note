@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Callable
 from typing import Any
 
-from loss_note_api import emotion_tags, position_groups, reflection
+from loss_note_api import emotion_tags, notes, position_groups, reflection
 
 MAX_ABS = 1e12
 MAX_TIME_MS = 4_102_444_800_000  # 2100-01-01T00:00:00Z
@@ -992,6 +992,85 @@ def validate_position_group(body: Any) -> tuple[dict | None, list[Issue], bool]:
     exit_value = c.field(src, "exit", "", exit_)
     if exit_value not in (MISSING, INVALID) and exit_value:
         out["exit"] = exit_value
+    if c.issues:
+        return None, c.issues, False
+    if bad_id:
+        return None, [], True
+    return out, [], False
+
+
+# ── 気づき（#86・C96・ADR-0031）──────────────────────────────
+
+_NOTE_FIELDS = ("date", "text", "tradeIds")
+_NOTE_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\Z")
+# 日付の範囲（取引の時刻の上限 MAX_TIME_MS = 2100-01-01 と同じ考え。暦にある日だけ）
+_NOTE_DATE_MIN = datetime.date(2000, 1, 1)
+_NOTE_DATE_MAX = datetime.date(2099, 12, 31)
+
+
+def validate_note(body: Any) -> tuple[dict | None, list[Issue], bool]:
+    """``POST /api/notes``・``PUT /api/notes/{id}`` の本文 → ``(値, issues, 取引の ID の形が崩れている)``。
+
+    値は ``{"date": "YYYY-MM-DD", "text": str, "tradeIds": [...]}``。date は暦にある日（2000-01-01〜2099-12-31）。
+    text は改行を ``\\n`` にそろえ、前後の空白を除いて 1〜1,000 字（コードポイント）・改行とタブのほかの制御文字なし
+    （除いた後の値を保存する）。tradeIds は 0〜20 件・重複なし（無ければ空）。取引の ID の形が崩れていれば 3 つ目を
+    True にする（保存先に触れずに 404）。issues は道筋と種類だけ（送った値を映さない）
+    """
+    c = _Checker()
+    src = c.obj(body, "", _NOTE_FIELDS)
+    if src is None:
+        return None, c.issues, False
+    bad_id = False
+
+    def date(v: Any, path: str) -> Any:
+        m = _NOTE_DATE.match(v) if isinstance(v, str) else None
+        try:
+            if m is None:
+                raise ValueError
+            d = datetime.date(int(m[1]), int(m[2]), int(m[3]))
+        except ValueError:
+            c.add(path, "format")
+            return INVALID
+        if not _NOTE_DATE_MIN <= d <= _NOTE_DATE_MAX:
+            c.add(path, "range")
+            return INVALID
+        return v
+
+    body_text = c.text(notes.MAX_TEXT, multiline=True)
+
+    def text(v: Any, path: str) -> Any:
+        if not isinstance(v, str):
+            c.add(path, "type")
+            return INVALID
+        s = v.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not s:
+            c.add(path, "required")
+            return INVALID
+        if any(unicodedata.category(ch) in _LINE_BREAK_CATEGORIES for ch in s):
+            c.add(path, "control")
+            return INVALID
+        return body_text(s, path)
+
+    def trade_ids(v: Any, path: str) -> Any:
+        nonlocal bad_id
+        if not isinstance(v, list):
+            c.add(path, "type")
+            return INVALID
+        if len(v) > notes.MAX_TRADES:
+            c.add(path, "count")
+            return INVALID
+        if any(not isinstance(x, str) or not ID_PATTERN.match(x) for x in v):
+            bad_id = True
+            return INVALID
+        if len(set(v)) != len(v):
+            c.add(path, "duplicate")
+            return INVALID
+        return list(v)
+
+    out: dict = {}
+    _put(out, "date", c.field(src, "date", "", date, required=True))
+    _put(out, "text", c.field(src, "text", "", text, required=True))
+    _put(out, "tradeIds", c.field(src, "tradeIds", "", trade_ids), default=[])
     if c.issues:
         return None, c.issues, False
     if bad_id:

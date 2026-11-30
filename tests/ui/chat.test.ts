@@ -220,6 +220,7 @@ describe('chatPresets（AC-11）', () => {
     'review',
     'reviewTable',
     'reviewTrades',
+    'reviewNotes',
     'trade',
     'tradeEdit',
     'tradeFields',

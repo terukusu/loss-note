@@ -93,3 +93,64 @@ export function TextField(p: TextFieldProps) {
     </div>
   );
 }
+
+export interface TextAreaFieldProps {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+  readonly onInput: (raw: string) => void;
+  readonly rows?: number;
+  readonly hint?: string;
+  readonly error?: string;
+  /** 欄の右下の文字数（「12 / 1,000」）。読み上げは説明に入れない（打つたびに読まない） */
+  readonly count?: string;
+  readonly placeholder?: string;
+  readonly disabled?: boolean;
+}
+
+/**
+ * 複数行の文字の欄（気づきの内容。#86）。TextField と同じ見た目・誤りの出し方。決定キーは改行（送らない）
+ */
+export function TextAreaField(p: TextAreaFieldProps) {
+  const hintId = `${p.id}-hint`;
+  const errorId = `${p.id}-error`;
+  const describedBy = [p.hint ? hintId : '', p.error ? errorId : ''].filter(Boolean).join(' ');
+  return (
+    <div class={p.error ? 'field field--error' : 'field'}>
+      <div class="field__head">
+        <label class="field__label" for={p.id}>
+          <FieldLabelText text={p.label} />
+        </label>
+        {p.count ? (
+          <span class="field__count" aria-hidden="true">
+            {p.count}
+          </span>
+        ) : null}
+      </div>
+      <div class="numfield textfield textfield--area">
+        <textarea
+          id={p.id}
+          class="numfield__input textfield__input textfield__area"
+          rows={p.rows ?? 5}
+          autoComplete="off"
+          value={p.value}
+          placeholder={p.placeholder}
+          disabled={p.disabled}
+          aria-invalid={p.error ? 'true' : undefined}
+          aria-describedby={describedBy || undefined}
+          onInput={(e) => p.onInput(e.currentTarget.value)}
+        />
+      </div>
+      {p.hint ? (
+        <p id={hintId} class="field__hint">
+          {p.hint}
+        </p>
+      ) : null}
+      {p.error ? (
+        <p id={errorId} class="field__error">
+          {p.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}

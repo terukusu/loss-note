@@ -32,6 +32,28 @@ export function reviewStates(recApi) {
     ['/review?period=7d', REVIEW_S1, '.curve', 'review-7d'],
     ['/review?period=1d', REVIEW_S1, '.review__ratecard', 'review-1d'],
     ['/review?period=1m', REVIEW_S1, '.curve', 'review-1m'],
+    // 気づき（#86）: 振り返りの次の画面。結んだ取引の行・消えた取引の件数・長い文の折り返しと、書くシート（候補の取引つき）
+    ['/review/notes', REVIEW_S1, '.notes__card', 'review-notes'],
+    [
+      '/review/notes',
+      REVIEW_S1,
+      '.notes__card',
+      'review-notes-sheet',
+      async (pg) => {
+        await pg.locator('.appbar button', { hasText: '気づき' }).first().click();
+        await pg.locator('dialog.sheet[open] .notesheet__pick').first().waitFor();
+      },
+    ],
+    [
+      '/review/notes',
+      REVIEW_S1,
+      '.notes__card',
+      'review-notes-edit',
+      async (pg) => {
+        await pg.locator('.notes__card button', { hasText: '編集' }).first().click();
+        await pg.locator('dialog.sheet[open] .notesheet__actions').first().waitFor();
+      },
+    ],
     ['/review?period=3m', REVIEW_S1, '.curve', 'review-3m'],
     [
       `/review?period=custom&from=${ymd(today)}&to=${ymd(back5)}`,

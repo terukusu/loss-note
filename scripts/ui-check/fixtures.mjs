@@ -1039,8 +1039,44 @@ export async function waitSaved(p, text) {
   await settleLayers(p);
 }
 
+/**
+ * 気づき（#86）の合成の 3 件（架空の文。振り返りの S1 の取引 rv-1・rv-3 と、消えた取引の ID を結ぶ。1 件は長い文と長い語で
+ * 幅 360px の折り返しを見る）
+ */
+export const FAKE_NOTES = [
+  {
+    id: 'note-1',
+    schemaVersion: 1,
+    date: '2026-11-20',
+    text: '指標の前に入ると LC が滑る。\n発表の 30 分前からは新しく建てない。',
+    tradeIds: ['rv-1', 'rv-3', 'rv-gone'],
+    createdAt: 1800000000000,
+    updatedAt: 1800000000000,
+  },
+  {
+    id: 'note-2',
+    schemaVersion: 1,
+    date: '2026-11-18',
+    text: `${'押し目買いは上位足の流れの向きだけ。'.repeat(12)}\nhttps://example.com/very/long/path/that/should/wrap/inside/the/card/without/horizontal/scroll`,
+    tradeIds: [],
+    createdAt: 1799990000000,
+    updatedAt: 1799990000000,
+  },
+  {
+    id: 'note-3',
+    schemaVersion: 1,
+    date: '2025-12-01',
+    text: '連敗の後はサイズを半分にする。',
+    tradeIds: ['rv-2'],
+    createdAt: 1790000000000,
+    updatedAt: 1790000000000,
+  },
+];
+
 export async function installFakeApi(context, opts = {}) {
   const api = {
+    /** 気づき（#86。形は routes.py の notes の入口） */
+    notes: [...(opts.notes ?? FAKE_NOTES)],
     /** 心理のタグの選択肢に出さないタグ（#163） */
     emotionHidden: [],
     instruments: [FAKE_US30],
@@ -1574,6 +1610,41 @@ export async function installFakeApi(context, opts = {}) {
       }
     }
     if (key === 'GET /api/instruments') return json(route, 200, { items: api.instruments });
+    // 気づき（#86。形は routes.py の list_notes / create_note / update_note / delete_note）
+    if (key === 'GET /api/notes') {
+      const items = [...api.notes].sort(
+        (a, b) => cmp(b.date, a.date) || b.createdAt - a.createdAt || cmp(a.id, b.id),
+      );
+      const ids = new Set(items.flatMap((n) => n.tradeIds));
+      const trades = api.trades.filter((t) => ids.has(t.id));
+      return json(route, 200, { items, trades, truncated: false });
+    }
+    const noteMatch = /^\/api\/notes(?:\/([^/]+))?$/.exec(path);
+    if (noteMatch && req.method() !== 'GET') {
+      api.writes.push({ key, body });
+      const nid = noteMatch[1];
+      const prev = nid ? api.notes.find((n) => n.id === nid) : null;
+      if (nid && !prev) return json(route, 404, { error: 'not_found' });
+      if (req.method() === 'DELETE') {
+        api.notes = api.notes.filter((n) => n.id !== nid);
+        return route.fulfill({ status: 204, body: '' });
+      }
+      const tradeIds = Array.isArray(body?.tradeIds) ? body.tradeIds : [];
+      if (tradeIds.some((id) => !api.trades.some((t) => t.id === id)))
+        return json(route, 404, { error: 'not_found' });
+      clock += 1;
+      const note = {
+        id: prev ? prev.id : `note-${++seq}`,
+        schemaVersion: 1,
+        date: body.date,
+        text: String(body.text ?? '').trim(),
+        tradeIds,
+        createdAt: prev ? prev.createdAt : clock,
+        updatedAt: clock,
+      };
+      api.notes = [...api.notes.filter((n) => n.id !== note.id), note];
+      return json(route, prev ? 200 : 201, note);
+    }
     if (key === 'GET /api/settings') return json(route, 200, settings());
     // 心理のタグの選択肢の設定（#163。形は routes.py の get / put_emotion_settings。丸ごと置き換え）
     if (key === 'GET /api/settings/emotion-tags') {

@@ -178,7 +178,7 @@ describe('PNG と名乗るが中身が文字のファイル', () => {
   });
 });
 
-describe('大きな画像は断らずに縮める（#343・設計書 C93）', () => {
+describe('大きな画像は断らずに縮める（#343・設計書 C94）', () => {
   it('例 #1: PNG 6,000 × 8,000（4,800 万画素）→ 1,500 × 2,000・500,000 B 以下', async () => {
     const codec = fakeCodec(() => 400_000);
     const r = await prepareImage(blobOf(pngBytes(6000, 8000, 12_000_000)), codec);

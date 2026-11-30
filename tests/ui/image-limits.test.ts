@@ -161,7 +161,7 @@ describe('withinLimits（API の check_limits が通すもの）', () => {
 });
 
 describe('tooBigToDecode', () => {
-  it('50 MB 超・見出しで 5,000 万画素超は断る。読めない見出しは大きさだけで見る（#343・C93）', () => {
+  it('50 MB 超・見出しで 5,000 万画素超は断る。読めない見出しは大きさだけで見る（#343・C94）', () => {
     expect(SOURCE_MAX_BYTES).toBe(50_000_000);
     expect(tooBigToDecode(SOURCE_MAX_BYTES + 1, new Uint8Array())).toBe(true);
     expect(tooBigToDecode(1000, pngBytes(10000, 5001, 100))).toBe(true);

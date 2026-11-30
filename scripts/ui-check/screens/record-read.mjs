@@ -150,7 +150,7 @@ export async function flows(kit) {
       const cases = [
         { name: 'E2', spec: { w: 3000, h: 1500, type: 'image/png', noise: true }, ratio: 2 },
         { name: 'E3', spec: { w: 1200, h: 800, type: 'image/jpeg', quality: 0.9 }, ratio: 1.5 },
-        // #343（C93）: 6,000 × 8,000（4,800 万画素）は断らずに縮めて送る
+        // #343（C94）: 6,000 × 8,000（4,800 万画素）は断らずに縮めて送る
         { name: 'BIG', spec: { w: 6000, h: 8000, type: 'image/png' }, ratio: 0.75 },
       ];
       for (const k of cases) {

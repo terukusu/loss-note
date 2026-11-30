@@ -138,6 +138,12 @@ import {
 } from './statement-add-legs';
 import { parseReadResponse, READ_MSG, readFailureOf } from './statement-fill';
 import type { PrepareResult, PreviewHandle } from './statement-image';
+import {
+  createSheetPreviews,
+  type SheetPreview,
+  sheetRemovedNotice,
+  withoutSheet,
+} from './statement-shots';
 import type { TzId } from './statement-tz';
 import { loadChartPreview, tradePath } from './trade-detail-controller';
 import { CHART_PREPARING } from './verdict-notes';
@@ -208,6 +214,11 @@ export interface EditState {
   readonly chartDropped?: number;
   /** チャートの枠で複数枚を選んで、上限・ログイン切れで読まずに入れなかった枚数（#301 のレビュー N4） */
   readonly chartUnread?: number;
+  /**
+   * この編集で ［明細から追加］ で読んだ明細の画像（#339。記憶の中だけ。保存済みの取引の明細の画像は持たない。見せるのは足が
+   * 残っている明細だけ = statement-shots.ts の statementShots）。開き直し・離れたら捨てる
+   */
+  readonly sheetPreviews?: readonly SheetPreview[];
 }
 
 export interface EditController {
@@ -253,6 +264,8 @@ export interface EditController {
   cancelLegRead(): void;
   /** 追加した直後の ［元に戻す］: 追加する前の足・時刻・注文の種類・逆指値を入れたかに戻す（AI へ送らない） */
   undoAddLegs(): void;
+  /** 明細のプレビューの ✕（#339）: その明細から追加した足を取り除く（足の削除と同じ規則）。［元に戻す］ は足の一覧の 1 行 */
+  removeAddedSheet(sheet: number): void;
   /** 足の一覧の知らせと ［元に戻す］ を消す（編集の画面を離れた。足は画面の足のカードにある・#281。読み取り中は続ける） */
   dismissLegAdd(): void;
   dispose(): void;
@@ -321,6 +334,11 @@ export function createEditController(deps: {
   let legAbort: AbortController | null = null;
   /** 追加した明細の数（追加した足の LegRead.sheet の通し番号） */
   let legSheets = 0;
+  /** ［明細から追加］ で読んだ明細の画像（#339。通し番号ごと） */
+  const sheetShots = createSheetPreviews();
+  const syncShots = () => {
+    state = { ...state, sheetPreviews: sheetShots.list() };
+  };
   /** 追加した直後の ［元に戻す］ の戻り先 */
   let legUndo: {
     readonly before: Partial<Draft>;
@@ -530,6 +548,8 @@ export function createEditController(deps: {
       endLegAdd();
       touched = new Set();
       legSheets = 0;
+      sheetShots.clear();
+      syncShots();
       fxBasis = fxPairOf(initial, editContext(trade, inst.items, accounts));
       fxAutoCleared = false;
       // 保存済みのチャートは読み戻すまで「読み込んでいます」（チャートはある = 判定・時間足の欄はそのまま）
@@ -846,6 +866,8 @@ export function createEditController(deps: {
       },
     });
     await slots.idle();
+    // 足に入ったら明細の並びに出す画像（#339。入らなければ閉じる）
+    const shots: (PreviewHandle | null)[] = files.map(() => null);
     const results = await Promise.all(
       files.map(async (file, i): Promise<StatementFetch | null> => {
         let prepared: PrepareResult;
@@ -854,9 +876,11 @@ export function createEditController(deps: {
         } catch {
           prepared = { ok: false, error: 'not_image' };
         }
-        // プレビューは持たない（足の一覧に画像は出さない）
-        if (prepared.ok) prepared.image.preview.close();
-        if (batchRun !== run) return null;
+        if (batchRun !== run) {
+          if (prepared.ok) prepared.image.preview.close();
+          return null;
+        }
+        if (prepared.ok) shots[i] = prepared.image.preview;
         if (!prepared.ok) {
           batchRow(run, i, { phase: 'failed', result: BATCH_RESULT.notImage });
           return {
@@ -882,14 +906,19 @@ export function createEditController(deps: {
         return out;
       }),
     );
-    if (batchRun !== run || disposed) return;
+    if (batchRun !== run || disposed || !editing()) {
+      for (const p of shots) p?.close();
+      if (batchRun === run && !disposed) endBatch(run);
+      return;
+    }
     endBatch(run);
-    if (!editing()) return;
     const outcomes: LegSheetOutcome[] = [];
     let legs = state.draft.legs;
     let sheets = 0;
-    for (const f of results) {
+    for (const [i, f] of results.entries()) {
+      const shot = shots[i] ?? null;
       if (f === null || f.kind !== 'ok') {
+        shot?.close();
         outcomes.push({
           kind: 'none',
           notice: failedText(f?.kind === 'failed' ? f.message : READ_MSG.failed),
@@ -897,6 +926,7 @@ export function createEditController(deps: {
         continue;
       }
       if (legs.length >= MAX_LEGS) {
+        shot?.close();
         outcomes.push({ kind: 'none', notice: ADD_LEGS_MSG.full });
         continue;
       }
@@ -909,17 +939,20 @@ export function createEditController(deps: {
         zone: rememberedZone(),
       });
       if (plan.kind !== 'added') {
+        shot?.close();
         outcomes.push({ kind: 'none', notice: plan.notice });
         continue;
       }
       legs = plan.legs;
       sheets++;
+      if (shot) sheetShots.add(legSheets + sheets, shot);
       outcomes.push({ kind: 'added', added: plan.added, notice: plan.notice });
     }
     const notice = batchLegsNotice(outcomes);
     if (sheets === 0) redraw(state.draft, { legAdd: { phase: 'failed', notice, undo: false } });
     else {
       legSheets += sheets;
+      syncShots();
       commitAddedLegs(legs, notice, sheets);
     }
     if (results.some((r) => r?.kind === 'auth')) set({ error: AUTH_EXPIRED, errorKind: 'auth' });
@@ -1063,6 +1096,8 @@ export function createEditController(deps: {
     const ctl = new AbortController();
     legAbort = ctl;
     redraw(state.draft, { legAdd: { phase: 'reading', notice: null, undo: false }, error: null });
+    // 足に入ったら明細の並びに出す画像（#339。入らなければ finally で閉じる）
+    let shot: PreviewHandle | null = null;
     try {
       let prepared: PrepareResult;
       try {
@@ -1070,8 +1105,7 @@ export function createEditController(deps: {
       } catch {
         prepared = { ok: false, error: 'not_image' };
       }
-      // プレビューは持たない（足の一覧に画像は出さない）
-      if (prepared.ok) prepared.image.preview.close();
+      if (prepared.ok) shot = prepared.image.preview;
       if (my !== legGen) return;
       if (!prepared.ok) {
         legFailed(
@@ -1127,12 +1161,18 @@ export function createEditController(deps: {
         return;
       }
       legSheets++;
+      if (shot) {
+        sheetShots.add(legSheets, shot);
+        shot = null;
+        syncShots();
+      }
       commitAddedLegs(plan.legs, plan.notice, 1);
     } catch (e) {
       if (my !== legGen) return;
       legFailed(my, failedText(READ_MSG.failed));
       if (kindOf(e) === 'auth') set({ error: AUTH_EXPIRED, errorKind: 'auth' });
     } finally {
+      shot?.close();
       if (legAbort === ctl) legAbort = null;
       if (!disposed) slots.pump();
     }
@@ -1144,6 +1184,10 @@ export function createEditController(deps: {
     legUndo = null;
     const back = undoAddPatch(state.draft, u.before, u.after);
     legSheets = Math.max(0, legSheets - u.sheets);
+    if (u.sheets > 0) {
+      sheetShots.trim(legSheets);
+      syncShots();
+    }
     const legs = back.legs ?? state.draft.legs;
     if (!legs.some(fromAddedStatement)) pointBase = null;
     const { legAdd: _gone, ...rest } = state;
@@ -1159,7 +1203,7 @@ export function createEditController(deps: {
     }
   }
 
-  return {
+  const self: EditController = {
     getState: () => state,
     draftKey: () => `edit:${deps.id}`,
     fillMemo(fields) {
@@ -1357,6 +1401,25 @@ export function createEditController(deps: {
       queueMicrotask(() => slots.pump());
     },
     undoAddLegs,
+    removeAddedSheet(sheet) {
+      if (!editing() || batchRun || legReading()) return;
+      const before = state.draft;
+      const legs = withoutSheet(before.legs, sheet);
+      const removed = before.legs.length - legs.length;
+      if (removed === 0) return;
+      // 足の削除と同じ道（決済の時点の戻し・損益の足し方）
+      self.update({ type: 'set', field: 'legs', value: legs });
+      if (state.draft === before) return;
+      legUndo = { before: pointFields(before), after: pointFields(state.draft), sheets: 0 };
+      redraw(state.draft, {
+        legAdd: {
+          phase: 'done',
+          notice: sheetRemovedNotice(`明細 ${sheet + 1}`, removed),
+          undo: true,
+          removed: true,
+        },
+      });
+    },
     dismissLegAdd() {
       if (!state.legAdd || legReading()) return;
       dropLegNotice();
@@ -1371,7 +1434,9 @@ export function createEditController(deps: {
       legAbort?.abort();
       legAbort = null;
       slots.clear();
+      sheetShots.clear();
       listeners.clear();
     },
   };
+  return self;
 }

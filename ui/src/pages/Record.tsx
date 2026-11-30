@@ -54,6 +54,7 @@ import {
 } from '../components/RecordParts';
 import { Segment } from '../components/Segment';
 import { Sheet } from '../components/Sheet';
+import { ShotViewer, StatementShots } from '../components/StatementShots';
 import {
   LcFields,
   TapFields,
@@ -166,6 +167,7 @@ import {
 } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
 import { nextPositionView } from '../lib/statement-positions';
+import { clampShot, type StatementShot, statementShots } from '../lib/statement-shots';
 import {
   gapText,
   isOtherZone,
@@ -357,6 +359,8 @@ export function RecordScreen() {
   const [sheet, setSheet] = useState<RecordSheet | null>(null);
   // 直前に消した足（［元に戻す］。シートを閉じたら忘れる。#117）
   const [legUndo, setLegUndo] = useState<LegUndo | null>(null);
+  // 明細の画像を全画面で見ている番号（#339。null = 閉じている）
+  const [shot, setShot] = useState<number | null>(null);
   // ［記録する］ を押した後（#290・C85）: 押したときの取引の鍵。取引が替わったら（次の行・保存の後・明細の読み直し）忘れる
   const [attempt, setAttempt] = useState<string | null>(null);
   const attemptKey = attemptKeyOf(state);
@@ -815,6 +819,18 @@ export function RecordScreen() {
         controller.undoAddLegs();
         focusSoon(placed ? statementLegsFocus() : LEG_ADD_FROM_ID);
       }}
+      shotIndex={shot}
+      onShot={setShot}
+      onRemoveShot={(x, inSheet) => {
+        if (x.sheet === null) {
+          controller.removeStatement();
+          // 押した ✕ は画像ごと消えるので、同じ場所の ［元に戻す］ へ
+          focusSoon(inSheet ? STATEMENT_UNDO_SHEET_ID : STATEMENT_UNDO_ID);
+          return;
+        }
+        controller.removeAddedSheet(x.sheet, inSheet ? undefined : 'statement');
+        focusSoon(inSheet ? LEG_ADD_UNDO_ID : STATEMENT_LEGS_UNDO_ID);
+      }}
       onManual={() => {
         onSheet({ kind: 'fields', step: 'main', focus: 'instrumentName' });
         controller.startManual();
@@ -1035,6 +1051,14 @@ export interface RecordViewProps {
   readonly onRemoveStatement?: () => void;
   /** 削除の後の ［元に戻す］（#184） */
   readonly onUndoRemoveStatement?: () => void;
+  /** 明細の画像を全画面で見ている番号（#339。null・省略 = 閉じている） */
+  readonly shotIndex?: number | null;
+  readonly onShot?: (index: number | null) => void;
+  /**
+   * 明細の画像の ✕（#339）: 1 枚目 = 明細の ［削除］、2 枚目から = その明細から追加した足を取り除く。inSheet = 取引の欄のシートの
+   * 並び（知らせと ［元に戻す］ はシートの中）。省けば ✕ を出さない
+   */
+  readonly onRemoveShot?: (shot: StatementShot, inSheet: boolean) => void;
   /**
    * 明細の行の 1 回だけの動き（読み取りが読めた・失敗した直後。#166 R3）。動きが終わったら onReadFlashEnd で外す。
    * 省けば動かない
@@ -1638,6 +1662,14 @@ function RecordForm(p: RecordViewProps) {
           ) : null}
         </Sheet>
 
+        <ShotViewer
+          id="record-shot-viewer"
+          shots={shotsOf(state)}
+          index={clampShot(p.shotIndex ?? null, shotsOf(state).length)}
+          onIndex={(i) => p.onShot?.(i)}
+          onClose={() => p.onShot?.(null)}
+        />
+
         <Sheet
           id={SHEET_ID.chart}
           open={sheet?.kind === 'chart'}
@@ -2038,21 +2070,27 @@ function StatementPick(p: {
 function StatementDetails(p: RecordViewProps) {
   const st = p.state.statement;
   const rows = st?.phase === 'ready' ? st.rows.length : 0;
-  const preview = st?.preview ?? null;
   return (
     <div class="statement rstmt__details">
-      {preview ? (
-        <canvas
-          class="statement__preview"
-          width={preview.width}
-          height={preview.height}
-          role="img"
-          aria-label="貼り付けた明細のプレビュー"
-          ref={(el: HTMLCanvasElement | null) => {
-            if (el) preview.draw(el);
-          }}
-        />
-      ) : null}
+      {/* 明細の画像（1 枚目を大きく、2 枚目からは小さく横に。押すと全画面・✕ で消す。#339） */}
+      <ShotStrip {...p} prefix="record-sheet" lead inSheet />
+      {/* シートの並びの 1 枚目を ✕ で消した後の 1 行（1 段目の枠と同じ形。#339） */}
+      <div class="rin__removed" role="status">
+        {p.state.statementRemoved && p.onRemoveShot ? (
+          <>
+            <span class="rin__removedtext">{STATEMENT_REMOVED}</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              id={STATEMENT_UNDO_SHEET_ID}
+              label="明細の削除を元に戻す"
+              onClick={() => p.onUndoRemoveStatement?.()}
+            >
+              元に戻す
+            </Button>
+          </>
+        ) : null}
+      </div>
       {st && rows >= 2 ? (
         <div class="statement__rows">
           <p class="statement__row" id={STATEMENT_ROW_ID} tabIndex={-1}>
@@ -2064,6 +2102,49 @@ function StatementDetails(p: RecordViewProps) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** 1 枚目の明細の ✕ の後の ［元に戻す］（取引の欄のシートの中。#339） */
+export const STATEMENT_UNDO_SHEET_ID = 'record-statement-undo-sheet';
+
+/** 見せる明細の画像（1 枚目の明細と、足が残っている追加の明細。#339） */
+function shotsOf(state: RecordState): StatementShot[] {
+  return statementShots(state.statement?.preview ?? null, state.sheetPreviews, state.draft.legs);
+}
+
+/**
+ * 明細の画像の並び（#339）: 押すと全画面で見る、角の ✕ で消す（1 枚目は読めた明細だけ = ［削除］ と同じ。読み取り中は出さない）
+ * from = 並びの何枚目から出すか（1 段目は 1 枚目を枠の絵の所に、2 枚目からを枠の下に）
+ */
+function ShotStrip(
+  p: RecordViewProps & {
+    readonly prefix: string;
+    readonly inSheet: boolean;
+    readonly lead?: boolean;
+    readonly from?: number;
+    readonly to?: number;
+    readonly class?: string;
+  },
+) {
+  const all = shotsOf(p.state);
+  const from = p.from ?? 0;
+  const shots = all.slice(from, p.to ?? all.length);
+  const remove = p.onRemoveShot;
+  const busy = p.state.legAdd?.phase === 'reading' || p.state.batch !== undefined;
+  const ready = p.state.statement?.phase === 'ready';
+  return (
+    <StatementShots
+      prefix={p.prefix}
+      shots={shots}
+      offset={from}
+      total={all.length}
+      {...(p.lead ? { lead: true } : {})}
+      {...(p.class ? { class: p.class } : {})}
+      onOpen={(i) => p.onShot?.(i)}
+      onRemove={remove && !busy ? (x) => remove(x, p.inSheet) : undefined}
+      removable={(x) => x.sheet !== null || ready}
+    />
   );
 }
 
@@ -2149,7 +2230,7 @@ function StatementLegAddLine(
           variant="secondary"
           size="sm"
           id={STATEMENT_LEGS_UNDO_ID}
-          label="明細から追加した足を元に戻す"
+          label={a.removed ? '明細の削除を元に戻す' : '明細から追加した足を元に戻す'}
           onClick={() => p.onUndoAddLegs?.()}
         >
           元に戻す
@@ -2243,6 +2324,9 @@ function StageInput(p: RecordViewProps) {
   const s1 = stage1Statement(st);
   const filled = s1.kind === 'filled';
   const preview = filled ? (st?.preview ?? null) : null;
+  // 2 枚目からの画像を枠の下に（1 枚目の明細は絵の所。1 枚目が無い = 削除した後も、追加した明細の画像は出す）
+  const allShots = shotsOf(state);
+  const moreFrom = allShots[0]?.sheet === null ? 1 : 0;
   const charts = state.charts ?? {};
   const anyChart = charts.entry !== undefined || charts.exit !== undefined;
   const message = statementMessage(st);
@@ -2259,27 +2343,23 @@ function StageInput(p: RecordViewProps) {
 
       <div class={filled ? 'rin__card rin__card--filled' : 'rin__card'}>
         <div class="rin__body">
-          <div class="rin__artwrap" aria-hidden="true">
-            <div class="rin__art">
-              {preview ? (
-                <canvas
-                  class="rin__preview"
-                  width={preview.width}
-                  height={preview.height}
-                  ref={(el: HTMLCanvasElement | null) => {
-                    if (el) preview.draw(el);
-                  }}
-                />
-              ) : (
-                <StatementArt />
-              )}
+          {/* 明細の画像が入ったら、絵の所が 1 枚目の画像（押すと全画面・角の ✕ で削除。#339） */}
+          {preview ? (
+            <div class="rin__artwrap">
+              <ShotStrip {...p} prefix="record-stage1" inSheet={false} to={1} class="shots--art" />
             </div>
-            {filled ? (
-              <span class="rin__check">
-                <Icon name="check" />
-              </span>
-            ) : null}
-          </div>
+          ) : (
+            <div class="rin__artwrap" aria-hidden="true">
+              <div class="rin__art">
+                <StatementArt />
+              </div>
+              {filled ? (
+                <span class="rin__check">
+                  <Icon name="check" />
+                </span>
+              ) : null}
+            </div>
+          )}
           <div class="rin__text">
             <h3 class="rin__name">決済明細のスクショ</h3>
             {/* 状態の文の live region は常に描き、中身だけを替える（役割と中身を同時に替えると読み上げられないことがある。
@@ -2329,6 +2409,16 @@ function StageInput(p: RecordViewProps) {
             ) : null}
           </div>
         </div>
+        {/* 足に追加した 2 枚目からの明細の画像（#339） */}
+        {allShots.length > moreFrom ? (
+          <ShotStrip
+            {...p}
+            prefix="record-stage1"
+            inSheet={false}
+            from={moreFrom}
+            class="shots--more"
+          />
+        ) : null}
         {/* 削除の後の 1 行（その場の ［元に戻す］。押した ［削除］ のすぐ下 = 枠の本文の直後に、文と ［元に戻す］ を 1 つの面で。
             全画面のシートの中なのでトーストにしない = 足の削除と同じ形。P4・10.2・#184）。読み上げの領域は常に描き、中身だけを替える */}
         <div class="rin__removed" role="status">

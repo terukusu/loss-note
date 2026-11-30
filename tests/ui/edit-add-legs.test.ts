@@ -603,3 +603,42 @@ describe('#301 B1: ［明細から追加］ の 1 枚の読み取りの途中に
     expect(c.getState().charts?.exit?.phase).toBe('ready');
   });
 });
+
+describe('#339: 編集の画面で読んだ明細の画像と ✕', () => {
+  it('画像を持ち、✕ で追加した足を取り除くと開いたときの本文と同じ。［元に戻す］ で追加した後と同じ。離れたら閉じる', async () => {
+    const previews: ReturnType<typeof fakePreview>[] = [];
+    const trade = storedTrade();
+    const fake = createFakeApi({
+      trades: [trade],
+      instruments: [XYZ],
+      accounts: ACCOUNTS,
+      reads: [read([ADD_C])],
+    });
+    const c = createEditController({
+      api: fake.api,
+      id: trade.id,
+      prepare: async () => {
+        const p = fakePreview();
+        previews.push(p);
+        return { ok: true, image: preparedImage(p) };
+      },
+      zoneMemory: { read: () => null, write: () => {} },
+    });
+    await c.load();
+    const before = c.getState();
+    await c.addLegsFromStatement(file());
+    const withAdded = c.getState();
+    expect(withAdded.sheetPreviews).toEqual([{ sheet: 1, preview: previews[0] }]);
+    expect(withAdded.read.body?.statementPnlYen).toBe(28_500);
+    c.removeAddedSheet(1);
+    const s = c.getState();
+    expect(s.draft.legs).toEqual(before.draft.legs);
+    expect(s.read.body).toEqual(before.read.body);
+    expect(s.read.canSave).toBe(before.read.canSave);
+    expect(s.legAdd).toMatchObject({ phase: 'done', undo: true, removed: true });
+    c.undoAddLegs();
+    expect(c.getState().read.body).toEqual(withAdded.read.body);
+    c.dispose();
+    expect(previews[0]?.closed()).toBe(true);
+  });
+});

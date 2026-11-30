@@ -991,6 +991,196 @@ export async function flows(kit) {
     return '幅 360: まとめて選ぶと進み具合のシート（2 行・横 0・読んでいる間は 2 段目に反映しない）→ 閉じて 2 枚目の明細は足に追加（足 3 本・チャートの枠は空・明細の行に「明細 2 枚を読み取りました · 足 3 本」・知らせと ［元に戻す］・送信は明細 2 回とチャート 1 回）、1 段目の ［明細を追加］ で追加（枠の中の知らせと ［元に戻す］ が窓の中）、［スクショを変更］ で 2 枚 → 後ろの面を押しても閉じず、［キャンセル］・Esc で閉じて前のまま、1 段目の ［明細を追加］ で 2 枚 → ［キャンセル］ でフォーカスは ［明細を追加］。どれも横 0';
   });
 
+  // OPT339（#339・C90）: 読み込んだ明細の画像をすべて並べ、押すと全画面・✕ で消す。幅 360 で、まとめて選ぶ [明細 A, 明細 B]
+  // → 取引の欄のシートの先頭に 2 枚（明細 1・明細 2）・横 0 → 明細 2 を押すと全画面で見る層（「2 / 2」・画像は窓の幅いっぱい）
+  // → ← で「1 / 2」→ Esc で閉じて押した画像へフォーカス → 明細 2 の ✕ で足 2 本・損益 89,000（追加する前）→ ［元に戻す］ で足 3 本・
+  // 28,500 → 1 段目に 2 枚・✕ で枠の中の知らせ。--shots なら 2 枚（シートの並び・全画面。ダーク）
+  await check('OPT339', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      await setupContext(c, 'dark');
+      await p.setViewportSize({ width: 360, height: 780 });
+      fake.instruments.push({
+        id: 'inst-xyzop',
+        name: '架空指数XYZOP',
+        underlyingKind: 'index',
+        productForm: 'option',
+        priceCurrency: 'JPY',
+        multiplier: 1000,
+        quantityStep: 1,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      });
+      const opt = (o) => ({
+        symbol: `架空指数XYZOP ${o.pc === 'put' ? 'P' : 'C'} ${o.strike}`,
+        side: o.side === 'sell' ? 'S' : 'L',
+        entryPrice: o.entry,
+        exitPrice: o.exit,
+        quantity: 1,
+        pnl: o.pnl,
+        pnlCurrency: 'JPY',
+        entryTime: o.opened,
+        exitTime: o.closed,
+        timeZoneNeedsCheck: false,
+        fees: [500],
+        feesTotal: 500,
+        exitOrderType: 'unknown',
+        option: {
+          underlying: '架空指数XYZOP',
+          expiry: '2027-01',
+          expiryYearInferred: false,
+          putCall: o.pc,
+          strike: o.strike,
+          side: o.side,
+          position: 0,
+        },
+      });
+      const first = [
+        opt({
+          pc: 'put',
+          strike: 36000,
+          side: 'sell',
+          entry: 300,
+          exit: 120,
+          pnl: 179500,
+          opened: jstTime(2026, 12, 1, 9, 0),
+          closed: jstTime(2026, 12, 9, 10, 0),
+        }),
+        opt({
+          pc: 'put',
+          strike: 35000,
+          side: 'buy',
+          entry: 150,
+          exit: 60,
+          pnl: -90500,
+          opened: jstTime(2026, 12, 1, 9, 1),
+          closed: jstTime(2026, 12, 9, 10, 0),
+        }),
+      ];
+      const second = [
+        opt({
+          pc: 'call',
+          strike: 40000,
+          side: 'sell',
+          entry: 200,
+          exit: 260,
+          pnl: -60500,
+          opened: jstTime(2026, 12, 2, 9, 30),
+          closed: jstTime(2026, 12, 10, 14, 0),
+        }),
+      ];
+      const shot = async (slug) => {
+        if (!opts.shots) return;
+        await p.mouse.move(0, 0);
+        await p.screenshot({ path: join(opts.shots, `360x780-dark-${slug}.png`) });
+      };
+      const hscroll = () =>
+        p.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+      const focused = () => p.evaluate(() => document.activeElement?.id ?? '');
+      const pnlText = async () => (await p.locator('.rsum__l3').first().textContent()) ?? '';
+      const legCount = () => p.locator('#record-legs .legs__item').count();
+      const a = Buffer.from(await makeImage(p, STATEMENT_SPEC, 'bytes'));
+      const b = Buffer.from(
+        await makeImage(p, { ...STATEMENT_SPEC, w: STATEMENT_SPEC.w + 2 }, 'bytes'),
+      );
+      await openRecord(p, base);
+      fake.readQueue = [
+        { status: 200, holdMs: 0, rows: first },
+        { status: 200, holdMs: 0, rows: second },
+      ];
+      fake.chartRead = { status: 200, kind: 'not_chart', holdMs: 0 };
+      await p.locator('#record-statement-file').setInputFiles([
+        { name: 'statement-1.png', mimeType: 'image/png', buffer: a },
+        { name: 'statement-2.png', mimeType: 'image/png', buffer: b },
+      ]);
+      await p
+        .locator('.rsum__status--done', { hasText: '明細 2 枚を読み取りました · 足 3 本' })
+        .first()
+        .waitFor({ timeout: 15000 });
+      expectEq((await pnlText()).includes('28,500'), true, '追加した後の損益（合計）');
+      // 取引の欄のシートの先頭に 2 枚
+      await openFields(p);
+      const s1 = p.locator('#record-sheet-shot-main');
+      const s2 = p.locator('#record-sheet-shot-sheet-1');
+      const x2 = p.locator('#record-sheet-shot-sheet-1-remove');
+      expectEq(await s1.isVisible(), true, 'シートの明細 1');
+      expectEq(await s2.isVisible(), true, 'シートの明細 2');
+      expectEq(await s2.getAttribute('aria-label'), '明細 2 / 2 を大きく表示', '明細 2 の読み上げ');
+      expectEq(await x2.getAttribute('aria-label'), '明細 2 を削除', '✕ の読み上げ');
+      const xBox = await x2.boundingBox();
+      expectEq((xBox?.width ?? 0) >= 44 && (xBox?.height ?? 0) >= 44, true, '✕ の押せる大きさ');
+      expectEq(await hscroll(), 0, 'シートの並びの横のスクロール');
+      // 1 枚目の ✕ は画像の右上の角（画像の右の端から ✕ の中心まで 20px 以内）
+      const corner = await p.evaluate(() => {
+        const cv = document
+          .querySelector('#record-sheet-shot-main canvas')
+          ?.getBoundingClientRect();
+        const x = document.getElementById('record-sheet-shot-main-remove')?.getBoundingClientRect();
+        return cv && x ? Math.abs(x.left + x.width / 2 - cv.right) : 999;
+      });
+      expectEq(corner <= 20, true, `1 枚目の ✕ が画像の角（${Math.round(corner)}px）`);
+      await shot('opt339-sheet');
+      // 全画面で見る層
+      await s2.click();
+      const viewer = p.locator('#record-shot-viewer');
+      const count = async () => (await viewer.locator('.shotview__count').textContent())?.trim();
+      await viewer.waitFor({ state: 'visible', timeout: 5000 });
+      expectEq(await count(), '2 / 2', '全画面の番号');
+      const fill = await p.evaluate(() => {
+        const cv = document.querySelector('#record-shot-viewer .shotview__canvas');
+        return cv ? Math.round(cv.getBoundingClientRect().width) : 0;
+      });
+      expectEq(fill >= 340, true, `全画面の画像の幅（${fill}px）が窓の幅いっぱい`);
+      await shot('opt339-viewer');
+      await p.keyboard.press('ArrowLeft');
+      await expectPollAsync(async () => (await count()) === '1 / 2', '← で前の明細');
+      await p.keyboard.press('Escape');
+      await viewer.waitFor({ state: 'hidden', timeout: 5000 });
+      await expectPollAsync(
+        async () => (await focused()) === 'record-sheet-shot-sheet-1',
+        '閉じた後のフォーカス',
+      );
+      // ✕ で明細 2 を消す → 足 2 本・損益 89,000（追加する前）
+      await x2.click();
+      await expectPollAsync(async () => (await legCount()) === 2, '✕ の後の足');
+      await p
+        .getByText('明細 2 を削除し、その明細から追加した足 1 本を取り除きました')
+        .waitFor({ timeout: 5000 });
+      await expectPollAsync(
+        async () => (await focused()) === 'record-legs-from-undo',
+        '✕ の後のフォーカス',
+      );
+      expectEq(await s2.count(), 0, '✕ の後の明細 2 の画像');
+      expectEq((await pnlText()).includes('89,000'), true, '✕ の後の損益');
+      await p.locator('#record-legs-from-undo').click();
+      await expectPollAsync(async () => (await legCount()) === 3, '［元に戻す］ の後の足');
+      expectEq((await pnlText()).includes('28,500'), true, '［元に戻す］ の後の損益');
+      await closeSheets(p);
+      // 1 段目: 枠の絵の所に明細 1、下に明細 2。✕ で枠の中の知らせ
+      await p.locator('#record-to-input').click();
+      await p.locator('#record-stage1-shot-main').waitFor({ state: 'visible', timeout: 5000 });
+      expectEq(await p.locator('#record-stage1-shot-sheet-1').isVisible(), true, '1 段目の明細 2');
+      expectEq(await hscroll(), 0, '1 段目の並びの横のスクロール');
+      await p.locator('#record-stage1-shot-sheet-1-remove').click();
+      await p.locator('.rin__legline', { hasText: '明細 2 を削除し' }).waitFor({ timeout: 5000 });
+      await expectPollAsync(
+        async () => (await focused()) === 'record-statement-legs-undo',
+        '1 段目の ✕ の後のフォーカス',
+      );
+      expectEq(
+        await p.locator('#record-statement-legs-undo').getAttribute('aria-label'),
+        '明細の削除を元に戻す',
+        '1 段目の ［元に戻す］ の読み上げ',
+      );
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '幅 360: まとめて選んだ 2 枚の明細がシートの先頭に並ぶ（読み上げ「明細 2 / 2 を大きく表示」・✕「明細 2 を削除」・押せる所 44px 以上・横 0）、押すと全画面（「2 / 2」・窓の幅いっぱい・← で「1 / 2」・Esc で閉じて押した画像へフォーカス）、✕ で足 2 本・損益 89,000・［元に戻す］ で 3 本・28,500、1 段目にも 2 枚・✕ で枠の中の知らせ';
+  });
+
   // OPT263（#263・C82）: 編集の画面で明細から足を追加する。幅 360 で、保存済みの足 2 本（架空）の取引を編集で開き、画面の足の
   // カード（#281）→ ［明細から追加］ → 明細（1 本）を見る。状態: 押せる・読み取り中（押せない・［キャンセル］・［保存する］ は押しても
   // 送らない。#290）・追加した後の知らせと ［元に戻す］（シートの開け閉めで消えず、画面を離れたら消える。#281）。どれも横 0。保存の PUT の明細の損益 = 89,000 − 60,500 =
@@ -1175,6 +1365,23 @@ export async function flows(kit) {
         false,
         '開き直した後の知らせ',
       );
+      // #339: 読んだ明細の画像が足のカードに並ぶ（書きかけの間は残る）。✕ で足 2 本、［元に戻す］ で 3 本
+      const editShot = p.locator('#edit-shot-sheet-1');
+      await editShot.scrollIntoViewIfNeeded();
+      expectEq(await editShot.isVisible(), true, '編集の画面の明細 2 の画像');
+      expectEq(await hscroll(), 0, '画像の並びの横のスクロール');
+      await p.locator('#edit-shot-sheet-1-remove').click();
+      await expectPollAsync(async () => (await items()) === 2, '✕ の後の足');
+      await status
+        .getByText('明細 2 を削除し、その明細から追加した足 1 本を取り除きました')
+        .waitFor({ timeout: 5000 });
+      await expectPollAsync(
+        async () =>
+          (await p.evaluate(() => document.activeElement?.id ?? '')) === 'record-legs-from-undo',
+        '✕ の後のフォーカス',
+      );
+      await p.locator('#record-legs-from-undo').click();
+      await expectPollAsync(async () => (await items()) === 3, '［元に戻す］ の後の足');
       await p.locator('#edit-submit').click();
       await expectPollAsync(async () => fake.puts.length === 1, 'PUT が届く');
       const body = fake.puts[0].body ?? {};
@@ -1189,7 +1396,7 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '編集の画面・幅 360: 足のカード（シートの外）の ［明細から追加］ が押せる・読み取り中は押せず ［キャンセル］、［保存する］ は押せる形で押しても PUT しない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］（シートを開け閉めしても残り、画面を離れて開き直すと消える）、保存の PUT は明細の損益 28,500・手数料 1,500。どれも横 0';
+    return '編集の画面・幅 360: 足のカード（シートの外）の ［明細から追加］ が押せる・読み取り中は押せず ［キャンセル］、［保存する］ は押せる形で押しても PUT しない、追加した後は 3 本・送信 1 回・知らせと ［元に戻す］（シートを開け閉めしても残り、画面を離れて開き直すと消える）、読んだ明細の画像が足のカードに並び ✕ で足 2 本・［元に戻す］ で 3 本、保存の PUT は明細の損益 28,500・手数料 1,500。どれも横 0';
   });
 
   // OPT283（#283・C83 の段階 E）: 足を持つ取引の詳細の足の表の見出しの行に ［編集］（読み上げ「足を編集」）。押すと編集の画面が

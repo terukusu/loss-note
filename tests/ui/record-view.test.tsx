@@ -1504,13 +1504,11 @@ describe('読み取りの後（AC-4・AC-6・AC-7）', () => {
     const tree = view(withStatement(E1, { preview }));
     const canvas = all(tree, (e) => e.type === 'canvas');
     expect(canvas).toHaveLength(1);
-    expect(canvas[0]?.props).toMatchObject({
-      width: 640,
-      height: 320,
-      role: 'img',
-      'aria-label': '貼り付けた明細のプレビュー',
-    });
+    expect(canvas[0]?.props).toMatchObject({ width: 640, height: 320 });
     expect('style' in (canvas[0]?.props ?? {})).toBe(false);
+    // 押すと全画面で見るボタンの中（#339。読み上げの名前はボタン）
+    const open = all(tree, hasClass('shots__open'));
+    expect(open.map((e) => e.props['aria-label'])).toEqual(['明細を大きく表示']);
     expect(all(tree, (e) => e.type === 'img')).toEqual([]);
   });
 });
@@ -2631,11 +2629,12 @@ describe('言葉の説明の「i」（#57）', () => {
     }
     const n = names(t);
     expect(new Set(n).size).toBe(n.length);
-    // 説明のシートはアプリに 1 つ（#129）。画面の木の dialog は記録する画面のシート 5 つだけ（#130。進み具合 = #299）
+    // 説明のシートはアプリに 1 つ（#129）。画面の木の dialog は記録する画面のシート 6 つだけ（#130。進み具合 = #299・明細の画像を全画面で見る層 = #339）
     expect(all(t, (e) => e.type === 'dialog').map((e) => e.props.id)).toEqual([
       'record-fields-sheet',
       'record-batch-sheet',
       'record-tz-sheet',
+      'record-shot-viewer',
       'record-chart-sheet',
       'record-verdict-sheet',
     ]);
@@ -2908,7 +2907,47 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     );
   });
 
-  it('1 段目（明細あり・戻ってきた）: 枠は実物の写しと ✓・状態の文・［スクショを変更］、下は主の ［振り返りへ進む］（onStage）', () => {
+  it('#339: 2 枚目の明細の画像も並ぶ（押すと全画面・角の ✕「明細 2 を削除」）。全画面で見る層は ‹ › と「2 / 2」', () => {
+    const f = filledE1();
+    const main = fakePreview(1200, 800);
+    const extra = fakePreview(900, 1600);
+    const legs = [{ ...nextLeg([]), read: { raw: 0, unit: [0], yearInferred: false, sheet: 1 } }];
+    const opened: unknown[] = [];
+    const removed: unknown[] = [];
+    const base = {
+      ...withStatement({ ...f.draft, legs }, { marks: f.marks, preview: main }),
+      sheetPreviews: [{ sheet: 1, preview: extra }],
+      stage: 'input' as const,
+    };
+    const tree = view(base, {
+      onShot: (i) => opened.push(i),
+      onRemoveShot: (x, inSheet) => removed.push([x.label, x.sheet, inSheet]),
+    });
+    const card = all(tree, hasClass('rin__card'))[0] as El;
+    const opens = all([card], hasClass('shots__open'));
+    expect(opens.map((e) => e.props['aria-label'])).toEqual([
+      '明細 1 / 2 を大きく表示',
+      '明細 2 / 2 を大きく表示',
+    ]);
+    const xs = all([card], hasClass('shots__remove'));
+    expect(xs.map((e) => e.props['aria-label'])).toEqual(['明細 1 を削除', '明細 2 を削除']);
+    ((opens[1] as El).props.onClick as (e: unknown) => void)({ currentTarget: { focus: noop } });
+    expect(opened).toEqual([1]);
+    ((xs[1] as El).props.onClick as () => void)();
+    expect(removed).toEqual([['明細 2', 1, false]]);
+    // 全画面で見る層（閉じている間は中身なし・開くと題に番号と ‹ ›）
+    expect(all([sheetOf(tree, 'record-shot-viewer')], hasClass('shotview'))).toEqual([]);
+    const shown = view(base, { shotIndex: 1, onShot: noop });
+    const viewer = sheetOf(shown, 'record-shot-viewer');
+    expect(text(all([viewer], hasClass('shotview__count')))).toBe('2 / 2');
+    expect(all([viewer], hasClass('shotview__step')).map((e) => e.props['aria-label'])).toEqual([
+      '前の明細',
+      '次の明細',
+    ]);
+    expect(all([viewer], (e) => e.type === 'canvas').map((e) => e.props.width)).toEqual([900]);
+  });
+
+  it('1 段目（明細あり・戻ってきた）: 枠は実物の写しと ✕・状態の文・［スクショを変更］、下は主の ［振り返りへ進む］（onStage）', () => {
     const f = filledE1();
     const stages: unknown[] = [];
     const tree = view(
@@ -2916,12 +2955,16 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
         ...withStatement(f.draft, { marks: f.marks, preview: fakePreview(1200, 800) }),
         stage: 'input',
       },
-      { onStage: (x) => stages.push(x) },
+      { onStage: (x) => stages.push(x), onRemoveShot: noop },
     );
     const card = all(tree, hasClass('rin__card'))[0] as El;
     expect(cls(card)).toContain('rin__card--filled');
     expect(all([card], (e) => e.type === 'canvas')).toHaveLength(1);
-    expect(all([card], hasClass('rin__check'))).toHaveLength(1);
+    // 実物の写しが入ったら ✓ の代わりに角の ✕（#339）
+    expect(all([card], hasClass('rin__check'))).toHaveLength(0);
+    expect(all([card], hasClass('shots__remove')).map((e) => e.props['aria-label'])).toEqual([
+      '明細 1 を削除',
+    ]);
     expect(text(all([card], hasClass('rin__desc')))).toBe('読み取りました');
     const pick = all([card], (e) => e.type === 'label')[0] as El;
     expect(text(pick)).toBe('スクショを変更');

@@ -1,0 +1,73 @@
+/* 全画面で見る層（Sheet の viewer。詳細のチャートと明細の画像。#131・#339）。部品 Sheet.tsx が読み込む */
+
+/* 全画面で見る層（黒い面・✕。どの形でも窓いっぱい。ui-guidelines 9.3） */
+.sheet.sheet--viewer {
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-block-size: none;
+  border-radius: 0;
+  background: var(--viewer-bg);
+  color: var(--viewer-ink);
+  translate: none;
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    display var(--dur-fast) allow-discrete,
+    overlay var(--dur-fast) allow-discrete;
+}
+
+.sheet.sheet--viewer[open] {
+  opacity: 1;
+}
+
+@starting-style {
+  .sheet.sheet--viewer[open] {
+    opacity: 0;
+  }
+}
+
+.sheet--viewer .sheet__panel {
+  flex: 1 1 auto;
+  max-block-size: none;
+  padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+}
+
+.sheet--viewer .sheet__head {
+  padding-inline: var(--gutter);
+}
+
+.sheet--viewer .sheet__title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  color: var(--viewer-ink);
+}
+
+.sheet--viewer .sheet__close {
+  color: var(--viewer-ink);
+  background: color-mix(in srgb, var(--viewer-ink) 16%, transparent);
+}
+
+.sheet--viewer .sheet__body {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0 var(--safe-bottom);
+}
+
+.viewer__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.viewer__canvas {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 72px);
+  inline-size: auto;
+  block-size: auto;
+}

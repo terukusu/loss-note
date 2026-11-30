@@ -46,6 +46,7 @@ import {
 import { ResnapshotBody } from '../components/Resnapshot';
 import { Segment } from '../components/Segment';
 import { Sheet } from '../components/Sheet';
+import { ShotViewer, StatementShots } from '../components/StatementShots';
 import {
   ExitReasonField,
   LcBasisField,
@@ -116,6 +117,7 @@ import { NavigatorContext } from '../lib/router';
 import { addLegsBlock, legNoticeWithPnl } from '../lib/statement-add-legs';
 import { imageFileFromClipboard, type Marks, type PasteTarget } from '../lib/statement-fill';
 import { browserCodec, prepareImage } from '../lib/statement-image';
+import { clampShot, statementShots } from '../lib/statement-shots';
 import { legFixOf, pressOf, shownErrors } from '../lib/submit-check';
 import { submitStatus } from '../lib/verdict-notes';
 import { deviceZoneMemory } from '../lib/zone-memory';
@@ -200,6 +202,8 @@ function TradeEditScreen({
   // 直前に消した足（［元に戻す］。足のカードの中なので、シートを閉じても残し、画面を離れたら忘れる。足の一覧が変わる次の操作 =
   // ほかの足を直す・［＋ 足］ でも忘れる = 知らせの「足 N」と戻る位置をずらさない。#117・#281）
   const [legUndo, setLegUndo] = useState<LegUndo | null>(null);
+  // 読んだ明細の画像を全画面で見ている番号（#339。null = 閉じている）
+  const [shot, setShot] = useState<number | null>(null);
   // 足のシートの ［この足を削除］ で閉じた: 閉じた後のフォーカスは足の行ではなく ［元に戻す］ へ（#281）
   const removedLeg = useRef(false);
   // ［保存］ を押した後（足りない・誤りがあって保存しなかった。#290・C85）。保存したら画面を離れるので戻さない
@@ -363,6 +367,14 @@ function TradeEditScreen({
         controller.undoAddLegs();
         focusLater(LEG_ADD_FROM_ID);
       }}
+      shotIndex={shot}
+      onShot={setShot}
+      onRemoveSheet={(sheet) => {
+        setLegUndo(null);
+        controller.removeAddedSheet(sheet);
+        // 押した ✕ は画像ごと消えるので、同じ場所の ［元に戻す］ へ
+        focusLater(LEG_ADD_UNDO_ID);
+      }}
       hidden={del?.state.hidden ?? NO_HIDDEN}
       notFound={notFound}
       onUpdate={(action) => {
@@ -504,6 +516,11 @@ export interface TradeEditViewProps {
   readonly onAddLegsFromStatement?: (files: File[]) => void;
   readonly onCancelLegRead?: () => void;
   readonly onUndoAddLegs?: () => void;
+  /** 読んだ明細の画像を全画面で見ている番号（#339。null・省略 = 閉じている） */
+  readonly shotIndex?: number | null;
+  readonly onShot?: (index: number | null) => void;
+  /** 明細の画像の ✕（#339）: その明細から追加した足を取り除く。省けば ✕ を出さない */
+  readonly onRemoveSheet?: (sheet: number) => void;
   /** 進み具合のシートの ［キャンセル］（［明細から追加］ で 2 枚以上をまとめて読むのをやめる。#299） */
   readonly onCancelBatch?: () => void;
 }
@@ -599,6 +616,9 @@ function TradeEditBody(p: TradeEditViewProps) {
   const legIndex = openLegIndex(sheet, d.legs.length);
   const openLeg = (i: number) => openSheet({ kind: 'leg', index: i });
   const setLegs = (value: typeof d.legs) => p.onUpdate({ type: 'set', field: 'legs', value });
+  // この編集で ［明細から追加］ で読んだ明細の画像（足が残っている明細だけ。#339）
+  const shots = statementShots(null, state.sheetPreviews, d.legs);
+  const shotIndex = clampShot(p.shotIndex ?? null, shots.length);
   const fields: TradeFieldsProps = {
     draft: d,
     // 押した後は足りない欄にも 1 行（#290・C85）。押す前は誤りの文だけ
@@ -653,6 +673,21 @@ function TradeEditBody(p: TradeEditViewProps) {
                     onPick: p.onAddLegsFromStatement,
                     onCancel: () => p.onCancelLegRead?.(),
                     onUndo: () => p.onUndoAddLegs?.(),
+                    shots: (
+                      <StatementShots
+                        prefix="edit"
+                        class="legs__shots"
+                        shots={shots}
+                        onOpen={(i) => p.onShot?.(i)}
+                        onRemove={
+                          p.onRemoveSheet && state.legAdd?.phase !== 'reading'
+                            ? (x) => {
+                                if (x.sheet !== null) p.onRemoveSheet?.(x.sheet);
+                              }
+                            : undefined
+                        }
+                      />
+                    ),
                   },
                 }
               : {}),
@@ -939,6 +974,13 @@ function TradeEditBody(p: TradeEditViewProps) {
           {saving ? (state.sendingCharts ? 'チャートを送っています…' : '保存しています…') : '保存'}
         </Button>
       </div>
+      <ShotViewer
+        id="edit-shot-viewer"
+        shots={shots}
+        index={shotIndex}
+        onIndex={(i) => p.onShot?.(i)}
+        onClose={() => p.onShot?.(null)}
+      />
     </form>
   );
 }

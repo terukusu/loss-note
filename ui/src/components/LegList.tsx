@@ -69,6 +69,8 @@ export interface LegAddView {
   readonly onPick: (files: File[]) => void;
   readonly onCancel: () => void;
   readonly onUndo: () => void;
+  /** 読んだ明細の画像の並び（編集の画面。押すと全画面で見る・✕ で消す。#339）。省けば出さない */
+  readonly shots?: ComponentChildren;
 }
 
 export const LEG_ADD_FROM_ID = `${LEG_LIST_ID}-from`;
@@ -263,6 +265,7 @@ function FromStatement(p: { readonly view: LegAddView; readonly add: ComponentCh
           {v.blocked}
         </p>
       ) : null}
+      {v.shots ?? null}
       <div class="legs__removed legs__fromstatus" role="status">
         {v.reading ? (
           <>

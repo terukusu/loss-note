@@ -1426,13 +1426,19 @@ a.chip.chip--selected:active,
   min-width: 0;
   margin-inline-start: calc(-1 * var(--sp-3));
   container-type: inline-size;
+  /* 高さ 0 の帯の中央に図を置き、上下にはみ出させる（行の高さを決めない。折り返して題だけの 1 行目に残っても行を高くしない） */
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 0;
+  align-self: center;
 }
 
 .gpicto__svg {
   display: block;
+  flex: none;
   width: 42px;
   height: 28px;
-  margin-inline-start: auto;
   color: var(--ink-2);
 }
 

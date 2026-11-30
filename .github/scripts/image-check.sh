@@ -219,4 +219,10 @@ check /share 200 sharebig -F "images=@$work/share-big.bin;type=image/png" -H 'Se
 grep -qF '{"images":[],"dropped":0,"error":"tooLarge"}' "$work/sharebig.body" || fail "大きすぎる POST /share が tooLarge でない"
 rm -f "$work/share-big.bin"
 echo "ok: POST /share 大きすぎる本文（tooLarge）"
+# 1 枚が上限（6 MiB）を超え、合計は上限の内側: 途中でやめた後の本文も読み捨ててから返す（送信が切られない。#78 の B2）
+{ printf '\x89PNG\r\n\x1a\n'; head -c $((11 * 1024 * 1024)) /dev/zero; } > "$work/share-one.png"
+check /share 200 shareone -F "images=@$work/share-one.png;type=image/png" -H 'Sec-Fetch-Site: none'
+grep -qF '{"images":[],"dropped":0,"error":"tooLarge"}' "$work/shareone.body" || fail "1 枚が大きすぎる POST /share が tooLarge でない"
+rm -f "$work/share-one.png"
+echo "ok: POST /share 1 枚が大きすぎる（読み捨てて tooLarge）"
 echo "loss-note のイメージの検査: OK"

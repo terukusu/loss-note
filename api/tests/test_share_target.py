@@ -290,9 +290,9 @@ def test_no_share_route_without_static(prod_env):
 
 
 # ── レビュー B1: 認証の無い入口で記憶を使い切られない ─────────────
-def test_share_busy_does_not_hold_body(client):
-    """同時に MAX_CONCURRENT 本を処理している間は、次の要求の本文を持たずに（読み捨てて）
-    画像なしで busy。終われば受ける"""
+def test_share_busy_does_not_read_body(client):
+    """同時に MAX_CONCURRENT 本が本文を読んでいる間は、次の要求の本文を読まずに画像なしで busy
+    （B3: 共有の入口が本文の読みで持つスレッドはこの本数まで）。終われば受ける"""
     body, ctype = multipart_body([PNG])
     gates = [GateStream(body) for _ in range(share_target.MAX_CONCURRENT)]
     results: list = [None] * len(gates)
@@ -310,9 +310,7 @@ def test_share_busy_does_not_hold_body(client):
     extra = CountingStream(body)
     res = post_stream(client, extra, ctype)
     assert payload_of(res) == {"images": [], "dropped": 0, "error": "busy"}
-    # 読み捨てた（画像を返さない）。ほかの 2 本はまだ最初の読みで止まっている
-    assert extra.reads >= 1
-    assert all(not g.go.is_set() for g in gates)
+    assert extra.reads == 0
     res.close()
     for g in gates:
         g.go.set()
@@ -378,3 +376,148 @@ def test_share_many_at_once_keeps_memory_bounded(client):
     # 1 本の上限: 画像の生のバイト（MAX_TOTAL_BYTES）+ base64 の 1 枚分 + 解析の溜め。2 本で 2 倍
     per_request = share_target.MAX_TOTAL_BYTES + 2 * share_target.MAX_IMAGE_BYTES
     assert peak < share_target.MAX_CONCURRENT * per_request, f"peak {peak / 2**20:.1f} MiB"
+
+
+# ── 再レビュー B2: 途中で大きすぎた本文も読み捨ててから返す ─────────────
+def test_share_one_image_over_limit_drains_rest(client):
+    """1 枚が 6 MiB を超え、合計は上限の内側（11 MiB の 1 枚）: tooLarge を返す前に本文を最後まで読み捨てる
+    （読まずに返すとブラウザは送り終える前に切られる）。接続は閉じない"""
+    big = PNG + b"\x00" * (11 * 1024 * 1024)
+    body, ctype = multipart_body([big])
+    assert share_target.MAX_IMAGE_BYTES < len(big) and len(body) <= share_target.MAX_BODY_BYTES
+    stream = CountingStream(body)
+    res = post_stream(client, stream, ctype)
+    assert payload_of(res) == {"images": [], "dropped": 0, "error": "tooLarge"}
+    assert stream.tell() == len(body)
+    assert "Connection" not in res.headers
+
+
+def test_share_broken_body_drains_rest(client):
+    # Content-Disposition の無い部分（形が違う = ValueError）の後に、まだ本文が続く
+    body = b"--b0\r\nX-Other: 1\r\n\r\n" + b"x" * (3 * share_target.CHUNK_BYTES)
+    stream = CountingStream(body)
+    res = post_stream(client, stream, "multipart/form-data; boundary=b0")
+    assert payload_of(res) == {"images": [], "dropped": 0, "error": None}
+    assert stream.tell() == len(body)
+
+
+# ── 再レビュー B3: 読み捨ても本数に数え、読みに締め切り ─────────────
+def test_share_drain_counts_toward_gate(client):
+    """大きすぎる本文を読み捨てている 2 本の間は、3 本目の本文を読まずに busy"""
+    body = b"x" * 1024
+    gates = [GateStream(body) for _ in range(share_target.MAX_CONCURRENT)]
+    results: list = [None] * len(gates)
+
+    def run(i):
+        res = client.post(
+            "/share",
+            input_stream=gates[i],
+            content_type="multipart/form-data; boundary=b0",
+            environ_overrides={"CONTENT_LENGTH": str(share_target.MAX_BODY_BYTES + 1)},
+            headers={"Sec-Fetch-Site": "none"},
+        )
+        results[i] = payload_of(res)
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(gates))]
+    for t in threads:
+        t.start()
+    for g in gates:
+        assert g.started.wait(10)
+    extra = CountingStream(body)
+    res = post_stream(client, extra, "multipart/form-data; boundary=b0")
+    assert payload_of(res)["error"] == "busy"
+    assert extra.reads == 0
+    for g in gates:
+        g.go.set()
+    for t in threads:
+        t.join(10)
+    assert all(r == {"images": [], "dropped": 0, "error": "tooLarge"} for r in results)
+
+
+class SlowStream(CountingStream):
+    """1 回の読みごとに待つ本文（遅い送信）"""
+
+    def __init__(self, data: bytes, wait: float):
+        super().__init__(data)
+        self.wait = wait
+
+    def readinto(self, b):
+        import time
+
+        time.sleep(self.wait)
+        return super().readinto(b[:1024])
+
+
+@pytest.mark.parametrize("oversize", [False, True])
+def test_share_slow_body_is_cut_at_deadline(client, monkeypatch, caplog, oversize):
+    """遅い送信は締め切りで読むのをやめ、接続を閉じる印をつけて画像なしで返す（スレッドを持ち続けない）"""
+    import time
+
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(share_target, "READ_DEADLINE_SECONDS", 0.3)
+    body, ctype = multipart_body([PNG + b"\x00" * (512 * 1024)])
+    stream = SlowStream(body, 0.05)
+    overrides = {"CONTENT_LENGTH": str(share_target.MAX_BODY_BYTES + 1)} if oversize else {}
+    started = time.monotonic()
+    res = client.post(
+        "/share",
+        input_stream=stream,
+        content_type=ctype,
+        environ_overrides=overrides,
+        headers={"Sec-Fetch-Site": "none"},
+    )
+    took = time.monotonic() - started
+    assert took < 2
+    assert res.headers["Connection"] == "close"
+    assert payload_of(res)["images"] == []
+    assert stream.tell() < len(body)
+    assert '"reason":"timeout"' in caplog.text.replace(" ", "")
+    # 枠は返っている
+    assert len(payload_of(post_share(client, [PNG]))["images"]) == 1
+
+
+class FakeSock:
+    def __init__(self):
+        self.timeouts: list = []
+
+    def settimeout(self, v):
+        self.timeouts.append(v)
+
+
+def test_deadline_stream_sets_socket_timeout_and_cuts():
+    now = [100.0]
+    sock = FakeSock()
+
+    class Raw:
+        def read(self, n):
+            now[0] += 4
+            return b"x"
+
+    s = share_target.DeadlineStream(Raw(), 110.0, sock, clock=lambda: now[0])
+    assert s.read(1) == b"x"
+    assert s.read(1) == b"x"
+    assert sock.timeouts == [10.0, 6.0]
+    s.read(1)
+    with pytest.raises(share_target.ShareTimeout):
+        s.read(1)
+
+    class Stalled:
+        def read(self, n):
+            raise TimeoutError
+
+    with pytest.raises(share_target.ShareTimeout):
+        share_target.DeadlineStream(Stalled(), 1e18, FakeSock()).read(1)
+
+
+def test_share_sets_send_timeout_on_gunicorn_socket(client):
+    sock = FakeSock()
+    res = client.post(
+        "/share",
+        data={share_target.FILES_PART: [(io.BytesIO(PNG), "a.png")]},
+        content_type="multipart/form-data",
+        headers={"Sec-Fetch-Site": "none"},
+        environ_overrides={"gunicorn.socket": sock},
+    )
+    assert len(payload_of(res)["images"]) == 1
+    assert sock.timeouts and sock.timeouts[-1] == share_target.SEND_TIMEOUT_SECONDS
+    assert all(0 < t <= share_target.READ_DEADLINE_SECONDS for t in sock.timeouts[:-1])

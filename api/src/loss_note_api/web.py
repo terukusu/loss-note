@@ -25,6 +25,7 @@
 
 import re
 import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -177,8 +178,8 @@ def register_static(app: Flask, static_dir: str) -> StaticSite:
     site = StaticSite(root)
     # 写真の「共有」（#78・ADR-0030）。index.html は起動の 1 回だけ読む（版が替わるのはデプロイのときだけ）
     index_parts = share_target.split_index((root / "index.html").read_text(encoding="utf-8"))
-    # 認証の無い入口なので、インスタンスごとに同時に処理する本数を絞る
-    # （取れなければ本文を持たずに読み捨てて画像なし。待たせない）
+    # 認証の無い入口なので、インスタンスごとに本文を読む（受け取る・読み捨てる）本数を絞る。取れなければ本文を読まずに
+    # 画像なし（待たせない）。共有の入口が本文の読みで持つスレッドはこの本数まで
     share_gate = threading.BoundedSemaphore(share_target.MAX_CONCURRENT)
 
     @app.get(share_target.SHARE_PATH)
@@ -186,11 +187,16 @@ def register_static(app: Flask, static_dir: str) -> StaticSite:
         # 受け口の URL を GET で開いた（読み直し・履歴）: 画面の URL と同じ index.html（画面が記録する画面へ移す）
         return site.index()
 
-    def share_response(images: list[bytearray], dropped: int, error: str | None) -> Response:
-        logs.log_event(event="share", images=len(images), dropped=dropped, reason=error)
+    def share_response(
+        images: list[bytearray], dropped: int, error: str | None, reason: str | None = None, close: bool = False
+    ) -> Response:
+        logs.log_event(event="share", images=len(images), dropped=dropped, reason=reason or error)
         chunks = share_target.response_chunks(index_parts, images, dropped, error)
         res = Response(chunks, status=200, mimetype="text/html")
         res.headers["Cache-Control"] = "no-store"
+        if close:
+            # 本文を読み終えていない（読まなかった・打ち切った）: 同じ接続で次の要求を読まない
+            res.headers["Connection"] = "close"
         return res
 
     @app.post(share_target.SHARE_PATH)
@@ -199,42 +205,61 @@ def register_static(app: Flask, static_dir: str) -> StaticSite:
             # 別のサイトのフォームからの送信は受け取らず、空の記録する画面へ（本文を読まない。理由の種類だけをログに）
             logs.log_event(event="share", reason="crossSite")
             return redirect(share_target.RECORD_PATH, code=303)
-        size = request.content_length
-        boundary = request.mimetype_params.get("boundary", "") if request.mimetype == "multipart/form-data" else ""
-        rejected: str | None = None
-        if size is not None and size > share_target.MAX_BODY_BYTES:
-            rejected = share_target.TOO_LARGE
-        elif not boundary:
-            rejected = ""
-        elif not share_gate.acquire(blocking=False):
-            rejected = share_target.BUSY
-        if rejected is not None:
-            # 受け取らない本文は持たずに読み捨ててから返す（読まずに返すと、ブラウザは送り終える前に接続を切られる）
-            request.max_content_length = share_target.MAX_DRAIN_BYTES
-            try:
-                share_target.drain(request.stream)
-            except RequestEntityTooLarge:
-                pass
-            return share_response([], 0, rejected or None)
+        if not share_gate.acquire(blocking=False):
+            # 本文を読まずに返す。残りの本文は gunicorn がほかの入口と同じに扱う（上限つきで読み捨てるか閉じる）
+            return share_response([], 0, share_target.BUSY)
         handed = False
+        sock = request.environ.get("gunicorn.socket")
         try:
-            images: list[bytearray] = []
-            dropped = 0
-            error: str | None = None
-            request.max_content_length = share_target.MAX_BODY_BYTES
-            try:
-                images, dropped = share_target.read_images(request.stream, boundary.encode("latin-1"))
-            except (share_target.ShareTooLarge, RequestEntityTooLarge):
-                error = share_target.TOO_LARGE
-            except (ValueError, ClientDisconnected):
-                pass
-            res = share_response(images, dropped, error)
+            res = _receive_share(sock)
             # 応答を送り終える（画像を手放す）までセマフォを持つ
             res.call_on_close(share_gate.release)
             handed = True
             return res
         finally:
+            if sock is not None:
+                # 読みの締め切りの待ちを外し、応答の書き込みに上限をつける（応答を読まない客に持ち続けられない）
+                try:
+                    sock.settimeout(share_target.SEND_TIMEOUT_SECONDS)
+                except OSError:
+                    pass
             if not handed:
                 share_gate.release()
+
+    def _receive_share(sock) -> Response:
+        size = request.content_length
+        boundary = request.mimetype_params.get("boundary", "") if request.mimetype == "multipart/form-data" else ""
+        too_big = size is not None and size > share_target.MAX_BODY_BYTES
+        request.max_content_length = share_target.MAX_DRAIN_BYTES if too_big else share_target.MAX_BODY_BYTES
+        deadline = time.monotonic() + share_target.READ_DEADLINE_SECONDS
+        try:
+            stream = share_target.DeadlineStream(request.stream, deadline, sock)
+        except RequestEntityTooLarge:
+            # Cloud Run の要求の上限より大きい（前段が断るので本番では来ない）: 読まずに閉じる
+            return share_response([], 0, share_target.TOO_LARGE, close=True)
+        images: list[bytearray] = []
+        dropped = 0
+        error: str | None = None
+        reason: str | None = None
+        if too_big or not boundary:
+            # 受け取らない本文は持たずに読み捨ててから返す（読まずに返すと、ブラウザは送り終える前に切られる）
+            error = share_target.TOO_LARGE if too_big else None
+            done = share_target.drain(stream)
+            return share_response([], 0, error, reason=None if done else "timeout", close=not done)
+        try:
+            images, dropped = share_target.read_images(stream, boundary.encode("latin-1"))
+            return share_response(images, dropped, None)
+        except (share_target.ShareTooLarge, RequestEntityTooLarge):
+            error = share_target.TOO_LARGE
+        except share_target.ShareTimeout:
+            return share_response([], 0, None, reason="timeout", close=True)
+        except ClientDisconnected:
+            return share_response([], 0, None, reason="disconnected", close=True)
+        except ValueError:
+            reason = "malformed"
+        # 途中でやめた（1 枚・部分の上限・壊れた本文）: 読みかけの画像は read_images の中で手放している。
+        # 残りを読み捨ててから返す（B2）
+        done = share_target.drain(stream)
+        return share_response([], 0, error, reason=reason if done else "timeout", close=not done)
 
     return site

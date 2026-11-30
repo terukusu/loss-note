@@ -332,7 +332,14 @@ describe('recordFields（詳細の記録した欄）', () => {
     const notPlaced = stored('n1', { lc: 99.5, stopOrderPlaced: 'notPlaced' });
     // 判定のカードの札にも「逆指値: 未設定」（外れの印なし。#165 のデザインレビュー 4）。置いた・未回答は札なし
     expect(tapAnswers(notPlaced).filter((a) => a.label === '逆指値')).toEqual([
-      { label: '逆指値', short: '逆指値', value: '未設定', offPlan: false, term: 'lcMove' },
+      {
+        label: '逆指値',
+        short: '逆指値',
+        value: '未設定',
+        offPlan: false,
+        term: 'lcMove',
+        picto: 'stopUnset',
+      },
     ]);
     expect(tapAnswers(cancelled).filter((a) => a.label === '逆指値')).toEqual([]);
     expect(
@@ -402,6 +409,7 @@ describe('tapAnswers（詳細の 決済までの行動の答え。Issue #34 AC-7
         value: '決めていた',
         offPlan: false,
         term: 'lcDecided',
+        picto: 'lcSet',
       },
       {
         label: 'LC を動かしたか',
@@ -409,6 +417,7 @@ describe('tapAnswers（詳細の 決済までの行動の答え。Issue #34 AC-7
         value: '広げた（99.2）',
         offPlan: true,
         term: 'lcMove',
+        picto: 'lcWiden',
       },
       {
         label: '時間足を変えたか',
@@ -416,6 +425,7 @@ describe('tapAnswers（詳細の 決済までの行動の答え。Issue #34 AC-7
         value: '4 時間足 → 日足',
         offPlan: true,
         term: 'timeframeChange',
+        picto: 'tfLonger',
       },
     ]);
   });
@@ -441,14 +451,23 @@ describe('tapAnswers（詳細の 決済までの行動の答え。Issue #34 AC-7
         value: '決めていない',
         offPlan: true,
         term: 'lcDecided',
+        picto: 'lcUnset',
       },
-      { label: 'LC を動かしたか', short: 'LC', value: '狭めた', offPlan: false, term: 'lcMove' },
+      {
+        label: 'LC を動かしたか',
+        short: 'LC',
+        value: '狭めた',
+        offPlan: false,
+        term: 'lcMove',
+        picto: 'lcTighten',
+      },
       {
         label: '時間足を変えたか',
         short: '時間足',
         value: '長い足へ',
         offPlan: true,
         term: 'timeframeChange',
+        picto: 'tfLonger',
       },
     ]);
     const u = stored('tap2', { timeframeChange: 'shorter' });
@@ -458,6 +477,7 @@ describe('tapAnswers（詳細の 決済までの行動の答え。Issue #34 AC-7
       value: '短い足へ',
       offPlan: false,
       term: 'timeframeChange',
+      picto: 'tfShorter',
     });
   });
 
@@ -475,6 +495,7 @@ describe('tapAnswers（詳細の 決済までの行動の答え。Issue #34 AC-7
       value: '広げた',
       offPlan: true,
       term: 'lcMove',
+      picto: 'lcWiden',
     });
   });
 

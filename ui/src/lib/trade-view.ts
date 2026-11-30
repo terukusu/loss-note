@@ -48,6 +48,7 @@ import {
   legCountText,
   ONE_R_SOURCE_LABEL,
 } from './option-view';
+import { lcDecidedPicto, lcMovePicto, type TapPictoName, timeframePicto } from './pictogram';
 import type { GroupRowInfo } from './position-group';
 import { TIMEFRAME_NAME } from './reasons';
 import { lcMoveLabel, OPTION_LABEL, RISK_NOTE, type Summary, summarize } from './record-form';
@@ -330,6 +331,8 @@ export interface TapAnswer {
   readonly offPlan: boolean;
   /** 問いの説明の「i」（用語集の項目。#57 デザインレビュー 8） */
   readonly term: 'lcDecided' | 'lcMove' | 'timeframeChange';
+  /** 答えの絵（札の文字の前。読み上げから隠す。#68・設計書 C97） */
+  readonly picto: TapPictoName;
 }
 
 /** 3 つのタップの答えの一覧の名前（読み上げ） */
@@ -361,6 +364,7 @@ export function tapAnswers(t: StoredTrade, judgment?: Judgment): readonly TapAns
       value: LC_DECIDED_TEXT[String(r.lcDecidedBeforeEntry) as 'true' | 'false'],
       offPlan: !r.lcDecidedBeforeEntry,
       term: 'lcDecided',
+      picto: lcDecidedPicto(r.lcDecidedBeforeEntry),
     });
   }
   if (r.lc !== undefined) {
@@ -371,6 +375,7 @@ export function tapAnswers(t: StoredTrade, judgment?: Judgment): readonly TapAns
       value: lcMoveText(t),
       offPlan: r.lcMove.kind === 'widened' || r.lcMove.kind === 'cancelled',
       term: 'lcMove',
+      picto: lcMovePicto(r.lcMove.kind),
     });
     // 逆指値の未設定（判定に効かないので外れの印は付けない。置いた・未回答は札を出さない。C56・#165 のデザインレビュー 4）
     if (r.stopOrderPlaced === 'notPlaced') {
@@ -380,6 +385,7 @@ export function tapAnswers(t: StoredTrade, judgment?: Judgment): readonly TapAns
         value: '未設定',
         offPlan: false,
         term: 'lcMove',
+        picto: 'stopUnset',
       });
     }
   }
@@ -399,6 +405,8 @@ export function tapAnswers(t: StoredTrade, judgment?: Judgment): readonly TapAns
       : TIMEFRAME_CHANGE_TEXT[r.timeframeChange],
     offPlan: r.timeframeChange === 'longer' || reason !== undefined,
     term: 'timeframeChange',
+    // チャートから判定に効いた（長い足へ）ときは、その向きの絵
+    picto: fromChart ? 'tfLonger' : timeframePicto(r.timeframeChange),
   });
   return out;
 }

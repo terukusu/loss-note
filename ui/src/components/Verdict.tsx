@@ -6,11 +6,13 @@ import type { Side } from '../../../core/trade';
 import { badgeModel } from '../lib/badge';
 import { formatPct } from '../lib/format';
 import { optionVerdictLines } from '../lib/option-view';
+import { gradePictoOf } from '../lib/pictogram';
 import { reasonText } from '../lib/reasons';
 import { type Preview, RISK_NOTE, type Summary } from '../lib/record-form';
 import { breachView, quietR } from '../lib/risky-win';
 import { MISSING, OFF_PLAN_TEXT, TAPS_LABEL, type TapAnswer } from '../lib/trade-view';
 import { FX_NOT_CHECKED, sizingLine, verdictNotes } from '../lib/verdict-notes';
+import { GradePictoView } from './GradePicto';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { JudgeBadge } from './JudgeBadge';
@@ -97,7 +99,13 @@ function Taps({ items, note, edit }: NonNullable<VerdictProps['taps']>) {
             <li key={a.label} class={a.offPlan ? 'taps__item taps__item--off' : 'taps__item'}>
               <span class="taps__chip">
                 {/* 「外れ」の字は出さない（何が外れたか読めない。#74 デザインレビュー）。記号と色で示し、読み上げは「計画から外れた」 */}
-                {a.offPlan ? <Icon name="offPlan" /> : null}
+                {/* 答えの絵（#68・C97。読み上げから隠す。名前は札の文字）。外れた札は外れの印と同じ角の丸い四角の枠に入れる
+                    （感嘆の代わりに答えの絵。札の幅を増やさず、1 画面目の行を足さない） */}
+                {a.offPlan ? (
+                  <Icon name={a.picto} class="taps__picto taps__picto--off" framed />
+                ) : (
+                  <Icon name={a.picto} class="taps__picto" />
+                )}
                 {/* 問いと答えを分け、答えは語の途中で折らない（360 で「決めてい / た」と割れない。#58 デザインレビュー 2） */}
                 <span class="taps__text" aria-hidden="true">
                   <span class="taps__q">{a.short}:</span> <span class="taps__a">{a.value}</span>
@@ -135,6 +143,10 @@ export function Verdict(v: VerdictProps) {
   const tier = badgeModel(j?.grade ?? null).tier;
   const lead = j ? GRADE_LEAD[j.grade] : undefined;
   const pending = v.pending === true;
+  // 判定のピクトグラム（#68・C97）: 同じカードの物差しと同じ事実（LC の有無・広げた・越えた）から形を決める
+  const picto = pending
+    ? null
+    : gradePictoOf({ judgment: j, side: v.side, ruler: v.summary.ruler, noLc: v.summary.noLc });
   const n = verdictNotes(v.summary, { pending });
   const sizing = sizingLine(v.summary, { pending });
   const option = optionVerdictLines(v.summary.option, v.summary.currency ?? 'JPY', {
@@ -174,6 +186,8 @@ export function Verdict(v: VerdictProps) {
         </h2>
         {/* 判定の名前の説明（#57。見出しの横・バッジの前。箱は見出しの段の下に開く） */}
         <InfoTip term="judgment" />
+        {/* 判定のピクトグラム（#68・C97。バッジの左。余地が無ければ CSS が隠し、行を増やさない） */}
+        {picto ? <GradePictoView picto={picto} /> : null}
         <JudgeBadge grade={j?.grade ?? null} size="lg" />
       </div>
       {v.before ? (

@@ -38,7 +38,7 @@ import {
 
 /**
  * 画面の検査の単位「取引の詳細」: 詳細（物差し・口座 2 つ・外貨建て・心理・Good / More・チャート 7 枚）と、
- * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326
+ * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・判定のピクトグラム D68・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326
  */
 export const id = 'detail';
 export const title = '取引の詳細';
@@ -56,7 +56,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D131・R231） */
+/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D68・D131・R231） */
 export async function flows(kit) {
   const {
     base,
@@ -455,6 +455,118 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
+  });
+
+  // #68 AC-5（設計書 C97・レビュー F2・F3）: 判定のピクトグラムは見出しの行の余った幅だけを取り、行を増やさない。
+  // ダーク / ライト × 360 / 390 / 1440 で、A（x-l1）・計画どおりの勝ち（x-p68）・B（x-d1）・危ない勝ち（x-r1）・LC なし（x-l3）・
+  // S（x-r3）の詳細を開き、(1) 窓のままの見出しの行の高さが絵を消したときと同じ（1px 以内）・横スクロール 0、(2) 見出しの行の幅を
+  // 180〜420px に 2px 刻みで掃き、題「判定」/「編集後の判定」のどちらでも、どの幅でも絵の有無で高さが同じ（狭い帯 248〜250px を含む）。
+  // 1440 では 6 件とも絵が見える（隠れたまま = 置いていないのと同じ、を見逃さない）
+  await check('D68', async () => {
+    const out = [];
+    const ids = ['x-l1', 'x-p68', 'x-d1', 'x-r1', 'x-l3', 'x-r3'];
+    for (const theme of THEMES) {
+      const { c, p, fake, errors } = await recordContext();
+      try {
+        await setupContext(c, theme);
+        fake.trades.push(
+          exampleTrade('x-p68', 1700000000068, {
+            exit: {
+              time: 1700000000000,
+              price: 101,
+              orderType: 'limit',
+              reason: 'tp',
+              gapSlip: 'unanswered',
+            },
+            statementPnlYen: 10000,
+          }),
+        );
+        let swept = 0;
+        for (const [w, h] of [
+          [360, 780],
+          [390, 844],
+          [1440, 900],
+        ]) {
+          await p.setViewportSize({ width: w, height: h });
+          let shown = 0;
+          for (const tid of ids) {
+            await p.goto(`${base}/trades/${tid}`);
+            await waitDetail(p);
+            const m = await p.evaluate((sweep) => {
+              const head = document.querySelector('.verdict__head');
+              const title = head?.querySelector('.verdict__title');
+              const svg = head?.querySelector('.gpicto__svg');
+              const hide = document.createElement('style');
+              hide.textContent = '.verdict__head > .gpicto { display: none !important; }';
+              const pair = () => {
+                const a = head.getBoundingClientRect().height;
+                document.head.append(hide);
+                const b = head.getBoundingClientRect().height;
+                hide.remove();
+                return [a, b];
+              };
+              if (!head || !title) return { has: false };
+              const [withPicto, without] = pair();
+              const visible = !!svg && getComputedStyle(svg).display !== 'none';
+              const bad = [];
+              let n = 0;
+              if (sweep) {
+                const text = title.textContent;
+                for (const t of ['判定', '編集後の判定']) {
+                  title.textContent = t;
+                  for (let px = 180; px <= 420; px += 2) {
+                    head.style.width = `${px}px`;
+                    const [a, b] = pair();
+                    n++;
+                    if (Math.abs(a - b) > 1) bad.push(`${t} ${px}px: ${a}px（絵なし ${b}px）`);
+                  }
+                }
+                head.style.width = '';
+                title.textContent = text;
+              }
+              return {
+                has: !!svg,
+                withPicto,
+                without,
+                visible,
+                bad,
+                n,
+                overflow: Math.max(document.documentElement.scrollWidth - window.innerWidth, 0),
+              };
+            }, w === 1440);
+            if (!m.has) throw new Error(`${theme} ${w}: ${tid} に判定のピクトグラムが無い`);
+            if (Math.abs(m.withPicto - m.without) > 1)
+              throw new Error(
+                `${theme} ${w}: ${tid} の見出しの行 ${m.withPicto}px（絵なし ${m.without}px）`,
+              );
+            if (m.bad.length > 0)
+              throw new Error(
+                `${theme} ${tid} の幅の掃き出しで行が増える: ${m.bad.slice(0, 3).join(' / ')}`,
+              );
+            swept += m.n;
+            expectEq(m.overflow, 0, `${theme} ${w} ${tid}: 横スクロール`);
+            if (w === 1440 && !m.visible) throw new Error(`${theme} 1440: ${tid} の絵が隠れている`);
+            if (m.visible) shown++;
+          }
+          if (opts.shots && w === 390) {
+            for (const tid of ['x-r1', 'x-d1', 'x-l3']) {
+              await p.goto(`${base}/trades/${tid}`);
+              await waitDetail(p);
+              await p.mouse.move(0, 0);
+              await p.screenshot({
+                path: join(opts.shots, `390x844-${theme}-detail-picto-${tid}.png`),
+              });
+            }
+          }
+          out.push(`${theme} ${w}: 見える ${shown}/${ids.length}`);
+        }
+        out.push(`${theme} 掃き出し ${swept} 回`);
+        expectEq(errors.length, 0, 'ページのエラー');
+      } finally {
+        await c.close();
+      }
+    }
+    return `判定のピクトグラムで見出しの行が増えない・横スクロール 0（${out.join(' / ')}）`;
   });
 
   // #131 AC-4・AC-7（ui-guidelines 9.2・設計書 9.2）: 等倍の文字の 390×844 × ダーク / ライトで、詳細の 1 画面目に判定のカードと

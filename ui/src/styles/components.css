@@ -1417,6 +1417,65 @@ a.chip.chip--selected:active,
   margin-inline-start: auto;
 }
 
+/* 判定のピクトグラム（#68・設計書 C97）: バッジの左。見出しの行の余った幅をすべて取り（伸びる基準 0・最小 0 = 折り返しの原因に
+   ならない）、図はその右端（バッジの隣）に置く。前の列の空き（--sp-3）は負の外側の余白で打ち消す（包みの外側の最小が −12px に
+   なり、包みが増やす列の空き 1 つ分と相殺。幅 0 でもバッジを次の行へ押し出さない = #68 のレビュー F2）。余りが図の幅（42px）に
+   足りなければ図を隠す。見出しの行が折り返した（バッジが 2 行目へ落ちた）ときは、図は 1 行目の右端に残る（行は増えない） */
+.verdict__head > .gpicto {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-inline-start: calc(-1 * var(--sp-3));
+  container-type: inline-size;
+  /* 高さ 0 の帯の中央に図を置き、上下にはみ出させる（行の高さを決めない。折り返して題だけの 1 行目に残っても行を高くしない） */
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 0;
+  align-self: center;
+}
+
+.gpicto__svg {
+  display: block;
+  flex: none;
+  width: 42px;
+  height: 28px;
+  color: var(--ink-2);
+}
+
+@container (max-width: 41.9px) {
+  .gpicto__svg {
+    display: none;
+  }
+}
+
+.gpicto__lc {
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+
+.gpicto__path {
+  stroke-width: 2;
+}
+
+.gpicto__end {
+  fill: var(--ink);
+  stroke: none;
+}
+
+/* 崩れの区間（LC を越えた値動き・LC の無い値動き）だけ段の塗り。物差しの崩れの区間と同じ（C66） */
+.gpicto__breach {
+  stroke: var(--ink);
+  stroke-width: 2.6;
+}
+
+.gpicto--break .gpicto__breach {
+  stroke: var(--tier-break-solid);
+}
+
+.gpicto--worst .gpicto__breach {
+  stroke: var(--tier-worst-solid);
+}
+
 .verdict__title {
   font-size: var(--fs-lg);
   font-weight: var(--fw-bold);
@@ -1804,6 +1863,18 @@ a.chip.chip--selected:active,
   width: 16px;
   height: 16px;
   stroke-width: 2.2;
+}
+
+/* 答えの絵（#68・C97）は文字の 2 番目の色（外れた札の文字より控えめ）。外れた札は枠つき（外れの印の形）で文字の色・少し大きく */
+.taps__chip .taps__picto {
+  color: var(--ink-2);
+  stroke-width: 1.9;
+}
+
+.taps__chip .taps__picto--off {
+  width: 18px;
+  height: 18px;
+  color: var(--ink);
 }
 
 /* 任意の欄の畳み */

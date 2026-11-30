@@ -422,9 +422,24 @@ describe('AC-7: 詳細の 決済までの行動の答え（判定の枠の中、
     // 「外れ」の字は出さない（記号と枠の太さで示す。#74 デザインレビュー）
     expect(all([off], hasClass('taps__off'))).toEqual([]);
     expect(all([off], hasClass('sr-only')).map(text).at(-1)).toBe('計画から外れた');
-    // 外れの印の形は外れた札だけ（問いの説明の「i」の記号は数えない。#57）
-    const shapes = (e: El) => all([e], (x) => hasClass('icon')(x) && !hasClass('info__icon')(x));
+    // 外れの印の形は外れた札だけ（問いの説明の「i」の記号と、どの札にもある答えの絵（#68・C97）は数えない。#57）
+    const shapes = (e: El) =>
+      all(
+        [e],
+        (x) => hasClass('icon')(x) && !hasClass('info__icon')(x) && !hasClass('taps__picto')(x),
+      );
     expect([...shapes(li[0] as El), ...shapes(li[2] as El)]).toEqual([]);
+    // 答えの絵はどの札にも 1 つ、読み上げから隠す（#68・C97。名前は札の文字）。外れた札だけ外れの印と同じ角の丸い四角の枠に入る
+    const pictos = li.map((e) => all([e], hasClass('taps__picto')));
+    expect(pictos.map((x) => x.length)).toEqual([1, 1, 1]);
+    expect(pictos.every((x) => x[0]?.props['aria-hidden'] === 'true')).toBe(true);
+    const framed = pictos.map((x) => all(x, (n) => n.type === 'rect').length);
+    expect(framed).toEqual([0, 1, 0]);
+    expect(pictos.map((x) => hasClass('taps__picto--off')(x[0] as El))).toEqual([
+      false,
+      true,
+      false,
+    ]);
   });
 
   it('E3（S）: L と同じ「広げた（150.8）」（#56）', () => {

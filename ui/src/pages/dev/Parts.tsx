@@ -5,6 +5,7 @@ import { useState } from 'preact/hooks';
 import type { Grade } from '../../../../core/judge';
 import { Button, Chip, IconButton, RowLink } from '../../components/Button';
 import { EmptyState } from '../../components/EmptyState';
+import { GradePictoView } from '../../components/GradePicto';
 import { Icon, type IconName } from '../../components/Icon';
 import { InfoTip } from '../../components/InfoTip';
 import { JudgeBadge } from '../../components/JudgeBadge';
@@ -13,8 +14,36 @@ import { NumberField } from '../../components/NumberField';
 import { PageHeader } from '../../components/PageHeader';
 import { Segment } from '../../components/Segment';
 import { TextField } from '../../components/TextField';
-import { badgeModel, TIER_NAME } from '../../lib/badge';
+import { badgeModel, TIER_NAME, type Tier } from '../../lib/badge';
+import type { GradePictoName, TapPictoName } from '../../lib/pictogram';
 import './parts.css';
+
+const PICTO_SAMPLES: readonly (readonly [GradePictoName, Tier])[] = [
+  ['stopAtLc', 'plan'],
+  ['cutEarly', 'plan'],
+  ['planWin', 'plan'],
+  ['keptLcLoss', 'break'],
+  ['keptLcCut', 'break'],
+  ['keptLcWin', 'break'],
+  ['pastLc', 'break'],
+  ['widenLoss', 'break'],
+  ['widenWin', 'break'],
+  ['noLcLoss', 'worst'],
+  ['noLcWin', 'break'],
+];
+
+const TAP_PICTOS: readonly TapPictoName[] = [
+  'lcSet',
+  'lcUnset',
+  'lcKeep',
+  'lcTighten',
+  'lcWiden',
+  'lcCancel',
+  'stopUnset',
+  'tfKeep',
+  'tfLonger',
+  'tfShorter',
+];
 
 const BADGES: readonly { id: string; grade: Grade | null }[] = [
   { id: 'J1', grade: 'A' },
@@ -137,6 +166,42 @@ export function Parts() {
               </li>
             );
           })}
+        </ul>
+      </Section>
+
+      <Section
+        title="判定のピクトグラムと答えの絵"
+        note="値動きと LC の関係を描きます（#68）。崩れの区間だけ段の色。S は上下を反転します。"
+      >
+        <ul class="badge-list">
+          {PICTO_SAMPLES.map(([name, tier]) => (
+            <li key={name} class="badge-list__row picto-list__row">
+              <span class="picto-list__pair">
+                <GradePictoView picto={{ name, tier, flip: false, lcLate: false }} />
+                <GradePictoView picto={{ name, tier, flip: true, lcLate: false }} />
+              </span>
+              <span class="mono">{name}</span>
+            </li>
+          ))}
+        </ul>
+        <ul class="taps__list">
+          {TAP_PICTOS.map((name) => (
+            <li key={name} class="taps__item">
+              <span class="taps__chip">
+                <Icon name={name} class="taps__picto" />
+                <span class="mono">{name}</span>
+              </span>
+            </li>
+          ))}
+          {/* 外れた札の形（外れの印の枠に縮めた答えの絵。#68 のレビュー F6） */}
+          {(['lcUnset', 'lcWiden', 'lcCancel', 'tfLonger'] as const).map((name) => (
+            <li key={`off-${name}`} class="taps__item taps__item--off">
+              <span class="taps__chip">
+                <Icon name={name} class="taps__picto taps__picto--off" framed />
+                <span class="mono">{name}</span>
+              </span>
+            </li>
+          ))}
         </ul>
       </Section>
 

@@ -66,6 +66,22 @@
   border-top: 1px solid var(--line);
 }
 
+.picto-list__row {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+/* 判定のピクトグラムの見本（L と S を並べる。#68） */
+.picto-list__pair {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.picto-list__row > .badge {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
 .badge-list__row:first-child {
   border-top: 0;
 }

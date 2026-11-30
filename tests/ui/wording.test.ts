@@ -20,13 +20,14 @@ import {
 import { INSTRUMENT_GROUP_TERM } from '../../ui/src/lib/instrument-group-view';
 import { FIELD_LABEL, MISSING_LABEL, MSG } from '../../ui/src/lib/record-form';
 import { FIELDS_SHEET_TITLE } from '../../ui/src/lib/record-screen';
+import { WHY_LABEL } from '../../ui/src/lib/period';
 import { titleOf } from '../../ui/src/lib/routes';
 import { LATE_LC_NAME, POINT_NAME, RULER_LABEL } from '../../ui/src/lib/ruler-view';
 import { ADD_FAILED, instrumentAdded } from '../../ui/src/lib/settings-controller';
 import { INSTRUMENT_FIELD_LABEL, PROVISIONAL_MARK } from '../../ui/src/lib/settings-form';
 import { MARK_LABEL } from '../../ui/src/lib/statement-fill';
 import { TZ_TEXT } from '../../ui/src/lib/statement-tz';
-import { SIDE_TEXT, TAPS_LABEL } from '../../ui/src/lib/trade-view';
+import { SIDE_TEXT, TAPS_LABEL, UNKNOWN_INSTRUMENT } from '../../ui/src/lib/trade-view';
 
 const sources = import.meta.glob('../../ui/src/**/*.{ts,tsx}', {
   query: '?raw',
@@ -163,6 +164,10 @@ function resolve(id: string): string | undefined {
       return pick(INSTRUMENT_FIELD_LABEL) as string | undefined;
     case 'INSTRUMENT_GROUP_TERM':
       return INSTRUMENT_GROUP_TERM;
+    case 'WHY_LABEL':
+      return pick(WHY_LABEL) as string | undefined;
+    case 'UNKNOWN_INSTRUMENT':
+      return UNKNOWN_INSTRUMENT;
     case 'CHART_SLOT_TEXT':
       return (pick(CHART_SLOT_TEXT) as { name: string } | undefined)?.name;
     case 'SIDE_TEXT':

@@ -73,6 +73,17 @@ function navState(page) {
       current: nav
         ? [...nav.querySelectorAll('a[aria-current="page"]')].map((a) => a.getAttribute('href'))
         : [],
+      // 面を塗ったタブ（開いているタブの形。#351・設計書 C101）: 面の要素の塗りの濃さが 0 でない・つまみが塗られている
+      filled: nav
+        ? [...nav.querySelectorAll('a.appnav__link')]
+            .filter((a) =>
+              [...a.querySelectorAll('.icon__solid, .icon__dot')].some((e) => {
+                const cs = getComputedStyle(e);
+                return cs.fill !== 'none' && Number(cs.fillOpacity) > 0;
+              }),
+            )
+            .map((a) => a.getAttribute('href'))
+        : [],
       headLeft: head ? head.left : null,
       headRight: head ? head.right : null,
       navBottom: nav ? nav.getBoundingClientRect().bottom : null,
@@ -188,7 +199,7 @@ export async function flows(kit) {
   base_ = base;
 
   // FF1（AC-4・5・6・7・14）: 9 つの窓 × タブの根 4 つで、形の属性・ナビがちょうど 1 つ・名前「メイン」・現在の印が今のタブ
-  // 1 つ・縦は下の端・横と広いは左の列の幅・上に貼り付く帯なし。記録する画面は縦と横でナビ 0・広いで 1（［＋ 記録する］ が選択中）
+  // 1 つ・アイコンの面を塗ったタブが今のタブ 1 つ（#351）・縦は下の端・横と広いは左の列の幅・上に貼り付く帯なし。記録する画面は縦と横でナビ 0・広いで 1（［＋ 記録する］ が選択中）
   await check('FF1', async () => {
     const out = [];
     for (const [w, h] of [...SIZES, ...FORM_SIZES]) {
@@ -203,6 +214,9 @@ export async function flows(kit) {
           const bad = expectNav(s, key);
           if (s.current.length !== 1 || s.current[0] !== href)
             bad.push(`現在の印 ${s.current.join(',')}`);
+          // 開いているタブだけアイコンの面を塗る（下のタブ・レール・サイドバーで同じ。#351 の AC-1）
+          if (s.filled.length !== 1 || s.filled[0] !== href)
+            bad.push(`面を塗ったタブ ${s.filled.join(',') || 'なし'}`);
           if (bad.length > 0) throw new Error(`${key} ${path}: ${bad.join(' / ')}`);
           if (opts.shots && path === '/')
             await p.screenshot({ path: join(opts.shots, `${key}-dark-form-home.png`) });
@@ -214,6 +228,9 @@ export async function flows(kit) {
         const want = EXPECT[key][0] === 'wide' ? 1 : 0;
         if (s.count !== want)
           throw new Error(`${key} /record: 見えるナビ ${s.count} 個（期待 ${want}）`);
+        // 記録する画面の間は開いているタブが無い = どのタブも塗らない（#351）
+        if (s.filled.length !== 0)
+          throw new Error(`${key} /record: 面を塗ったタブ ${s.filled.join(',')}`);
         if (want === 1 && !(s.current.length === 1 && s.current[0] === '/record'))
           throw new Error(
             `${key} /record: ［＋ 記録する］ が選択中でない（${s.current.join(',')}）`,

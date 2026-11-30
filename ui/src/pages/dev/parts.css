@@ -253,3 +253,10 @@
 .swatch--tier-neutral {
   background: var(--tier-neutral-solid);
 }
+
+/* 行き先のアイコンの線だけ / 開いている形の並び（#351） */
+.nav-icon-pair {
+  display: flex;
+  gap: var(--sp-3);
+  color: var(--ink);
+}

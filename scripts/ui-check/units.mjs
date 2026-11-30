@@ -305,6 +305,11 @@ export const CHANGE_RULES = [
   [/TradeEdit|edit-(form|screen|controller)/, () => ['edit']],
   // 判定のピクトグラム・答えの札の絵（#68・C97）: 詳細の D68・判定のカード（記録する・編集の判定のシート）
   [/GradePicto|pictogram/, () => ['detail', 'edit', 'record']],
+  // 空の状態の絵（#351・C101）: ホームの最初の記録・取引 0 件・振り返り 0 件・見つからない（詳細）と、部品の見本（殻）
+  [
+    /components\/(EmptyArt|EmptyState)\.tsx$/,
+    () => ['home', 'trades', 'review', 'detail', 'shell'],
+  ],
   // 両建てのまとまり（#267）: 詳細の「…」の ［両建てに結ぶ］・まとまりの画面・メンバーの詳細と一覧の行（G267 は詳細の単位）
   [
     /TradeGroup|GroupParts|group-(controller|text)|position-group|groups\.css|^core\/position-group\.ts$/,

@@ -96,7 +96,7 @@ export const FIX_PRICE_INFO =
 function notFoundState(): JSX.Element {
   return (
     <EmptyState
-      icon="list"
+      art="notFound"
       title="このまとまりは見つかりません"
       description="解かれたか、URL が間違っている可能性があります。"
     >

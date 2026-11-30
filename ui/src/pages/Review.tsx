@@ -261,7 +261,7 @@ export function Review() {
       <ReviewScreen
         empty={
           <EmptyState
-            icon="review"
+            art="noReview"
             title="まだ取引がありません"
             description="取引を記録すると、期間ごとの計画どおり率と規律コストがここに表示されます。"
           />

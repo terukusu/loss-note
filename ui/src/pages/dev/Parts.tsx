@@ -4,6 +4,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import type { Grade } from '../../../../core/judge';
 import { Button, Chip, IconButton, RowLink } from '../../components/Button';
+import { EmptyArt, type EmptyArtName } from '../../components/EmptyArt';
 import { EmptyState } from '../../components/EmptyState';
 import { GradePictoView } from '../../components/GradePicto';
 import { Icon, type IconName } from '../../components/Icon';
@@ -14,6 +15,7 @@ import { NumberField } from '../../components/NumberField';
 import { PageHeader } from '../../components/PageHeader';
 import { Segment } from '../../components/Segment';
 import { TextField } from '../../components/TextField';
+import { MOVE_OPTIONS, TIMEFRAME_OPTIONS } from '../../components/TradeFields';
 import { badgeModel, TIER_NAME, type Tier } from '../../lib/badge';
 import type { GradePictoName, TapPictoName } from '../../lib/pictogram';
 import './parts.css';
@@ -44,6 +46,11 @@ const TAP_PICTOS: readonly TapPictoName[] = [
   'tfLonger',
   'tfShorter',
 ];
+
+/** 行き先のタブのアイコン（#351。下のタブ・レール・サイドバーで同じ形。開いているタブは面を塗る） */
+const NAV_ICONS: readonly IconName[] = ['home', 'trades', 'review', 'settings'];
+
+const EMPTY_ARTS: readonly EmptyArtName[] = ['firstRecord', 'noTrades', 'noReview', 'notFound'];
 
 const BADGES: readonly { id: string; grade: Grade | null }[] = [
   { id: 'J1', grade: 'A' },
@@ -88,10 +95,8 @@ const SWATCHES: readonly string[] = [
 ];
 
 const ICONS: readonly IconName[] = [
-  'home',
   'record',
   'list',
-  'settings',
   'circle',
   'triangle',
   'cross',
@@ -118,8 +123,8 @@ function Section(p: { title: string; note?: string; children: ComponentChildren 
 
 export function Parts() {
   const [lcDecided, setLcDecided] = useState<'yes' | 'no' | null>('yes');
-  const [lcMoved, setLcMoved] = useState<'kept' | 'widened' | 'tightened' | null>(null);
-  const [tf, setTf] = useState<'same' | 'longer' | 'shorter' | null>('same');
+  const [lcMoved, setLcMoved] = useState<(typeof MOVE_OPTIONS)[number]['value'] | null>(null);
+  const [tf, setTf] = useState<(typeof TIMEFRAME_OPTIONS)[number]['value'] | null>('none');
   const [lc, setLc] = useState('38250');
   const [chipOn, setChipOn] = useState(false);
   const [entry, setEntry] = useState('38,25.0');
@@ -239,25 +244,20 @@ export function Parts() {
               { value: 'no', label: '決めていない' },
             ]}
           />
+          {/* 記録する・編集の画面の決済までの行動のタップ（答えの絵を文字の上に重ねる。#351） */}
           <Segment
             label="LC を動かしたか"
             value={lcMoved}
             onChange={setLcMoved}
-            options={[
-              { value: 'kept', label: 'そのまま' },
-              { value: 'tightened', label: '狭めた' },
-              { value: 'widened', label: '広げた' },
-            ]}
+            stack
+            options={MOVE_OPTIONS}
           />
           <Segment
             label="時間足を変えたか"
             value={tf}
             onChange={setTf}
-            options={[
-              { value: 'same', label: 'そのまま' },
-              { value: 'longer', label: '長い足へ' },
-              { value: 'shorter', label: '短い足へ' },
-            ]}
+            stack
+            options={TIMEFRAME_OPTIONS}
           />
         </div>
       </Section>
@@ -361,12 +361,38 @@ export function Parts() {
 
       <Section title="空の状態">
         <EmptyState
-          icon="list"
+          art="noTrades"
           title="まだ取引がありません"
           description="記録した取引がここに並びます。"
         >
           <Button variant="secondary">記録する</Button>
         </EmptyState>
+        {/* 場面の絵（#351）: 最初の記録・取引 0 件・振り返り 0 件・見つからない */}
+        <ul class="icons">
+          {EMPTY_ARTS.map((name) => (
+            <li key={name} class="icons__item">
+              <EmptyArt name={name} />
+              <code>{name}</code>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <Section
+        title="行き先のアイコン"
+        note="開いているタブは面を塗ります（色だけに頼らない。#351）。"
+      >
+        <ul class="icons">
+          {NAV_ICONS.map((name) => (
+            <li key={name} class="icons__item">
+              <span class="nav-icon-pair">
+                <Icon name={name} />
+                <Icon name={name} class="icon--open" />
+              </span>
+              <code>{name}</code>
+            </li>
+          ))}
+        </ul>
       </Section>
 
       <Section title="色のトークン" note="色の値は tokens.css のテーマの定義の中だけにあります。">

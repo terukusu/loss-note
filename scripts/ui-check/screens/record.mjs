@@ -91,7 +91,7 @@ export async function zoom(vp) {
   await zoomRecordGroup(vp, id);
 }
 
-/** 手順（FOC1・R1・R1b・R2・R3・R4・R5・W1・LN1・LN2・R11・R12・LM1・LD1・KB1・R14・RS1・SV1・R13・LV2・BS1） */
+/** 手順（FOC1・R1・R1b・R2・R3・R4・R5・W1・LN1・LN2・R11・R12・LM1・LD1・KB1・R14・RS1・SV1・TP1・R13・LV2・BS1） */
 export async function flows(kit) {
   const {
     browser,
@@ -2108,6 +2108,116 @@ export async function flows(kit) {
       }
     }
     return `保存の後のシートの短い形（${out.join(' / ')}）`;
+  });
+
+  // TP1（#351・設計書 C101 の AC-5・AC-6）: 記録する画面の 2 段目の 2 つのタップ（LC を動かしたか・時間足を変えたか）の各項目に
+  // 答えの絵が見え（16px・項目の中）、絵を隠した状態と比べて項目の幅・高さ・位置と行の数が同じ（差 0px）。360 / 390 / 1440 ×
+  // 両テーマ。文字の拡大 200% では絵を出さない（display: none）
+  await check('TP1', async () => {
+    const tapBoxes = (p) =>
+      p.evaluate(() =>
+        ['LC を動かしたか', '時間足を変えたか'].map((name) => {
+          const g = document.querySelector(`[role="radiogroup"][aria-label="${name}"]`);
+          const items = g ? [...g.querySelectorAll('.seg__item')] : [];
+          const boxes = items.map((it) => {
+            const r = it.getBoundingClientRect();
+            const pic = it.querySelector('.seg__picto');
+            const pr = pic?.getBoundingClientRect();
+            return {
+              x: Math.round(r.left * 10) / 10,
+              y: Math.round(r.top * 10) / 10,
+              w: Math.round(r.width * 10) / 10,
+              h: Math.round(r.height * 10) / 10,
+              picto: pic ? getComputedStyle(pic).display : 'missing',
+              inside:
+                !!pr &&
+                pr.width > 0 &&
+                pr.top >= r.top - 0.5 &&
+                pr.bottom <= r.bottom + 0.5 &&
+                pr.left >= r.left - 0.5 &&
+                pr.right <= r.right + 0.5,
+              size: pr ? Math.round(pr.width) : 0,
+            };
+          });
+          return { name, rows: new Set(boxes.map((b) => b.y)).size, boxes };
+        }),
+      );
+    const out = [];
+    for (const [w, h, theme] of [
+      [360, 780, 'dark'],
+      [360, 780, 'light'],
+      [390, 844, 'dark'],
+      [390, 844, 'light'],
+      [1440, 900, 'dark'],
+      [1440, 900, 'light'],
+    ]) {
+      const c = await browser.newContext({
+        viewport: { width: w, height: h },
+        storageState: signedIn,
+        reducedMotion: 'reduce',
+      });
+      try {
+        await setupContext(c, theme);
+        await installFakeApi(c);
+        const p = await c.newPage();
+        await openRecord(p, base);
+        await fillRecord(p, EX_E1);
+        await settle(p);
+        const shown = await tapBoxes(p);
+        for (const g of shown) {
+          if (g.boxes.length === 0) throw new Error(`${w}x${h} ${theme}: ${g.name} の項目が無い`);
+          for (const b of g.boxes) {
+            if (b.picto === 'none' || b.picto === 'missing' || !b.inside || b.size !== 16)
+              throw new Error(
+                `${w}x${h} ${theme}: ${g.name} の絵（${b.picto}・項目の中 ${b.inside}・${b.size}px）`,
+              );
+          }
+        }
+        if (opts.shots && theme === 'dark')
+          await p.screenshot({ path: join(opts.shots, `${w}x${h}-${theme}-record-tap-picto.png`) });
+        await p.addStyleTag({ content: '.seg__picto { display: none !important; }' });
+        await settle(p);
+        const hidden = await tapBoxes(p);
+        for (const [i, g] of shown.entries()) {
+          const hg = hidden[i];
+          if (g.rows !== hg.rows)
+            throw new Error(
+              `${w}x${h} ${theme}: ${g.name} の行の数 ${g.rows}（絵なし ${hg.rows}）`,
+            );
+          for (const [j, b] of g.boxes.entries()) {
+            const hb = hg.boxes[j];
+            for (const k of ['x', 'y', 'w', 'h'])
+              if (Math.abs(b[k] - hb[k]) > 0.1)
+                throw new Error(
+                  `${w}x${h} ${theme}: ${g.name} の項目 ${j + 1} の ${k} ${b[k]}（絵なし ${hb[k]}）`,
+                );
+          }
+        }
+        out.push(`${w}x${h} ${theme} ${shown.map((g) => `${g.rows} 行`).join('/')}`);
+      } finally {
+        await c.close();
+      }
+    }
+    // 文字の拡大 200%（3 択の項目の中で文字が折り返す幅）: 絵を出さない
+    const c = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      storageState: signedIn,
+      reducedMotion: 'reduce',
+    });
+    try {
+      await setupContext(c, 'dark', true);
+      await installFakeApi(c);
+      const p = await c.newPage();
+      await openRecord(p, base);
+      await fillRecord(p, EX_E1);
+      await settle(p);
+      const zoomed = await tapBoxes(p);
+      const shownZ = zoomed.flatMap((g) => g.boxes).filter((b) => b.picto !== 'none');
+      expectEq(shownZ.length, 0, '文字の拡大 200% で見えるタップの絵');
+    } finally {
+      await c.close();
+    }
+    return `絵は 16px・項目の中、絵を隠しても項目の位置・大きさ・行の数が同じ（${out.join('・')}）、文字の拡大 200% では絵なし`;
   });
 
   await check('R13', async () => {

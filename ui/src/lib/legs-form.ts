@@ -211,6 +211,8 @@ export function canUndoLegRemove(legs: readonly LegDraft[]): boolean {
 
 /** 戻せないときの理由（［元に戻す］ の横の 1 行） */
 export const LEG_UNDO_FULL = `足が ${MAX_LEGS} 本あるため戻せません`;
+/** ［＋ 足］ を押せない理由（上限。ui-guidelines 10.4 の 4） */
+export const LEG_ADD_FULL = `足は ${MAX_LEGS} 本までです`;
 
 /** 消した足を元の位置へ戻す（並びが短くなっていれば末尾。上限の 10 本なら戻さない） */
 export function undoLegRemove(legs: readonly LegDraft[], u: LegUndo): LegDraft[] {

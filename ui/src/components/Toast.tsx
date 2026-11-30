@@ -63,7 +63,7 @@ function UnlinkToastBody(p: ToastProps) {
         disabled={p.unlinkSending === true}
         onClick={() => p.onUnlinkUndo?.()}
       >
-        元に戻す
+        {p.unlinkSending === true ? UNLINK_TOAST_TEXT.sending : '元に戻す'}
       </Button>
       <CloseButton onClick={() => p.onUnlinkDismiss?.()} />
     </div>

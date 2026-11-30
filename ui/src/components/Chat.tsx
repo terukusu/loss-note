@@ -930,11 +930,12 @@ export function ChatHost(p: ChatHostProps) {
         kind="chat"
         instant={instant && open}
         actions={
-          state.consent === 'granted' ? (
+          // 空の会話では出さない（消すものが無い。10.4 の 6）。答えを書いている間（「…」の進み具合）だけ押せなくする
+          state.consent === 'granted' && (state.entries.length > 0 || state.failed) ? (
             <Button
               variant="tonal"
               size="sm"
-              disabled={state.turn !== null || (state.entries.length === 0 && !state.failed)}
+              disabled={state.turn !== null}
               onClick={() => {
                 setAttempted(null);
                 controller.newConversation();

@@ -12,6 +12,8 @@ import { type ApiFn, createRequest, JSON_HEADERS } from './request';
 
 export const UNLINK_TOAST_TEXT = {
   done: (label: string) => (label ? `${label} の両建てを解きました` : '両建てを解きました'),
+  /** ［元に戻す］ を押して結び直している間のボタンの文字（10.4 の 3） */
+  sending: '戻しています…',
   failed: '結び直せませんでした。取引の詳細から、もう一度 ［両建てに結ぶ］ を押してください。',
 } as const;
 

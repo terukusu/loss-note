@@ -2042,7 +2042,7 @@ a.chip.chip--selected:active,
   flex: none;
 }
 
-/* ── 根拠の足のチャートの枠（#12）。720px 未満は縦に、以上は横に 2 つ。枠を選ぶ（フォーカス）と輪と「ここに貼れます」 ── */
+/* ── 根拠の足のチャートの枠（#12）。幅 800px 未満は縦に、以上は横に 2 つ。枠を選ぶ（フォーカス）と輪と「ここに貼れます」 ── */
 /* 外側のカードを持たない（見出し + 2 つの点線の枠。Issue #33 AC-5） */
 .charts.section {
   padding: var(--sp-1) 0;
@@ -2054,9 +2054,15 @@ a.chip.chip--selected:active,
   gap: var(--sp-4);
 }
 
-@media (min-width: 720px) {
+/* 幅 800px 以上で横に 2 つ（縦のタブレットの 640px の列・ページの拡大の 720×450 は縦に。#134）。広い形の中央のダイアログ
+   （480px）の中は縦のまま。置き場の幅のコンテナクエリにするのは #135 */
+@media (min-width: 800px) {
   .charts__grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  :root[data-form="wide"] .sheet--form .charts__grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

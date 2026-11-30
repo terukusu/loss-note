@@ -128,6 +128,14 @@ async function measurePage(p, pg, w, h, bad) {
   if (m.h > 0) bad.push(`${where}: 横スクロール ${m.h}px`);
   for (const x of m.small) bad.push(`${where}: 当たり ${x}`);
   for (const x of m.clipped) bad.push(`${where}: はみ出し ${x}`);
+  // 入口の画面は行き先の列が無いので、中身は窓の中央（列の分をずらさない）
+  if (pg.path === '/login') {
+    const off = await p.evaluate(() => {
+      const r = document.querySelector('main')?.getBoundingClientRect();
+      return r ? r.left - (document.documentElement.clientWidth - r.right) : 0;
+    });
+    if (Math.abs(off) > 1) bad.push(`${where}: 中央からずれる ${Math.round(off)}px`);
+  }
   if (opts.shots)
     await p.screenshot({
       path: join(

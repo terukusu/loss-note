@@ -231,7 +231,8 @@ describe('足の下書き（7.6 の 3）', () => {
       expired: false,
       entryTime: OPT_A1.opened.epochMs,
       exitTime: OPT_A1.closed.epochMs,
-      read: { raw: 0, unit: [0, 1], yearInferred: false },
+      // prices = 読んだときの損益に効く 4 欄の写し（直したら明細の損益を使わない。#336）
+      read: { raw: 0, unit: [0, 1], yearInferred: false, prices: '["sell","2","240","110"]' },
     });
     expect(legReadText(l)).toBe('読み取り');
   });

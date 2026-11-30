@@ -420,3 +420,61 @@ describe('明細の削除と足（#184 例 #10・AC-6）', () => {
     expect(c.getState().draft.legs).toHaveLength(2);
   });
 });
+
+describe('#336: 未決済で読んだポジションの足を消して決済済みの足を足し直す → 損益は足の合計（4.7）', () => {
+  // 架空: C 41,000 買い 1・建値 60・決済値なし（建てただけの行）・明細の損益 0。決済値 35 なら足の導出 = +1 × (35 − 60) × 1,000 = −25,000
+  const OPEN = { ...optionRowJson(OPT_B1), exitPrice: null, exitTime: null, pnl: 0, pnlYen: 0 };
+  const closedAt = OPT_B1.closed.epochMs as number;
+
+  async function openPosition() {
+    const r = await opened([OPEN]);
+    typePosition(r.c);
+    r.c.update({ type: 'set', field: 'exitTime', value: toLocalInput(closedAt) });
+    expect(r.c.getState().draft.pnlYen).toBe('0');
+    return r;
+  }
+
+  it('足を消して ［＋ 足］ で決済値 35 の足を足す → 判定の枠の損益 −25,000、本文に明細の損益を入れない', async () => {
+    const { fake, c } = await openPosition();
+    const L = c.getState().draft.legs[0] as LegDraft;
+    c.update({ type: 'set', field: 'legs', value: [] });
+    c.update({
+      type: 'set',
+      field: 'legs',
+      value: [
+        {
+          ...EMPTY_LEG,
+          optionType: L.optionType,
+          contractMonth: L.contractMonth,
+          strike: L.strike,
+          side: L.side,
+          quantity: L.quantity,
+          entryPrice: L.entryPrice,
+          exitPrice: '35',
+          ...(L.entryTime === undefined ? {} : { entryTime: L.entryTime }),
+          exitTime: closedAt,
+        },
+      ],
+    });
+    const s = c.getState();
+    expect(s.read.canSave).toBe(true);
+    expect(s.read.option?.legsEdited).toBe(true);
+    expect(s.read.preview.pnlYen).toBe(-25_000);
+    await c.save();
+    const [body] = posted(fake);
+    expect(body?.statementPnlYen).toBeUndefined();
+    expect(body?.legs?.[0]?.exit.price).toBe(35);
+  });
+
+  it('読んだ足に決済値 35 を入れる → 同じく −25,000', async () => {
+    const { c } = await openPosition();
+    const L = c.getState().draft.legs[0] as LegDraft;
+    c.update({
+      type: 'set',
+      field: 'legs',
+      value: [{ ...L, exitPrice: '35', exitTime: closedAt }],
+    });
+    expect(c.getState().read.preview.pnlYen).toBe(-25_000);
+    expect(c.getState().read.body?.statementPnlYen).toBeUndefined();
+  });
+});

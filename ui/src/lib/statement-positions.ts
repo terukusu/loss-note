@@ -20,6 +20,8 @@ import {
   isSameLeg,
   type LegDraft,
   legCardText,
+  legPnlKey,
+  legPricesEdited,
   readLegs,
 } from './legs-form';
 import type { Draft, DraftField, DraftReading } from './record-form';
@@ -197,7 +199,7 @@ export function legDraftOf(row: ReadRow, raw: number, unit: Unit, zone: TzId | n
   const o = row.option;
   const entryTime = timeMs(row.entryTime, zone);
   const exitTime = timeMs(row.exitTime, zone);
-  return {
+  const leg: LegDraft = {
     optionType: o?.putCall === 'put' ? 'P' : o?.putCall === 'call' ? 'C' : null,
     contractMonth: o?.expiry ?? '',
     strike: num(o?.strike ?? null),
@@ -208,7 +210,10 @@ export function legDraftOf(row: ReadRow, raw: number, unit: Unit, zone: TzId | n
     expired: false,
     ...(entryTime === undefined ? {} : { entryTime }),
     ...(exitTime === undefined ? {} : { exitTime }),
-    read: { raw, unit, yearInferred: o?.expiryYearInferred === true },
+  };
+  return {
+    ...leg,
+    read: { raw, unit, yearInferred: o?.expiryYearInferred === true, prices: legPnlKey(leg) },
   };
 }
 
@@ -341,7 +346,7 @@ const fills = (d: LegDraft, money: LegMoney | undefined): boolean =>
     money === undefined ? undefined : money.priceCurrency,
   ).fills;
 
-/** まとまり（unit）の足がすべて残り、満期で消滅にしていないか */
+/** まとまり（unit）の足がすべて残り、満期で消滅にしておらず、損益に効く欄（売買・枚数・建値・決済値）を直していないか（#336） */
 function wholeUnit(group: readonly LegDraft[]): boolean {
   const unit = group[0]?.read?.unit ?? [];
   const present = new Set(group.map((d) => d.read?.raw));
@@ -349,7 +354,7 @@ function wholeUnit(group: readonly LegDraft[]): boolean {
     present.size === unit.length &&
     group.length === unit.length &&
     unit.every((r) => present.has(r)) &&
-    group.every((d) => !d.expired)
+    group.every((d) => !d.expired && !legPricesEdited(d))
   );
 }
 
@@ -380,9 +385,12 @@ function addedSheetsPnl(
 /**
  * 明細の損益（4.7・C73）= 1 枚目の明細のポジションの行の合計（損益の欄の値）+ 足した明細ごとの実際に足した行の損益の合計
  * + 手で追加した決済した足の導出の損益。
- * - 明細から読んだ足（どのまとまりでも）が欠けた（消した・別のポジションにした）・満期で消滅にした、足した明細の行の損益が
- *   読めない・口座の通貨に合わないときは、明細の損益がどの足の分か分からないので無し（足の合計に切り替える。直す画面と同じ）
+ * - 明細から読んだ足（どのまとまりでも）が欠けた（消した・別のポジションにした）・満期で消滅にした・売買・枚数・建値・決済値を
+ *   直した（未決済で読んだ足に決済値を入れた、など。#336）、足した明細の行の損益が読めない・口座の通貨に合わないときは、明細の
+ *   損益がどの足の分か分からないので無し（足の合計に切り替える。直す画面と同じ）
  * - 1 枚目の明細が無い（手入力）なら 1 枚目の分は 0（足した明細の足があるときだけ。無ければ今どおり pnl のまま）
+ * - 1 枚目の明細がオプションのポジション（position = true）なのにその足がすべて無い（消して手で足し直した）ときも、明細の損益が
+ *   どの足の分か分からないので無し（#336。手入力の打った損益と区別するのに position が要る）
  * - 為替が要るのに無ければ無し（足の合計を使う）
  * 返す dropped = 明細の損益を空にした（足の合計に切り替えた）
  */
@@ -393,6 +401,7 @@ export function statementPnlWithLegs(
   multiplier: number,
   fx: number | undefined,
   money?: LegMoney,
+  position = false,
 ): { readonly pnl: number | undefined; readonly dropped: boolean } {
   const main = drafts.filter(fromMainStatement);
   const added = drafts.filter(fromAddedStatement);
@@ -400,7 +409,8 @@ export function statementPnlWithLegs(
   if (added.length === 0) {
     // 足した明細の足が無い: 今の規則のまま（#118。KEEP-1）
     if (pnl === undefined) return { pnl, dropped: false };
-    if (main.length === 0) return { pnl, dropped: false };
+    if (main.length === 0)
+      return position ? { pnl: undefined, dropped: true } : { pnl, dropped: false };
     if (!wholeUnit(main)) return { pnl: undefined, dropped: true };
     base = pnl;
   } else if (main.length > 0) {

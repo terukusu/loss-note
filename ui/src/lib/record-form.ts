@@ -238,6 +238,11 @@ export interface DraftContext {
    */
   readonly statementPnl?: boolean;
   /**
+   * 1 枚目の明細の今の行がオプションのポジション（足の行を持つ。#336）。その足をすべて消して手で足し直したら、明細の損益を
+   * 足の合計に切り替える（手入力で打った損益とはこれで分ける）。省けば false
+   */
+  readonly statementPosition?: boolean;
+  /**
    * 手数料の欄が明細の値のまま・空（#260）。false（本人が打った・直した）なら足した明細の足の手数料を加えない。省けば加える。
    * 直す画面（#263）では損益・手数料とも「欄の文字が開いたときのまま」を渡す（edit-controller）
    */
@@ -940,6 +945,7 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       snapshot.instrument.multiplier,
       sameCurrency ? 1 : fxRate,
       money,
+      ctx.statementPosition === true,
     );
     if (!r.dropped && r.pnl !== undefined && r.pnl !== pnlYen)
       option = { ...option, summedPnl: r.pnl };

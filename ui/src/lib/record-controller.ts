@@ -794,6 +794,10 @@ export function createRecordController(deps: {
     statementPnl: base.statement
       ? base.statement.marks.pnlYen === 'read'
       : base.draft.pnlYen.trim() === '',
+    // 1 枚目の明細の今の行がオプションのポジションか（その足をすべて消したら明細の損益を使わない。#336）
+    statementPosition:
+      base.statement?.phase === 'ready' &&
+      base.statement.rows[base.statement.index]?.legs !== undefined,
     // 手数料の欄を本人が打った・直したら、足した明細の足の手数料を加えない（#260）
     statementFee: base.draft.feeYen.trim() === '' || base.statement?.marks.feeYen === 'read',
     // 明細の損益の通貨（その場で足すオプションの銘柄の価格の通貨。#118 の見直し 2）

@@ -8,8 +8,8 @@ index.html に画像を差し込んで同じ応答で返す（折り返し）。
 - 保存しない（ADR-0005・ADR-0006）: 画像は記憶の中だけで読み、応答に入れて返したら捨てる。Firestore・ディスク・ログに
   書かない。応答は ``no-store``。ログは枚数と理由だけ
 - 認証の無い入口なので、記憶を使い切られない形にする（#78 のレビュー B1）:
-  - 同時に処理するのはインスタンスごとに ``MAX_CONCURRENT`` 本（``web.py`` のセマフォ）。取れなければ本文を読まずに
-    画像なしで ``error: busy``（待たせない）
+  - 同時に処理するのはインスタンスごとに ``MAX_CONCURRENT`` 本（``web.py`` のセマフォ）。取れなければ本文を持たずに
+    読み捨てて（``drain``）画像なしで ``error: busy``（待たせない）
   - 本文はストリームのまま multipart を解き（``read_images``）、上限を超えたらその場で打ち切る。一度に持つのは画像の生の
     バイトだけ（画像でない部分・``MAX_IMAGES`` 枚目より後は数えるだけで持たない）
   - 応答は生成器で送る（``response_chunks``）。base64 は 1 枚ずつ作って送り、送った画像は手放す
@@ -58,6 +58,9 @@ CHUNK_BYTES = 64 * 1024
 MAX_FORM_MEMORY = 2 * CHUNK_BYTES
 # インスタンスごとに同時に処理する本数（web.py のセマフォ）
 MAX_CONCURRENT = 2
+# 受け取らない本文（大きすぎた・混み合っていた）を読み捨てる上限。読まずに返すとブラウザは送り終える前に接続を切られて
+# 誤りの画面になるので、持たずに読み捨ててから返す（記憶は塊 1 つ分）。Cloud Run の要求の上限（32 MiB）より少し上
+MAX_DRAIN_BYTES = 33 * 1024 * 1024
 
 TOO_LARGE = "tooLarge"
 BUSY = "busy"
@@ -151,6 +154,19 @@ def read_images(stream: BinaryIO, boundary: bytes) -> tuple[list[bytearray], int
                         dropped += 1
                 buf = None
                 is_image = False
+
+
+def drain(stream: BinaryIO, limit: int = MAX_DRAIN_BYTES) -> None:
+    """本文を持たずに読み捨てる（``limit`` まで。読めなくなったらやめる）"""
+    read = 0
+    while read < limit:
+        try:
+            chunk = stream.read(min(CHUNK_BYTES, limit - read))
+        except Exception:  # noqa: BLE001 - 切れた・上限の例外は読み捨てをやめるだけ
+            return
+        if not chunk:
+            return
+        read += len(chunk)
 
 
 def _tail(dropped: int, error: str | None) -> bytes:

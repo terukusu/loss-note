@@ -177,7 +177,8 @@ def register_static(app: Flask, static_dir: str) -> StaticSite:
     site = StaticSite(root)
     # 写真の「共有」（#78・ADR-0030）。index.html は起動の 1 回だけ読む（版が替わるのはデプロイのときだけ）
     index_parts = share_target.split_index((root / "index.html").read_text(encoding="utf-8"))
-    # 認証の無い入口なので、インスタンスごとに同時に処理する本数を絞る（取れなければ本文を読まずに画像なし。待たせない）
+    # 認証の無い入口なので、インスタンスごとに同時に処理する本数を絞る
+    # （取れなければ本文を持たずに読み捨てて画像なし。待たせない）
     share_gate = threading.BoundedSemaphore(share_target.MAX_CONCURRENT)
 
     @app.get(share_target.SHARE_PATH)
@@ -199,13 +200,22 @@ def register_static(app: Flask, static_dir: str) -> StaticSite:
             logs.log_event(event="share", reason="crossSite")
             return redirect(share_target.RECORD_PATH, code=303)
         size = request.content_length
-        if size is not None and size > share_target.MAX_BODY_BYTES:
-            return share_response([], 0, share_target.TOO_LARGE)
         boundary = request.mimetype_params.get("boundary", "") if request.mimetype == "multipart/form-data" else ""
-        if not boundary:
-            return share_response([], 0, None)
-        if not share_gate.acquire(blocking=False):
-            return share_response([], 0, share_target.BUSY)
+        rejected: str | None = None
+        if size is not None and size > share_target.MAX_BODY_BYTES:
+            rejected = share_target.TOO_LARGE
+        elif not boundary:
+            rejected = ""
+        elif not share_gate.acquire(blocking=False):
+            rejected = share_target.BUSY
+        if rejected is not None:
+            # 受け取らない本文は持たずに読み捨ててから返す（読まずに返すと、ブラウザは送り終える前に接続を切られる）
+            request.max_content_length = share_target.MAX_DRAIN_BYTES
+            try:
+                share_target.drain(request.stream)
+            except RequestEntityTooLarge:
+                pass
+            return share_response([], 0, rejected or None)
         handed = False
         try:
             images: list[bytearray] = []

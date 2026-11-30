@@ -195,7 +195,7 @@ def test_share_one_image_over_limit_returns_no_images(client, monkeypatch):
     assert body == {"images": [], "dropped": 0, "error": "tooLarge"}
 
 
-def test_share_content_length_over_limit_is_not_read(client):
+def test_share_content_length_over_limit_is_drained_not_held(client):
     stream = CountingStream(b"x" * 16)
     res = client.post(
         "/share",
@@ -205,7 +205,8 @@ def test_share_content_length_over_limit_is_not_read(client):
         headers={"Sec-Fetch-Site": "none"},
     )
     assert payload_of(res) == {"images": [], "dropped": 0, "error": "tooLarge"}
-    assert stream.reads == 0
+    # 読まずに返すとブラウザは送り終える前に接続を切られるので、読み捨ててから返す（持たない）
+    assert stream.reads >= 1
 
 
 def test_share_broken_body_returns_no_images(client):
@@ -289,8 +290,9 @@ def test_no_share_route_without_static(prod_env):
 
 
 # ── レビュー B1: 認証の無い入口で記憶を使い切られない ─────────────
-def test_share_busy_does_not_read_body(client):
-    """同時に MAX_CONCURRENT 本を処理している間は、次の要求の本文を読まずに画像なしで busy。終われば受ける"""
+def test_share_busy_does_not_hold_body(client):
+    """同時に MAX_CONCURRENT 本を処理している間は、次の要求の本文を持たずに（読み捨てて）
+    画像なしで busy。終われば受ける"""
     body, ctype = multipart_body([PNG])
     gates = [GateStream(body) for _ in range(share_target.MAX_CONCURRENT)]
     results: list = [None] * len(gates)
@@ -308,7 +310,9 @@ def test_share_busy_does_not_read_body(client):
     extra = CountingStream(body)
     res = post_stream(client, extra, ctype)
     assert payload_of(res) == {"images": [], "dropped": 0, "error": "busy"}
-    assert extra.reads == 0
+    # 読み捨てた（画像を返さない）。ほかの 2 本はまだ最初の読みで止まっている
+    assert extra.reads >= 1
+    assert all(not g.go.is_set() for g in gates)
     res.close()
     for g in gates:
         g.go.set()
@@ -318,6 +322,14 @@ def test_share_busy_does_not_read_body(client):
     # 応答を閉じたらセマフォを返している
     again = post_share(client, [PNG])
     assert len(payload_of(again)["images"]) == 1
+
+
+def test_drain_reads_until_limit_without_holding():
+    stream = CountingStream(b"x" * (3 * share_target.CHUNK_BYTES + 5))
+    share_target.drain(stream, limit=2 * share_target.CHUNK_BYTES)
+    assert stream.tell() == 2 * share_target.CHUNK_BYTES
+    share_target.drain(stream)
+    assert stream.tell() == 3 * share_target.CHUNK_BYTES + 5
 
 
 def test_share_many_at_once_keeps_memory_bounded(client):

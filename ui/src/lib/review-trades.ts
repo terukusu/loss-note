@@ -77,6 +77,9 @@ export const REVIEW_TRADES_NAME = '期間の取引';
 /** 該当の取引が無い（知らない絞り方・0 件） */
 export const REVIEW_TRADES_NONE = 'この期間に該当する取引はありません';
 
+/** 一覧に無い銘柄の行の該当なし（#141 のレビュー N3） */
+export const UNKNOWN_INSTRUMENT_NONE = 'この期間に銘柄が見つからない取引はありません';
+
 /** 崩れの取引の題（#228） */
 export const OFF_TITLE = '崩れの取引';
 /** 振り返りの押せる行「崩れの取引を見る ›」（#228。#142 の「崩れの取引を見る」） */
@@ -301,6 +304,7 @@ function noneTextOf(
 ): string {
   if (filter === null) return REVIEW_TRADES_NONE;
   if (filter.kind === 'instrument') {
+    if (filter.id === UNKNOWN_INSTRUMENT_TRAIL) return UNKNOWN_INSTRUMENT_NONE;
     const title = trailTitle(filter, instruments);
     return title === REVIEW_TRADES_NAME
       ? REVIEW_TRADES_NONE

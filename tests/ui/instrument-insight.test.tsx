@@ -29,6 +29,7 @@ import {
   reviewTradesModel,
   type TrailFilter,
   trailTitle,
+  UNKNOWN_INSTRUMENT_NONE,
   whyOfTrail,
 } from '../../ui/src/lib/review-trades';
 import { reviewModelFor } from '../../ui/src/lib/review-view';
@@ -420,6 +421,11 @@ describe('AC-5: 銘柄の行から期間の取引へ（例の表 #7）', () => {
       tr('t9', 'gone', 6, -1),
     ]);
     expect([gone.title, gone.rows.map((r) => r.id)]).toEqual([UNKNOWN_INSTRUMENT, ['t9']]);
+    // 一覧に無い銘柄の取引が 0 件の期間（#141 のレビュー N3）
+    expect(trail({ kind: 'instrument', id: UNKNOWN_INSTRUMENT_TRAIL }).emptyText).toBe(
+      UNKNOWN_INSTRUMENT_NONE,
+    );
+    expect(UNKNOWN_INSTRUMENT_NONE).toBe('この期間に銘柄が見つからない取引はありません');
     const unknownId = trail({ kind: 'instrument', id: 'nothere' });
     expect([unknownId.title, unknownId.emptyText]).toEqual([
       REVIEW_TRADES_NAME,
@@ -464,5 +470,9 @@ describe('AC-6: AI に聞くの道具', () => {
     // 名前の一部（X40）でも同じまとまりの 架空指数X が当たる
     expect(findTradesResult({ ...WEEK, instrument: 'x40' }, RANGE, DATA, ENV).match_count).toBe(6);
     expect(findTradesResult({ ...WEEK, instrument: 'Y225' }, RANGE, DATA, ENV).match_count).toBe(2);
+    // 通貨のコード・まとまりの名前の区切りだけでは当たらない（まとまりの名前には当てない。#141 のレビュー B1）
+    for (const q of ['EUR', 'JPY', '·', '架空指数X · EUR']) {
+      expect(findTradesResult({ ...WEEK, instrument: q }, RANGE, DATA, ENV).match_count, q).toBe(0);
+    }
   });
 });

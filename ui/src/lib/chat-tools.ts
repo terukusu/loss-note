@@ -430,14 +430,15 @@ export interface FindTradesResult {
 const nameKey = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
 
 /**
- * 銘柄の ID → 銘柄の文字で絞るときに見る文字（#141・C91）: その銘柄の名前に加えて、同じまとまり（同じ銘柄として数える。C89）の
- * ほかの銘柄の名前・原資産（空なら名前）とまとまりの名前。比べ方の形（nameKey）にして持つ
+ * 銘柄の ID → 銘柄の文字で絞るときに見る文字（#141・C91）: 同じまとまり（同じ銘柄として数える。C89）の銘柄の名前・原資産（空なら
+ * 名前）。比べ方の形（nameKey）にして持つ。まとまりの名前（「架空指数X · EUR」）は入れない（通貨のコード・区切りだけで別の銘柄に
+ * 当てないため。#141 のレビュー B1）
  */
 function instrumentTexts(instruments: readonly InstrumentRecord[]): Map<string, string[]> {
   const byId = new Map(instruments.map((i) => [i.id, i]));
   const out = new Map<string, string[]>();
   for (const [id, g] of instrumentGroupIndexOf(instrumentGroups(instruments))) {
-    const texts = [g.label];
+    const texts: string[] = [];
     for (const mate of g.instrumentIds) {
       const i = byId.get(mate);
       if (i) texts.push(i.name, underlyingTextOf(i));

@@ -28,8 +28,20 @@ export function applyForm(root: AttrRoot, state: { form: FormFactor; nav: NavKin
   root.setAttribute('data-nav', state.nav);
 }
 
-/** 窓の大きさ（CSS の px。メディアクエリと同じ innerWidth / innerHeight。ページの拡大では小さくなる） */
+/** ピンチの拡大とみなす visualViewport の倍率の差 */
+const PINCH_EPSILON = 0.01;
+
+/**
+ * 窓の大きさ（CSS の px）。ふだんはメディアクエリと同じ innerWidth / innerHeight（縦のスクロールバーを含む。ページの拡大では
+ * 小さくなる）。ピンチで拡大している間は、iOS の Safari の innerWidth / innerHeight が見えている範囲に縮むので、レイアウトの
+ * viewport（documentElement の clientWidth / clientHeight。ピンチで変わらない）を使う（拡大しただけで形を替えない。#134 レビュー S1）
+ */
 function sizeOf(win: Window) {
+  const scale = win.visualViewport?.scale ?? 1;
+  if (Math.abs(scale - 1) > PINCH_EPSILON) {
+    const d = win.document.documentElement;
+    return { width: d.clientWidth, height: d.clientHeight };
+  }
   return { width: win.innerWidth, height: win.innerHeight };
 }
 
@@ -40,7 +52,11 @@ export function installFormFactor(win: Window): () => void {
   applyForm(root, state);
   let frame: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** 向きが変わった知らせを受け、まだ新しい大きさで決め直していない */
+  /**
+   * 向きが変わった知らせを受けた（次の 1 回の run で使い、必ず下ろす。#134 レビュー B1: 大きさの変わらない 180° の回転・resize が
+   * 知らせより先に届いた回転で印が残り、後のキーボードの開閉で形を替えないように）。知らせが resize より先に届いたときは、この
+   * run では前の大きさのまま決め直し、続く resize は幅が変わるので nextFormState が入力中でも決め直す
+   */
   let rotated = false;
 
   const typing = (): boolean => {
@@ -54,9 +70,7 @@ export function installFormFactor(win: Window): () => void {
     frame = undefined;
     const size = sizeOf(win);
     const next = nextFormState(state, { ...size, typing: typing(), rotated });
-    if (rotated && (size.width !== state.size.width || size.height !== state.size.height)) {
-      rotated = false;
-    }
+    rotated = false;
     if (!sameForm(state, next)) applyForm(root, next);
     state = next;
   };

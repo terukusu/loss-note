@@ -4,6 +4,7 @@ import {
   measure,
   opts,
   PAGES,
+  SHEET_PATHS,
   SIZES,
   settle,
   setupContext,
@@ -128,6 +129,13 @@ async function measurePage(p, pg, w, h, bad) {
   if (m.h > 0) bad.push(`${where}: 横スクロール ${m.h}px`);
   for (const x of m.small) bad.push(`${where}: 当たり ${x}`);
   for (const x of m.clipped) bad.push(`${where}: はみ出し ${x}`);
+  // ナビがちょうど 1 つ（全画面のシートの間は横 0・広い 1、入口の画面は 0。AC-5。レビュー S2）
+  const s = await navState(p);
+  const form = EXPECT[`${w}x${h}`][0];
+  const want =
+    pg.path === '/login' ? 0 : SHEET_PATHS(pg.path.split('?')[0]) ? (form === 'wide' ? 1 : 0) : 1;
+  if (s.count !== want) bad.push(`${where}: 見えるナビ ${s.count} 個（期待 ${want}）`);
+  if (want === 1 && s.name !== 'メイン') bad.push(`${where}: ナビの名前 ${s.name}`);
   // 入口の画面は行き先の列が無いので、中身は窓の中央（列の分をずらさない）
   if (pg.path === '/login') {
     const off = await p.evaluate(() => {
@@ -195,7 +203,7 @@ export async function flows(kit) {
     return out.join('・');
   });
 
-  // FF2（AC-8・9）: 横と広いの 5 つの窓 × 全部の画面で、横スクロール 0px・押せるものの当たり 44px・部品のはみ出し 0
+  // FF2（AC-5・8・9）: 横と広いの 5 つの窓 × 全部の画面で、横スクロール 0px・押せるものの当たり 44px・部品のはみ出し 0・ナビの数
   await check('FF2', async () => {
     const out = [];
     const bad = [];

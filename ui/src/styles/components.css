@@ -2595,7 +2595,7 @@ a.chip.chip--selected:active,
 }
 
 /* 取引の一覧の行・月の束・末尾の段は styles/trades.css（#132。pages/Trades.tsx が読み込む） */
-/* ── 取引の詳細（#9）。チャートの枠は 720px 未満は縦、以上は横に 2 つ（.charts__grid） ── */
+/* ── 取引の詳細（#9）。チャートの枠は幅 800px 未満は縦、以上は横に 2 つ（.charts__grid） ── */
 .detail {
   display: flex;
   flex-direction: column;

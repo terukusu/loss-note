@@ -197,7 +197,17 @@ function fakeWindow(width: number, height: number) {
       return frames.length;
     },
     cancelAnimationFrame: () => {},
+    visualViewport: undefined as { scale: number } | undefined,
   };
+  // レイアウトの viewport（ピンチの拡大で変わらない）。既定は窓と同じ
+  Object.defineProperty(doc.documentElement, 'clientWidth', {
+    get: () => win.innerWidth,
+    configurable: true,
+  });
+  Object.defineProperty(doc.documentElement, 'clientHeight', {
+    get: () => win.innerHeight,
+    configurable: true,
+  });
   const fire = (t: string) => {
     for (const f of listeners.get(t) ?? []) f();
     for (const f of frames.splice(0)) f();
@@ -206,6 +216,41 @@ function fakeWindow(width: number, height: number) {
 }
 
 describe('installFormFactor（糊）', () => {
+  it('大きさの変わらない回転（180°）の後でも、入力中の高さだけの変化では形を替えない（レビュー B1 の 1）', () => {
+    const w = fakeWindow(1280, 800);
+    installFormFactor(w.win);
+    w.fire('orientationchange');
+    w.doc.activeElement = new w.El();
+    Object.assign(w.win, { innerHeight: 450 });
+    w.fire('resize');
+    expect(w.attrs.get('data-form')).toBe('wide');
+  });
+
+  it('resize が向きの知らせより先に届いた回転の後でも、キーボードで形を替えない（レビュー B1 の 2）', () => {
+    const w = fakeWindow(830, 690);
+    installFormFactor(w.win);
+    Object.assign(w.win, { innerWidth: 690, innerHeight: 830 });
+    w.fire('resize');
+    w.fire('orientationchange');
+    expect(w.attrs.get('data-form')).toBe('compact');
+    w.doc.activeElement = new w.El();
+    Object.assign(w.win, { innerHeight: 480 });
+    w.fire('resize');
+    expect(w.attrs.get('data-form')).toBe('compact');
+  });
+
+  it('ピンチで拡大している間はレイアウトの viewport の大きさで決める（レビュー S1）', () => {
+    const w = fakeWindow(1180, 820);
+    installFormFactor(w.win);
+    expect(w.attrs.get('data-nav')).toBe('rail');
+    // iOS の Safari: 拡大すると innerWidth / innerHeight は見えている範囲に縮む。レイアウトの viewport はそのまま
+    Object.defineProperty(w.doc.documentElement, 'clientWidth', { get: () => 1180 });
+    Object.defineProperty(w.doc.documentElement, 'clientHeight', { get: () => 820 });
+    Object.assign(w.win, { innerWidth: 786, innerHeight: 546, visualViewport: { scale: 1.5 } });
+    w.fire('resize');
+    expect(w.attrs.get('data-form')).toBe('wide');
+  });
+
   it('入れた時点で属性を書き、窓の大きさの変化で書き直す', () => {
     const w = fakeWindow(390, 844);
     const stop = installFormFactor(w.win);

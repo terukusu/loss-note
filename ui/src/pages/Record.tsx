@@ -1040,7 +1040,7 @@ export interface RecordViewProps {
    */
   readonly attempted?: boolean;
   readonly onNext: () => void;
-  /** [キャンセル]（#75）。帯の [記録する] の左に出す（幅 720 以上だけ。360 は見出しの右）。省けば出さない */
+  /** [キャンセル]（#75）。どの形も全画面のシートの左上の ✕（読み上げ「キャンセル」）が押す。省けば ✕ はホームへのリンク */
   readonly onCancel?: () => void;
   /** 離れていた書きかけを借り直した: 離れた時刻（見出しの下の「前の入力の続きです」。#75 デザイン 1）。省けば出さない */
   readonly resumedAt?: number | null;

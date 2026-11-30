@@ -74,6 +74,11 @@
   overflow-wrap: anywhere;
 }
 
+.plan__note {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
 .plan__line {
   display: flex;
   flex-direction: column;

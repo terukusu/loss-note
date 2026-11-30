@@ -1,7 +1,7 @@
 // 入る前の計算（#6・設計書 7.4・5.2・C100）。入る前の イン・LC から、提案の数量とそのリスク・入れた数量のリスクを出す。
 // 保存しない・判定に入れない。数量の提案は 5.2 の式（`suggestQuantity`）、過剰リスクの境は 5.3 の 2%（`isOverRisk`）をそのまま使う。
 // 金額は口座の通貨（為替 = 価格の通貨 1 単位 = 口座の通貨。価格の通貨 = 口座の通貨なら 1。C43）
-import { isOverRisk } from './pnl';
+import { isOverRisk, OVER_RISK_PCT } from './pnl';
 import { suggestQuantity } from './sizing';
 import type { Side } from './trade';
 
@@ -41,6 +41,11 @@ export interface PreEntryResult {
   readonly suggested?: QuantityRisk;
   /** 提案が 0 のとき、最小の数量（1 刻み）でのリスク */
   readonly minimum?: QuantityRisk;
+  /**
+   * 許容リスクが過剰リスクの境（2%）を超える口座で提案が 2% を超えるとき、2% に収まる最大の数量（5.2 の式の許容リスクを 2% に
+   * 置き換えた値。刻みに満たなければ quantity = 0）
+   */
+  readonly capped?: QuantityRisk;
   /** 入れた数量のリスク */
   readonly entered?: QuantityRisk;
 }
@@ -84,6 +89,19 @@ export function preEntryRisk(p: PreEntryInput): PreEntryResult | undefined {
   if (q === undefined) return base;
   const allowance = (capital * riskTolerancePct) / 100;
   const suggested = riskOf(q);
-  if (q > 0) return { ...base, allowance, suggested };
+  if (q > 0) {
+    if (suggested.over !== true) return { ...base, allowance, suggested };
+    const cap = suggestQuantity({
+      side,
+      entryPrice,
+      lc,
+      capitalYen: capital,
+      riskTolerancePct: OVER_RISK_PCT,
+      multiplier,
+      fx,
+      quantityStep,
+    });
+    return { ...base, allowance, suggested, ...(cap === undefined ? {} : { capped: riskOf(cap) }) };
+  }
   return { ...base, allowance, suggested, minimum: riskOf(quantityStep) };
 }

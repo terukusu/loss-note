@@ -143,7 +143,10 @@ export function riskPct(t: TradeInput): number | undefined {
   return (oneR / t.capitalYen) * 100;
 }
 
+/** 過剰リスクの境（%。口座によらず固定。5.3・C8） */
+export const OVER_RISK_PCT = 2;
+
 /** 過剰リスク: 2% を超える（ちょうど 2% は過剰でない。誤差 TOL を許す） */
 export function isOverRisk(pct: number): boolean {
-  return pct - 2 > TOL;
+  return pct - OVER_RISK_PCT > TOL;
 }

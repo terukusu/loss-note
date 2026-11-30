@@ -88,6 +88,32 @@ describe('入る前の計算の例（Issue #6 の例の表）', () => {
     expect(r?.suggested?.quantity).toBe(4_000);
   });
 
+  it('許容 3% の口座: 6,000 ÷ 0.5 = 12,000 → 3.0% で過剰・2% に収まる数量 4,000 ÷ 0.5 = 8,000（4,000 円・2.0%）', () => {
+    // 200,000 × 3% = 6,000 円 → 12,000（6,000 円 = 3.0% > 2%）。2% の上限は 200,000 × 2% ÷ 0.5 = 8,000
+    const r = preEntryRisk({ ...base, riskTolerancePct: 3 });
+    expect(r?.suggested).toEqual({ quantity: 12_000, riskYen: 6_000, riskPct: 3, over: true });
+    expect(r?.capped).toEqual({ quantity: 8_000, riskYen: 4_000, riskPct: 2, over: false });
+  });
+
+  it('許容 3% でも刻みの切り捨てで 2% 以下に収まれば capped を出さない・2% に 1 刻みも入らなければ 0', () => {
+    // 乗数 100・38,000 / 37,900・資金 1,000,000・3% → 30,000 ÷ 10,000 = 3 → 3.0%（過剰）・2% は 2
+    const fut = {
+      ...base,
+      entryPrice: 38_000,
+      lc: 37_900,
+      capitalYen: 1_000_000,
+      multiplier: 100,
+      quantityStep: 1,
+    };
+    expect(preEntryRisk({ ...fut, riskTolerancePct: 3 })?.capped?.quantity).toBe(2);
+    // 資金 400,000・2.5% → 10,000 ÷ 10,000 = 1 → 2.5%（過剰）・2% は 8,000 ÷ 10,000 = 0.8 → 0
+    const r = preEntryRisk({ ...fut, capitalYen: 400_000, riskTolerancePct: 2.5 });
+    expect(r?.suggested?.over).toBe(true);
+    expect(r?.capped?.quantity).toBe(0);
+    // 資金 1,000,000・2.5% → 25,000 ÷ 10,000 = 2.5 → 2（2.0%。過剰でない）→ capped なし
+    expect(preEntryRisk({ ...fut, riskTolerancePct: 2.5 })?.capped).toBeUndefined();
+  });
+
   it('#9 LC の向きが逆なら無し（L で LC ≥ イン・S で LC ≤ イン・LC = イン）', () => {
     expect(preEntryRisk({ ...base, lc: 100.5 })).toBeUndefined();
     expect(preEntryRisk({ ...base, lc: 100 })).toBeUndefined();
@@ -133,7 +159,7 @@ describe('入る前の計算の性質', () => {
     entry: r.int(1_000, 50_000) / r.pick([1, 100]),
     width: r.int(1, 500) / r.pick([1, 10, 100]),
     capital: r.int(10, 50_000) * 1_000,
-    tol: r.pick([0.5, 1, 1.5, 2]),
+    tol: r.pick([0.5, 1, 1.5, 2, 2.5, 3]),
     mult: r.pick([1, 10, 100, 1_000]),
     fx: r.pick([1, 150, 0.9]),
   });
@@ -159,6 +185,10 @@ describe('入る前の計算の性質', () => {
         throw new Error(`1 刻み足しても許容に収まる ${s.quantity}`);
       }
       if (s.quantity === 0 && r.minimum === undefined) throw new Error('最小の数量のリスクが無い');
+      // 適正の数量が 2% を超えるときだけ 2% に収まる数量を出し、それは 2% を超えない（C8）
+      if ((s.over === true) !== (r.capped !== undefined))
+        throw new Error('capped の有無が over と合わない');
+      if (r.capped?.over) throw new Error(`2% に収まる数量が 2% を超える ${r.capped.riskPct}`);
     });
   });
 

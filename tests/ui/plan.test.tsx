@@ -143,6 +143,51 @@ describe('入れた数量のリスク（例の表 #7・#13。AC-2）', () => {
   });
 });
 
+describe('許容リスクが 2% を超える口座（レビュー B1・C8）', () => {
+  const ctx3: PlanContext = {
+    accounts: [{ ...account('default', 200_000), riskTolerancePct: 3 }],
+    instruments: [FX1],
+  };
+  it('3%: 適正の数量 12,000 は 3.0% で過剰・2% に収まる数量 8,000', () => {
+    const r = ok(draftOf({ entry: '100', lc: '99.5' }), ctx3);
+    expect(r.suggested).toEqual({ quantity: '12,000', risk: '6,000円 · 3.0%', over: true });
+    expect(r.capped).toEqual({ quantity: '8,000', risk: '4,000円 · 2.0%', over: false });
+  });
+  it('画面: 段 B の「過剰リスク」・許容リスクの 1 行・2% に収まる数量', () => {
+    const nodes = render(ready(draftOf({ entry: '100', lc: '99.5' }), ctx3));
+    const s = byId(nodes, 'plan-suggested');
+    expect(s && text(s)).toContain(PLAN_TEXT.over);
+    expect(s && text(s)).toContain(PLAN_TEXT.overTolerance);
+    expect(s && all([s], (e) => String(e.props.class ?? '').includes('badge--break'))).toHaveLength(
+      1,
+    );
+    const c = byId(nodes, 'plan-capped');
+    expect(c && text(c)).toContain('2% に収まる数量 8,000（リスク 4,000円 · 2.0%）');
+    expect(text(byId(nodes, 'plan-status') ?? [])).toContain('過剰リスク');
+  });
+  it('1% の口座では出さない', () => {
+    const nodes = render(ready(draftOf({ entry: '100', lc: '99.5' })));
+    expect(byId(nodes, 'plan-capped')).toBeUndefined();
+    expect(text(byId(nodes, 'plan-suggested') ?? [])).not.toContain(PLAN_TEXT.over);
+  });
+});
+
+describe('読み上げの要約と 0 の行（レビュー N1・N3）', () => {
+  it('適正の数量が 0 なら「リスク 0円」を出さない', () => {
+    const d = draftOf({ instrumentId: FUT.id, entry: '38000', lc: '37900' });
+    const nodes = render(ready(d, ctxOf(500_000, [FUT])));
+    expect(text(byId(nodes, 'plan-suggested') ?? [])).not.toContain('リスク');
+    expect(text(byId(nodes, 'plan-too-small') ?? [])).toContain('数量 1 のリスク 10,000円 · 2.0%');
+  });
+  it('要約は 1 文（押せる行を含めない）', () => {
+    const nodes = render(ready(draftOf({ entry: '100', lc: '99.5' }), ctxOf(null)));
+    const st = byId(nodes, 'plan-status');
+    expect(st?.props.role).toBe('status');
+    expect(text(st ?? [])).toBe(PLAN_TEXT.noCapital);
+    expect(all(nodes, (e) => e.props.role === 'status')).toHaveLength(1);
+  });
+});
+
 describe('出さないとき（例の表 #8〜#11。AC-3〜AC-5）', () => {
   it('#8 LC なし → 極悪な損失の候補（値を打ってあっても）', () => {
     const v = readPlan(draftOf({ entry: '100', lc: '99.5', lcNone: true }), ctxOf(200_000));

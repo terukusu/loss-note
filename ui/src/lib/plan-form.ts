@@ -1,6 +1,7 @@
 // 入る前の計算の画面（#6・設計書 7.4・9.2・C100）の純関数。DOM・通信に触れない。保存しない計算機なので、下書き → 欄の誤り・
 // 出すもの（適正の数量・リスク・知らせ）の表示の形だけを作る。計算は core の `preEntryRisk`（5.2 の式・5.3 の 2%）
 import { compareInstruments } from '../../../core/instrument-name';
+import { OVER_RISK_PCT } from '../../../core/pnl';
 import { type PreEntryResult, preEntryRisk, type QuantityRisk } from '../../../core/pre-entry';
 import {
   type AccountRecord,
@@ -26,7 +27,12 @@ export const PLAN_TEXT = {
   noCapitalLink: '口座の資金を設定する',
   needFx: '為替を入れると計算します',
   tooSmall: '最小の数量でも許容リスクを超えます',
-  over: '過剰リスク（2% 超え）',
+  over: `過剰リスク（${OVER_RISK_PCT}% 超え）`,
+  /** 許容リスクが過剰リスクの境を超える口座の 1 行（B1） */
+  overTolerance: `口座の許容リスクが ${OVER_RISK_PCT}% を超えています。この数量で LC で負けると B 悪い損失（過剰リスク）です`,
+  /** 2% に収まる最大の数量の行の頭 */
+  capped: `${OVER_RISK_PCT}% に収まる数量`,
+  cappedNone: `最小の数量でも ${OVER_RISK_PCT}% を超えます`,
   unsetCurrency: '価格の通貨が未設定なので、口座の通貨と同じとして計算しています',
   noInstrument: '数量を計算できる銘柄がありません（オプションは計算しません）',
   instrumentLabel: '銘柄',
@@ -108,6 +114,8 @@ export type PlanResult =
       readonly suggested?: RiskLine;
       /** 提案が 0 のとき、最小の数量のリスク */
       readonly minimum?: RiskLine;
+      /** 適正の数量が 2% を超えるとき、2% に収まる最大の数量（0 なら最小の数量でも超える） */
+      readonly capped?: RiskLine;
       /** 入れた数量のリスク */
       readonly entered?: RiskLine;
       /** 資金が未設定 */
@@ -159,6 +167,7 @@ function resultOf(r: PreEntryResult, currency: string): PlanResult {
     kind: 'ok',
     ...(r.suggested ? { suggested: lineOf(r.suggested, currency) } : {}),
     ...(r.minimum ? { minimum: lineOf(r.minimum, currency) } : {}),
+    ...(r.capped ? { capped: lineOf(r.capped, currency) } : {}),
     ...(r.entered ? { entered: lineOf(r.entered, currency) } : {}),
     noCapital: r.allowance === undefined,
   };
@@ -219,4 +228,45 @@ export function readPlan(draft: PlanDraft, ctx: PlanContext): PlanView {
     ...(quantity.kind === 'ok' ? { quantity: quantity.value } : {}),
   });
   return done(r ? resultOf(r, currency) : { kind: 'invalid' });
+}
+
+/**
+ * 読み上げの短い要約（N3。答えのカード全体を読み上げの領域にしない）。打つたびに変わる 1 文で、押せる行は含めない
+ */
+export function planStatusText(result: PlanResult): string {
+  switch (result.kind) {
+    case 'noInstrument':
+      return PLAN_TEXT.noInstrument;
+    case 'empty':
+      return PLAN_TEXT.empty;
+    case 'invalid':
+      return '';
+    case 'needFx':
+      return PLAN_TEXT.needFx;
+    case 'noLc':
+      return `C 極悪な損失の候補。${PLAN_TEXT.noLc}`;
+    case 'ok': {
+      const parts: string[] = [];
+      const s = result.suggested;
+      if (s && s.quantity !== '0')
+        parts.push(`${PLAN_TEXT.suggestedLabel} ${s.quantity}、リスク ${s.risk}`);
+      if (s?.over) parts.push(PLAN_TEXT.over);
+      if (result.capped) {
+        parts.push(
+          result.capped.quantity === '0'
+            ? PLAN_TEXT.cappedNone
+            : `${PLAN_TEXT.capped} ${result.capped.quantity}`,
+        );
+      }
+      if (result.minimum)
+        parts.push(
+          `${PLAN_TEXT.tooSmall}。数量 ${result.minimum.quantity} のリスク ${result.minimum.risk}`,
+        );
+      if (result.noCapital) parts.push(PLAN_TEXT.noCapital);
+      const e = result.entered;
+      if (e)
+        parts.push(`数量 ${e.quantity} のリスク ${e.risk}${e.over ? `。${PLAN_TEXT.over}` : ''}`);
+      return parts.join('。');
+    }
+  }
 }

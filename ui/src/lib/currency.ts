@@ -115,13 +115,18 @@ export function currencyView(
     readonly price: string | null;
     readonly account: string;
     readonly matched: boolean;
+    /** 名前から当てた銘柄の 1 行（#23）。建ての通貨の 1 行の前に置く */
+    readonly instrumentNote?: string;
     readonly fxShown: boolean;
     readonly fxRate?: number;
   },
   derivedFx: number | undefined,
   moneyNote?: string,
 ): CurrencyViewModel {
-  const hint = c.matched ? currencyHint(c.price, c.account) : undefined;
+  const lines = [c.instrumentNote, c.matched ? currencyHint(c.price, c.account) : undefined].filter(
+    (x): x is string => x !== undefined,
+  );
+  const hint = lines.length === 0 ? undefined : lines.join(' · ');
   return {
     ...(hint === undefined ? {} : { instrumentHint: hint }),
     ...(c.fxShown && c.price !== null

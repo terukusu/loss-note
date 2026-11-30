@@ -13,6 +13,7 @@ import type {
   UnderlyingKind,
 } from '../../../core/record';
 import { formatAmount, formatNumber, formatPlain } from './format';
+import { PRODUCT_FORM_LABEL, UNDERLYING_KIND_LABEL } from './instrument-labels';
 import { nameKey } from './instrument-name';
 import {
   DEFAULT_INSTRUMENT,
@@ -158,20 +159,8 @@ export const UNDERLYING_KINDS: readonly UnderlyingKind[] = [
 ];
 export const PRODUCT_FORMS: readonly ProductForm[] = ['spotCfd', 'future', 'option'];
 
-export const UNDERLYING_KIND_LABEL: Readonly<Record<UnderlyingKind, string>> = {
-  index: '株価指数',
-  fx: 'FX',
-  commodity: '商品',
-  crypto: '仮想通貨',
-  stock: '株式',
-  other: 'その他',
-};
-
-export const PRODUCT_FORM_LABEL: Readonly<Record<ProductForm, string>> = {
-  spotCfd: '現物・CFD',
-  future: '先物',
-  option: 'オプション',
-};
+// 原資産の種類・商品の形の画面の名前は instrument-labels.ts（記録する画面の銘柄の当て方 #23 と共有）
+export { PRODUCT_FORM_LABEL, UNDERLYING_KIND_LABEL };
 
 /** 銘柄の 7 欄の下書き（文字の欄は打ったまま） */
 export interface InstrumentDraft {

@@ -34,6 +34,7 @@
 //   だけ送り直す）。AI を呼ばず、失敗は画面に出さない。離れた（dispose）後は送らない。書きかけを残して画面の外に
 //   いる間（setOnScreen(false)。#75）も送らず、そのあいだに送り直せなかった分は戻ったとき（refreshWarm）に間を置かず送る
 
+import { yearMonthOf } from '../../../core/instrument-guess';
 import {
   type AccountRecord,
   accountIdOf,
@@ -120,6 +121,7 @@ import {
   EMPTY_DRAFT,
   type FxPair,
   fxPairOf,
+  listedInstrumentOf,
   readDraft,
   type Summary,
   summarize,
@@ -1297,16 +1299,22 @@ export function createRecordController(deps: {
       row,
       touched,
       after,
-      priceCurrencyOf(row.symbol),
+      priceCurrencyOf(row),
     );
     return { draft: filled.draft, statement: { ...st, marks: filled.marks } };
   };
 
-  /** 行の銘柄の価格の通貨（一覧の名前と同じ名前の銘柄。無い・未設定は null。#66 P3） */
-  const priceCurrencyOf = (symbol: string | null): string | null => {
-    if (symbol === null) return null;
-    const key = nameKeyOf(symbol);
-    return state.instruments.find((i) => nameKeyOf(i.name) === key)?.priceCurrency ?? null;
+  /**
+   * 行の銘柄の価格の通貨（一覧の名前と同じ名前の銘柄か、末尾の限月を外した名前の銘柄。#23。無い・未設定は null。#66 P3）
+   */
+  const priceCurrencyOf = (row: ReadRow): string | null => {
+    if (row.symbol === null) return null;
+    // 年と月は流し込む決済の時刻の欄と同じ（epoch があれば端末の時刻、無ければ書かれた値）にそろえる（readDraft と同じ基準。F8）
+    const t = row.exitTime;
+    const ref = yearMonthOf(
+      t === null ? '' : t.epochMs !== null ? toLocalInput(t.epochMs) : t.written,
+    );
+    return listedInstrumentOf(row.symbol, state.instruments, ref)?.priceCurrency ?? null;
   };
 
   /** 為替を打ったときの通貨の組（打っていなければ null。#47 PR-2） */
@@ -1362,7 +1370,7 @@ export function createRecordController(deps: {
     const filled = withZone(
       fillUnit({ ...EMPTY_DRAFT, accountId: state.draft.accountId }, row, {
         accountCurrency: accountCurrencyIn(state.accounts, state.draft.accountId),
-        priceCurrency: priceCurrencyOf(row.symbol),
+        priceCurrency: priceCurrencyOf(row),
       }),
       row,
       st.raw,
@@ -1411,7 +1419,7 @@ export function createRecordController(deps: {
     const filled = withZone(
       fillUnit(base, row, {
         accountCurrency: accountCurrencyIn(state.accounts, state.draft.accountId),
-        priceCurrency: priceCurrencyOf(row.symbol),
+        priceCurrency: priceCurrencyOf(row),
       }),
       row,
       raw,
@@ -2032,7 +2040,7 @@ export function createRecordController(deps: {
         ? { from: state.draft.accountId, to: suggested }
         : null;
     const accountCurrency = accountCurrencyIn(state.accounts, base.accountId);
-    const priceCurrency = priceCurrencyOf(row.symbol);
+    const priceCurrency = priceCurrencyOf(row);
     const filled = withZone(fillUnit(base, row, { accountCurrency, priceCurrency }), row, raw);
     // 印「自動で選択」は確かな提案のときだけ（提案の口座の通貨が明細の損益と合わなければ印を付けない。デザイン 4）
     const sure =

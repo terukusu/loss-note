@@ -1030,7 +1030,9 @@ export async function flows(kit) {
         'オフ',
         '設定の行の添え',
       );
-      await p.reload();
+      // 読み直し（シートを閉じた戻るの層の後始末と重ならないよう、落ち着いてから開き直す）
+      await settle(p);
+      await p.goto(`${base}/settings`);
       await waitReady(p, '設定');
       await settle(p);
       await p.locator('main').click({ position: { x: 5, y: 5 } });

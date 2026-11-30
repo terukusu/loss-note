@@ -2,11 +2,12 @@
 // 使わない。当てるのは数に効かない欄だけ（乗数・数量の刻み・価格の通貨は当てない。外れると 1R・リスク（%）・数量の提案が黙って
 // 狂うので本人が決める。5.1・C43）。副作用の無い純関数（DOM・通信を import しない）。
 // - R1: 一覧に同じ名前（4.1 の同一視）があれば、その銘柄（何も当てない）
-// - R2: 名前の末尾の限月を読んで外す（年は決済の年の前 1 年〜後 6 年だけ）。外した名前が一覧にあればその銘柄
+// - R2: 名前の末尾の限月を読んで外す（決済の月〜後 6 年だけ。裸の 4 桁・YY/MM は先物の印があるときだけ）。外した名前が
+//   一覧にあり、商品の形も同じならその銘柄。読めない限月（決済より前など）は当てない
 // - R3: 商品の形 =「先物」「FUT」の印か限月 → 先物 /「CFD」「現物」→ 現物・CFD / ほか → 現物・CFD
 // - R4: 原資産 = 限月・商品の形の印・大きさの印を除いた名前。別名の表・FX の通貨の組で同じ物の銘柄が一覧にあればその書き方
 // - R5: 原資産の種類 = 一覧の同じ物の銘柄の種類（その他 以外）→ 別名の表 → FX の組 → 証券コードの形 → その他
-// - R6: 決済の月が無い間・オプションの印がある名前は当てない
+// - R6: 決済の月が無い間・オプションの印がある名前・限月の形なのに限月にならない名前は当てない
 import { compareInstruments, nameKey } from './instrument-name';
 import type { InstrumentRecord, ProductForm, UnderlyingKind } from './record';
 
@@ -25,30 +26,46 @@ export function yearMonthOf(localDateTime: string): YearMonth | null {
   return month >= 1 && month <= 12 ? { year, month } : null;
 }
 
-/** 限月とみなす年の範囲（基準の年の前 1 年〜後 6 年。証券コード「7203」を 2072-03 に読まない） */
-const YEAR_BEFORE = 1;
+/** 限月とみなす範囲（決済の月〜後 6 年。決済の後に満期が来る限月は無い） */
 const YEAR_AFTER = 6;
 
-const MONTH_ABBR: Readonly<Record<string, number>> = {
+/** 英語の月の名前（略と完全な名前だけ。「Junior」「Market」のような語を月に読まない） */
+const MONTH_NAMES: Readonly<Record<string, number>> = {
   jan: 1,
+  january: 1,
   feb: 2,
+  february: 2,
   mar: 3,
+  march: 3,
   apr: 4,
+  april: 4,
   may: 5,
   jun: 6,
+  june: 6,
   jul: 7,
+  july: 7,
   aug: 8,
+  august: 8,
   sep: 9,
+  sept: 9,
+  september: 9,
   oct: 10,
+  october: 10,
   nov: 11,
+  november: 11,
   dec: 12,
+  december: 12,
 };
+const MONTH_WORD = new RegExp(
+  `^(.*\\S)\\s+(${Object.keys(MONTH_NAMES).join('|')})\\.?[\\s\\-']?(\\d{4}|\\d{2})$`,
+  'iu',
+);
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 function contractMonthText(year: number, month: number, ref: YearMonth): string | null {
   if (month < 1 || month > 12) return null;
-  if (year < ref.year - YEAR_BEFORE || year > ref.year + YEAR_AFTER) return null;
+  if (year * 12 + month < ref.year * 12 + ref.month || year > ref.year + YEAR_AFTER) return null;
   return `${year}-${pad2(month)}`;
 }
 
@@ -57,46 +74,51 @@ function normalizeText(name: string): string {
   return name.normalize('NFKC').replace(/\s+/gu, ' ').trim();
 }
 
-/** 末尾の区切り（空白・-・/・・・_・.）を除く */
-const trimSeparators = (s: string) => s.replace(/^[\s\-/・_.]+|[\s\-/・_.]+$/gu, '');
+/** 前後の区切り（空白・-・/・・・_・.・括弧）を除く */
+const trimSeparators = (s: string) => s.replace(/^[\s\-/・_.)]+|[\s\-/・_.(]+$/gu, '');
 
-interface MonthCut {
-  readonly base: string;
-  readonly contractMonth: string;
-}
+/** 限月を外した名前と限月 / 限月の形なのに限月にならない（決済より前・月が 1〜12 の外・6 年より先） */
+type MonthCut =
+  | { readonly kind: 'cut'; readonly base: string; readonly contractMonth: string }
+  | { readonly kind: 'rejected' };
 
-/** 名前の末尾の限月（R2）。読めなければ null */
-function cutContractMonth(s: string, ref: YearMonth): MonthCut | null {
+/**
+ * 名前の末尾の限月（R2）。限月の形が無ければ null。裸の 4 桁（YYMM）と YY/MM は先物の印（future）があるときだけ読む
+ * （「アサヒ 2502」のような証券コードを限月に読まない）
+ */
+function cutContractMonth(s: string, ref: YearMonth, future: boolean): MonthCut | null {
   const done = (base: string, cm: string | null): MonthCut | null => {
     const b = trimSeparators(base);
-    return cm === null || b === '' ? null : { base: b, contractMonth: cm };
+    if (b === '') return null;
+    return cm === null ? { kind: 'rejected' } : { kind: 'cut', base: b, contractMonth: cm };
   };
   // YYYY-MM・YYYY/MM・YYYY.MM・YYYY年M月（限・物）
-  let m = /^(|.*[^0-9])(\d{4})\s*[-/.年]\s*(\d{1,2})\s*(?:月\s*(?:限|物)?)?$/u.exec(s);
+  let m = /^(|.*[^0-9])(\d{4})\s*[-/.年]\s*(\d{1,2})\s*(?:月\s*(?:限|物)?)?\)?$/u.exec(s);
   if (m) return done(m[1] ?? '', contractMonthText(Number(m[2]), Number(m[3]), ref));
   // YY年M月（限・物）
-  m = /^(|.*[^0-9])(\d{2})\s*年\s*(\d{1,2})\s*月\s*(?:限|物)?$/u.exec(s);
+  m = /^(|.*[^0-9])(\d{2})\s*年\s*(\d{1,2})\s*月\s*(?:限|物)?\)?$/u.exec(s);
   if (m) return done(m[1] ?? '', contractMonthText(2000 + Number(m[2]), Number(m[3]), ref));
   // M月限・M月物（年は基準の月から次に来る月）
-  m = /^(|.*[^0-9])(\d{1,2})\s*月\s*(?:限|物)$/u.exec(s);
+  m = /^(|.*[^0-9])(\d{1,2})\s*月\s*(?:限|物)\)?$/u.exec(s);
   if (m) {
     const month = Number(m[2]);
     const year = month >= ref.month ? ref.year : ref.year + 1;
     return done(m[1] ?? '', contractMonthText(year, month, ref));
   }
-  // 英語の月の略 + 年（MAR27・Mar 2027・Mar-27）
-  m =
-    /^(.*\S)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s\-']?(\d{4}|\d{2})$/iu.exec(
-      s,
-    );
+  // 英語の月の名前 + 年（MAR27・Mar 2027・March-27）
+  m = MONTH_WORD.exec(s);
   if (m) {
-    const month = MONTH_ABBR[(m[2] ?? '').toLowerCase()] ?? 0;
+    const month = MONTH_NAMES[(m[2] ?? '').toLowerCase()] ?? 0;
     const y = m[3] ?? '';
     const year = y.length === 2 ? 2000 + Number(y) : Number(y);
     return done(m[1] ?? '', contractMonthText(year, month, ref));
   }
-  // YYMM の 4 桁（前が空白か日本語の文字のときだけ。「US2703」のような英数字の続きは読まない）
-  m = /^(.*(?:\s|\P{ASCII}))(\d{2})(\d{2})$/u.exec(s);
+  if (!future) return null;
+  // YY/MM（「日経225先物 27/03」）
+  m = /^(.*(?:[\s\-_(]|\P{ASCII}))(\d{2})\/(\d{1,2})\)?$/u.exec(s);
+  if (m) return done(m[1] ?? '', contractMonthText(2000 + Number(m[2]), Number(m[3]), ref));
+  // YYMM の 4 桁（前が区切りか日本語の文字のときだけ。「US2703」のような英数字の続きは読まない。括弧の「(2703)」も）
+  m = /^(.*(?:[\s\-_/(]|\P{ASCII}))(\d{2})(\d{2})\)?$/u.exec(s);
   if (m) return done(m[1] ?? '', contractMonthText(2000 + Number(m[2]), Number(m[3]), ref));
   return null;
 }
@@ -116,13 +138,19 @@ function optionBase(s: string): string {
 }
 
 /** 先物の印（前の区切りを $1 に取る。古い Safari のために後読みを使わない） */
-const FUTURE_MARK = /先物|(^|[\s\-_/(])(?:futures?|futs?)(?=$|[\s\-_/)])/giu;
+const FUTURE_MARK = /先物|限月|(^|[\s\-_/(])(?:futures?|futs?)(?=$|[\s\-_/)])/giu;
 const SPOT_MARK = /cfd|現物/giu;
-const SIZE_TOKEN = /(^|\s)(?:mini|micro|large|ミニ|マイクロ|ラージ)(?=\s|$)/giu;
+const SIZE_WORDS = 'mini|micro|large|ミニ|マイクロ|ラージ';
+const SIZE_TOKEN = new RegExp(`(^|\\s)(?:${SIZE_WORDS})(?=\\s|$)`, 'giu');
 /** 数字・日本語の文字に続く大きさの印（「日経225mini」。英字に続く「Gemini」は外さない） */
-const SIZE_SUFFIX = /([0-9]|\P{ASCII})(?:mini|micro|large|ミニ|マイクロ|ラージ)$/iu;
+const SIZE_SUFFIX = new RegExp(`([0-9]|\\P{ASCII})(?:${SIZE_WORDS})$`, 'iu');
+/** 前に付いた大きさの印（「マイクロ日経225」）。残りが別名の表に当たるときだけ印とみなす */
+const SIZE_PREFIX = new RegExp(`^(?:${SIZE_WORDS})\\s*`, 'iu');
 
-function stripMarks(s: string): string {
+/** 原資産に残った限月らしい数（YYMM・YY/MM。月は 01〜12）。先物の印があるときだけ見る */
+const LEFT_MONTH = /(?:^|[\s\-_/(]|\P{ASCII})\d{2}\/?(?:0[1-9]|1[0-2])\)?(?:$|[\s\-_/)])/u;
+
+function stripBase(s: string): string {
   const t = s
     .replace(FUTURE_MARK, '$1 ')
     .replace(SPOT_MARK, ' ')
@@ -131,6 +159,28 @@ function stripMarks(s: string): string {
     .replace(/\s+/gu, ' ')
     .trim();
   return trimSeparators(trimSeparators(t).replace(SIZE_SUFFIX, '$1'));
+}
+
+/** 前に付いた大きさの印を除いた残り（別名の表に当たるときだけ）。当たらなければ null */
+function sizePrefixRest(core: string): string | null {
+  if (!SIZE_PREFIX.test(core)) return null;
+  const rest = trimSeparators(core.replace(SIZE_PREFIX, ''));
+  return rest !== '' && aliasOf(idKey(rest)) !== undefined ? rest : null;
+}
+
+function stripMarks(s: string): string {
+  const core = stripBase(s);
+  return sizePrefixRest(core) ?? core;
+}
+
+/** 先物の印（先物・限月・FUT・大きさの印）があるか（R2 の裸の 4 桁・YY/MM を読む条件） */
+function hasFutureMark(s: string): boolean {
+  if (new RegExp(FUTURE_MARK.source, 'iu').test(s)) return true;
+  if (new RegExp(SIZE_TOKEN.source, 'iu').test(s)) return true;
+  // 大きさの印の続き（「日経225mini 2703」）は、限月らしい末尾を除いてから見る
+  const head = s.replace(/[\s\-_/(]*\(?\d{2}\/?\d{2}\)?$/u, '');
+  if (SIZE_SUFFIX.test(head)) return true;
+  return sizePrefixRest(stripBase(head)) !== null;
 }
 
 /** 同じ物かを比べる鍵（名前の同一視に、空白と区切りの記号の違いを足して無視する） */
@@ -397,22 +447,29 @@ interface Identity {
   readonly kind: UnderlyingKind | null;
 }
 
-function identityOf(core: string): Identity | null {
+function aliasOf(key: string): AliasGroup | undefined {
+  return ALIAS_GROUPS.find((g) => g.aliases.includes(key));
+}
+
+/** 同じ物の鍵と種類。future = 先物の印がある（証券コードの括弧の形を株式に読まない） */
+function identityOf(core: string, future = false): Identity | null {
   const key = idKey(core);
   if (key === '') return null;
-  const alias = ALIAS_GROUPS.find((g) => g.aliases.includes(key));
+  const alias = aliasOf(key);
   if (alias) return { id: `alias:${alias.id}`, kind: alias.kind };
   const fx = fxPairOf(key);
   if (fx !== null) return { id: `fx:${fx}`, kind: 'fx' };
   const crypto = cryptoOf(key);
   if (crypto) return { id: `alias:${crypto.id}`, kind: 'crypto' };
-  return { id: `name:${key}`, kind: STOCK_CODE.test(core) ? 'stock' : null };
+  return { id: `name:${key}`, kind: !future && STOCK_CODE.test(core) ? 'stock' : null };
 }
 
 /** 名前を読んだもの（R2〜R4） */
 export interface NameReading {
   /** 限月を外した名前（NFKC・空白をそろえた形）。限月が無ければ null */
   readonly cut: string | null;
+  /** 限月の形なのに限月にならない（決済より前・月が 1〜12 の外・6 年より先）。当てない（R6） */
+  readonly rejected: boolean;
   readonly contractMonth?: string;
   /** 印から決まる商品の形（印も限月も無ければ null） */
   readonly form: Exclude<ProductForm, 'option'> | null;
@@ -426,19 +483,29 @@ export interface NameReading {
 export function readInstrumentName(name: string, ref: YearMonth): NameReading {
   const s = normalizeText(name);
   const option = isOptionLike(s);
-  const cut = option ? null : cutContractMonth(s, ref);
+  const marked = hasFutureMark(s);
+  // 限月の後ろに離れて付いた大きさの印（「… 2026年12月限 ラージ」）は、限月を読んだ後に名前へ戻す
+  const tail = new RegExp(`^(.*\\S)\\s+(${SIZE_WORDS})$`, 'iu').exec(s);
+  const head = tail?.[1] ?? s;
+  const read0 = option ? null : cutContractMonth(head, ref, marked);
+  const read =
+    read0?.kind === 'cut' && tail ? { ...read0, base: `${read0.base} ${tail[2] ?? ''}` } : read0;
+  const cut = read?.kind === 'cut' ? read : null;
   const base = cut?.base ?? (option ? optionBase(s) : s);
   const future = new RegExp(FUTURE_MARK.source, 'iu').test(base);
   const spot = new RegExp(SPOT_MARK.source, 'iu').test(base);
   const form = future ? 'future' : spot ? 'spotCfd' : cut ? 'future' : null;
-  const core = stripMarks(base);
+  // 読めない位置の限月（「日経225 2703 先物」）が原資産に残るなら、原資産は当てない（まとまりの鍵を汚さない。F4）
+  const stripped = stripMarks(base);
+  const core = marked && LEFT_MONTH.test(stripped) ? '' : stripped;
   return {
     cut: cut?.base ?? null,
+    rejected: read?.kind === 'rejected',
     ...(cut ? { contractMonth: cut.contractMonth } : {}),
     form,
     option,
     core,
-    identity: core === '' ? null : identityOf(core),
+    identity: core === '' ? null : identityOf(core, marked || cut !== null),
   };
 }
 
@@ -471,10 +538,11 @@ export type InstrumentGuess =
 
 interface Peer {
   readonly instrument: InstrumentRecord;
-  readonly spelling: string;
+  /** 借りる原資産の書き方（原資産か、印の無い名前。借りても #140 のまとまりの鍵が合わない銘柄は null） */
+  readonly spelling: string | null;
 }
 
-/** 一覧の中の同じ物の銘柄（一覧の並び。原資産があればその書き方、無ければ名前から印を除いた書き方） */
+/** 一覧の中の同じ物の銘柄（一覧の並び） */
 function peersOf(
   id: string,
   instruments: readonly InstrumentRecord[],
@@ -485,7 +553,11 @@ function peersOf(
     const own = (i.underlying ?? '').trim();
     const r = readInstrumentName(own !== '' ? own : i.name, ref);
     if (r.identity?.id !== id) continue;
-    out.push({ instrument: i, spelling: own !== '' ? own : r.core });
+    // 原資産が空の銘柄は、名前がそのまま原資産の書き方（印を除いても同じ）のときだけ名前を借りる（#140 の鍵 = 原資産か名前と
+    // そろう。「日経225先物」の名前を「日経225」として借りても鍵は合わない。F6）
+    const name = i.name.trim();
+    const plain = own === '' && nameKey(r.core) === nameKey(name);
+    out.push({ instrument: i, spelling: own !== '' ? own : plain ? name : null });
   }
   return out;
 }
@@ -518,7 +590,7 @@ function findByName(
 
 /**
  * 銘柄の名前から、記録する銘柄（一覧の銘柄か足す銘柄）と限月を決める（R1〜R6）。当てないとき（名前が空・決済の月が無い・
- * オプションの印）は null（今と同じく名前だけで足す）
+ * オプションの印・読めない限月）は null（今と同じく名前だけで足す）
  */
 export function guessInstrument(
   name: string,
@@ -529,25 +601,33 @@ export function guessInstrument(
   if (exact) return { kind: 'exact', instrument: exact };
   if (ref === null || name.trim() === '') return null;
   const r = readInstrumentName(name, ref);
-  if (r.option) return null;
+  if (r.option || r.rejected) return null;
+  const productForm = r.form ?? 'spotCfd';
+  // 限月を外した名前の銘柄が一覧にあっても、商品の形が違えば当てない（乗数が違い 1R・リスク・損益が黙ってずれる）。
+  // その名前で足すと同じ名前になるので、足す名前は外す前の名前のまま
+  let saveName = r.cut ?? name.trim();
   if (r.cut !== null && r.contractMonth !== undefined) {
     const hit = findByName(r.cut, instruments);
-    if (hit) return { kind: 'month', instrument: hit, contractMonth: r.contractMonth };
+    if (hit && hit.productForm === productForm) {
+      return { kind: 'month', instrument: hit, contractMonth: r.contractMonth };
+    }
+    if (hit) saveName = name.trim();
   }
-  const saveName = r.cut ?? name.trim();
   const peers = r.identity === null ? [] : peersOf(r.identity.id, instruments, ref);
-  const peer = peers[0];
+  const peer = peers.find((p) => p.spelling !== null);
   const spelling = peer?.spelling ?? r.core;
   const underlyingKind =
     peers.find((p) => p.instrument.underlyingKind !== 'other')?.instrument.underlyingKind ??
     r.identity?.kind ??
     'other';
   const underlying =
-    spelling !== '' && nameKey(spelling) !== nameKey(saveName) ? spelling : undefined;
+    spelling !== '' && nameKey(normalizeText(spelling)) !== nameKey(normalizeText(saveName))
+      ? spelling
+      : undefined;
   const create: GuessCreate = {
     ...(underlying === undefined ? {} : { underlying }),
     underlyingKind,
-    productForm: r.form ?? 'spotCfd',
+    productForm,
   };
   const guessed =
     r.contractMonth !== undefined ||

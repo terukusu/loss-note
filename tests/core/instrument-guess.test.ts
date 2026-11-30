@@ -210,20 +210,79 @@ describe('限月の形（R2）', () => {
     expect(month('GER40 Mar 2027')).toBe('2027-03');
     expect(month('GER40 dec-26')).toBe('2026-12');
   });
-  it('YYMM は前が空白か日本語の文字のときだけ（英数字の続きは読まない）', () => {
+  it('裸の 4 桁（YYMM）は先物の印（先物・限月・ミニ・マイクロ・FUT）があるときだけ・前が区切りか日本語の文字のときだけ（F1）', () => {
     expect(month('架空指数A先物2703')).toBe('2027-03');
-    expect(month('架空指数A 2703')).toBe('2027-03');
-    expect(month('XYZ2703')).toBeUndefined();
+    expect(month('架空指数A先物 2703')).toBe('2027-03');
+    expect(month('架空指数A 限月 2703')).toBe('2027-03');
+    expect(month('日経225mini 2703')).toBe('2027-03');
+    expect(month('日経225 ミニ 2703')).toBe('2027-03');
+    expect(month('マイクロ日経225 2703')).toBe('2027-03');
+    expect(month('架空指数A FUT 2703')).toBe('2027-03');
+    expect(month('日経225-FUT-2703')).toBe('2027-03');
+    expect(month('日経225先物(2703)')).toBe('2027-03');
+    expect(month('日経225先物 27/03')).toBe('2027-03');
+    // 印が無い = 証券コードかもしれないので限月にしない（名前も先物にもしない）
+    expect(month('架空指数A 2703')).toBeUndefined();
+    expect(month('XYZ先物2703X')).toBeUndefined();
     expect(month('日経225')).toBeUndefined();
     expect(month('ドイツ40')).toBeUndefined();
   });
-  it('年が決済の年の前 1 年〜後 6 年の外・月が 1〜12 の外なら限月にしない', () => {
-    expect(month('架空指数A 2501')).toBe('2025-01');
-    expect(month('架空指数A 2412')).toBeUndefined();
-    expect(month('架空指数A 3212')).toBe('2032-12');
-    expect(month('架空指数A 3301')).toBeUndefined();
-    expect(month('架空指数A 2713')).toBeUndefined();
-    expect(month('架空指数A 2027-00')).toBeUndefined();
+  it('証券コードの形（「アサヒ 2502」「架空食品 2801」「架空 3101」）は限月にも先物にもしない（F1）', () => {
+    for (const n of ['アサヒ 2502', '架空食品 2801', '架空 3101', '架空商事 7203']) {
+      const g = guessInstrument(n, [], REF);
+      expect(g).toMatchObject({ kind: 'new', name: n, guessed: false });
+      expect(g?.kind === 'new' && g.create.productForm).toBe('spotCfd');
+      expect(g?.kind === 'new' && g.contractMonth).toBeUndefined();
+    }
+  });
+  it('限月は決済の月〜後 6 年。決済より前・6 年より先・月が 1〜12 の外は限月にせず、案も出さない（F1）', () => {
+    expect(month('架空指数A先物 2611')).toBe('2026-11');
+    expect(month('架空指数A先物 3212')).toBe('2032-12');
+    for (const n of [
+      '日経225先物 2511',
+      '日経225先物 2610',
+      '架空指数A先物 3301',
+      '架空指数A先物 2713',
+      '架空指数A 2027-00',
+      '架空指数A 2025-12',
+      '架空指数A 25年12月限',
+    ]) {
+      expect(readInstrumentName(n, REF).rejected).toBe(true);
+      expect(guessInstrument(n, [], REF)).toBeNull();
+    }
+  });
+  it('英語の月は略と完全な名前だけ（「Junior」「Market」を月に読まない。F5）', () => {
+    expect(month('GER40 March 2027')).toBe('2027-03');
+    expect(month('GER40 Sept 27')).toBe('2027-09');
+    expect(month('Some Junior 30')).toBeUndefined();
+    expect(month('Emerging Market 28')).toBeUndefined();
+    expect(guessInstrument('Some Junior 30', [], REF)).toMatchObject({ guessed: false });
+  });
+  it('読めない位置の限月は原資産に残さない・限月の後ろの大きさの印は名前に戻す・括弧の限月は株式にしない（F4）', () => {
+    const g = guessInstrument('日経225 2703 先物', [], REF);
+    expect(g?.kind === 'new' && g.create).toEqual({
+      underlyingKind: 'other',
+      productForm: 'future',
+    });
+    expect(shape(guessInstrument('架空ミニ指数先物 2026年12月限 ラージ', [], REF))).toEqual({
+      name: '架空ミニ指数先物 ラージ',
+      contractMonth: '2026-12',
+      underlying: '架空ミニ指数',
+      underlyingKind: 'other',
+      productForm: 'future',
+      guessed: true,
+    });
+    expect(shape(guessInstrument('日経225先物(2703)', [], REF))).toMatchObject({
+      name: '日経225先物',
+      underlying: '日経225',
+      underlyingKind: 'index',
+    });
+    expect(shape(guessInstrument('架空商事(7203)', [], REF))).toMatchObject({
+      underlyingKind: 'stock',
+    });
+    // 前に付いた大きさの印は、残りが別名の表に当たるときだけ外す（「ミニストップ」は外さない）
+    expect(readInstrumentName('マイクロ日経225', REF).core).toBe('日経225');
+    expect(readInstrumentName('ミニストップ', REF).core).toBe('ミニストップ');
   });
   it('限月だけの名前は限月にしない（外すと名前が空）', () => {
     expect(month('2703')).toBeUndefined();
@@ -280,7 +339,36 @@ describe('商品の形・原資産・種類（R3〜R5）', () => {
       ),
     ).toBe('index');
   });
-  it('原資産の書き方は一覧の同じ物の銘柄の原資産（空なら印を除いた名前）。一覧の並びで先のもの', () => {
+  it('限月を除いた名前が一覧にあっても商品の形が違えば当てず、外す前の名前で先物の案にする（乗数がずれない。F2）', () => {
+    const cfd = inst('i-cfd', '日経225先物', { productForm: 'spotCfd', multiplier: 10 });
+    expect(shape(guessInstrument('日経225先物 2703', [cfd], REF))).toEqual({
+      name: '日経225先物 2703',
+      contractMonth: '2027-03',
+      underlying: '日経225',
+      underlyingKind: 'index',
+      productForm: 'future',
+      guessed: true,
+    });
+    // CFD の印と限月があれば形は現物・CFD なので、同じ形の一覧の銘柄に当てる
+    const dax = inst('i-dcfd', 'ドイツ40 CFD', { productForm: 'spotCfd' });
+    expect(shape(guessInstrument('ドイツ40 CFD 2027-03', [dax], REF))).toEqual({
+      listed: 'i-dcfd',
+      contractMonth: '2027-03',
+    });
+    // 一覧の CFD「日経225」には、印の無い「日経225 2703」も当てない（限月にもしない）
+    const plain = inst('i-n', '日経225', { underlyingKind: 'index' });
+    expect(guessInstrument('日経225 2703', [plain], REF)).toMatchObject({
+      kind: 'new',
+      name: '日経225 2703',
+    });
+  });
+  it('原資産の空な一覧の銘柄からは、名前が印を含むと書き方を借りない（#140 の鍵が合わないので 1 行に原資産を出さない。F6）', () => {
+    const fut = inst('i-f', '日経225先物', { productForm: 'future', underlyingKind: 'index' });
+    const g = guessInstrument('日経225 CFD', [fut], REF);
+    expect(g?.kind === 'new' && g.underlyingFromList).toBe(false);
+    expect(g?.kind === 'new' && g.create.underlyingKind).toBe('index');
+  });
+  it('原資産の書き方は一覧の同じ物の銘柄の原資産（空なら印の無い名前）。一覧の並びで先のもの', () => {
     const withU = inst('i-z', 'ZZ株価指数CFD', { underlying: 'ドイツ40' });
     const g = guessInstrument('GER40 CFD', [withU, DAX], REF);
     // 並びは名前の同一視の鍵の順（「dax」<「zz…」）なので DAX が先
@@ -385,12 +473,26 @@ describe('性質（AC-2）', () => {
     }
     return s;
   };
-  it('同じ名前・同じ一覧・同じ決済の月なら同じ答え（2,000 件）', () => {
+  it('一覧の並びを入れ替えても同じ答え（2,000 件。同じ物の銘柄は一覧の並びで選ぶ。F9）', () => {
     const r = rng(23);
+    const shuffle = <T>(xs: readonly T[]): T[] => {
+      const out = [...xs];
+      for (let k = out.length - 1; k > 0; k--) {
+        const j = Math.floor(r() * (k + 1));
+        [out[k], out[j]] = [out[j] as T, out[k] as T];
+      }
+      return out;
+    };
+    const many = [
+      ...LIST,
+      inst('i-ger', 'GER40', { underlying: 'ドイツ40', underlyingKind: 'other' }),
+      inst('i-de', 'DE40', { underlyingKind: 'index' }),
+      inst('i-yen', 'ドル円', { underlyingKind: 'fx' }),
+    ];
     for (let i = 0; i < 2000; i++) {
       const name = `${BASES[Math.floor(r() * BASES.length)]}${FORMS[Math.floor(r() * FORMS.length)]}${MONTHS[Math.floor(r() * MONTHS.length)]}`;
       const ref = { year: 2024 + Math.floor(r() * 4), month: 1 + Math.floor(r() * 12) };
-      expect(guessInstrument(name, LIST, ref)).toEqual(guessInstrument(name, LIST, ref));
+      expect(guessInstrument(name, shuffle(many), ref)).toEqual(guessInstrument(name, many, ref));
     }
   });
   it('全角 / 半角・大文字 / 小文字・空白の揺れで答えが変わらない（2,000 件）', () => {

@@ -78,6 +78,8 @@ const RECORD_UNIT = {
     'record-8c-read-missing',
     'record-8d-read-failed',
     'record-8e-read-cancelled',
+    'record-8f-read-guess-new',
+    'record-8g-read-guess-listed',
     'record-10-read-failed',
     'record-11-tall',
     'record-41-read-judged',

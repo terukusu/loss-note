@@ -48,6 +48,19 @@ import {
   summaryCuts,
 } from './helpers.mjs';
 
+/** #23: 限月を除いた名前で当たる一覧の先物（長い名前・USD 建て = 銘柄の欄の下の 1 行のいちばん長い形）。値は架空 */
+const GUESS_FUTURE = {
+  id: 'inst-guess-future',
+  name: '架空ロングネーム株価指数先物ミニ',
+  underlyingKind: 'index',
+  productForm: 'future',
+  priceCurrency: 'USD',
+  multiplier: 1,
+  quantityStep: 1,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
 /** 記録する画面の状態（幅 × テーマで測る）。fn は開いた画面をその状態にする（api は偽の API。読み取りの応答を決める） */
 export const RECORD_STATES = [
   { slug: 'record-1-open', name: '開いた直後', fn: async () => {} },
@@ -181,6 +194,50 @@ export const RECORD_STATES = [
       await p.locator(READ_DONE).first().waitFor();
       await openFields(p);
       await p.locator('#record-fields-sheet .field__mark').first().waitFor();
+    },
+  },
+  // #23・C92: 一覧に無い銘柄の名前から当てた 1 行が銘柄の欄の下に出る（例 #3）。いちばん長い形（長い名前・原資産・限月 +
+  // 建ての通貨の 1 行）は例 #2 の状態で見る
+  {
+    slug: 'record-8f-read-guess-new',
+    name: '読み取りの後（当てた銘柄を追加）',
+    anchor: '#record-fields-sheet',
+    fn: async (p, api) => {
+      api.read = { status: 200, rows: [{ ...READ_E1, symbol: '日経225先物 2703' }], holdMs: 0 };
+      await makeImage(p, STATEMENT_SPEC, 'paste');
+      await p.locator(READ_DONE).first().waitFor();
+      await openFields(p);
+      const want = '「日経225先物」を追加: 先物 · 株価指数 · 限月 2027-03';
+      await expectPollAsync(
+        async () =>
+          ((await p.locator('#record-instrument-hint').textContent()) ?? '').trim() === want,
+        `当てた銘柄の 1 行「${want}」`,
+      );
+    },
+  },
+  {
+    slug: 'record-8g-read-guess-listed',
+    name: '読み取りの後（限月を除いた銘柄に記録）',
+    anchor: '#record-fields-sheet',
+    prep: (api) => {
+      if (!api.instruments.some((i) => i.id === GUESS_FUTURE.id))
+        api.instruments.push(GUESS_FUTURE);
+    },
+    fn: async (p, api) => {
+      api.read = {
+        status: 200,
+        rows: [{ ...READ_E1, symbol: `${GUESS_FUTURE.name} 2027年3月限` }],
+        holdMs: 0,
+      };
+      await makeImage(p, STATEMENT_SPEC, 'paste');
+      await p.locator(READ_DONE).first().waitFor();
+      await openFields(p);
+      const want = `「${GUESS_FUTURE.name}」に記録 · 限月 2027-03 · USD 建て`;
+      await expectPollAsync(
+        async () =>
+          ((await p.locator('#record-instrument-hint').textContent()) ?? '').trim() === want,
+        `限月を除いた銘柄の 1 行「${want}」`,
+      );
     },
   },
   // 読み取りの終わりの知らせ（#166）: 入力が必要な欄つきの完了の文・失敗・キャンセル・複数行の次の行の知らせ

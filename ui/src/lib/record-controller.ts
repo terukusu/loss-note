@@ -1309,7 +1309,11 @@ export function createRecordController(deps: {
    */
   const priceCurrencyOf = (row: ReadRow): string | null => {
     if (row.symbol === null) return null;
-    const ref = yearMonthOf(row.exitTime?.written ?? '');
+    // 年と月は流し込む決済の時刻の欄と同じ（epoch があれば端末の時刻、無ければ書かれた値）にそろえる（readDraft と同じ基準。F8）
+    const t = row.exitTime;
+    const ref = yearMonthOf(
+      t === null ? '' : t.epochMs !== null ? toLocalInput(t.epochMs) : t.written,
+    );
     return listedInstrumentOf(row.symbol, state.instruments, ref)?.priceCurrency ?? null;
   };
 

@@ -1865,10 +1865,16 @@ a.chip.chip--selected:active,
   stroke-width: 2.2;
 }
 
-/* 答えの絵（#68・C97）は文字の 2 番目の色（外れの印・外れた札の文字より控えめ）。線は札の記号と同じ太さ */
+/* 答えの絵（#68・C97）は文字の 2 番目の色（外れた札の文字より控えめ）。外れた札は枠つき（外れの印の形）で文字の色・少し大きく */
 .taps__chip .taps__picto {
   color: var(--ink-2);
   stroke-width: 1.9;
+}
+
+.taps__chip .taps__picto--off {
+  width: 18px;
+  height: 18px;
+  color: var(--ink);
 }
 
 /* 任意の欄の畳み */

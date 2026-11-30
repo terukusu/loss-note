@@ -99,9 +99,13 @@ function Taps({ items, note, edit }: NonNullable<VerdictProps['taps']>) {
             <li key={a.label} class={a.offPlan ? 'taps__item taps__item--off' : 'taps__item'}>
               <span class="taps__chip">
                 {/* 「外れ」の字は出さない（何が外れたか読めない。#74 デザインレビュー）。記号と色で示し、読み上げは「計画から外れた」 */}
-                {a.offPlan ? <Icon name="offPlan" /> : null}
-                {/* 答えの絵（#68・C97。読み上げから隠す。名前は札の文字） */}
-                <Icon name={a.picto} class="taps__picto" />
+                {/* 答えの絵（#68・C97。読み上げから隠す。名前は札の文字）。外れた札は外れの印と同じ角の丸い四角の枠に入れる
+                    （感嘆の代わりに答えの絵。札の幅を増やさず、1 画面目の行を足さない） */}
+                {a.offPlan ? (
+                  <Icon name={a.picto} class="taps__picto taps__picto--off" framed />
+                ) : (
+                  <Icon name={a.picto} class="taps__picto" />
+                )}
                 {/* 問いと答えを分け、答えは語の途中で折らない（360 で「決めてい / た」と割れない。#58 デザインレビュー 2） */}
                 <span class="taps__text" aria-hidden="true">
                   <span class="taps__q">{a.short}:</span> <span class="taps__a">{a.value}</span>

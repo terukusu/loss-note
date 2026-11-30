@@ -205,9 +205,17 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
 export interface IconProps {
   readonly name: IconName;
   readonly class?: string;
+  /**
+   * 角の丸い四角の枠に入れる（計画から外れた答えの札の絵。#68・C97）。枠は外れの印（offPlan）と同じ形で、中の感嘆の代わりに
+   * 答えの絵を縮めて入れる（札の幅を増やさない）。中の線は縮めても枠と同じ太さに見えるよう太くする
+   */
+  readonly framed?: boolean;
 }
 
-export function Icon({ name, class: cls }: IconProps) {
+/** 枠の中に入れる絵の縮め（24 の箱の 0.6 倍） */
+const FRAME_SCALE = 0.6;
+
+export function Icon({ name, class: cls, framed }: IconProps) {
   return (
     <svg
       class={cls ? `icon ${cls}` : 'icon'}
@@ -220,7 +228,19 @@ export function Icon({ name, class: cls }: IconProps) {
       aria-hidden="true"
       focusable="false"
     >
-      {SHAPES[name]()}
+      {framed ? (
+        <>
+          <rect x="3" y="3" width="18" height="18" rx="4.5" />
+          <g
+            transform={`translate(12 12) scale(${FRAME_SCALE}) translate(-12 -12)`}
+            stroke-width={(1.8 / FRAME_SCALE).toFixed(2)}
+          >
+            {SHAPES[name]()}
+          </g>
+        </>
+      ) : (
+        SHAPES[name]()
+      )}
     </svg>
   );
 }

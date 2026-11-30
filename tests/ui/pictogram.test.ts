@@ -147,6 +147,11 @@ describe('答えの札の絵（例の表 #8〜#17・AC-7）', () => {
       expect(t).toContain('"aria-hidden":"true"');
       expect(t).toContain('"stroke":"currentColor"');
     }
+    // 外れた札の枠つき: 外れの印と同じ角の丸い四角の枠に、縮めた答えの絵（感嘆の代わり）
+    const framed = json(Icon({ name: 'lcWiden', framed: true }));
+    expect(framed).toContain('"type":"rect"');
+    expect(framed).toContain('scale(0.6)');
+    expect(json(Icon({ name: 'offPlan' }))).toContain('"rx":"4"');
     // 形（子の中身）が互いに違う
     expect(new Set(trees.map((t) => t.replace(/"class":"[^"]*"/g, ''))).size).toBe(names.length);
   });

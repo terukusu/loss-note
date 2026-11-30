@@ -397,7 +397,7 @@ export interface ReadingCurrency {
   /** 銘柄の名前が一覧の銘柄に当たったか（当たらない名前を打っている間は建ての通貨を出さない） */
   readonly matched: boolean;
   /**
-   * 名前から当てた銘柄の 1 行（#23・C92。限月を外して一覧の銘柄に当てた・当てた値で足す）。銘柄の欄の下に、建ての通貨の
+   * 名前から当てた銘柄の 1 行（#23・C93。限月を外して一覧の銘柄に当てた・当てた値で足す）。銘柄の欄の下に、建ての通貨の
    * 1 行より先に出す
    */
   readonly instrumentNote?: string;
@@ -720,7 +720,7 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   if (name === '') missing.push(MISSING_LABEL.instrumentName);
   else if (lengthOf(name) > NAME_MAX || hasBadChar(name)) errors.instrumentName = MSG.nameInvalid;
   const exact = errors.instrumentName ? undefined : findInstrument(name, ctx.instruments);
-  // 名前から銘柄を当てる（#23・C92）: 記録する画面で、明細のポジション（#118）でないときだけ。限月の年は決済の月から決める
+  // 名前から銘柄を当てる（#23・C93）: 記録する画面で、明細のポジション（#118）でないときだけ。限月の年は決済の月から決める
   const ref = yearMonthOf(draft.exitTime);
   const positionRead = draft.legs.some((l) => l.read !== undefined);
   const guess =
@@ -759,7 +759,7 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   const newOptionKind = newOption
     ? underlyingKindOf(optionUnderlying, ctx.instruments, ref ?? { year: 2000, month: 1 })
     : 'other';
-  // 当てた値で足す銘柄（#23）: 数に効かない欄だけ当てるので、乗数・刻み・価格の通貨は名前だけで足すときと同じ既定（C92）
+  // 当てた値で足す銘柄（#23）: 数に効かない欄だけ当てるので、乗数・刻み・価格の通貨は名前だけで足すときと同じ既定（C93）
   const pending: InstrumentRecord | undefined = newOption
     ? {
         id: '',
@@ -1189,7 +1189,7 @@ export interface FxPair {
 }
 
 /**
- * 記録する銘柄が一覧の銘柄に当たるか（同じ名前か、記録する画面で末尾の限月を外した名前。#23・C92 の R1・R2）。ref = 決済の月
+ * 記録する銘柄が一覧の銘柄に当たるか（同じ名前か、記録する画面で末尾の限月を外した名前。#23・C93 の R1・R2）。ref = 決済の月
  * （限月の年を決める）
  */
 export function listedInstrumentOf(

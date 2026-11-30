@@ -196,7 +196,7 @@ export const RECORD_STATES = [
       await p.locator('#record-fields-sheet .field__mark').first().waitFor();
     },
   },
-  // #23・C92: 一覧に無い銘柄の名前から当てた 1 行が銘柄の欄の下に出る（例 #3）。いちばん長い形（長い名前・原資産・限月 +
+  // #23・C93: 一覧に無い銘柄の名前から当てた 1 行が銘柄の欄の下に出る（例 #3）。いちばん長い形（長い名前・原資産・限月 +
   // 建ての通貨の 1 行）は例 #2 の状態で見る
   {
     slug: 'record-8f-read-guess-new',

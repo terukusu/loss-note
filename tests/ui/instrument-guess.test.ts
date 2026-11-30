@@ -1,4 +1,4 @@
-// 記録する画面で銘柄の名前から銘柄を当てる（Issue #23・設計書 C92）: 明細を読み取って記録したときの要求の本文（AC-3・AC-4）・
+// 記録する画面で銘柄の名前から銘柄を当てる（Issue #23・設計書 C93）: 明細を読み取って記録したときの要求の本文（AC-3・AC-4）・
 // 銘柄の欄の下の 1 行（AC-5）・詳細の「すべての欄」の限月（AC-7）。偽の API（tests/ui/helpers/fake-api.ts）で controller を
 // 通して確かめる。値はすべて架空
 import { describe, expect, it } from 'vitest';

@@ -1,4 +1,4 @@
-// 記録する画面の銘柄の欄の下の 1 行（#23・設計書 C92）: 名前から当てた銘柄の値を、結果が変わったときの知らせとして出す
+// 記録する画面の銘柄の欄の下の 1 行（#23・設計書 C93）: 名前から当てた銘柄の値を、結果が変わったときの知らせとして出す
 // （ui-guidelines P1。当てた値は設定の銘柄で直せる）
 import type { InstrumentGuess } from '../../../core/instrument-guess';
 import { PRODUCT_FORM_LABEL, UNDERLYING_KIND_LABEL } from './instrument-labels';

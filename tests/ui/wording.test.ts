@@ -18,9 +18,9 @@ import {
   glossaryTerm,
 } from '../../ui/src/lib/glossary';
 import { INSTRUMENT_GROUP_TERM } from '../../ui/src/lib/instrument-group-view';
+import { WHY_LABEL } from '../../ui/src/lib/period';
 import { FIELD_LABEL, MISSING_LABEL, MSG } from '../../ui/src/lib/record-form';
 import { FIELDS_SHEET_TITLE } from '../../ui/src/lib/record-screen';
-import { WHY_LABEL } from '../../ui/src/lib/period';
 import { titleOf } from '../../ui/src/lib/routes';
 import { LATE_LC_NAME, POINT_NAME, RULER_LABEL } from '../../ui/src/lib/ruler-view';
 import { ADD_FAILED, instrumentAdded } from '../../ui/src/lib/settings-controller';

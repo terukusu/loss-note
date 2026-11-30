@@ -101,8 +101,8 @@ const NOTES = 'notes';
 const TIER = 'tier';
 const REASON = 'reason';
 const INSTRUMENT = 'instrument';
-/** 銘柄の ID の形（API の ID_PATTERN と同じ） */
-const INSTRUMENT_ID = /^[A-Za-z0-9]{1,40}$/;
+/** 銘柄の ID の形（API の ID_PATTERN = 英数字 40 字まで。合成のデータの「-」も通す。`_unknown` とは重ならない） */
+const INSTRUMENT_ID = /^[A-Za-z0-9-]{1,40}$/;
 const TIER_OFF = 'off';
 
 /**

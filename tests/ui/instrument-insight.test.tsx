@@ -386,7 +386,7 @@ describe('AC-5: 銘柄の行から期間の取引へ（例の表 #7）', () => {
       kind: 'instrument',
       id: UNKNOWN_INSTRUMENT_TRAIL,
     });
-    expect(parseTrail('?period=7d&instrument=a-b')).toBeNull();
+    expect(parseTrail('?period=7d&instrument=a_b')).toBeNull();
     expect(parseTrail('?period=7d&instrument=')).toBeNull();
     // 前からの絞り方の URL は今のまま（KEEP-4）
     expect(parseTrail('?period=7d&reason=lcWidened')).toEqual({ kind: 'reason', id: 'lcWidened' });

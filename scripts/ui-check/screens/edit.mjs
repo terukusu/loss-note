@@ -5,6 +5,7 @@ import {
   closeSheets,
   expectSheetInWindow,
   makeChart,
+  makeImage,
   openEditFields,
   openVerdict,
   seg,
@@ -13,7 +14,7 @@ import {
 } from '../helpers.mjs';
 
 /**
- * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E9
+ * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E10
  */
 export const id = 'edit';
 export const title = '取引の編集';
@@ -31,7 +32,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7・T-E8・T-E9） */
+/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7・T-E8・T-E9・T-E10） */
 export async function flows(kit) {
   const {
     base,
@@ -511,6 +512,31 @@ export async function flows(kit) {
       await c.close();
     }
     return 'チャートのカードのエントリー時で 2 枚 → シート 2 行 → 閉じてエントリー時・決済時に追加の印 → 保存 PUT 1 回で 2 枚（4 時間足・日足）';
+  });
+
+  // T-E10（#343・C93）: 編集の画面のチャートの枠に 6,000 × 8,000（4,800 万画素）の画像を入れると、断られずに縮めて入る
+  await check('T-E10', async () => {
+    const { c, p, fake, errors } = await recordContext();
+    try {
+      await p.goto(`${base}/trades/x-e1/edit`);
+      await waitReady(p, '取引を編集');
+      await p.locator('#edit-submit').waitFor();
+      const big = Buffer.from(await makeImage(p, { w: 6000, h: 8000, type: 'image/png' }, 'bytes'));
+      await p
+        .locator('#edit-mini-entry-file')
+        .setInputFiles({ name: `${CHART_MARKER}-big.png`, mimeType: 'image/png', buffer: big });
+      await p.locator('#edit-mini-entry', { hasText: '追加' }).waitFor({ timeout: 20000 });
+      expectEq(
+        await p.getByRole('alert').filter({ hasText: 'この画像は使えません' }).count(),
+        0,
+        '断りの文',
+      );
+      await expectPollAsync(async () => fake.chartReads === 1, '時間足の読み取りの要求');
+      expectEq(errors.length, 0, 'ページのエラー');
+      return `${big.length.toLocaleString('en-US')} B の 6000×8000 → 追加の印・断りの文 0・読み取り 1 件`;
+    } finally {
+      await c.close();
+    }
   });
 
   await check('T-E8', async () => {

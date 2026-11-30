@@ -49,6 +49,9 @@ describe('fitLongEdge', () => {
     [2000, 1000, 2000, 1000],
     [1200, 800, 1200, 800],
     [10000, 1, 2000, 1],
+    // #343 の例 #1・#2（大きな画像は断らずに縮める）
+    [6000, 8000, 1500, 2000],
+    [8064, 6048, 2000, 1500],
   ])('%i×%i → %i×%i', (w, h, ew, eh) => {
     expect(fitLongEdge(w, h)).toEqual({ w: ew, h: eh });
   });
@@ -158,10 +161,14 @@ describe('withinLimits（API の check_limits が通すもの）', () => {
 });
 
 describe('tooBigToDecode', () => {
-  it('30 MB 超・見出しで 4,000 万画素超は断る。読めない見出しは大きさだけで見る', () => {
+  it('50 MB 超・見出しで 5,000 万画素超は断る。読めない見出しは大きさだけで見る（#343・C93）', () => {
+    expect(SOURCE_MAX_BYTES).toBe(50_000_000);
     expect(tooBigToDecode(SOURCE_MAX_BYTES + 1, new Uint8Array())).toBe(true);
-    expect(tooBigToDecode(1000, pngBytes(8000, 5001, 100))).toBe(true);
-    expect(tooBigToDecode(1000, pngBytes(8000, 5000, 100))).toBe(false);
+    expect(tooBigToDecode(1000, pngBytes(10000, 5001, 100))).toBe(true);
+    expect(tooBigToDecode(1000, pngBytes(10000, 5000, 100))).toBe(false);
+    // 6,000 × 8,000・48MP のカメラは通す
+    expect(tooBigToDecode(1000, pngBytes(6000, 8000, 100))).toBe(false);
+    expect(tooBigToDecode(1000, jpegBytes(8064, 6048, 100))).toBe(false);
     expect(tooBigToDecode(SOURCE_MAX_BYTES, new Uint8Array([1, 2, 3]))).toBe(false);
   });
 });

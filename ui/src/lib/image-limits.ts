@@ -7,10 +7,18 @@
 export const MAX_EDGE = 2000;
 /** 送るバイト数の上限（API の MAX_BYTES） */
 export const MAX_BYTES = 500_000;
+// 上限の内側の大きな画像は断らずに縮める（#343・設計書 C93）。読み込まずに断るのは、端末の記憶を守れない
+// ものだけ: 復号すると 1 画素 4 B なので 5,000 万画素で約 200 MB。描き直しは 1 枚ずつ（statement-image.ts）なので
+// 端末が同時に持つのは 1 枚分。6,000 × 8,000（4,800 万画素）・48MP のカメラの写真（約 4,880 万画素）は通る
 /** 選んだファイルの大きさの上限（復号する前に断る。端末のメモリを守る） */
-export const SOURCE_MAX_BYTES = 30_000_000;
+export const SOURCE_MAX_BYTES = 50_000_000;
 /** 選んだ画像の画素数の上限（復号する前に見出しの寸法で断る） */
-export const SOURCE_MAX_PIXELS = 40_000_000;
+export const SOURCE_MAX_PIXELS = 50_000_000;
+/**
+ * 復号の失敗を「大きすぎる」とみなす画素数（見出しの寸法がこれを超える PNG / JPEG の復号の失敗は、端末の
+ * 記憶・ブラウザの上限で読めなかったとみなす。iOS の canvas の面積の上限 約 1,677 万画素より上。#343）
+ */
+export const HEAVY_DECODE_PIXELS = 20_000_000;
 
 export type ImageType = 'image/png' | 'image/jpeg';
 
@@ -160,6 +168,12 @@ export function tooBigToDecode(size: number, head: Uint8Array): boolean {
   if (size > SOURCE_MAX_BYTES) return true;
   const d = sourceDims(head);
   return d !== null && tooManyPixels(d.width, d.height);
+}
+
+/** 復号に失敗したとき、大きさのせいとみなすか（PNG / JPEG の見出しの寸法が HEAVY_DECODE_PIXELS を超える。#343） */
+export function heavyToDecode(head: Uint8Array): boolean {
+  const info = imageInfo(head);
+  return info !== null && info.width * info.height > HEAVY_DECODE_PIXELS;
 }
 
 /** PNG・JPEG の署名か（壊れた PNG / JPEG と、読めない形式の画像を見分ける） */

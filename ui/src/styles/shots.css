@@ -16,15 +16,16 @@
   block-size: 72px;
 }
 
+/* 押す所は面も線も持たない（線と角丸は画像 = canvas が持つ）。押す所に枠を付けると、カード → 押す所 → 画像の 3 段の入れ子になる
+   （ui-guidelines P7 の入れ子 2 段まで。#339 の後の画面の検査の外れ） */
 .shots__open {
   display: block;
   inline-size: 100%;
   block-size: 100%;
   padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--line-2);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--s2);
+  background: none;
   line-height: 0;
   cursor: zoom-in;
 }
@@ -36,8 +37,12 @@
 
 .shots__canvas {
   display: block;
+  box-sizing: border-box;
   inline-size: 100%;
   block-size: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--s2);
   object-fit: cover;
   object-position: top;
 }

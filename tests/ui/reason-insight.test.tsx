@@ -277,11 +277,17 @@ describe('AC-3・AC-7: 行の無い期間', () => {
 });
 
 describe('AC-5: 切り替え 心理 / 崩れ方 / More / Good と順位図', () => {
-  it('切り替えは 4 つで崩れ方が選ばれ、見出し「何で崩れたか」と「10 件のうち崩れ 8 件」', () => {
+  it('切り替えは 5 つ（銘柄は #141）で崩れ方が選ばれ、見出し「何で崩れたか」と「10 件のうち崩れ 8 件」', () => {
     const card = render(E1, 'reason');
     expect(card.props['data-why']).toBe('reason');
     const radios = all([card], (e) => e.type === 'input' && e.props.name === 'review-why');
-    expect(radios.map((e) => e.props.value)).toEqual(['emotion', 'reason', 'more', 'good']);
+    expect(radios.map((e) => e.props.value)).toEqual([
+      'emotion',
+      'reason',
+      'instrument',
+      'more',
+      'good',
+    ]);
     expect(radios.find((e) => e.props.checked)?.props.value).toBe('reason');
     expect(text(all([card], (e) => e.type === 'h2'))).toBe('何で崩れたか');
     expect(text(card)).toContain('10 件のうち崩れ 8 件');

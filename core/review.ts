@@ -11,7 +11,14 @@
 // 連勝の後（afterWinStreak・reviewAfterWinStreak。#185）も、連勝の後の取引の部分集合に reviewPeriod を当てる
 // Good / More の話題ごとの行（reviewByReflection。#221）も、話題ごとの部分集合に reviewPeriod を当てる
 // 崩れ方ごとの行（reviewByReason。#239・C68）も、判定の崩れの理由ごとの部分集合に reviewPeriod を当てる
+// 銘柄のまとまりごとの行（reviewByInstrument。#141・C91）も、まとまり（C89）ごとの部分集合に reviewPeriod を当てる
 import { CALM, EMOTION_TAG_IDS, type EmotionTagId, OVERCONFIDENT } from './emotion-tags';
+import {
+  type GroupedInstrument,
+  groupByInstrument,
+  instrumentGroups,
+  UNKNOWN_GROUP_KEY,
+} from './instrument-group';
 import { type Grade, REASON_ORDER, REASON_WEIGHT, type ReasonKind } from './judge';
 import { TOL } from './numeric';
 import {
@@ -37,6 +44,11 @@ export interface ReviewItem {
   readonly reflection?: Reflection;
   /** 判定の崩れの理由の種類（当たった取引だけ。breachKindsOf の後 = 重複なし・5.3 の表の順。#239） */
   readonly reasons?: readonly BreachKind[];
+  /**
+   * 銘柄の ID（銘柄のまとまりの切り口だけに使う。判定・R に入らない。両建てのまとまりは最初の本玉の取引の銘柄。#141・C91）。
+   * 無い = 一覧に無い銘柄と同じ
+   */
+  readonly instrumentId?: string;
 }
 
 /** 崩れの理由の種類（判定の重さに数える B・C の理由。注記は入れない。設計書 5.3・C68） */
@@ -373,6 +385,61 @@ export function reviewByReason(
     breached,
     excludedImports: opts.includeImports ? 0 : items.length - target.length,
     overlap,
+    rows,
+  };
+}
+
+/** 銘柄のまとまりの 1 行（#141・C91） */
+export interface InstrumentRow {
+  /** まとまりの鍵（画面に出さない。一覧に無い銘柄は UNKNOWN_GROUP_KEY） */
+  readonly key: string;
+  /** まとまりの名前（C89 の R6・R8。一覧に無い銘柄の行は呼ぶ側が画面の言葉に替える） */
+  readonly label: string;
+  /** まとまりに入る銘柄の ID（一覧の並び。一覧に無い銘柄の行は空） */
+  readonly instrumentIds: readonly string[];
+  /** そのまとまりの取引だけの期間の集計（total = 行の件数） */
+  readonly review: PeriodReview;
+}
+
+export interface InstrumentReview {
+  /** 集計の対象の件数（取り込みを外した後。reviewPeriod の total と同じ = 行の件数の和） */
+  readonly total: number;
+  /** 外した取り込みの件数（含めるなら 0） */
+  readonly excludedImports: number;
+  /** 件数の多い順 → まとまりの並び（instrumentGroups）。一覧に無い銘柄の行は最後。0 件のまとまりは無い */
+  readonly rows: readonly InstrumentRow[];
+}
+
+/**
+ * 銘柄のまとまりごとの規律の集計（Issue #141・設計書 6.1・C89・C91）。対象は reviewPeriod と同じ（取り込みは includeImports の
+ * ときだけ）。1 件はちょうど 1 つの行に入る（行の件数の和 = 対象の件数。重なりは無い）。まとまりは銘柄の今の値（instruments）で
+ * 決め、銘柄の ID が一覧に無い（無い）1 件は最後の行。行の値はその部分集合への reviewPeriod（心理の行 reviewByEmotion と同じ定義）
+ */
+export function reviewByInstrument(
+  items: readonly ReviewItem[],
+  instruments: readonly GroupedInstrument[],
+  opts: { readonly includeImports: boolean },
+): InstrumentReview {
+  const target = opts.includeImports ? items : items.filter((i) => !i.imported);
+  const grouped = groupByInstrument(target, (i) => i.instrumentId ?? '', instruments);
+  const byKey = new Map(instrumentGroups(instruments).map((g) => [g.key, g]));
+  // 同じ件数のときはまとまりの並び（groupByInstrument の並び = instrumentGroups の並び）
+  const order = new Map(grouped.map((g, n) => [g.key, n]));
+  const rows: InstrumentRow[] = grouped.map((g) => ({
+    key: g.key,
+    label: g.label,
+    instrumentIds: byKey.get(g.key)?.instrumentIds ?? [],
+    review: reviewPeriod(g.items, { includeImports: true }),
+  }));
+  rows.sort(
+    (a, b) =>
+      Number(a.key === UNKNOWN_GROUP_KEY) - Number(b.key === UNKNOWN_GROUP_KEY) ||
+      b.review.total - a.review.total ||
+      (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0),
+  );
+  return {
+    total: target.length,
+    excludedImports: opts.includeImports ? 0 : items.length - target.length,
     rows,
   };
 }

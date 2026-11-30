@@ -4,9 +4,10 @@ I/O・時刻を持たない。
 道具は 3 つで、どれも本人の取引を読んで結果を返すだけ（書く道具は 0 本。EPIC #307 の終了条件 6）。判定・R・集計は画面の
 ``core/`` と振り返りの画面と同じ純関数で出す（画面の ``ui/src/lib/chat-tools.ts``。Python に判定を写さない）:
 
-- ``review_period``: 期間の規律の集計（件数・判定の内訳・計画どおり率・規律コスト・運・崩れ方・心理・Good / More・
-  連勝の後）
-- ``find_trades``: 期間と、判定・崩れ方・心理・銘柄の名前で絞った取引の一覧（新しい順に 20 件まで）
+- ``review_period``: 期間の規律の集計（件数・判定の内訳・計画どおり率・規律コスト・運・崩れ方・心理・銘柄のまとまり
+  （同じ銘柄として数える。#141）・Good / More・連勝の後）
+- ``find_trades``: 期間と、判定・崩れ方・心理・銘柄の名前（同じ銘柄として数えるほかの銘柄の名前・原資産も
+  当てる。#141）で絞った取引の一覧（新しい順に 20 件まで）
 - ``trade_detail``: 1 件の判定の理由・LC の物差しの点の R・決済までの行動の答え・心理・Good / More・総評の先頭の 1 行
 
 ここに置くのは、道具の名前・説明・入力の形（AI に見せる定義）・入力の検査（``ChatTool.check``）と、画面が返す結果の検査
@@ -27,6 +28,8 @@ from .chat import ChatTool
 
 # 結果の大きさの上限（UTF-8 のバイト数。画面は行を落として収め、rows_truncated を立てる）
 MAX_RESULT_BYTES = 6 * 1024
+# review_period の銘柄のまとまりの行の上限（画面の chat-tools.ts の MAX_INSTRUMENT_ROWS と同じ。#141）
+MAX_INSTRUMENT_ROWS = 20
 # 先に計算して文脈に入れる結果の数の上限（画面が送る前に計算する。#305）
 MAX_PRECOMPUTED = 1
 # 一覧の行の上限
@@ -140,7 +143,8 @@ def check_trade_detail(v: Any) -> dict:
 REVIEW_PERIOD = ChatTool(
     "review_period",
     "本人の期間の規律の集計（振り返りのタブと同じ数）。件数・判定の内訳・計画どおり率・規律コスト（R）・運（危ない勝ち）・"
-    "崩れ方ごと・心理ごと・Good / More の話題ごと・連勝の後の行を返す。金額は返さない",
+    "崩れ方ごと・心理ごと・銘柄ごと（同じ銘柄として数える銘柄をまとめた行）・Good / More の話題ごと・"
+    "連勝の後の行を返す。金額は返さない",
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
     check_review_period,
     lambda content, is_error: check_result("review_period", content, is_error=is_error),
@@ -156,7 +160,8 @@ FIND_TRADES = ChatTool(
                                  "riskyWin = 危ない勝ち・C = 極悪な損失・none = 判定なし・off = 崩れの取引すべて）"},
         "breach": {"type": "string", "enum": list(BREACH_KINDS), "description": "崩れ方で絞る"},
         "emotion": {"type": "string", "enum": list(EMOTION_IDS), "description": "心理のタグで絞る"},
-        "instrument": {"type": "string", "description": "銘柄の名前に含む文字で絞る"},
+        "instrument": {"type": "string",
+                       "description": "銘柄の名前に含む文字で絞る（同じ銘柄として数える銘柄の名前・原資産も当てる）"},
         "limit": {"type": "integer", "minimum": 1, "maximum": MAX_FIND_ROWS, "description": "行の数（既定 10）"},
     }, "required": ["period"], "additionalProperties": False},
     check_find_trades,
@@ -206,6 +211,8 @@ RESULT_SHAPES: dict[str, dict] = {
                                "discipline_cost_r": "num"}, len(BREACH_KINDS)),
         "by_emotion": ("list", {"id": ("enum", EMOTION_IDS), "name": ("str", 20), "trade_count": "int",
                                 "plan_rate_pct": _RATE, "discipline_cost_r": "num"}, len(EMOTION_IDS)),
+        "by_instrument": ("list", {"name": ("str", MAX_INSTRUMENT), "trade_count": "int", "plan_rate_pct": _RATE,
+                                   "discipline_cost_r": "num"}, MAX_INSTRUMENT_ROWS),
         "more_topics": ("list", _TOPIC_ROW, 8),
         "good_topics": ("list", _TOPIC_ROW, 8),
         "after_win_streak": _n({"trade_count": "int", "plan_rate_pct": _RATE, "discipline_cost_r": "num"}),

@@ -187,7 +187,7 @@ describe('AC-1: E1 の More のカード', () => {
       all(tree, (e) => e.type === 'input' && e.props.name === 'review-why').map(
         (e) => e.props.value,
       ),
-    ).toEqual(['emotion', 'reason', 'more', 'good']);
+    ).toEqual(['emotion', 'reason', 'instrument', 'more', 'good']);
     const card = cardOf(tree, 'more');
     expect(text(all([card], (e) => e.type === 'h2'))).toBe('何で崩れたか');
     expect(text(card)).toContain('11 件のうち 5 件に記入');

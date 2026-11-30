@@ -134,13 +134,18 @@ export function useReview(
   // 期間を切り替えて読んでいる間は、前の期間の表示を薄く残す（カードの高さを跳ばさない）
   const last = useRef<ReviewModel | null>(null);
   if (model) last.current = model;
-  // なぜ（心理・Good / More・連勝の後）と次はの表示の形（規律と同じ対象・同じ読み込み。#162・#228）
+  // なぜ（心理・崩れ方・銘柄・Good / More・連勝の後）と次はの表示の形（規律と同じ対象・同じ読み込み。#162・#228・#141）
   const insight = useMemo(
     () =>
       wantsInsight
-        ? insightModelFor(state, range, { hidden, includeImports: selection.imports, now })
+        ? insightModelFor(state, range, {
+            hidden,
+            includeImports: selection.imports,
+            now,
+            instruments,
+          })
         : null,
-    [wantsInsight, state, range, hidden, selection.imports, now],
+    [wantsInsight, state, range, hidden, selection.imports, now, instruments],
   );
   const lastInsight = useRef<InsightModel | null>(null);
   if (insight) lastInsight.current = insight;

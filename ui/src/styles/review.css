@@ -622,14 +622,15 @@
   font-weight: var(--fw-bold);
 }
 
-/* 切り口の切り替え（心理 / More / Good）: 見る中身の切り替えは期間より軽い見た目（文字を小さく。枠は入力の部品の 3:1 を保つので
-   消さない。当たりは 44px のまま） */
+/* 切り口の切り替え（心理 / 崩れ方 / 銘柄 / More / Good）: 見る中身の切り替えは期間より軽い見た目（文字を小さく。枠は入力の部品の
+   3:1 を保つので消さない。当たりは 44px のまま）。5 つを幅 360 で 1 行に収めるため、左右の余白を詰める（#141） */
 .why__switch {
   display: flex;
   flex-direction: column;
 }
 
 .why__switch .seg__item {
+  padding: 0 var(--sp-2);
   font-size: var(--fs-sm);
 }
 

@@ -1,7 +1,8 @@
 // 振り返りの 1 本の流れ（#228。設計書 9.2・9.4・C60）の「なぜ」と「次は」の段。hook を持たない。
-// - WhyCard: 見出し「何で崩れたか」（Good の切り口は「何が効いたか」）と右に「N 件のうち M 件に記入」（崩れ方は「N 件のうち崩れ M 件」）→
-//   切り替え 心理 / 崩れ方 / More / Good（Segment。URL の `&why=`）→ 順位図の表（InsightRows。心理は前の気づきの心理ごとの集計（#162）、
-//   崩れ方は判定の崩れの理由ごとの集計（#239・C68。率を出さず凡例も規律コストだけ）、More / Good は話題ごとの集計（#221）と同じ行・同じ文）
+// - WhyCard: 見出し「何で崩れたか」（Good の切り口は「何が効いたか」）と右に「N 件のうち M 件に記入」（崩れ方は「N 件のうち崩れ M 件」、
+//   銘柄は「N 件 · M 銘柄」）→ 切り替え 心理 / 崩れ方 / 銘柄 / More / Good（Segment。URL の `&why=`）→ 順位図の表（InsightRows。心理は前の気づきの心理ごとの集計（#162）、
+//   崩れ方は判定の崩れの理由ごとの集計（#239・C68。率を出さず凡例も規律コストだけ）、銘柄は銘柄のまとまりごとの集計（#141・C91。
+//   1 件は 1 行だけに入るので重なりの 1 行は無い）、More / Good は話題ごとの集計（#221）と同じ行・同じ文）
 //   → 重なりの 1 行（訳は「i」の中。#254）。心理の付いた取引が無い期間は 1 行と ［取引を見る］、崩れの取引が無い期間・Good / More の
 //   付いていない期間は 1 行
 // - NextCard: 見出し「次はこうする」→ More の自分で書いた行の最新 1 行（かぎ括弧。テキストのノード）とその取引の日 →
@@ -12,6 +13,7 @@ import {
   INSIGHT_NONE,
   INSIGHT_NONE_LINES,
   type InsightModel,
+  type InstrumentInsight,
   NEXT_LINK,
   NEXT_NONE,
   NEXT_TITLE,
@@ -145,6 +147,27 @@ function ReasonBody({
   );
 }
 
+/** 銘柄の切り口の中身（#141）。対象が 1 件以上なら行は必ずある（1 件はちょうど 1 行に入る） */
+function InstrumentBody({
+  r,
+  trailHref,
+}: {
+  readonly r: InstrumentInsight | null | undefined;
+  readonly trailHref: TrailHref;
+}) {
+  if (!r || r.rows.length === 0) return null;
+  return (
+    <InsightRows
+      idPrefix="instrument"
+      main={r.main}
+      few={r.few}
+      keyOf={(x) => x.key}
+      attrsOf={(x) => ({ 'data-instrument': x.trailId })}
+      hrefOf={(x) => trailHref?.({ kind: 'instrument', id: x.trailId })}
+    />
+  );
+}
+
 /** Good / More の切り口の中身 */
 function SideBody({
   m,
@@ -182,6 +205,7 @@ function SideBody({
 function headTextOf(m: InsightModel, why: WhyKey): string | null {
   if (why === 'emotion') return m.headText;
   if (why === 'reason') return m.reason?.headText ?? null;
+  if (why === 'instrument') return m.instrument?.headText ?? null;
   return m.reflection?.cards.find((c) => c.side === why)?.headText ?? null;
 }
 
@@ -227,6 +251,8 @@ export function WhyCard({
         <EmotionBody m={m} trailHref={trailHref} />
       ) : shown === 'reason' ? (
         <ReasonBody r={m.reason} trailHref={trailHref} />
+      ) : shown === 'instrument' ? (
+        <InstrumentBody r={m.instrument} trailHref={trailHref} />
       ) : (
         <SideBody m={m} side={shown} trailHref={trailHref} />
       )}

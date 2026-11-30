@@ -568,6 +568,42 @@ export const REVIEW_REASON = [
   reviewTrade(4, 'rvr-3', 99.5, { lcMove: { kind: 'cancelled' } }),
   reviewTrade(5, 'rvr-4', 99.75, { lcBasis: 'amount' }),
 ];
+/**
+ * 振り返りの「何で崩れたか」の銘柄（#141・C91）の銘柄（架空の値）: X40 と 架空指数X は同じ原資産・同じ通貨（同じ銘柄として数える。
+ * C89）、Y225 は別の原資産、名前の長いオプションの銘柄は名前の長さ（360px の折り返し）を測る
+ */
+export const REVIEW_INSTRUMENT_LIST = [
+  { ...FAKE_US30, id: 'inst-x40', name: 'X40', underlying: '架空指数X', priceCurrency: 'EUR' },
+  { ...FAKE_US30, id: 'inst-xidx', name: '架空指数X', priceCurrency: 'EUR' },
+  { ...FAKE_US30, id: 'inst-y225', name: 'Y225', underlying: '架空指数Y', priceCurrency: 'JPY' },
+  {
+    ...FAKE_US30,
+    id: 'inst-ylong',
+    name: 'Yミニオプション',
+    underlying: '架空のとても長い名前の株価指数ミニ',
+    productForm: 'option',
+    priceCurrency: 'JPY',
+  },
+];
+/**
+ * 銘柄の切り口の取引（架空の値）: 架空指数X · EUR に 7 件（X40 4 件・架空指数X 3 件。LC を広げた B が 2 件 = 値の出る行）、
+ * 架空指数Y · JPY に 2 件（件数が少ない行）、名前の長いオプションのまとまりに 1 件、US30（通貨が未設定 = その銘柄だけ）に 1 件、
+ * 一覧に無い銘柄（銘柄が見つかりません）に 1 件
+ */
+export const REVIEW_INSTRUMENT = [
+  ...[0, 1, 2, 3].map((i) =>
+    reviewTrade(i, `rvn-x${i}`, i < 2 ? 99.2 : 99.5, {
+      instrumentId: 'inst-x40',
+      ...(i < 2 ? { lcMove: { kind: 'widened', after: 99.2 } } : {}),
+    }),
+  ),
+  ...[4, 5, 6].map((i) => reviewTrade(i, `rvn-i${i}`, 100.5, { instrumentId: 'inst-xidx' })),
+  reviewTrade(1, 'rvn-y1', 99.5, { instrumentId: 'inst-y225' }),
+  reviewTrade(2, 'rvn-y2', 101, { instrumentId: 'inst-y225' }),
+  reviewTrade(3, 'rvn-l1', 99.5, { instrumentId: 'inst-ylong' }),
+  reviewTrade(4, 'rvn-u1', 99.5),
+  reviewTrade(5, 'rvn-g1', 99.5, { instrumentId: 'inst-gone' }),
+];
 /** 期間の取引（#185）の状態ごとの題 */
 export const REVIEW_TRADES_TITLE = {
   'review-trades': '取り戻したい',
@@ -577,6 +613,7 @@ export const REVIEW_TRADES_TITLE = {
   'review-trades-notes': 'More の自分で書いた行',
   'review-trades-off': '崩れの取引',
   'review-trades-reason': 'LC を広げた',
+  'review-trades-instrument': '架空指数X · EUR',
 };
 /**
  * 連勝の後（#185）の取引（架空の値。Issue の例 B3 の形）: 決済の古い順に W W B W W A W W B W W A W W A の 15 件（W = 計画どおりの

@@ -6,6 +6,8 @@ import {
   REVIEW_IMPORTS,
   REVIEW_INSIGHT,
   REVIEW_INSIGHT_LONG,
+  REVIEW_INSTRUMENT,
+  REVIEW_INSTRUMENT_LIST,
   REVIEW_MANY,
   REVIEW_NOGAP,
   REVIEW_OLD,
@@ -18,7 +20,7 @@ import {
 import { seg } from './helpers.mjs';
 
 /**
- * 振り返りのタブ・数で見る・期間の取引の状態（[パス, 取引, 待つ要素, slug, 開いた後, 範囲の応答の状態, 待たせる ms]）。
+ * 振り返りのタブ・数で見る・期間の取引の状態（[パス, 取引, 待つ要素, slug, 開いた後, 範囲の応答の状態, 待たせる ms, 足す銘柄]）。
  * どの単位で測るかは units.mjs の reviewUnitOf。recApi は偽の記録の API（開いた後の操作が使う）
  */
 export function reviewStates(recApi) {
@@ -206,6 +208,17 @@ export function reviewStates(recApi) {
     ['/review?period=7d&why=good', REVIEW_REFLECT, '.why .insight__row', 'review-insight-good'],
     // 崩れ方の切り口（#239・C68）: 判定の崩れの理由ごとの順位図（値の出る行・件数が少ない行・重なり）。終了条件 3 の長さも測る
     ['/review?period=7d&why=reason', REVIEW_REASON, '.why .insight__row', 'review-insight-reason'],
+    // 銘柄の切り口（#141・C91）: 銘柄のまとまりごとの順位図（値の出る行・件数が少ない行・名前の長いまとまり・銘柄が見つかりません）
+    [
+      '/review?period=7d&why=instrument',
+      REVIEW_INSTRUMENT,
+      '.why .insight__row',
+      'review-insight-instrument',
+      undefined,
+      undefined,
+      undefined,
+      REVIEW_INSTRUMENT_LIST,
+    ],
     [
       '/review?period=7d&view=insight',
       REVIEW_REFLECT,
@@ -223,6 +236,17 @@ export function reviewStates(recApi) {
       REVIEW_REASON,
       '.traderow',
       'review-trades-reason',
+    ],
+    // 期間の取引（#141）: 銘柄の行から（同じ銘柄として数える 2 銘柄の取引）
+    [
+      '/review/trades?period=7d&instrument=inst-x40',
+      REVIEW_INSTRUMENT,
+      '.traderow',
+      'review-trades-instrument',
+      undefined,
+      undefined,
+      undefined,
+      REVIEW_INSTRUMENT_LIST,
     ],
     // 期間の取引（#185）: 心理の行から・連勝の後から・知らない心理
     ['/review/trades?period=7d&emotion=recoup', REVIEW_INSIGHT, '.traderow', 'review-trades'],

@@ -501,6 +501,8 @@ loss-note の画面が沿う原則と規則、そのよりどころにした世�
 | 仮の値（`isProvisional`） | `PROVISIONAL_MARK` | `初期値のまま` | 設定の銘柄の印 |
 | 商品の形（`productForm`） | `INSTRUMENT_FIELD_LABEL.productForm` | `取引の形態` | 設定の銘柄の欄 |
 | 銘柄のまとまり（`instrumentGroups`。設計書 C89） | `INSTRUMENT_GROUP_TERM` | `同じ銘柄として数える` | 設定の銘柄の行の 1 行（2 銘柄以上のまとまりに入る行だけ。#140） |
+| 振り返りの銘柄の切り口（`instrument`。設計書 C91） | `WHY_LABEL.instrument` | `銘柄` | 振り返りの「何で崩れたか」の切り替え（心理 / 崩れ方 / 銘柄 / More / Good。行は銘柄のまとまりの名前「架空指数X · EUR」。#141） |
+| 一覧に無い銘柄（`UNKNOWN_GROUP_LABEL`・一覧・詳細の銘柄の名前） | `UNKNOWN_INSTRUMENT` | `銘柄が見つかりません` | 取引の一覧・詳細の銘柄の名前と、振り返りの銘柄の切り口の行の名前（#141 で設計書 C89 の R7 の「銘柄不明」をこれに寄せた） |
 | チャートの枠（`entry`） | `CHART_SLOT_TEXT.entry` | `エントリー時` | チャートの欄 |
 | チャートの枠（`exit`） | `CHART_SLOT_TEXT.exit` | `決済時` | チャートの欄 |
 | 向き（`L`） | `SIDE_TEXT.L` | `L` | 欄の選択肢・一覧・詳細 |

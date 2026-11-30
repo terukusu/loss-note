@@ -164,10 +164,12 @@ export function Parts() {
             const l = gradePictoOf(b.grade, 'L');
             const s = gradePictoOf(b.grade, 'S');
             return (
-              <li key={b.id} class="badge-list__row">
+              <li key={b.id} class="badge-list__row picto-list__row">
                 <span class="badge-list__id mono">{b.id}</span>
-                {l ? <GradePictoView picto={l} /> : null}
-                {s ? <GradePictoView picto={s} /> : null}
+                <span class="picto-list__pair">
+                  {l ? <GradePictoView picto={l} /> : null}
+                  {s ? <GradePictoView picto={s} /> : null}
+                </span>
                 <JudgeBadge grade={b.grade} />
               </li>
             );

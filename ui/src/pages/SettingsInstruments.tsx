@@ -2,8 +2,8 @@
 // 3 層: 純関数（lib/settings-form.ts）→ 通信と状態（lib/settings-controller.ts）→ この画面。
 // - 上の帯「‹ 設定」と題「銘柄」。まとめた一覧: 銘柄ごとの押せる行（名前・初期値のままの印・要約）と ［＋ 銘柄を追加］
 // - 行を押すと編集の下のシート（7 欄・［保存］）、［＋ 銘柄を追加］ で追加の下のシート（名前・［追加］）。追加の欄は押すまで無い
-// - 銘柄の正規化（#140）の行の 1 行・候補・プレビューは、この画面の行（InstrumentRow の添え）と編集のシート（InstrumentForm の
-//   欄の後）に足す
+// - 銘柄のまとまり（#140・設計書 C89）: 2 銘柄以上のまとまりに入る行に「同じ銘柄として数える: …」の 1 行、編集の原資産の欄に
+//   ほかの銘柄の原資産の候補（datalist）、価格の通貨の欄の後に保存したらどの銘柄と一緒に数えるかの 1 行（lib/instrument-group-view.ts）
 // SettingsInstruments は controller を購読するだけ。描画は hook を持たない SettingsInstrumentsView
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import type { InstrumentRecord, ProductForm, UnderlyingKind } from '../../../core/record';
@@ -16,6 +16,7 @@ import { SetAddRow, SetRow, SettingsLoad, SettingsNotice } from '../components/S
 import { Sheet } from '../components/Sheet';
 import { TextField } from '../components/TextField';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
+import { groupPreview, groupRowLine, underlyingCandidates } from '../lib/instrument-group-view';
 import { commitFocusedEntry, notePress, takeSubmit } from '../lib/keyboard-reveal';
 import { NavigatorContext } from '../lib/router';
 import {
@@ -51,6 +52,9 @@ export const INSTRUMENT_ADD_SHEET_ID = 'settings-inst-add-sheet';
 export const instrumentEditButtonId = (id: string) => `settings-edit-${id}`;
 /** ［＋ 銘柄を追加］ の ID */
 export const ADD_INSTRUMENT_ID = 'settings-inst-add';
+/** 原資産の欄の候補（datalist）の ID と、保存したらどの銘柄と一緒に数えるかの 1 行の ID（#140） */
+export const UNDERLYING_LIST_ID = 'settings-inst-underlying-list';
+export const GROUP_PREVIEW_ID = 'settings-inst-group';
 /** 初期値のままの銘柄の説明（編集のシートの中。開いている銘柄が初期値のままのときだけ） */
 export const PROVISIONAL_NOTE = `「${PROVISIONAL_MARK}」は名前だけで自動で追加した銘柄です。原資産の種類・価格の通貨・乗数を直せます。`;
 
@@ -133,7 +137,12 @@ export function SettingsInstrumentsView(p: SettingsInstrumentsViewProps) {
           <ul class="setlist" aria-label="銘柄の一覧">
             {state.instruments.map((i) => (
               <li key={i.id} class="setlist__item">
-                <InstrumentRow rec={i} busy={busy} onOpen={p.onOpen} />
+                <InstrumentRow
+                  rec={i}
+                  group={groupRowLine(i.id, state.instruments)}
+                  busy={busy}
+                  onOpen={p.onOpen}
+                />
               </li>
             ))}
             <li class="setlist__item">
@@ -170,10 +179,13 @@ export function SettingsInstrumentsView(p: SettingsInstrumentsViewProps) {
 
 function InstrumentRow({
   rec,
+  group,
   busy,
   onOpen,
 }: {
   readonly rec: InstrumentRecord;
+  /** 同じ銘柄として数えるほかの銘柄がある行だけの 1 行（#140） */
+  readonly group: string | null;
   readonly busy: boolean;
   readonly onOpen: (id: string) => void;
 }) {
@@ -193,6 +205,7 @@ function InstrumentRow({
         <>
           <span class="setrow__line">{line1}</span>
           <span class="setrow__line setrow__line--sub">{line2}</span>
+          {group ? <span class="setrow__line setrow__line--group">{group}</span> : null}
         </>
       }
       disabled={busy}
@@ -225,6 +238,8 @@ function InstrumentForm(
     INSTRUMENT_FIELD_ID.quantityStep,
   ]);
   const enter = (id: string) => enterPropsOf(chain, id);
+  const candidates = underlyingCandidates(rec.id, p.state.instruments);
+  const preview = groupPreview(rec.id, d, p.state.instruments);
   return (
     <form
       class="setform"
@@ -261,8 +276,16 @@ function InstrumentForm(
           onInput={set('underlying')}
           {...enter(INSTRUMENT_FIELD_ID.underlying)}
           placeholder="任意。例: 架空指数"
+          {...(candidates.length > 0 ? { list: UNDERLYING_LIST_ID } : {})}
           {...(e.underlying ? { error: e.underlying } : {})}
         />
+        {candidates.length > 0 ? (
+          <datalist id={UNDERLYING_LIST_ID}>
+            {candidates.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        ) : null}
         <div class="field">
           <label class="field__label" for={INSTRUMENT_FIELD_ID.underlyingKind}>
             原資産の種類
@@ -287,16 +310,23 @@ function InstrumentForm(
           onChange={set('productForm')}
           options={PRODUCT_FORMS.map((f) => ({ value: f, label: PRODUCT_FORM_LABEL[f] }))}
         />
-        <TextField
-          id={INSTRUMENT_FIELD_ID.priceCurrency}
-          label="価格の通貨"
-          value={d.priceCurrency}
-          onInput={set('priceCurrency')}
-          {...enter(INSTRUMENT_FIELD_ID.priceCurrency)}
-          placeholder="例: USD"
-          hint="英字 3 文字（例: USD・JPY）。空なら未設定。為替の欄は表示されません。"
-          {...(e.priceCurrency ? { error: e.priceCurrency } : {})}
-        />
+        {/* 価格の通貨の欄と、保存したらどの銘柄と一緒に数えるかの 1 行（#140 AC-7）を 1 つの塊に。読み上げの領域は常に置き、
+            文が変わったときだけ読み上げる（空の間は高さ 0） */}
+        <div class="setform__stack">
+          <TextField
+            id={INSTRUMENT_FIELD_ID.priceCurrency}
+            label="価格の通貨"
+            value={d.priceCurrency}
+            onInput={set('priceCurrency')}
+            {...enter(INSTRUMENT_FIELD_ID.priceCurrency)}
+            placeholder="例: USD"
+            hint="英字 3 文字（例: USD・JPY）。空なら未設定。為替の欄は表示されません。"
+            {...(e.priceCurrency ? { error: e.priceCurrency } : {})}
+          />
+          <div id={GROUP_PREVIEW_ID} class="setform__group" aria-live="polite">
+            {preview ? <p class="setform__groupline">{preview}</p> : null}
+          </div>
+        </div>
         <div class="setform__pair">
           <NumberField
             id={INSTRUMENT_FIELD_ID.multiplier}
@@ -317,7 +347,6 @@ function InstrumentForm(
             {...(e.quantityStep ? { error: e.quantityStep } : {})}
           />
         </div>
-        {/* 銘柄の正規化（#140）の候補・プレビューはここに足す */}
       </fieldset>
       <p class="field__hint">{EFFECT_NOTE}</p>
       {/* ［保存］ はシートの下に貼り付ける（開いた直後から見える。#133 デザインレビュー a-1）。欄に結べない知らせはそのすぐ上 */}

@@ -31,6 +31,24 @@ export async function openSettings(page, base, path = '/settings') {
 }
 
 /** 開いている下のシート（設定の編集・追加。#133）が見えるまで待つ */
+/** 銘柄のまとまり（#140）の架空の銘柄: X40（原資産 架空指数X）と 架空指数X は同じ EUR のまとまり、X40B は原資産が空 */
+function seedInstrumentGroups(api) {
+  seedSettings(api);
+  const base = api.instruments[0];
+  api.instruments.push(
+    {
+      ...base,
+      id: 'inst-x40',
+      name: 'X40',
+      underlying: '架空指数X',
+      underlyingKind: 'index',
+      priceCurrency: 'EUR',
+    },
+    { ...base, id: 'inst-xidx', name: '架空指数X', underlyingKind: 'index', priceCurrency: 'EUR' },
+    { ...base, id: 'inst-x40b', name: 'X40B', underlyingKind: 'index', priceCurrency: 'EUR' },
+  );
+}
+
 export async function waitSettingsSheet(page, id) {
   await page.locator(`dialog#${id}[open]`).waitFor({ state: 'visible', timeout: 5000 });
 }
@@ -150,6 +168,31 @@ export const SETTINGS_STATES = [
       await p.locator('#settings-inst-name').waitFor();
       await p.locator('#settings-inst-kind').selectOption('index');
       await p.locator('#settings-inst-currency').fill('USD');
+    },
+  },
+  {
+    // 銘柄のまとまり（#140）: 2 銘柄以上のまとまりに入る行の「同じ銘柄として数える」の 1 行（名前・値は架空）
+    slug: 'settings-17-inst-groups',
+    name: '銘柄のまとまりの行',
+    path: '/settings/instruments',
+    prep: seedInstrumentGroups,
+    fn: async (p) => {
+      await p.locator('.setrow', { hasText: '同じ銘柄として数える' }).first().waitFor();
+    },
+  },
+  {
+    // 銘柄のまとまり（#140）: 原資産を打つと、保存したらどの銘柄と一緒に数えるかの 1 行
+    slug: 'settings-18-inst-group-edit',
+    name: '銘柄のまとまりのプレビュー',
+    path: '/settings/instruments',
+    prep: seedInstrumentGroups,
+    fn: async (p) => {
+      await p.getByRole('button', { name: 'X40B を編集' }).click();
+      await waitSettingsSheet(p, 'settings-inst-sheet');
+      await p.locator('#settings-inst-underlying').fill('架空指数X');
+      await p
+        .locator('#settings-inst-group', { hasText: 'X40、架空指数X と同じ銘柄として数えます' })
+        .waitFor();
     },
   },
   {

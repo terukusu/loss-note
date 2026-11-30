@@ -13,6 +13,7 @@ import type { InstrumentRecord } from '../../../core/record';
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { EmptyState } from '../components/EmptyState';
+import { MetricsCard } from '../components/MetricsCard';
 import { PageHeader } from '../components/PageHeader';
 import type { PeriodSheetSlot } from '../components/PeriodPicker';
 import { ReviewSection, type ReviewSlot, ReviewTable } from '../components/ReviewSummary';
@@ -362,6 +363,7 @@ export function ReviewTableView(p: ReviewTableViewProps) {
             {m ? ` · ${m.countText}` : ''}
           </p>
         ) : null}
+        {m && !m.empty && m.rows.length > 0 ? <MetricsCard m={m.metrics} /> : null}
         <section class="card section review__card">{body}</section>
       </div>
     </>

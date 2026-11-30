@@ -18,6 +18,7 @@ import {
 } from '../../../core/review';
 import { badgeModel, type Tier, type TierSymbol } from './badge';
 import { formatDay, formatR, formatRate } from './format';
+import { type MetricsModel, metricItemOf, metricsModel } from './metrics-view';
 import type { PeriodRange } from './period';
 import { summarize } from './record-form';
 import type { ReviewState } from './review-controller';
@@ -161,6 +162,8 @@ export interface ReviewModel {
   /** 曲線の最初と最後の決済の日付（「11/13」。同じ日なら last は null。曲線が無ければ null） */
   readonly curveDates: { readonly first: string; readonly last: string | null } | null;
   readonly rows: readonly ReviewRow[];
+  /** 「数で見る」の指標のカード（#48・C95） */
+  readonly metrics: MetricsModel;
 }
 
 /** 計画どおり率の数（%）と件数の文 */
@@ -256,7 +259,13 @@ export function reviewModel(
 ): ReviewModel {
   const units = reviewUnits(trades, opts);
   const byId = new Map(units.map((u) => [unitId(u), u]));
-  const items = units.map((u) => unitItem(u, reviewItemOf));
+  // 取引の判定の計算（summarize）は 1 単位 1 回: 規律の 1 件と、指標のリスク（%）を同じ結果から写す（#48）
+  const metricItems = units.map((u) => {
+    if (u.kind === 'group') return metricItemOf(u, unitItem(u, reviewItemOf));
+    const s = summarize(u.trade);
+    return metricItemOf(u, itemOf(u.trade, s), s.riskPct);
+  });
+  const items: readonly ReviewItem[] = metricItems;
   const v = reviewPeriod(items, { includeImports: opts.includeImports });
   // 曲線の外（R が出ない）取引の内訳: LC が無い / 計算できない（直近の判定の脚注と同じ分け方。まとまりは本玉の LC で）
   let noLc = 0;
@@ -321,6 +330,7 @@ export function reviewModel(
     curve: v.curve,
     curveDates: curveDatesOf(v.curve, byId, opts.now),
     rows,
+    metrics: metricsModel(metricItems, { includeImports: opts.includeImports }),
   };
 }
 

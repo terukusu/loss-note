@@ -5,7 +5,7 @@
 // - 銘柄のまとまり（#140・設計書 C89）: 2 銘柄以上のまとまりに入る行に「同じ銘柄として数える: …」の 1 行、編集の原資産の欄に
 //   ほかの銘柄の原資産の候補（datalist）、価格の通貨の欄の後に保存したらどの銘柄と一緒に数えるかの 1 行（lib/instrument-group-view.ts）
 // SettingsInstruments は controller を購読するだけ。描画は hook を持たない SettingsInstrumentsView
-import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { InstrumentRecord, ProductForm, UnderlyingKind } from '../../../core/record';
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
@@ -18,7 +18,6 @@ import { TextField } from '../components/TextField';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
 import { groupPreview, groupRowLines, underlyingCandidates } from '../lib/instrument-group-view';
 import { commitFocusedEntry, notePress, takeSubmit } from '../lib/keyboard-reveal';
-import { NavigatorContext } from '../lib/router';
 import {
   createSettingsController,
   type EditingInstrument,
@@ -41,8 +40,8 @@ import {
   UNDERLYING_KIND_LABEL,
   UNDERLYING_KINDS,
 } from '../lib/settings-form';
+import { settingsBackOf, useSettingsBack } from './Settings';
 import { focusSoon, forceOf } from './SettingsAccounts';
-import { backTargetOf } from './TradeDetail';
 import '../styles/settings.css';
 
 /** 銘柄の編集・追加の下のシートの ID */
@@ -59,7 +58,6 @@ export const GROUP_PREVIEW_ID = 'settings-inst-group';
 export const PROVISIONAL_NOTE = `「${PROVISIONAL_MARK}」は名前だけで自動で追加した銘柄です。原資産の種類・価格の通貨・乗数を直せます。`;
 
 export function SettingsInstruments() {
-  const nav = useContext(NavigatorContext);
   const controller = useMemo<SettingsController>(() => createSettingsController({ api }), []);
   const [state, setState] = useState<SettingsState>(controller.getState());
   useEffect(() => {
@@ -70,7 +68,7 @@ export function SettingsInstruments() {
   return (
     <SettingsInstrumentsView
       state={state}
-      back={backTargetOf(nav, '/settings')}
+      back={useSettingsBack()}
       onOpen={controller.openInstrument}
       onClose={controller.closeInstrument}
       onInstrument={controller.updateInstrument}
@@ -99,7 +97,7 @@ export function SettingsInstruments() {
 
 export interface SettingsInstrumentsViewProps {
   readonly state: SettingsState;
-  readonly back?: BackTarget;
+  readonly back?: BackTarget | null;
   readonly onOpen: (id: string) => void;
   readonly onClose: (force?: boolean) => void;
   readonly onInstrument: <K extends InstrumentField>(field: K, value: InstrumentDraft[K]) => void;
@@ -114,7 +112,7 @@ export interface SettingsInstrumentsViewProps {
 
 export function SettingsInstrumentsView(p: SettingsInstrumentsViewProps) {
   const { state } = p;
-  const back: BackTarget = p.back ?? { label: '設定', href: '/settings' };
+  const back = settingsBackOf(p.back);
   const notice = state.notice?.area === 'instruments' ? state.notice : null;
   const ready = state.phase === 'ready';
   const ed = state.editing;

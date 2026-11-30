@@ -7,6 +7,7 @@
 // - 口座・銘柄の一覧と編集は次の画面（pages/SettingsAccounts.tsx・pages/SettingsInstruments.tsx）、用語集は pages/Glossary.tsx
 // Settings は hook を持たない（App のテストが 1 段だけ呼ぶ）。数の添えは SettingsLinks（controller を購読）が描き、描画は hook を
 // 持たない SettingsLinksView に任せる
+import type { JSX } from 'preact';
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import { api } from '../auth/session';
 import { AiUsageCard, useAiUsage } from '../components/AiUsage';
@@ -18,6 +19,7 @@ import { PageHeader } from '../components/PageHeader';
 import { Segment } from '../components/Segment';
 import { hiddenOf } from '../lib/emotion-choices-controller';
 import { EMOTION_CHOICES_TITLE, emotionChoicesMeta } from '../lib/emotion-tags';
+import { InPaneContext } from '../lib/form-context';
 import { GLOSSARY } from '../lib/glossary';
 import { NavigatorContext } from '../lib/router';
 import {
@@ -33,6 +35,7 @@ import {
   settingsMenu,
   signedInRow,
 } from '../lib/settings-menu';
+import { isSettingsPaneHref } from '../lib/split-view';
 import type { Theme } from '../lib/theme';
 import { backTargetOf } from './TradeDetail';
 import '../styles/settings.css';
@@ -45,6 +48,26 @@ export interface SettingsProps {
   readonly signOutError: string | null;
   /** ログイン中のアカウントのメール（分からなければ null。#167） */
   readonly accountEmail?: string | null | undefined;
+  /** 設定の分割（#353）で右に出している項目の画面のパス（行に現在の印）。無ければ 1 列 */
+  readonly paneHref?: string | null | undefined;
+  /** 行を押すと置き換える（分割の右に項目の画面を開いている間。#353） */
+  readonly replaceRows?: boolean | undefined;
+  /** 設定の「表示」の区切りに足す行（広い形のキーボードのショートカット。#353） */
+  readonly displayExtra?: JSX.Element | null | undefined;
+}
+
+/** 分割の行の印（現在の印と置き換え） */
+interface RowPane {
+  readonly paneHref?: string | null | undefined;
+  readonly replaceRows?: boolean | undefined;
+}
+
+function rowPaneProps(href: string, p: RowPane) {
+  return {
+    ...(p.paneHref === href ? { current: true } : {}),
+    // 用語集は右に出さない 1 列の次の画面なので、項目の画面からでも積む
+    ...(p.replaceRows && isSettingsPaneHref(href) ? { replace: true } : {}),
+  };
 }
 
 export function Settings({
@@ -54,12 +77,16 @@ export function Settings({
   signOutBusy,
   signOutError,
   accountEmail,
+  paneHref,
+  replaceRows,
+  displayExtra,
 }: SettingsProps) {
   const who = signedInRow(accountEmail);
+  const pane: RowPane = { paneHref, replaceRows };
   return (
     <>
       <PageHeader title="設定" />
-      <SettingsLinks />
+      <SettingsLinks {...pane} />
       <section class="setgroup" aria-labelledby="settings-group-display">
         <h2 class="setgroup__title" id="settings-group-display">
           {DISPLAY_GROUP_TITLE}
@@ -79,6 +106,7 @@ export function Settings({
             ]}
           />
         </div>
+        {displayExtra ?? null}
       </section>
       <SettingsInstall />
       <section class="setgroup" aria-labelledby="settings-group-account">
@@ -91,7 +119,11 @@ export function Settings({
             <span class="setwho__detail">{who.detail}</span>
           </li>
           <li class="setlist__item">
-            <RowLink href={EXPORT_ROW.href} id={`settings-link-${EXPORT_ROW.id}`}>
+            <RowLink
+              href={EXPORT_ROW.href}
+              id={`settings-link-${EXPORT_ROW.id}`}
+              {...rowPaneProps(EXPORT_ROW.href, pane)}
+            >
               {EXPORT_ROW.label}
             </RowLink>
           </li>
@@ -117,7 +149,7 @@ export function Settings({
 }
 
 /** 口座・記録の区切り（数の添えのために口座・銘柄と AI の利用状況を読む。読めなければ添えなしで行は出す） */
-export function SettingsLinks() {
+export function SettingsLinks(pane: RowPane) {
   const controller = useMemo<SettingsController>(() => createSettingsController({ api }), []);
   const [state, setState] = useState<SettingsState>(controller.getState());
   useEffect(() => {
@@ -139,12 +171,16 @@ export function SettingsLinks() {
         usageToday: usage.state.phase === 'ready' ? usage.state.view.todayCount : null,
         glossary: GLOSSARY.length,
       })}
+      {...pane}
     />
   );
 }
 
 /** まとめた一覧（区切りの小見出し + 角丸の 1 枚の面に押せる行。hook を持たない） */
-export function SettingsLinksView({ groups }: { readonly groups: readonly SettingsLinkGroup[] }) {
+export function SettingsLinksView({
+  groups,
+  ...pane
+}: { readonly groups: readonly SettingsLinkGroup[] } & RowPane) {
   return (
     <>
       {groups.map((g) => (
@@ -159,6 +195,7 @@ export function SettingsLinksView({ groups }: { readonly groups: readonly Settin
                   href={r.href}
                   id={`settings-link-${r.id}`}
                   {...(r.meta !== null ? { meta: r.meta } : {})}
+                  {...rowPaneProps(r.href, pane)}
                 >
                   {r.label}
                 </RowLink>
@@ -173,14 +210,53 @@ export function SettingsLinksView({ groups }: { readonly groups: readonly Settin
 
 /** 設定の次の画面「AI の利用状況」（#62 の部品をそのまま。読めなくても口座・銘柄の画面に触れない） */
 export function SettingsAiUsage() {
-  const nav = useContext(NavigatorContext);
-  return <SettingsAiUsageView back={backTargetOf(nav, '/settings')} />;
+  return <SettingsAiUsageView back={useSettingsBack()} />;
 }
 
-export function SettingsAiUsageView({ back }: { readonly back?: BackTarget }) {
+/**
+ * 設定の項目の画面の「‹」の行き先（#353）: 設定の分割の右（InPaneContext）では置かない（null。一覧が左に見えている）。
+ * ほかは前の画面の名前（backTargetOf）
+ */
+export function useSettingsBack(): BackTarget | null {
+  const nav = useContext(NavigatorContext);
+  const inPane = useContext(InPaneContext);
+  return inPane ? null : backTargetOf(nav, '/settings');
+}
+
+/** 設定の項目の画面の帯の「‹」（undefined = 既定の「‹ 設定」・null = 置かない） */
+export function settingsBackOf(back: BackTarget | null | undefined): BackTarget | null {
+  return back === undefined ? { label: '設定', href: '/settings' } : back;
+}
+
+/**
+ * 設定の分割（#353。広い形の `/settings` と設定の根から開いた項目の画面。split-view.ts の settingsSplitOf）: 左 = 設定の根の一覧、
+ * 右 = 項目の画面（取引の分割と同じ列の形。styles/layout.css の .split）。どちらの URL でも同じ部品を描く（行を押して URL が
+ * 替わっても左の一覧を作り直さない）。右の画面は「‹ 設定」を置かない（InPaneContext）
+ */
+export function SettingsSplit({
+  root,
+  pane,
+  paneKey,
+}: {
+  readonly root: JSX.Element;
+  readonly pane: JSX.Element;
+  /** 右の項目（替わったら右の列を先頭へ戻す） */
+  readonly paneKey: string;
+}) {
+  return (
+    <div class="split split--settings">
+      <div class="split__list">{root}</div>
+      <section class="split__detail" data-pane="detail" aria-label="選んだ項目" key={paneKey}>
+        <InPaneContext.Provider value={true}>{pane}</InPaneContext.Provider>
+      </section>
+    </div>
+  );
+}
+
+export function SettingsAiUsageView({ back }: { readonly back?: BackTarget | null }) {
   return (
     <>
-      <TopBar back={back ?? { label: '設定', href: '/settings' }} title="AI の利用状況" />
+      <TopBar back={settingsBackOf(back)} title="AI の利用状況" />
       <AiUsageCard titled={false} />
     </>
   );
@@ -188,17 +264,17 @@ export function SettingsAiUsageView({ back }: { readonly back?: BackTarget }) {
 
 /** 設定の次の画面「心理のタグ」（#163。選択肢に出すタグを押して選ぶ。押した時点で保存） */
 export function SettingsEmotions() {
-  const nav = useContext(NavigatorContext);
+  const back = useSettingsBack();
   const choices = useEmotionChoices();
-  return <SettingsEmotionsView back={backTargetOf(nav, '/settings')} {...choices} />;
+  return <SettingsEmotionsView back={back} {...choices} />;
 }
 
 export function SettingsEmotionsView(
-  p: Parameters<typeof EmotionChoicesView>[0] & { readonly back?: BackTarget },
+  p: Parameters<typeof EmotionChoicesView>[0] & { readonly back?: BackTarget | null },
 ) {
   return (
     <>
-      <TopBar back={p.back ?? { label: '設定', href: '/settings' }} title={EMOTION_CHOICES_TITLE} />
+      <TopBar back={settingsBackOf(p.back)} title={EMOTION_CHOICES_TITLE} />
       <EmotionChoicesView
         state={p.state}
         onToggle={p.onToggle}

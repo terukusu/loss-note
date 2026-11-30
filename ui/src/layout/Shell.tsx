@@ -1,6 +1,6 @@
 // アプリの殻（docs/ui-guidelines.md 9.2・9.5・9.6・9.7。ADR-0021。#127・#134）: 行き先のタブ 4 つ（ホーム・取引・振り返り・設定）と
 // 真ん中の ［＋ 記録］（作業の入口）。置き場は画面の形（<html data-form>・data-nav。lib/form-factor.ts）の CSS だけで替え、DOM は
-// 形によらず同じ（形が替わっても作り直さない）: 縦 = 下のタブ（親指で届く。下の安全域の分だけ内側）、横 = 左の縦のレール、
+// 形によらず同じ（形が替わっても作り直さない。例外は広い形のナビの並び = Tab の順。#353）: 縦 = 下のタブ（親指で届く。下の安全域の分だけ内側）、横 = 左の縦のレール、
 // 広い = 左のサイドバー（幅 1280 未満はレール）で上に ［＋ 記録する］。全画面のシート（記録する・編集）の間は、縦の下のタブと
 // 横のレールを隠し、広いのサイドバーは残す。「印 + 損失ノート」は広い形の列にだけ出し、画面ごとの帯（題・戻る・操作）は各画面の
 // 上の帯（AppBar.tsx）と、タブの根の大きな題（PageHeader）が持つ。上の安全域には面を敷く（ライトのテーマでも状態のバーの白い
@@ -11,8 +11,10 @@ import { DraftDot } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { APP_NAME } from '../lib/app-name';
 import { DRAFT_DOT_TEXT } from '../lib/drafts';
+import type { FormFactor } from '../lib/form-factor';
 import { Link } from '../lib/router';
 import {
+  navOrderOf,
   RECORD_ENTRY,
   type Route,
   screenKindOf,
@@ -43,6 +45,11 @@ export interface ShellProps {
   readonly ai?: ComponentChildren;
   /** 取引のタブを一覧と詳細の分割で描いている（#135。中身の面いっぱい・`/trades/{id}` でも根と同じ余白） */
   readonly split?: boolean;
+  /**
+   * 画面の形（#353）。ナビの DOM の並び = Tab の順だけに使う（広い形は ［＋ 記録する］ が最初。routes.ts の navOrderOf）。
+   * 置き場は今のまま CSS（data-form）
+   */
+  readonly form?: FormFactor | null;
 }
 
 function Brand() {
@@ -137,6 +144,7 @@ export function Shell({
   rootbar,
   ai,
   split,
+  form,
 }: ShellProps) {
   if (route.name === 'login' || bare) {
     return (
@@ -153,11 +161,21 @@ export function Shell({
   const kind = screenKindOf(route) === 'bare' ? 'page' : screenKindOf(route);
   const sheet = kind === 'sheet';
   const currentTab = tab ?? 'home';
-  const tabs = TAB_ITEMS.map((item) => (
-    <li key={item.tab} class="appnav__item">
-      <TabLink item={item} current={!sheet && item.tab === currentTab} />
-    </li>
-  ));
+  const items = navOrderOf(form).map((slot) => {
+    if (slot === 'record') {
+      return (
+        <li key="record" class="appnav__item appnav__item--record">
+          <RecordEntry current={route.name === 'record'} draft={recordDraft ?? false} />
+        </li>
+      );
+    }
+    const item = TAB_ITEMS.find((t) => t.tab === slot);
+    return item ? (
+      <li key={item.tab} class="appnav__item">
+        <TabLink item={item} current={!sheet && item.tab === currentTab} />
+      </li>
+    ) : null;
+  });
   return (
     <div class={`shell shell--${kind}${ai ? ' shell--ai' : ''}`}>
       <div class="statusbar-bg" aria-hidden="true" />
@@ -169,13 +187,7 @@ export function Shell({
             {emulator ? <span class="envchip">エミュレーター</span> : null}
           </div>
           <nav class="appnav" aria-label="メイン">
-            <ul class="appnav__list">
-              {tabs.slice(0, 2)}
-              <li class="appnav__item appnav__item--record">
-                <RecordEntry current={route.name === 'record'} draft={recordDraft ?? false} />
-              </li>
-              {tabs.slice(2)}
-            </ul>
+            <ul class="appnav__list">{items}</ul>
           </nav>
           {ai ? <div class="apphead__ai">{ai}</div> : null}
         </div>

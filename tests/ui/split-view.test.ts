@@ -5,8 +5,13 @@ import type { Route } from '../../ui/src/lib/routes';
 import {
   contextRoute,
   isPaneChange,
+  isSettingsPane,
+  isSettingsPaneChange,
+  isSettingsPaneHref,
   isSplitForm,
   isSplitRoute,
+  settingsRowNav,
+  settingsSplitOf,
   splitDeleteNav,
   splitOf,
   splitRowNav,
@@ -147,5 +152,80 @@ describe('レビュー B2: 分割の `/trades` の文脈は右に出している
     expect(contextRoute(LIST, true, null)).toEqual(LIST);
     expect(contextRoute(B, true, 'a')).toEqual(B);
     for (const r of OTHERS) expect(contextRoute(r, true, 'a')).toEqual(r);
+  });
+});
+
+describe('設定の分割（#353 の R4・例 7〜10）', () => {
+  const ROOT: Route = { name: 'settings' };
+  const ACC: Route = { name: 'settingsAccounts' };
+  const INS: Route = { name: 'settingsInstruments' };
+  const EMO: Route = { name: 'settingsEmotions' };
+  const GLO: Route = { name: 'glossary' };
+  it('例 7: 広いの /settings は分割・右は一覧の先頭（口座）', () => {
+    expect(settingsSplitOf('wide', ROOT, ['/', '/settings'])).toEqual({ pane: 'settingsAccounts' });
+  });
+  it('例 8: 設定の根から開いた項目の画面は分割・積む / 置き換え', () => {
+    expect(settingsSplitOf('wide', INS, ['/settings', '/settings/instruments'])).toEqual({
+      pane: 'settingsInstruments',
+    });
+    expect(settingsRowNav(ROOT)).toBe('push');
+    expect(settingsRowNav(INS)).toBe('replace');
+    expect(settingsRowNav(EMO)).toBe('replace');
+  });
+  it('例 9: ほかの画面（入る前の計算）から進んだ口座は 1 列', () => {
+    expect(settingsSplitOf('wide', ACC, ['/', '/plan', '/settings/accounts'])).toBeNull();
+  });
+  it('例 10: 横・縦・描く前の設定は分割しない', () => {
+    for (const f of ['landscape', 'compact', null] as const) {
+      expect(settingsSplitOf(f, ROOT, ['/settings'])).toBeNull();
+      expect(settingsSplitOf(f, ACC, ['/settings', '/settings/accounts'])).toBeNull();
+    }
+  });
+  it('用語集は右に出さない（設定の根から開いても 1 列）。取引の画面も設定の分割ではない', () => {
+    expect(settingsSplitOf('wide', GLO, ['/settings', '/glossary'])).toBeNull();
+    expect(isSettingsPane(GLO)).toBe(false);
+    expect(isSettingsPaneHref('/glossary')).toBe(false);
+    expect(isSettingsPaneHref('/settings/export')).toBe(true);
+    expect(isSettingsPaneHref('/settings/ai-usage')).toBe(true);
+    expect(settingsSplitOf('wide', LIST, ['/trades'])).toBeNull();
+  });
+  it('isSettingsPaneChange: 前後とも設定の分割のときだけ（積み重ねが分からなければ違う）', () => {
+    expect(
+      isSettingsPaneChange('wide', ROOT, ACC, ['/settings'], ['/settings', '/settings/accounts']),
+    ).toBe(true);
+    expect(
+      isSettingsPaneChange(
+        'wide',
+        ACC,
+        INS,
+        ['/settings', '/settings/accounts'],
+        ['/settings', '/settings/instruments'],
+      ),
+    ).toBe(true);
+    // 用語集へ（1 列の次の画面）・入る前の計算から口座へ・横の形は動きのある画面の移り
+    expect(isSettingsPaneChange('wide', ROOT, GLO, ['/settings'], ['/settings', '/glossary'])).toBe(
+      false,
+    );
+    expect(
+      isSettingsPaneChange(
+        'wide',
+        { name: 'plan' },
+        ACC,
+        ['/', '/plan'],
+        ['/', '/plan', '/settings/accounts'],
+      ),
+    ).toBe(false);
+    expect(
+      isSettingsPaneChange(
+        'landscape',
+        ROOT,
+        ACC,
+        ['/settings'],
+        ['/settings', '/settings/accounts'],
+      ),
+    ).toBe(false);
+    expect(
+      isSettingsPaneChange('wide', ROOT, ACC, undefined, ['/settings', '/settings/accounts']),
+    ).toBe(false);
   });
 });

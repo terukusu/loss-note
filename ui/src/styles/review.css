@@ -1070,3 +1070,42 @@
   font-weight: var(--fw-medium);
   font-variant-numeric: tabular-nums;
 }
+
+/* ── 2 列（#353。横・広いの振り返りのタブ。設計書 9.2 の振り返り・C103）: 左 = いくら（規律コストと曲線）と「数で見る」の表
+   （開いたまま）、右 = 計画どおり率と内訳・なぜ・連勝の後・崩れの取引・次は。期間の帯・範囲の行・「気づき ›」は 2 列の上下。
+   縦の形は列の箱を display: contents にして、今の 1 本の流れのまま。左右の列はそれぞれ列の幅のコンテナ（col） */
+.review__main,
+.review__side {
+  display: contents;
+}
+
+.review--cols .review__cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-5);
+}
+
+.review--cols :is(.review__main, .review__side) {
+  container: col / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.review__tablecard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+/* 列が狭い（横の形・広いの 1024 前後）ときは、表の累積の 2 列を外す（窓の幅 720 未満の 1 列と同じ形） */
+@container col (max-width: 559.98px) {
+  .review--cols .review__table th:nth-child(5),
+  .review--cols .review__table th:nth-child(6),
+  .review--cols .review__table td:nth-child(5),
+  .review--cols .review__table td:nth-child(6) {
+    display: none;
+  }
+}

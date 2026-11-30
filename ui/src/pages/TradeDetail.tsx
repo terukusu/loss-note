@@ -369,6 +369,9 @@ function TradeDetailScreen({
  * 上の帯の「‹ 前の画面」。canReturn = 場所のシートの段を残して進んだ画面で、場所が開き直せるか（#323。省けば開き直せる）。
  * 開き直せない（再読み込みの後・会話を新しくした）なら、実際に着く前の画面の名前
  */
+/** 上の帯の ［編集］ の ID（広い形のキーの近道 E が押す。#353。lib/shortcuts.ts の SHORTCUT_TARGET） */
+export const DETAIL_EDIT_ID = 'detail-edit';
+
 export function backTargetOf(
   nav: Navigator | null,
   fallback: string,
@@ -487,6 +490,7 @@ export function TradeDetailView(p: TradeDetailViewProps) {
             {block === null ? (
               <Button
                 href={`/trades/${t.id}/edit`}
+                id={DETAIL_EDIT_ID}
                 variant="secondary"
                 size="sm"
                 {...(p.editDraft ? { dot: DRAFT_DOT_TEXT } : {})}

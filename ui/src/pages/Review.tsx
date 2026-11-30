@@ -18,6 +18,7 @@ import { MetricsCard } from '../components/MetricsCard';
 import { PageHeader } from '../components/PageHeader';
 import type { PeriodSheetSlot } from '../components/PeriodPicker';
 import { ReviewSection, type ReviewSlot, ReviewTable } from '../components/ReviewSummary';
+import { FormContext } from '../lib/form-context';
 import { type InsightModel, insightModelFor } from '../lib/insight-view';
 import { NOTES_HREF, NOTES_TEXT } from '../lib/notes';
 import {
@@ -41,7 +42,7 @@ import {
 } from '../lib/period-sheet';
 import { createReviewController, type ReviewState } from '../lib/review-controller';
 import { reviewNavActions } from '../lib/review-nav';
-import { NO_CURVE, type ReviewModel, reviewModelFor } from '../lib/review-view';
+import { NO_CURVE, type ReviewModel, reviewCols, reviewModelFor } from '../lib/review-view';
 import { type Navigator, NavigatorContext } from '../lib/router';
 import { HOME_LIMIT } from '../lib/trade-pages';
 import { visibleTrades } from '../lib/trade-view';
@@ -279,12 +280,14 @@ function ReviewScreen({ empty }: { readonly empty: JSX.Element }) {
     reviewHref,
     { canonical: true },
   );
+  // 横・広いは 2 列（#353。左 = いくらと「数で見る」の表・右 = 率と内訳・なぜ・次は。review-view.ts の reviewCols）
+  const cols = reviewCols(useContext(FormContext));
   return (
     <ReviewView
       state={state}
       hidden={hidden}
       empty={empty}
-      review={review}
+      review={cols ? { ...review, cols } : review}
       onReload={() => {
         void controller.load();
       }}

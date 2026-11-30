@@ -34,6 +34,8 @@ export interface MotionScreen {
   readonly depth: number;
   /** URL（パス + 検索） */
   readonly href: string;
+  /** 積み重ね（印の appStack。設定の分割の右だけの替わりを見分ける。#353）。無い = 分からない */
+  readonly stack?: readonly string[];
 }
 
 export interface ScreenChange {
@@ -42,7 +44,7 @@ export interface ScreenChange {
   readonly via: MotionVia;
   /** via が pop のときの出どころ（ほかは null） */
   readonly cause: PopCause | null;
-  /** 取引のタブの分割の中で右だけが替わる（#135。split-view.ts の isPaneChange）。動かさない */
+  /** 取引のタブ・設定の分割の中で右だけが替わる（#135・#353。split-view.ts の isPaneChange・isSettingsPaneChange）。動かさない */
   readonly pane?: boolean;
 }
 

@@ -12,3 +12,8 @@ export const FormContext = createContext<FormFactor | null>(null);
  * null = 分割を離れた・右に何も無い。無い（テスト）は知らせない
  */
 export const SplitPaneContext = createContext<((id: string | null) => void) | null>(null);
+
+/**
+ * 分割の右の列の中か（#353。設定の分割の右の項目の画面は「‹ 設定」を置かない = 一覧が左に見えている）。無い（1 列）は false
+ */
+export const InPaneContext = createContext<boolean>(false);

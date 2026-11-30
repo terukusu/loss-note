@@ -7,7 +7,7 @@
 //   `/trades/{id}` なら置き換える（戻るで 1 件ずつたどらない）。どちらも画面の移りの動き・スクロールなし（右だけ替わる）
 // - 詳細で取引を消した: `/trades` ならその場（右が次の先頭に替わる）、`/trades/{id}` なら `/trades` へ戻る
 import type { FormFactor } from './form-factor';
-import type { Route } from './routes';
+import { parseRoute, type Route } from './routes';
 
 /** 分割にする形か（横・広い） */
 export function isSplitForm(form: FormFactor | null | undefined): boolean {
@@ -74,4 +74,72 @@ export type SplitDeleteNav = 'stay' | 'back';
 
 export function splitDeleteNav(route: Route): SplitDeleteNav {
   return route.name === 'trades' ? 'stay' : 'back';
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// 設定の分割（#353。設計書 9.2 の設定の行・C103・ui-guidelines 9.5・9.7 の 7）: 広いの形だけ（横は高さ 400px 前後で、口座の編集の
+// シートと右の列が窮屈なので 1 列のまま）。左 = 設定の根の一覧、右 = 選んだ項目の画面。取引の分割と同じ規則:
+// - 分割にするのは `/settings` と、積み重ねの 1 つ前が `/settings` の項目の画面だけ（入る前の計算の ［口座の資金を設定する］・
+//   説明のシートの ［用語集で見る］ など、ほかの画面から進んだ項目の画面は 1 列の次の画面）
+// - `/settings` の右は一覧の先頭の項目（口座。URL は変えない）
+// - 用語集は右に出さない（長い文書でページの中のリンクの履歴を持つ。1 列の次の画面のまま）
+// - 行を押す: `/settings` からは積み、項目の画面からは置き換える。動きなし・窓のスクロールなし・フォーカスは右の見出し
+
+/** 設定の分割の右に出せる項目の画面 */
+const SETTINGS_PANES = [
+  'settingsAccounts',
+  'settingsInstruments',
+  'settingsEmotions',
+  'settingsAiUsage',
+  'settingsExport',
+] as const;
+
+export type SettingsPane = (typeof SETTINGS_PANES)[number];
+
+/** 項目の画面か（設定の根の行から開く画面） */
+export function isSettingsPane(route: Route): route is { readonly name: SettingsPane } {
+  return (SETTINGS_PANES as readonly string[]).includes(route.name);
+}
+
+/** `/settings` の右（一覧の先頭の項目） */
+export const SETTINGS_FIRST_PANE: SettingsPane = 'settingsAccounts';
+
+/** 設定の分割で描く右の項目（無ければ null = 1 列） */
+export function settingsSplitOf(
+  form: FormFactor | null | undefined,
+  route: Route,
+  stack: readonly string[] = [],
+): { readonly pane: SettingsPane } | null {
+  if (form !== 'wide') return null;
+  if (route.name === 'settings') return { pane: SETTINGS_FIRST_PANE };
+  if (!isSettingsPane(route)) return null;
+  return stack.at(-2) === '/settings' ? { pane: route.name } : null;
+}
+
+/** 行き先のパスが右に出す項目の画面か（設定の根の行の置き換えの判定。用語集は積む） */
+export function isSettingsPaneHref(href: string): boolean {
+  const r = parseRoute(href, { dev: false });
+  return r !== null && isSettingsPane(r);
+}
+
+/** 設定の分割で行を押したときの履歴の書き方（根からは積む・項目の画面からは置き換える） */
+export function settingsRowNav(route: Route): SplitRowNav {
+  return isSettingsPane(route) ? 'replace' : 'push';
+}
+
+/**
+ * 画面の移りが設定の分割の中の右だけの替わりか（前後とも設定の分割）。積み重ねで決める（説明のシートから用語集へ進んだ・
+ * 入る前の計算から口座へ進んだなどは 1 列の画面の移り）。stack が分からない（undefined）なら替わりとみなさない
+ */
+export function isSettingsPaneChange(
+  form: FormFactor | null | undefined,
+  from: Route,
+  to: Route,
+  fromStack: readonly string[] | undefined,
+  toStack: readonly string[] | undefined,
+): boolean {
+  if (fromStack === undefined || toStack === undefined) return false;
+  return (
+    settingsSplitOf(form, from, fromStack) !== null && settingsSplitOf(form, to, toStack) !== null
+  );
 }

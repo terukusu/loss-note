@@ -17,7 +17,9 @@ import { DraftRow, HomeHead, HomeRecent, MonthCard } from '../components/HomeCar
 import { StreakSection } from '../components/StreakStrip';
 import { recordKey } from '../lib/drafts';
 import { DraftsKeptContext } from '../lib/drafts-context';
-import { HOME_RECENT, homeDate, type MonthSlot, monthCard, monthHrefAt } from '../lib/home-view';
+import { FormContext } from '../lib/form-context';
+import type { FormFactor } from '../lib/form-factor';
+import { homeDate, homeLayoutOf, type MonthSlot, monthCard, monthHrefAt } from '../lib/home-view';
 import { monthSelection, periodRange, reviewHref, ymdOf, ymdText } from '../lib/period';
 import { groupRowInfo } from '../lib/position-group';
 import { createReviewController, type ExitRange, type ReviewState } from '../lib/review-controller';
@@ -141,9 +143,11 @@ function HomeScreen({ empty }: { readonly empty: JSX.Element }) {
   const month = useMonth(state.phase === 'ready' ? state.instruments : NO_INSTRUMENTS, hidden);
   const streakGroups = useStreakGroups(state, hidden);
   const kept = useContext(DraftsKeptContext);
+  const form = useContext(FormContext);
   return (
     <HomeView
       state={state}
+      form={form}
       hidden={hidden}
       empty={empty}
       today={homeDate(month.now)}
@@ -183,6 +187,8 @@ export interface HomeViewProps {
   readonly draft?: boolean;
   /** 直近の流れのまとまり（#268。無ければまとまりを組まない） */
   readonly streakGroups?: GroupSource;
+  /** 画面の形（#353。横・広いは 2 列。無ければ縦） */
+  readonly form?: FormFactor | null;
 }
 
 /** ホームの 1 画面（hook を持たない）。取引が 0 件なら見出しの下に空の状態（［＋ 記録］ を指す一言。ボタンは足さない） */
@@ -209,24 +215,33 @@ export function HomeView(p: HomeViewProps) {
       </div>
     );
   }
-  const rows = recentRows(visible, state.instruments, HOME_RECENT, state.accounts, (t) =>
+  const layout = homeLayoutOf(p.form);
+  const rows = recentRows(visible, state.instruments, layout.recent, state.accounts, (t) =>
     groupRowInfo(t, state.groups),
   );
   const streak = streakModel(state.trades, p.hidden, p.streakGroups);
   const href = p.monthHref ?? p.month?.card?.href ?? '/review';
+  // 2 列（#353。横・広い）: 左 = 直近の流れと今月の規律、右 = 直近の取引。列の箱は縦の形では display: contents（並びは今の 1 列）
   return (
-    <div class="home">
+    <div class={layout.cols ? 'home home--cols' : 'home'}>
       {head}
       {draft}
-      {streak ? <StreakSection model={streak} id="home-streak" /> : null}
-      {p.month ? (
-        <MonthCard
-          {...p.month}
-          href={href}
-          {...(p.monthHrefAtClick ? { hrefAtClick: p.monthHrefAtClick } : {})}
-        />
-      ) : null}
-      <HomeRecent rows={rows} now={p.now ?? Date.now()} />
+      <div class="home__cols">
+        <div class="home__main">
+          {streak ? <StreakSection model={streak} id="home-streak" /> : null}
+          {p.month ? (
+            <MonthCard
+              {...p.month}
+              href={href}
+              curve={layout.curve}
+              {...(p.monthHrefAtClick ? { hrefAtClick: p.monthHrefAtClick } : {})}
+            />
+          ) : null}
+        </div>
+        <div class="home__side">
+          <HomeRecent rows={rows} now={p.now ?? Date.now()} />
+        </div>
+      </div>
     </div>
   );
 }

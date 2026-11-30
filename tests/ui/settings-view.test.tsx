@@ -201,7 +201,7 @@ describe('設定の根（#133 の AC-1）', () => {
 
   it('大きな題「設定」の下に説明の文が無い。口座・記録の区切り → 表示 → アプリ → アカウントの順', () => {
     const kids = root().props.children as VNode[];
-    expect(kids.map((c) => c?.type).indexOf(SettingsLinks)).toBe(1);
+    expect(kids.map((c) => c?.type as unknown).indexOf(SettingsLinks)).toBe(1);
     const tree = rootTree();
     expect(all(tree, (e) => cls(e).includes('pagehead__desc'))).toEqual([]);
     expect(text(all(tree, (e) => e.type === 'h1'))).toBe('設定');

@@ -1,0 +1,68 @@
+/* 広い形のキーボードのショートカットの一覧のシート（#353。components/Shortcuts.tsx・ui-guidelines 9.5） */
+.shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.shortcuts__lead {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.shortcuts__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.shortcuts__row {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-3);
+  min-block-size: 40px;
+  border-block-end: 1px solid var(--line);
+}
+
+.shortcuts__row:last-child {
+  border-block-end: 0;
+}
+
+/* 1 文字のキーを切った間は薄く（効かないことを文字の色で。読み上げは見出しの切り替えの値で分かる） */
+.shortcuts__row--off {
+  color: var(--ink-3);
+}
+
+.shortcuts__keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.shortcuts__then {
+  margin-inline: var(--sp-1);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.shortcuts__keys kbd {
+  display: inline-block;
+  min-inline-size: 1.75rem;
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-sm);
+  background: var(--s2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  text-align: center;
+}
+
+.shortcuts__text {
+  margin: 0;
+}
+
+.setshortcuts {
+  margin-block-start: var(--sp-2);
+}

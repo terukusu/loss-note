@@ -8,7 +8,13 @@
 // 図（小さな曲線）は読み上げから外し、同じ中身を数字と文で読ませる（P5）
 import type { CurvePoint } from '../../../core/review';
 import { APP_NAME } from '../lib/app-name';
-import { compactRowModel, DRAFT_ROW, type MonthSlot, RECENT_TITLE } from '../lib/home-view';
+import {
+  compactRowModel,
+  DRAFT_ROW,
+  type HomeCurve,
+  type MonthSlot,
+  RECENT_TITLE,
+} from '../lib/home-view';
 import { PLAN_TEXT } from '../lib/plan-form';
 import { curveGeometry } from '../lib/review-chart';
 import { Link } from '../lib/router';
@@ -52,11 +58,18 @@ export function DraftRow() {
 }
 
 /** 小さな規律コストの曲線（実際の累積・計画どおりの累積・差の面。目盛り・札・印は置かない） */
-export function MiniCurve({ curve }: { readonly curve: readonly CurvePoint[] }) {
+export function MiniCurve({
+  curve,
+  large,
+}: {
+  readonly curve: readonly CurvePoint[];
+  /** 広い形の大きな曲線（#353。高さだけ大きく。目盛り・札は置かない） */
+  readonly large?: boolean;
+}) {
   const g = curveGeometry(curve);
   return (
     <svg
-      class="minicurve"
+      class={large ? 'minicurve minicurve--large' : 'minicurve'}
       viewBox="0 0 100 100"
       preserveAspectRatio="none"
       aria-hidden="true"
@@ -90,8 +103,14 @@ export function MiniCurve({ curve }: { readonly curve: readonly CurvePoint[] }) 
 const MONTH_ID = 'home-month-title';
 
 export function MonthCard(
-  p: MonthSlot & { readonly href: string; readonly hrefAtClick?: () => string },
+  p: MonthSlot & {
+    readonly href: string;
+    readonly hrefAtClick?: () => string;
+    /** 曲線の出し方（#353。無ければ縦の小さな曲線） */
+    readonly curve?: HomeCurve;
+  },
 ) {
+  const curve = p.curve ?? 'mini';
   const c = p.card;
   const s = p.state;
   return (
@@ -177,7 +196,9 @@ export function MonthCard(
               </p>
             </div>
           </div>
-          {c.curve.length > 0 ? <MiniCurve curve={c.curve} /> : null}
+          {c.curve.length > 0 && curve !== 'none' ? (
+            <MiniCurve curve={c.curve} large={curve === 'large'} />
+          ) : null}
         </>
       )}
     </section>

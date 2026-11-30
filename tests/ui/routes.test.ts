@@ -8,6 +8,7 @@ import {
   FROM_LABEL,
   hrefOf,
   isSheetRoute,
+  navOrderOf,
   parseRoute,
   RECORD_ENTRY,
   type Route,
@@ -1592,5 +1593,13 @@ describe('取引のタブの分割で行を押す（#135・ui-guidelines 9.7 の
     nav.push('/trades/b');
     nav.push('/trades/c', { replace: true });
     expect(seen.at(-1)).toBe('replace');
+  });
+});
+
+describe('ナビの Tab の順（#353 の R7・例 18）', () => {
+  it('広いは ［＋ 記録する］ が最初、縦・横・描く前は真ん中', () => {
+    expect(navOrderOf('wide')).toEqual(['record', 'home', 'trades', 'review', 'settings']);
+    for (const f of ['compact', 'landscape', null, undefined] as const)
+      expect(navOrderOf(f)).toEqual(['home', 'trades', 'record', 'review', 'settings']);
   });
 });

@@ -5,7 +5,7 @@
 import type { FormFactor } from './form-factor';
 import { readForm } from './form-factor-watch';
 import { type Motion, motionOf, type ScreenChange } from './screen-motion';
-import { isPaneChange } from './split-view';
+import { isPaneChange, isSettingsPaneChange } from './split-view';
 
 /** startViewTransition の返す値の最小限 */
 export interface TransitionHandle {
@@ -68,7 +68,16 @@ export function createScreenMotion(env: MotionEnv): ScreenMotion {
     run(change, update, target) {
       const seq = ++next;
       order.set(target, seq);
-      const pane = isPaneChange(env.form?.(), change.from.route, change.to.route);
+      const form = env.form?.();
+      const pane =
+        isPaneChange(form, change.from.route, change.to.route) ||
+        isSettingsPaneChange(
+          form,
+          change.from.route,
+          change.to.route,
+          change.from.stack,
+          change.to.stack,
+        );
       const motion = motionOf(pane ? { ...change, pane } : change);
       if (motion === 'none' || env.reduced()) {
         update();

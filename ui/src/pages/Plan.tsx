@@ -1,6 +1,6 @@
 // 入る前の計算（`/plan`。ホームのタブの次の画面。#6・設計書 7.4・9.2・C100）。保存しない計算機:
-// - 上の帯「‹ ホーム」と題 → 先頭の 1 行（保存しない）→ 条件のカード（口座 = 2 つ以上のときだけ・銘柄・向き・イン・LC と「LC なし」・
-//   為替 = 外貨建てのときだけ・数量（任意））→ 答えのカード（提案の数量・そのリスク・入れた数量のリスク・知らせ）
+// - 上の帯「‹ ホーム」と題 → 先頭の 1 行（保存しない）→ 答えのカード → 条件のカード（口座 = 2 つ以上のときだけ・銘柄・向き・イン・LC と「LC なし」・
+//   為替 = 外貨建てのときだけ・数量（任意））。答えのカード（適正の数量・そのリスク・入れた数量のリスク・知らせ）は条件の上
 // - 打つたびにその場で答えが変わる（答えのカードは role="status" の読み上げの領域）。書く要求は送らない（plan-controller.ts）
 // - 「LC なし」は判定の段 C（極悪）の見た目で「極悪な損失の候補」、2% を超えた数量は段 B（崩れ）の見た目で「過剰リスク」
 // Plan は controller を持つ hook の層、描画は hook を持たない PlanView（計算と文字は lib/plan-form.ts）
@@ -108,6 +108,8 @@ function PlanBody({
   const e = reading.errors;
   return (
     <>
+      {/* 答えを条件の上に置く（縦の形で打っている間もキーボードの上に答えが見える）。横・広い形は CSS で右の列 */}
+      <PlanAnswer reading={reading} />
       <section class="card section plan__form" aria-label="条件">
         <AccountField
           accounts={accounts}
@@ -209,7 +211,6 @@ function PlanBody({
           {...(e.quantity ? { error: e.quantity } : {})}
         />
       </section>
-      <PlanAnswer reading={reading} />
     </>
   );
 }

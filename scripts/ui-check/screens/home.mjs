@@ -12,7 +12,7 @@ import { backOutOfRecord, toReview } from '../helpers.mjs';
 
 /**
  * 画面の検査の単位「ホーム」: ホームの画面（口座 2 つ・直近の流れ ST1・今月の取引ありの文字の拡大）と、
- * ホームの行 T-H1・1 画面 HM1・押せるカード HM2・両建てのまとまりを 1 件 / 1 点に数える HG1（#268）
+ * ホームの行 T-H1・1 画面 HM1・押せるカード HM2・両建てのまとまりを 1 件 / 1 点に数える HG1（#268）・入る前の計算 PL1（#6）
  */
 export const id = 'home';
 export const title = 'ホーム';
@@ -304,5 +304,53 @@ export async function flows(kit) {
       await c.close();
     }
     return '1440 は見出しの印と名前を隠す。直近の流れ（点の上）→ 取引のタブ、今月の規律（数字の上）→ 振り返りのタブを今月で・戻るとホーム、直近の行 → 詳細。カードのリンクの当たり 44 以上';
+  });
+
+  // PL1（#6 AC-7・AC-8・AC-10）: ホームの見出しの電卓のボタン → 入る前の計算。イン・LC・数量を打つと答えが出て、LC なしで段 C の
+  // 知らせ。幅 360 で横スクロール 0、開いてから離れるまで GET 以外を送らない。戻るとホーム
+  await check('PL1', async () => {
+    const { c, p, errors } = await recordContext({ trades: [...TX_H1].reverse() });
+    const writes = [];
+    p.on('request', (r) => {
+      if (new URL(r.url()).pathname.startsWith('/api/') && r.method() !== 'GET') {
+        writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+      }
+    });
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/`);
+      await waitReady(p, 'ホーム');
+      await settle(p);
+      const atHome = writes.length;
+      await p.locator('#home-plan').click();
+      await waitReady(p, '入る前の計算');
+      expectEq(path(p), '/plan', 'ホーム → 入る前の計算');
+      expectEq(writes.length - atHome, 0, `開くときの書く要求（${writes.join(', ')}）`);
+      const before = writes.length;
+      await p.locator('#plan-entry').fill('100');
+      await p.locator('#plan-lc').fill('99.5');
+      await p.locator('#plan-quantity').fill('1000000');
+      await p.locator('#plan-entered').waitFor();
+      const answer = await p.locator('#plan-answer').textContent();
+      if (!/リスク/.test(answer ?? '')) throw new Error(`答え: ${answer}`);
+      const wide = await p.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expectEq(wide, 0, '横スクロール');
+      if (opts.shots)
+        await p.screenshot({ path: join(opts.shots, '360x780-pl1-answer.png'), fullPage: true });
+      await p.locator('#plan-lc-none').click();
+      await p.locator('#plan-no-lc .badge--worst').waitFor();
+      expectEq(await p.locator('#plan-suggested').count(), 0, 'LC なしの適正の数量');
+      if (opts.shots)
+        await p.screenshot({ path: join(opts.shots, '360x780-pl1-no-lc.png'), fullPage: true });
+      expectEq(writes.length - before, 0, `書く要求（${writes.join(', ')}）`);
+      await p.goBack();
+      await waitReady(p, 'ホーム');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return 'ホームの電卓 → 入る前の計算（答え・LC なしの段 C の知らせ・横スクロール 0・書く要求 0）→ 戻るとホーム';
   });
 }

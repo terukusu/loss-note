@@ -24,9 +24,16 @@
   grid-column: 1 / -1;
 }
 
+:root:is([data-form="landscape"], [data-form="wide"]) .plan__form {
+  grid-column: 1;
+  grid-row: 2;
+}
+
 :root:is([data-form="landscape"], [data-form="wide"]) .plan__answer {
   position: sticky;
   top: var(--sp-3);
+  grid-column: 2;
+  grid-row: 2;
 }
 
 .plan__account {

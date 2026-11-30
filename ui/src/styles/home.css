@@ -48,8 +48,10 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  /* アイコンのボタン（当たり 44px）で見出しの行を高くしない: 上下の余りを負の余白で打ち消す */
-  margin-block: calc((var(--fs-lg) * 1.6 - var(--tap)) / 2);
+  /* アイコンのボタン（当たり 44px）で日付の行を高くしない: 箱の高さを日付の 1 行にし、上下の余りを負の余白で打ち消す */
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  margin-block: calc((1lh - var(--tap)) / 2);
 }
 
 .homehead__date {

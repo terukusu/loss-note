@@ -25,6 +25,7 @@ SCREEN_NAMES: dict[str, str] = {
     "review": "振り返り（下のタブ）",
     "reviewTable": "数で見る（振り返りの次の画面）",
     "reviewTrades": "期間の取引（振り返りの次の画面）",
+    "reviewNotes": "気づき（振り返りの次の画面。取引と別に書いた気づきの一覧）",
     "trade": "取引の詳細",
     "tradeEdit": "取引を編集",
     "tradeFields": "すべての欄（取引の詳細の次の画面）",

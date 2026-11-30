@@ -8,7 +8,9 @@
 ``users/{uid}/charts/{tradeId}-{slot}``（根拠の足のチャート画像。1 文書 1 枚 ``{contentType, data}``。
 Issue #12・ADR-0006）・``users/{uid}/statement_profiles/{鍵}``（明細の特徴の覚え = ``{accountId, updatedAt}`` だけ。
 Issue #66・ADR-0017）・``users/{uid}/positionGroups/{id}``（両建てのまとまり。メンバーの取引の最上位の逆参照
-``positionGroupId`` と同じトランザクションで書く。Issue #266・ADR-0027）。
+``positionGroupId`` と同じトランザクションで書く。Issue #266・ADR-0027）・``users/{uid}/notes/{id}``（気づき。関係する
+取引の ID を持つが、取引の文書には書かない。結ぶ取引があるかは書く同じトランザクションの中で読む。
+Issue #86・ADR-0031）。
 明細の読み取りの 1 日の計上（Issue #44・ADR-0010、Issue #51・ADR-0014）: 利用者ごと
 ``users/{uid}/statement_read_days/{YYYY-MM-DD}`` = ``{count, microUsd}``（``microUsd`` は #51 から。欠け・負は
 回数 × 予約額に見積もる = ``read_limits.effective_user_micro``）、
@@ -26,7 +28,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Protocol
 
-from loss_note_api import accounts, position_groups, trade_pages, trade_version
+from loss_note_api import accounts, notes, position_groups, trade_pages, trade_version
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID, BuildDefault
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
@@ -108,6 +110,10 @@ RemoveFromGroup = Callable[[str, Doc, str, dict[str, Doc]], tuple[Doc | None, di
 # 例外（向きを変えた）を投げれば何も書かない
 RegroupTrade = Callable[[Doc, Doc, Doc], Doc | None]
 GROUPS = "positionGroups"
+# 気づき（#86）
+NOTES = "notes"
+# 気づきの直し: 前の文書 -> 新しい文書（UnknownSchemaVersion を投げれば何も書かない）
+BuildNote = Callable[[Doc | None], Doc]
 # 読み取りの上限の判定: (その日の利用者の回数, 利用者の計上額 µUSD, 全体の計上額 µUSD)
 # -> "ok" / "user" / "user_spend" / "spend"（read_limits.decide）
 DecideRead = Callable[[int, int, int], str]
@@ -170,6 +176,15 @@ class Store(Protocol):
                               build: BuildGroup) -> Doc | None: ...  # fmt: skip
     # まとまりを消し、unlink の結果を書く。まとまりが無ければ False
     def delete_position_group(self, uid: str, group_id: str, unlink: UnlinkGroup) -> bool: ...
+
+    # 気づき（#86・ADR-0031）。users/{uid}/notes/{id}。一覧は日付の新しい順に最大 limit 件
+    # （None = すべて。並びの細部は呼ぶ側）。
+    # 作る・直すは trade_ids の取引が 1 件でも無ければ何も書かずに None（読むのは書く同じトランザクションの中）。
+    # 直す・消すは気づきが無ければ None / False、版を知らなければ UnknownSchemaVersion。取引の文書は書かない
+    def list_notes(self, uid: str, limit: int | None) -> list[tuple[str, Doc]]: ...
+    def create_note(self, uid: str, trade_ids: list[str], build: BuildNote) -> tuple[str, Doc] | None: ...
+    def update_note(self, uid: str, note_id: str, trade_ids: list[str], build: BuildNote) -> Doc | None: ...
+    def delete_note(self, uid: str, note_id: str) -> bool: ...
 
     # チャート（Issue #12）。取引が無ければ None。put は置き換え（無い枠なら作る）、delete はチャートが無ければ None
     # （有無は取引の文書の charts の要約で見る。要約とチャートの文書は常に同じトランザクションで書く）。
@@ -528,6 +543,70 @@ class FirestoreStore:
             tx.delete(group_ref)
             for tid, doc in writes.items():
                 tx.set(col.document(tid), doc)
+            return True
+
+        return self._transaction(body)
+
+    # ── 気づき（#86）──
+    def _note_ref(self, uid, note_id):
+        return self._user(uid).collection(NOTES).document(note_id)
+
+    def _has_trades(self, tx, uid, trade_ids):
+        col = self._user(uid).collection("trades")
+        return all(col.document(tid).get(transaction=tx).exists for tid in dict.fromkeys(trade_ids))
+
+    @_guard
+    def list_notes(self, uid, limit):
+        from google.cloud import firestore
+
+        q = self._user(uid).collection(NOTES).order_by("date", direction=firestore.Query.DESCENDING)
+        if limit is not None:
+            q = q.limit(limit)
+        return [(s.id, s.to_dict()) for s in q.stream()]
+
+    @_guard
+    def create_note(self, uid, trade_ids, build):
+        note_ref = self._user(uid).collection(NOTES).document()
+
+        def body(tx):
+            if not self._has_trades(tx, uid, trade_ids):
+                return None
+            doc = build(None)
+            tx.create(note_ref, doc)
+            return note_ref.id, doc
+
+        return self._transaction(body)
+
+    @_guard
+    def update_note(self, uid, note_id, trade_ids, build):
+        note_ref = self._note_ref(uid, note_id)
+
+        def body(tx):
+            snap = note_ref.get(transaction=tx)
+            if not snap.exists:
+                return None
+            prev = snap.to_dict()
+            if not notes.is_known(prev):
+                raise UnknownSchemaVersion()
+            if not self._has_trades(tx, uid, trade_ids):
+                return None
+            doc = build(prev)
+            tx.set(note_ref, doc)
+            return doc
+
+        return self._transaction(body)
+
+    @_guard
+    def delete_note(self, uid, note_id):
+        note_ref = self._note_ref(uid, note_id)
+
+        def body(tx):
+            snap = note_ref.get(transaction=tx)
+            if not snap.exists:
+                return False
+            if not notes.is_known(snap.to_dict()):
+                raise UnknownSchemaVersion()
+            tx.delete(note_ref)
             return True
 
         return self._transaction(body)

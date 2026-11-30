@@ -12,6 +12,8 @@ API のテストはこれとエミュレーターの Firestore の両方で同�
 明細の特徴の覚え（Issue #66）は ``users[uid]["statement_profiles"][鍵]``。読むだけでは ``users`` に何も足さない
 （読み取りの前後で記録が同じかを確かめるテストのため）。``fail_profiles`` を立てると覚えの読み書きが何も書かずに
 StoreUnavailable になる。
+気づき（Issue #86）は ``users[uid]["notes"]``（一覧は日付の新しい順に limit 件。
+FirestoreStore の order_by("date") と同じ）。
 両建てのまとまり（Issue #266）は ``users[uid]["positionGroups"]``。まとまりとメンバーの取引の書き込みは
 FirestoreStore と同じく、読み・検査を先に済ませてから全部を書く（途中で例外なら何も書かない）。
 """
@@ -21,7 +23,7 @@ import secrets
 import string
 import threading
 
-from loss_note_api import accounts, position_groups, trade_pages, trade_range
+from loss_note_api import accounts, notes, position_groups, trade_pages, trade_range
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
@@ -199,6 +201,46 @@ class MemoryStore:
         with self._lock:
             trades = self._col(uid, "trades")
             return [(tid, copy.deepcopy(trades[tid])) for tid in trade_ids if tid in trades]
+
+    # ── 気づき（#86）──
+    def list_notes(self, uid, limit):
+        with self._lock:
+            items = [(k, copy.deepcopy(v)) for k, v in self._col(uid, "notes").items()]
+        items.sort(key=lambda it: it[1]["date"], reverse=True)
+        return items if limit is None else items[:limit]
+
+    def create_note(self, uid, trade_ids, build):
+        with self._lock:
+            if len(self._existing(uid, trade_ids)) != len(set(trade_ids)):
+                return None
+            nid = _new_id()
+            doc = build(None)
+            self._col(uid, "notes")[nid] = copy.deepcopy(doc)
+            return nid, doc
+
+    def update_note(self, uid, note_id, trade_ids, build):
+        with self._lock:
+            col = self._col(uid, "notes")
+            if note_id not in col:
+                return None
+            prev = copy.deepcopy(col[note_id])
+            if not notes.is_known(prev):
+                raise UnknownSchemaVersion()
+            if len(self._existing(uid, trade_ids)) != len(set(trade_ids)):
+                return None
+            doc = build(prev)
+            col[note_id] = copy.deepcopy(doc)
+            return doc
+
+    def delete_note(self, uid, note_id):
+        with self._lock:
+            col = self._col(uid, "notes")
+            if note_id not in col:
+                return False
+            if not notes.is_known(col[note_id]):
+                raise UnknownSchemaVersion()
+            del col[note_id]
+            return True
 
     # ── 両建てのまとまり（#266）──
     def _group_of(self, uid, trade_doc):

@@ -935,7 +935,8 @@ function TradeEditBody(p: TradeEditViewProps) {
 
         <Sheet
           id={EDIT_SHEET_ID.verdict}
-          open={sheet?.kind === 'verdict'}
+          // 2 列の間は判定のカードが右の列にあるので開かない（縦で開いたまま横・広いへ回しても空のシートを残さない。#135 レビュー S3）
+          open={sheet?.kind === 'verdict' && p.twoCol !== true}
           kind="info"
           title="判定"
           onDismiss={() => openSheet(null)}

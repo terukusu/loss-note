@@ -17,6 +17,7 @@ import { InfoTip } from '../components/InfoTip';
 import { PageHeader } from '../components/PageHeader';
 import { TradeMonth } from '../components/TradeRow';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
+import { SplitPaneContext } from '../lib/form-context';
 import { groupRowInfo } from '../lib/position-group';
 import { NavigatorContext } from '../lib/router';
 import { splitRowNav, splitSelection } from '../lib/split-view';
@@ -189,8 +190,15 @@ function TradesScreen({
       ? sortTrades(visibleTrades(state.trades, hidden)).map((t) => t.id)
       : [];
   const selected = split ? splitSelection(split.id, ids) : null;
+  // 右の取引を殻へ知らせる（AI に聞くの文脈。#135 レビュー B2）。分割を離れたら null
+  const report = useContext(SplitPaneContext);
+  const splitOn = split !== undefined;
+  useEffect(() => {
+    if (splitOn) report?.(selected);
+  }, [selected, splitOn, report]);
+  useEffect(() => () => report?.(null), [report]);
   // 右の取引が替わったら、右の列（自分でスクロールする）を先頭へ戻す（一覧の窓の位置は動かさない）
-  const pane = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     pane.current?.scrollTo?.(0, 0);
   }, [selected]);
@@ -232,9 +240,10 @@ function TradesScreen({
   return (
     <div class="split">
       <div class="split__list">{view}</div>
-      <div class="split__detail" data-pane="detail" ref={pane}>
+      {/* 一覧と詳細の 2 つの h1 を領域の名前でたどれるように（#135 レビュー N3） */}
+      <section class="split__detail" data-pane="detail" aria-label="選んだ取引" ref={pane}>
         {selected !== null ? split.detail(selected) : null}
-      </div>
+      </section>
     </div>
   );
 }

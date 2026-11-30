@@ -18,7 +18,7 @@ import { createDeletions, type DeletionsState } from './lib/deletions';
 import { DeletionsContext } from './lib/deletions-context';
 import { createDrafts, type DraftsState, editKey, recordKey } from './lib/drafts';
 import { DraftsContext, DraftsKeptContext, type DraftsValue } from './lib/drafts-context';
-import { FormContext } from './lib/form-context';
+import { FormContext, SplitPaneContext } from './lib/form-context';
 import type { FormFactor } from './lib/form-factor';
 import { readForm, watchForm } from './lib/form-factor-watch';
 import { groupHref } from './lib/position-group';
@@ -26,7 +26,7 @@ import { type Navigator, NavigatorContext, useCurrent } from './lib/router';
 import { hrefOf, type Route, titleOf } from './lib/routes';
 import { shareInbox } from './lib/share-inbox';
 import { createSheetsHost, SheetsContext } from './lib/sheets-context';
-import { isPaneChange, splitOf } from './lib/split-view';
+import { contextRoute, isPaneChange, splitOf } from './lib/split-view';
 import { applyTheme, type StorageLike, type Theme, writeTheme } from './lib/theme';
 import { createTradesCache, TradesCacheContext } from './lib/trades-cache';
 import { createUnlinks, type UnlinksState } from './lib/unlinks';
@@ -215,7 +215,11 @@ export function App(props: AppProps) {
       typeof document === 'undefined' ? undefined : watchForm(document.documentElement, setForm),
     [],
   );
-  const split = splitOf(form, route) !== null;
+  const split = splitOf(form, route, mark.stack) !== null;
+  /** 前の画面が分割だったか（右だけの替わりを見分ける。#135） */
+  const lastSplit = useRef(split);
+  // 分割の `/trades` の右に出している取引（AI に聞くの文脈に写す。#135 レビュー B2）。TradesSplit が知らせる
+  const [paneTrade, setPaneTrade] = useState<string | null>(null);
   // 取引を消す + [元に戻す]（Issue #9。ADR-0007）: アプリの殻に 1 つ。画面を移っても取り消せる
   // 書きかけの置き場（Issue #75。ADR-0019）: 記録する画面・編集の画面の書きかけを、画面を移っても同じタブの記憶に残す
   const drafts = useMemo(
@@ -287,9 +291,14 @@ export function App(props: AppProps) {
    * 値は移す先の要素の id
    */
   const focusUndo = useRef<string | null>(null);
-  const removeTrade = (id: string, label: string) => {
-    focusUndo.current = TOAST_UNDO_ID;
+  const removeTrade = (id: string, label: string, opts?: { readonly stay?: boolean }) => {
     deletions.remove(id, label);
+    // 画面を移らずに消した（取引のタブの分割の `/trades`。#135 レビュー S1）: 画面の移りを待たず、描いた後にその場で ［元に戻す］ へ
+    if (opts?.stay) {
+      setTimeout(() => document.getElementById(TOAST_UNDO_ID)?.focus({ preventScroll: true }), 0);
+      return;
+    }
+    focusUndo.current = TOAST_UNDO_ID;
   };
   const draftsValue = useMemo<DraftsValue>(
     () => ({
@@ -352,7 +361,11 @@ export function App(props: AppProps) {
   useEffect(() => onAuthKind(auth.kind, forbiddenFlag, () => api('/api/settings')), [auth.kind]);
 
   // 会話の文脈（#303。#305 で今日の日付と、振り返りの画面の今の期間 = URL の検索部分を足した）
-  const chatContext = useMemo(() => chatContextOf(route, search, Date.now()), [route, search]);
+  // 分割の `/trades` では右に出している取引の詳細を文脈にする（#135 レビュー B2。split-view.ts の contextRoute）
+  const chatContext = useMemo(
+    () => chatContextOf(contextRoute(route, split, paneTrade), search, Date.now()),
+    [route, search, split, paneTrade],
+  );
   const g = gate(auth, route, hrefOf(route), search, { dev }, forbidden);
   useEffect(() => {
     if (g.replace !== undefined) nav.replace(g.replace);
@@ -418,6 +431,8 @@ export function App(props: AppProps) {
     lastHref.current = href;
     const prevRoute = lastRoute.current;
     lastRoute.current = route;
+    const prevSplit = lastSplit.current;
+    lastSplit.current = split;
     if (first.current) {
       first.current = false;
       return;
@@ -427,7 +442,12 @@ export function App(props: AppProps) {
     const undo = focusUndo.current ? document.getElementById(focusUndo.current) : null;
     focusUndo.current = null;
     // 取引のタブの分割で右だけが替わった（#135。行を押した・消して戻った）: 一覧の位置は動かさず、フォーカスは右の詳細の見出しへ
-    const pane = isPaneChange(form, prevRoute, route) && via !== 'tab' && via !== 'retap';
+    const pane =
+      prevSplit &&
+      split &&
+      isPaneChange(form, prevRoute, route) &&
+      via !== 'tab' &&
+      via !== 'retap';
     if (undo) undo.focus({ preventScroll: true });
     else if (pane)
       (
@@ -549,37 +569,41 @@ export function App(props: AppProps) {
   return (
     <NavigatorContext.Provider value={nav}>
       <FormContext.Provider value={form}>
-        <DeletionsContext.Provider value={{ state: delState, deletions, remove: removeTrade }}>
-          <DraftsContext.Provider value={draftsValue}>
-            <DraftsKeptContext.Provider value={draftState.kept}>
-              <TradesCacheContext.Provider value={tradesCache}>
-                <SheetsContext.Provider value={sheets}>
-                  <UnlinksContext.Provider
-                    value={{
-                      done: (label, b) => {
-                        focusUndo.current = UNLINK_UNDO_ID;
-                        unlinks.done(label, b);
-                      },
-                    }}
-                  >
-                    {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
-                    <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
-                      {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
-                      <ChatHost
-                        controller={chat}
-                        context={chatContext}
-                        pathKey={hrefOf(route)}
-                        resume={cur.resume}
-                      >
-                        <FillHostContext.Provider value={fillHost}>{body}</FillHostContext.Provider>
-                      </ChatHost>
-                    </InfoHost>
-                  </UnlinksContext.Provider>
-                </SheetsContext.Provider>
-              </TradesCacheContext.Provider>
-            </DraftsKeptContext.Provider>
-          </DraftsContext.Provider>
-        </DeletionsContext.Provider>
+        <SplitPaneContext.Provider value={setPaneTrade}>
+          <DeletionsContext.Provider value={{ state: delState, deletions, remove: removeTrade }}>
+            <DraftsContext.Provider value={draftsValue}>
+              <DraftsKeptContext.Provider value={draftState.kept}>
+                <TradesCacheContext.Provider value={tradesCache}>
+                  <SheetsContext.Provider value={sheets}>
+                    <UnlinksContext.Provider
+                      value={{
+                        done: (label, b) => {
+                          focusUndo.current = UNLINK_UNDO_ID;
+                          unlinks.done(label, b);
+                        },
+                      }}
+                    >
+                      {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
+                      <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
+                        {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
+                        <ChatHost
+                          controller={chat}
+                          context={chatContext}
+                          pathKey={hrefOf(route)}
+                          resume={cur.resume}
+                        >
+                          <FillHostContext.Provider value={fillHost}>
+                            {body}
+                          </FillHostContext.Provider>
+                        </ChatHost>
+                      </InfoHost>
+                    </UnlinksContext.Provider>
+                  </SheetsContext.Provider>
+                </TradesCacheContext.Provider>
+              </DraftsKeptContext.Provider>
+            </DraftsContext.Provider>
+          </DeletionsContext.Provider>
+        </SplitPaneContext.Provider>
       </FormContext.Provider>
     </NavigatorContext.Provider>
   );

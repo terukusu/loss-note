@@ -6,3 +6,9 @@ import type { FormFactor } from './form-factor';
 
 /** 無い（テスト・部品だけの描画）は null = 縦として扱う */
 export const FormContext = createContext<FormFactor | null>(null);
+
+/**
+ * 取引のタブの分割で右に出している取引を殻へ知らせる（AI に聞くの文脈・［この取引を振り返る］ を右の取引に合わせる。#135 レビュー B2）。
+ * null = 分割を離れた・右に何も無い。無い（テスト）は知らせない
+ */
+export const SplitPaneContext = createContext<((id: string | null) => void) | null>(null);

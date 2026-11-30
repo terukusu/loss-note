@@ -1163,6 +1163,8 @@
 :root:is([data-form="landscape"], [data-form="wide"])
   :is(.record--review, .record--edit)
   > .record__fields {
+  /* 左の列も列の幅のコンテナ（欄の 2 つ並びを左の列の幅で決める。#135 レビュー S4） */
+  container: col / inline-size;
   grid-column: 1;
   grid-row: 1;
   min-width: 0;

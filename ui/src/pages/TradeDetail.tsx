@@ -341,10 +341,11 @@ function TradeDetailScreen({
         // 確認を挟まずに消す（取り消しはトーストの [元に戻す]。P4）。前の画面（取引のタブなら一覧）へ戻る（9.7 の 6。
         // 置き換えると同じ URL の一覧が 2 段並ぶ。消した取引は印で隠れる）。操作のシートの段は back が先に巻き戻す
         setSheet(null);
+        const stay = pane && nav !== null && splitDeleteNav(nav.current.route) === 'stay';
         if (state.phase === 'ready') {
-          del?.remove(id, shortLabel(state.trade, state.instrumentName));
+          del?.remove(id, shortLabel(state.trade, state.instrumentName), { stay });
         }
-        if (pane && nav && splitDeleteNav(nav.current.route) === 'stay') return;
+        if (stay) return;
         nav?.back('/trades');
       }}
       onReloadChart={(slot) => {

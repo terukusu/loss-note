@@ -1375,7 +1375,13 @@ function RecordForm(p: RecordViewProps) {
   const reason = blockReason(read, errorLabels);
   // 3 つ目のタップの答えとチャートの時間足の違いの食い違い（#27。責めずに事実として並べる）
   const conflict = timeframeConflict(d.timeframeChange, read.preview.judgment?.reasons ?? []);
-  const describe = !read.canSave && reason !== null ? VERDICT_HINT_ID : undefined;
+  // 押せない理由の説明（2 列の間は右の列の判定のカードの説明。シートの中身は描かない。#135 レビュー S2）
+  const describe =
+    !read.canSave && reason !== null
+      ? p.twoCol
+        ? `${ASIDE_VERDICT_TITLE_ID}-hint`
+        : VERDICT_HINT_ID
+      : undefined;
   // 口座（#47）: 選んでいる口座と、2 つ以上のときの判定の枠の 1 行（U10）
   const accountId = selectedAccountId(d.accountId);
   const account = findAccount(accountId, state.accounts);
@@ -1742,7 +1748,8 @@ function RecordForm(p: RecordViewProps) {
 
         <Sheet
           id={SHEET_ID.verdict}
-          open={sheet?.kind === 'verdict'}
+          // 2 列の間は判定のカードが右の列にあるので開かない（縦で開いたまま横・広いへ回しても空のシートを残さない。#135 レビュー S3）
+          open={sheet?.kind === 'verdict' && p.twoCol !== true}
           kind="info"
           title="判定"
           onDismiss={() => openSheet(null)}

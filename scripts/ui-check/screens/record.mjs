@@ -727,6 +727,8 @@ export async function flows(kit) {
                 ['バッジ', two ? '.record__aside .verdict__head .badge' : '.vline .badge'],
               ];
               if (withR === true && !two) parts.push(['R', '.vline .num']);
+              // 2 列は右のカードの R・リスクの段（危ない勝ちの静かな形も）が窓の中（#135 レビュー N1）
+              if (withR && two) parts.push(['R の段', '.record__aside .verdict__stats']);
               if (withR === 'caution' && !two) {
                 parts.push(['帯の文', '.vline__caution']);
                 if (document.querySelector('.vline .num'))

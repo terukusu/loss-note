@@ -24,9 +24,29 @@ export interface SplitScreen {
   readonly id: string | null;
 }
 
-export function splitOf(form: FormFactor | null | undefined, route: Route): SplitScreen | null {
-  if (!isSplitForm(form) || !isSplitRoute(route)) return null;
-  return { id: route.name === 'trade' ? route.id : null };
+/**
+ * stack = 今の項目の積み重ね（history.state の印 appStack。根から今まで）。詳細を分割にするのは、1 つ前が取引の一覧 `/trades`
+ * のとき（取引のタブの一覧から開いた・直接開いて組み直した・分割の中で置き換えた）だけ。ホームの直近の行・振り返りの「期間の取引」・
+ * まとまりのメンバーなど、ほかの画面から進んだ詳細は 1 列と同じ次の画面（‹ は前の画面の名前・タブもそのまま。#135 レビュー B1）
+ */
+export function splitOf(
+  form: FormFactor | null | undefined,
+  route: Route,
+  stack: readonly string[] = [],
+): SplitScreen | null {
+  if (!isSplitForm(form)) return null;
+  if (route.name === 'trades') return { id: null };
+  if (route.name !== 'trade') return null;
+  return stack.at(-2) === '/trades' ? { id: route.id } : null;
+}
+
+/**
+ * AI に聞くの文脈に写す画面（#135 レビュー B2）: 分割の `/trades` では右に出している取引の詳細（tradeId・取引の詳細の先の計算・
+ * ［この取引を振り返る］ が 1 列の詳細と同じに動く）。ほかは今の画面のまま
+ */
+export function contextRoute(route: Route, split: boolean, paneId: string | null): Route {
+  if (split && route.name === 'trades' && paneId !== null) return { name: 'trade', id: paneId };
+  return route;
 }
 
 /** 右に出す取引（URL で選んだ取引。無ければ一覧に見えている行の先頭。一覧が空なら null） */

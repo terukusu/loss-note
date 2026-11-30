@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { FormFactor } from '../../ui/src/lib/form-factor';
 import type { Route } from '../../ui/src/lib/routes';
 import {
+  contextRoute,
   isPaneChange,
   isSplitForm,
   isSplitRoute,
@@ -32,8 +33,8 @@ describe('splitOf（R1・R3）', () => {
   it('例 5: 広いの /trades は分割・選んだ取引なし', () => {
     expect(splitOf('wide', LIST)).toEqual({ id: null });
   });
-  it('例 8: 横の /trades/b は分割・b', () => {
-    expect(splitOf('landscape', B)).toEqual({ id: 'b' });
+  it('例 8: 横の /trades/b（直接開いて [/, /trades, /trades/b] に組み直した）は分割・b', () => {
+    expect(splitOf('landscape', B, ['/', '/trades', '/trades/b'])).toEqual({ id: 'b' });
   });
   it('例 9: 縦は分割しない', () => {
     expect(splitOf('compact', B)).toBeNull();
@@ -114,5 +115,37 @@ describe('splitDeleteNav（例 10・11）', () => {
   });
   it('/trades/b で消したら /trades へ戻る', () => {
     expect(splitDeleteNav(B)).toBe('back');
+  });
+});
+
+describe('レビュー B1: 分割にするのは取引のタブの中から開いた詳細だけ（splitOf の積み重ね）', () => {
+  it('取引のタブの一覧から・直接開いた（組み直し）詳細は分割', () => {
+    expect(splitOf('wide', B, ['/', '/trades', '/trades/b'])).toEqual({ id: 'b' });
+    // AI に聞くの段を残して進んだ（会話の段は /trades と同じ URL）
+    expect(splitOf('wide', B, ['/', '/trades', '/trades', '/trades/b'])).toEqual({ id: 'b' });
+  });
+  it('ホームの直近の行・振り返りの期間の取引・まとまりのメンバーから進んだ詳細は分割しない（1 列と同じ次の画面）', () => {
+    expect(splitOf('wide', B, ['/', '/trades/b'])).toBeNull();
+    expect(
+      splitOf('landscape', B, ['/', '/review', '/review/trades?tier=off', '/trades/b']),
+    ).toBeNull();
+    expect(
+      splitOf('wide', B, ['/', '/trades', '/trades/a', '/trades/groups/g', '/trades/b']),
+    ).toBeNull();
+  });
+  it('一覧 `/trades` は積み重ねによらず分割', () => {
+    expect(splitOf('wide', LIST, ['/', '/trades'])).toEqual({ id: null });
+  });
+});
+
+describe('レビュー B2: 分割の `/trades` の文脈は右に出している取引（contextRoute）', () => {
+  it('分割の /trades で右に a → 取引の詳細の文脈', () => {
+    expect(contextRoute(LIST, true, 'a')).toEqual({ name: 'trade', id: 'a' });
+  });
+  it('分割でない・右が無い・URL で選んだ詳細はそのまま', () => {
+    expect(contextRoute(LIST, false, 'a')).toEqual(LIST);
+    expect(contextRoute(LIST, true, null)).toEqual(LIST);
+    expect(contextRoute(B, true, 'a')).toEqual(B);
+    for (const r of OTHERS) expect(contextRoute(r, true, 'a')).toEqual(r);
   });
 });

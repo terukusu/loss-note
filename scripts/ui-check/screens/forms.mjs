@@ -1,5 +1,7 @@
 import { join } from 'node:path';
 import {
+  expectPoll,
+  expectPollAsync,
   FORM_SIZES,
   measure,
   opts,
@@ -661,6 +663,78 @@ export async function flows(kit) {
       if (g.submit.top < 0 || g.submit.bottom > g.vh + 0.5)
         throw new Error(`［記録する］ が窓の外（${g.submit.top}〜${g.submit.bottom}）`);
       return `844x200: 横のまま・右の列は貼り付き・LC と ［記録する］ が窓の中`;
+    } finally {
+      await c.close();
+    }
+  });
+
+  // FF11（#135 レビュー B1・B2・S1）: 広い 1440×900 で、ホームの直近の行から進んだ詳細は分割しない（‹ ホーム・タブはホーム）。
+  // 分割の `/trades` で AI に聞くを送ると、文脈は右に出している取引。分割の `/trades` で右の取引を消すと、画面は移らず右が次の
+  // 先頭に替わり、フォーカスは ［元に戻す］。`/trades/{id}` で消すと `/trades` へ戻る
+  await check('FF11', async () => {
+    const c = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      storageState: signedIn,
+      reducedMotion: 'reduce',
+    });
+    try {
+      await setupContext(c, 'dark');
+      const fake = await installFakeApi(c, { chatConsented: true });
+      const p = await c.newPage();
+      // B1: ホーム → 直近の行
+      await p.goto(`${base}/`);
+      await waitReady(p, 'ホーム');
+      await p.locator('a.homerow').first().click();
+      await p.waitForFunction(() => location.pathname.startsWith('/trades/'));
+      await p.locator('main .appbar__back').first().waitFor({ timeout: 15000 });
+      expectEq(await p.locator('.split').count(), 0, 'ホームから進んだ詳細の分割');
+      expectEq(
+        (await p.locator('main .appbar__back .appbar__backlabel').first().textContent())?.trim(),
+        'ホーム',
+        'ホームから進んだ詳細の ‹',
+      );
+      expectEq(
+        await p.locator('nav.appnav a[aria-current="page"]').getAttribute('href'),
+        '/',
+        'ホームから進んだ詳細のタブ',
+      );
+      // B2: 分割の /trades の文脈
+      await p.locator('#appnav-trades').click();
+      await waitReady(p, '取引');
+      await p.locator('.split__detail h1').first().waitFor({ timeout: 15000 });
+      const first = (await p.locator('a.traderow').first().getAttribute('href'))?.split('/').at(-1);
+      await p.locator('#chat-open').click();
+      await p.locator('dialog#chat-sheet[open]').waitFor({ timeout: 10000 });
+      await p.locator('#chat-input').fill('この取引について');
+      await p.locator('dialog#chat-sheet .chat__send').click();
+      await expectPoll(() => fake.chatBodies.length > 0, '会話の要求');
+      const ctx = fake.chatBodies.at(-1)?.context ?? {};
+      expectEq(ctx.tradeId, first, '分割の /trades の文脈の取引');
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.querySelector('dialog#chat-sheet')?.open);
+      await settle(p);
+      // S1: /trades で右（先頭）を消す
+      await p.locator('#detail-more').click();
+      await p.locator('#detail-actions-sheet[open]').waitFor({ timeout: 5000 });
+      await p.locator('#detail-action-delete').click();
+      await p.locator('#toast-undo').waitFor({ timeout: 5000 });
+      await expectPollAsync(
+        () => p.evaluate(() => document.activeElement?.id === 'toast-undo'),
+        '消した後のフォーカス',
+      );
+      expectEq(await p.evaluate(() => location.pathname), '/trades', '消した後の URL');
+      const cur = await p.locator('a.traderow[aria-current="true"]').getAttribute('href');
+      if (cur?.endsWith(`/${first}`)) throw new Error('消した取引が右に残る');
+      // /trades/{id} で消す → /trades
+      await p.locator('a.traderow').nth(1).click();
+      await p.waitForFunction(() => /^\/trades\/[^/]+$/.test(location.pathname));
+      await p.locator('.split__detail #detail-more').waitFor({ timeout: 15000 });
+      await settle(p);
+      await p.locator('#detail-more').click();
+      await p.locator('#detail-actions-sheet[open]').waitFor({ timeout: 5000 });
+      await p.locator('#detail-action-delete').click();
+      await p.waitForFunction(() => location.pathname === '/trades');
+      return 'ホームからの詳細は 1 列（‹ ホーム）・分割の /trades の文脈は右の取引・消すと /trades はその場で ［元に戻す］・詳細は /trades へ';
     } finally {
       await c.close();
     }

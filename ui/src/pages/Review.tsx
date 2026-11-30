@@ -311,22 +311,25 @@ export interface ReviewViewProps {
 export function ReviewView(p: ReviewViewProps) {
   const { state } = p;
   if (state.phase !== 'ready') return <LoadState {...p} />;
-  const main =
-    visibleTrades(state.trades, p.hidden).length === 0 ? p.empty : <ReviewSection {...p.review} />;
-  return (
-    <>
-      {main}
-      <NotesLink />
-    </>
-  );
+  if (visibleTrades(state.trades, p.hidden).length === 0) {
+    return (
+      <>
+        {p.empty}
+        <NotesLink />
+      </>
+    );
+  }
+  return <ReviewSection {...p.review} tail={<NotesLink />} />;
 }
 
 /** 振り返りの流れの最後の「気づき ›」（#86） */
 export function NotesLink() {
   return (
-    <nav class="review__more review__notes" aria-label={NOTES_TEXT.title}>
-      <RowLink href={NOTES_HREF}>{NOTES_TEXT.title}</RowLink>
-    </nav>
+    <div class="review__noteslink">
+      <div class="review__more review__which">
+        <RowLink href={NOTES_HREF}>{NOTES_TEXT.title}</RowLink>
+      </div>
+    </div>
   );
 }
 

@@ -133,7 +133,8 @@ describe('振り返りの段の並びと中身（S1）', () => {
     const order = all([r], (e) => KINDS.some((k) => hasClass(k)(e))).map((e) =>
       KINDS.find((k) => hasClass(k)(e)),
     );
-    expect(order).toEqual([...KINDS]);
+    // 流れの最後に期間によらない「気づき ›」（#86）
+    expect(order).toEqual([...KINDS, 'review__more']);
     // 期間の選択肢の最後は「指定」（設計書 9.2）
     expect(text(all([r], hasClass('review__period-bar')))).toContain('指定');
     // ホームの部品（直近の取引・直近の流れ）は置かない
@@ -196,6 +197,7 @@ describe('振り返りの段の並びと中身（S1）', () => {
     const more = all([r], (e) => e.type === 'a' && hasClass('rowlink')(e));
     expect(more.map((a) => [a.props.href, text(a)])).toEqual([
       ['/review/table?period=7d', '数で見る'],
+      ['/review/notes', '気づき'],
     ]);
     const s = text(r);
     expect(s).toContain('危ない勝ち 1 件 +0.5R は運です');

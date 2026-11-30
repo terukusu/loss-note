@@ -9,6 +9,7 @@
 // 成績は R だけ（円を出さない）。R・% は無色の .num（P3）。色は判定の段（内訳の帯・凡例の記号・差の面・崩れの印）と文字・線だけ（P2）。
 // 図（内訳の帯・曲線）は読み上げから外し、同じ中身を文字（見出しの文・凡例・「数で見る」の表）で読ませる（P5）。
 // 表示の形（model）は hook の層が作って渡す（描画のたびに集計しない。読み終えた範囲が今の期間と違えば null = 読み込み中）
+import type { ComponentChildren } from 'preact';
 import type { InsightModel } from '../lib/insight-view';
 import type { PeriodKey, PeriodRange, PeriodSelection, WhyKey } from '../lib/period';
 import type { ReviewState } from '../lib/review-controller';
@@ -27,6 +28,8 @@ import { StreakCard } from './StreakCard';
 import { NextCard, WhyCard } from './WhyCard';
 
 export interface ReviewSlot {
+  /** 流れの最後に置くもの（振り返りのタブの「気づき ›」。#86） */
+  readonly tail?: ComponentChildren;
   readonly selection: PeriodSelection;
   readonly range: PeriodRange;
   readonly state: ReviewState;
@@ -97,6 +100,7 @@ export function ReviewSection(p: ReviewSlot) {
       ) : null}
       {m?.truncatedText ? <p class="review__note">{m.truncatedText}</p> : null}
       <ReviewBody {...p} />
+      {p.tail}
       <PeriodSheet sheet={p.period} showImports={m?.imports != null || p.selection.imports} />
     </div>
   );

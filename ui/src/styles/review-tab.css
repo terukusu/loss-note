@@ -114,6 +114,8 @@
 }
 
 /* 振り返りの流れの最後の「気づき ›」（#86。期間によらない次の画面） */
-.review__notes {
+.review__noteslink {
+  display: flex;
+  flex-direction: column;
   margin-top: var(--sp-3);
 }

@@ -1417,21 +1417,15 @@ a.chip.chip--selected:active,
   margin-inline-start: auto;
 }
 
-/* 判定のピクトグラム（#68・設計書 C97）: バッジの左。見出しの行の余った幅だけを取り（伸びる基準 0・最小 0 なので折り返しの
-   原因にならない）、幅が足りなければ図を隠す（行を増やさない）。列の間の空き（--sp-3）は右の余白と負の外側の余白で打ち消し、
-   幅 0 のときに空きの分だけバッジを次の行へ押し出さない。図は縦 28px（バッジ・題の行の高さを越えない） */
+/* 判定のピクトグラム（#68・設計書 C97）: バッジの左。見出しの行の余った幅をすべて取り（伸びる基準 0・最小 0 = 折り返しの原因に
+   ならない）、図はその右端（バッジの隣）に置く。前の列の空き（--sp-3）は負の外側の余白で打ち消す（包みの外側の最小が −12px に
+   なり、包みが増やす列の空き 1 つ分と相殺。幅 0 でもバッジを次の行へ押し出さない = #68 のレビュー F2）。余りが図の幅（42px）に
+   足りなければ図を隠す。見出しの行が折り返した（バッジが 2 行目へ落ちた）ときは、図は 1 行目の右端に残る（行は増えない） */
 .verdict__head > .gpicto {
   flex: 1 1 0;
   min-width: 0;
-  max-width: calc(42px + var(--sp-3));
-  margin-inline: auto calc(-1 * var(--sp-3));
-  padding-inline-end: var(--sp-3);
-  box-sizing: border-box;
+  margin-inline-start: calc(-1 * var(--sp-3));
   container-type: inline-size;
-}
-
-.verdict__head > .gpicto + .badge {
-  margin-inline-start: 0;
 }
 
 .gpicto__svg {
@@ -1442,7 +1436,7 @@ a.chip.chip--selected:active,
   color: var(--ink-2);
 }
 
-@container (max-width: 36px) {
+@container (max-width: 41.9px) {
   .gpicto__svg {
     display: none;
   }

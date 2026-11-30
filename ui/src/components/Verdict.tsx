@@ -143,7 +143,10 @@ export function Verdict(v: VerdictProps) {
   const tier = badgeModel(j?.grade ?? null).tier;
   const lead = j ? GRADE_LEAD[j.grade] : undefined;
   const pending = v.pending === true;
-  const picto = pending ? null : gradePictoOf(j?.grade, v.side);
+  // 判定のピクトグラム（#68・C97）: 同じカードの物差しと同じ事実（LC の有無・広げた・越えた）から形を決める
+  const picto = pending
+    ? null
+    : gradePictoOf({ judgment: j, side: v.side, ruler: v.summary.ruler, noLc: v.summary.noLc });
   const n = verdictNotes(v.summary, { pending });
   const sizing = sizingLine(v.summary, { pending });
   const option = optionVerdictLines(v.summary.option, v.summary.currency ?? 'JPY', {

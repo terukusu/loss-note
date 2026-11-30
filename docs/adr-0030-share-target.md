@@ -15,10 +15,14 @@ ADR-0018 は SW を置かないと決め、#78 で SW が要るときの最小�
 ## 決定
 
 1. **manifest に `share_target`** を置く: `action: "/share"`・`method: "POST"`・`enctype: "multipart/form-data"`・`params.files` = 名前 `images`・`accept` は画像（文字・URL は受けない）
-2. **API が `POST /share` を受けて、同じ応答に折り返す**（`api/src/loss_note_api/share_target.py`・`web.py`。画面の置き場 `STATIC_DIR` があるときだけ）: multipart を記憶の中だけで読み（`MemoryOnlyRequest`）、記録する画面の `index.html` の `</body>` の前に `<script type="application/json" id="shared-images">{"images":[{"type","data"(base64)}],"dropped","error"}</script>` を差し込んで 200・`Cache-Control: no-store` で返す。Firestore・ディスク・ログに画像を書かない（ログは枚数だけ）。形式は先頭のバイトで決め（PNG・JPEG・WebP・GIF、ほかは `application/octet-stream`）、送ってきた Content-Type を信じない。JSON の `<` `>` `&` はエスケープして文書の中で要素を閉じない。実行されない script なので CSP は変えない。`GET /share` は画面の URL と同じ `index.html`
-3. **上限**: 1 回に 8 枚（明細 1 + チャート 7 = 1 段目でまとめて選んで入る最大。超えた分は `dropped` に数える）、本文の全体 16 MiB（超えたら本文を読まずに画像なしで `error: "tooLarge"`。base64 で 4/3 倍の応答が Cloud Run の 32 MiB に収まり、1 GiB のインスタンスで並んでも足りる）
-4. **ほかのサイトからの送信を受け取らない**: `Sec-Fetch-Site` が `cross-site`・`same-site` なら本文を読まずに 303 で `/record` へ。共有はブラウザが始めるので `none`、ヘッダの無い古いブラウザは受ける。受け口はログインの前なので誰のものかを見ないが、保存も AI の呼び出しもしない（送った人に返すだけ）
-5. **画面は描く前に受け取る**（`ui/src/lib/share-inbox.ts` の `receiveShare`。`main.tsx` がナビゲーターを作る前に呼ぶ）: 差し込みを純関数 `share-target.ts` で検査して Blob に戻し、記憶の中の受け箱に置いて要素を消す。URL `/share` は `replaceState` で `/record` に置き換える。記録する画面の hook の層が読み込みの後に 1 回だけ取り出し、1 段目でまとめて選んだのと同じ `pickMany` に渡す（1 枚 = 明細の読み取り・2 枚以上 = 進み具合のシート。C67・C87）。画像が 1 枚も無ければ 1 段目に 1 行。ログインしていなければ記録する画面が描かれないので、ログインの後に入る。ログアウトで捨てる。端末の保存先には書かない
+2. **API が `POST /share` を受けて、同じ応答に折り返す**（`api/src/loss_note_api/share_target.py`・`web.py`。画面の置き場 `STATIC_DIR` があるときだけ）: multipart を記憶の中だけで、ストリームのまま解き（`read_images`。持つのは画像の生のバイトだけ）、記録する画面の `index.html` の `</body>` の前に `<script type="application/json" id="shared-images">{"images":[{"type","data"(base64)}],"dropped","error"}</script>` を差し込んで 200・`Cache-Control: no-store` で返す（生成器で送り、base64 は 1 枚ずつ作って送った画像を手放す）。Firestore・ディスク・ログに画像を書かない（ログは枚数と理由だけ）。形式は先頭のバイトで決め（PNG・JPEG・WebP・GIF、ほかは `application/octet-stream`）、送ってきた Content-Type を信じない。JSON の中身は base64 の文字・決まった形式の名前・数・決まった誤りの語（`tooLarge`・`busy`）だけなので、文書の中で要素を閉じない。実行されない script なので CSP は変えない。`GET /share` は画面の URL と同じ `index.html`
+3. **上限と同時の本数**（認証の無い入口なので、記憶を使い切られない形にする。独立レビュー B1）:
+   - 1 回に 8 枚（明細 1 + チャート 7 = 1 段目でまとめて選んで入る最大。超えた分は `dropped` に数え、持たない）
+   - 1 枚 6 MiB・合計 12 MiB（画像の生のバイト）。1 枚は画面が選んだファイルを受ける上限（`image-limits.ts` の `SOURCE_MAX_BYTES` = 30 MB）より小さく、スマホのスクショ（PNG で多くて数 MB）が収まる大きさ。画面はここから明細・チャートの上限（500 KB）へ、選んだときと同じく描き直す。超えたら、その場で読むのをやめて画像なしで `error: "tooLarge"`（`Content-Length` で超えていれば本文を読まない）。base64 で 4/3 倍の応答（約 16 MiB）が Cloud Run の 32 MiB に収まる
+   - 同時に処理するのはインスタンスごとに 2 本（`web.py` のセマフォ。応答を送り終えるまで持つ）。取れなければ待たせず、本文を読まずに画像なしで `error: "busy"`（1 段目に「混み合っていて…」の 1 行）
+   - 測った値（tracemalloc の peak。合計 12 MiB の本文。本文を組む分を除く）: 1 要求 約 16.5 MiB（直す前は 16 MiB の本文で約 110 MiB）、8 本を同時に送って約 30 MiB（処理は 2 本・ほかは busy）。本番のインスタンス（1 GiB・8 スレッド）への上乗せは約 30 MiB までに収まる。`api/tests/test_share_target.py` が、2 本を処理している間の 3 本目は本文を読まないこと・8 本同時で peak が 2 本分の上限に収まることを固定する
+4. **ほかのサイトからの送信を受け取らない**: `Sec-Fetch-Site` が `cross-site`・`same-site` なら本文を読まずに 303 で `/record` へ（ログに理由の種類 `crossSite` だけ。実機で受けていないことを見分ける）。共有はブラウザが始めるので `none`、ヘッダの無い古いブラウザは受ける。受け口はログインの前なので誰のものかを見ないが、保存も AI の呼び出しもしない（送った人に返すだけ）
+5. **画面は描く前に受け取る**（`ui/src/lib/share-inbox.ts` の `receiveShare`。`main.tsx` がナビゲーターを作る前に呼ぶ）: 差し込みを純関数 `share-target.ts` で検査して Blob に戻し、記憶の中の受け箱に置いて要素を消す。URL `/share` は `replaceState` で `/record` に置き換える。記録する画面の hook の層が読み込みの後に 1 回だけ取り出し、1 段目でまとめて選んだのと同じ `pickMany` に渡す（1 枚 = 明細の読み取り・2 枚以上 = 進み具合のシート。C67・C87）。画像が 1 枚も無ければ 1 段目に 1 行。ログインしていなければ記録する画面が描かれないので、ログインの後に入る。ログアウトで捨て、記録する画面を開かないまま 10 分たったら捨てる（使えないアカウント・ログインの後に別の画面へ移ったときに、後で ［＋ 記録］ を開いて唐突に入らない）。端末の保存先には書かない。共有で開いた 2 段目は利用者の操作の外で進むので、戻るの層は履歴に積まない（`back-stack.ts` の規則のまま。Android の Chrome が操作なしに積んだ段を戻るで飛ばす心配が無い）。戻るは記録する画面を離れる
 6. **ADR-0018 の決定 4（SW を置かない）を保つ**。CSP に `worker-src` を足さない
 
 ## 選択肢
@@ -33,4 +37,5 @@ ADR-0018 は SW を置かないと決め、#78 で SW が要るときの最小�
 - iPhone は対応していないので今どおり ［スクショを選ぶ］（使い方の文書に書く）
 - 共有は新しいページの読み込みになる。開いていた窓に書きかけがあれば、今の「離れる前の確認」（書きかけがある間の beforeunload）に任せる
 - 画像は端末 → API → 端末を 1 往復する（数 MB）。API は記憶の中だけで扱い、応答を返したら捨てる
+- 同時に 3 本以上の共有が 1 つのインスタンスに来ると、3 本目からは画像を受け取らない（1 人で使う規模では起きない。起きたら ［スクショを選ぶ］ で入れ直せる）
 - 開発サーバー（Vite）には受け口が無い。画面の検査は受け口の URL の文書を差し込みつきの index.html に置き換えて画面の側を見る（`ui:check` の SH1）。API の側は `api/tests/test_share_target.py`

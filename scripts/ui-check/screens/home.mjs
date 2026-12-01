@@ -12,7 +12,8 @@ import { backOutOfRecord, toReview } from '../helpers.mjs';
 
 /**
  * 画面の検査の単位「ホーム」: ホームの画面（口座 2 つ・直近の流れ ST1・今月の取引ありの文字の拡大）と、
- * ホームの行 T-H1・1 画面 HM1・押せるカード HM2・両建てのまとまりを 1 件 / 1 点に数える HG1（#268）・入る前の計算 PL1（#6）
+ * ホームの行 T-H1・1 画面 HM1・押せるカード HM2・両建てのまとまりを 1 件 / 1 点に数える HG1（#268）・入る前の計算 PL1（#6）・
+ * 保有中の確認と誘惑ガード PL2（#7）
  */
 export const id = 'home';
 export const title = 'ホーム';
@@ -352,5 +353,80 @@ export async function flows(kit) {
       await c.close();
     }
     return 'ホームの電卓 → 入る前の計算（答え・LC なしの段 C の知らせ・横スクロール 0・書く要求 0）→ 戻るとホーム';
+  });
+
+  // PL2（#7 AC-6・AC-8・AC-9）: 入る前の計算に イン・LC・数量・根拠の足・崩れの条件を入れ → 保有中の確認（引用）→ LC を広げると
+  // 誘惑ガード（［それでも変える］ は押せない・［思いとどまる］ は押せる）→ 思いとどまる。時間足を長い足へもガード。360 / 1440 で横 0・
+  // 書く要求 0。戻ると入る前の計算で、入れた値が残る
+  await check('PL2', async () => {
+    const { c, p, errors } = await recordContext({ trades: [...TX_H1].reverse() });
+    const writes = [];
+    p.on('request', (r) => {
+      if (new URL(r.url()).pathname.startsWith('/api/') && r.method() !== 'GET') {
+        writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+      }
+    });
+    const wideOf = () =>
+      p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    try {
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goto(`${base}/plan`);
+      await waitReady(p, '入る前の計算');
+      await p.locator('#plan-entry').fill('100');
+      await p.locator('#plan-lc').fill('99.5');
+      await p.locator('#plan-quantity').fill('1000');
+      await p.locator('#plan-timeframe').selectOption('4h');
+      await p.locator('#plan-broken').fill('押し目の安値を割ったら');
+      await p.locator('#plan-hold').click();
+      await waitReady(p, '保有中の確認');
+      expectEq(path(p), '/plan/hold', '入る前の計算 → 保有中の確認');
+      const quote = (await p.locator('#hold-plan').textContent()) ?? '';
+      if (!quote.includes('『押し目の安値を割ったら』') || !quote.includes('4 時間足')) {
+        throw new Error(`引用: ${quote}`);
+      }
+      await p.locator('#hold-lc').fill('99.2');
+      await p.locator('#hold-guard').waitFor();
+      expectEq(
+        await p.locator('#hold-change').isDisabled(),
+        true,
+        '［それでも変える］ が待ちの間に押せる',
+      );
+      expectEq(await p.locator('#hold-stay').isDisabled(), false, '［思いとどまる］ が押せない');
+      const guard = (await p.locator('#hold-guard').textContent()) ?? '';
+      if (!guard.includes('LC を広げた') || !guard.includes('1.6R'))
+        throw new Error(`ガード: ${guard}`);
+      await settle(p);
+      expectEq(await wideOf(), 0, '横スクロール（360・ガード）');
+      if (opts.shots)
+        await p.screenshot({ path: join(opts.shots, '360x780-pl2-guard.png'), fullPage: true });
+      await p.locator('#hold-stay').click();
+      await p.locator('#hold-done').waitFor();
+      expectEq(await p.locator('#hold-lc').inputValue(), '', '思いとどまった後の新しい LC');
+      // 時間足を長い足へ
+      await p.locator('#hold-kind').getByRole('radio', { name: '時間足', exact: true }).check();
+      await p.locator('#hold-tf-to').selectOption('1d');
+      await p.locator('#hold-guard').waitFor();
+      const tf = (await p.locator('#hold-guard').textContent()) ?? '';
+      if (!tf.includes('時間足を変えた')) throw new Error(`時間足のガード: ${tf}`);
+      await p.setViewportSize({ width: 1440, height: 900 });
+      await settle(p);
+      expectEq(await wideOf(), 0, '横スクロール（1440・ガード）');
+      if (opts.shots)
+        await p.screenshot({ path: join(opts.shots, '1440x900-pl2-guard.png'), fullPage: true });
+      await p.setViewportSize({ width: 360, height: 780 });
+      await p.goBack();
+      await waitReady(p, '入る前の計算');
+      expectEq(await p.locator('#plan-entry').inputValue(), '100', '戻った入る前の計算のイン');
+      expectEq(
+        await p.locator('#plan-broken').inputValue(),
+        '押し目の安値を割ったら',
+        '崩れの条件',
+      );
+      expectEq(writes.length, 0, `書く要求（${writes.join(', ')}）`);
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '入る前の計算 → 保有中の確認（引用）→ LC を広げるとガード（待ちの間は押せない）→ 思いとどまる → 時間足のガード。横 0・書く要求 0・戻ると値が残る';
   });
 }

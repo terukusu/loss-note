@@ -116,3 +116,146 @@
   background: var(--tier-break-tint);
   color: var(--tier-break-ink);
 }
+
+/* 答えの下の保有中の確認への行（#7） */
+.plan__hold {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+
+/* ── 保有中の確認（#7。pages/PlanHold.tsx）。誘惑ガードは判定の段 B（崩れ）のトークンだけ（P2） ── */
+
+.hold__planhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-3);
+}
+
+.hold__title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.hold__at {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.hold__heading {
+  font-weight: var(--fw-bold);
+  overflow-wrap: anywhere;
+}
+
+.hold__rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: var(--sp-2) var(--sp-3);
+  margin: 0;
+}
+
+.hold__row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hold__row dt {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.hold__row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.hold__words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: var(--sp-3);
+  border-left: 3px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--s2);
+}
+
+.hold__words figcaption {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.hold__words blockquote {
+  margin: 0;
+  font-weight: var(--fw-bold);
+  overflow-wrap: anywhere;
+}
+
+.hold__tf {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--sp-3);
+}
+
+.hold__answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+
+.hold__risk {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.hold__guard {
+  border: 1px solid var(--tier-break-line);
+}
+
+.hold__guardhead .hold__title {
+  color: inherit;
+}
+
+.hold__reasons {
+  margin: 0;
+  padding-left: 1.25em;
+  font-weight: var(--fw-bold);
+}
+
+.hold__riskline {
+  overflow-wrap: anywhere;
+}
+
+.hold__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.hold__done {
+  font-weight: var(--fw-bold);
+}
+
+/* 横と広い形（C98）: 引用と変えたいことを 2 列、ガード・結果は右の列の下 */
+:root:is([data-form="landscape"], [data-form="wide"]) .plan.hold:has(.hold__plan) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) .hold .hold__plan {
+  grid-column: 1;
+  grid-row: 2 / span 2;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"])
+  .hold
+  :is(.hold__change, .hold__guard, .hold__done) {
+  grid-column: 2;
+}

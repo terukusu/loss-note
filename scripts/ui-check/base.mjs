@@ -21,6 +21,8 @@ export const PAGES = [
   { path: '/record', h1: '記録する' },
   // 入る前の計算（#6。ホームの次の画面）
   { path: '/plan', h1: '入る前の計算', wait: '#plan-entry' },
+  // 保有中の確認（#7）。直接開くとタブの記憶が空なので案内だけ（ガードの状態は手順 PL2）
+  { path: '/plan/hold', h1: '保有中の確認', wait: '#hold-empty' },
   { path: '/trades', h1: '取引', wait: '.traderow' },
   // 振り返りのタブ（#128 で作り直した）と次の画面「数で見る」
   { path: '/review', h1: '振り返り', wait: '.review' },

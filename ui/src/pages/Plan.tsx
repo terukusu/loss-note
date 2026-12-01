@@ -2,6 +2,8 @@
 // - 上の帯「‹ ホーム」と題 → 先頭の 1 行（保存しない）→ 答えのカード → 条件のカード（口座 = 2 つ以上のときだけ・銘柄・向き・イン・LC と「LC なし」・
 //   為替 = 外貨建てのときだけ・数量（任意））。答えのカード（適正の数量・そのリスク・入れた数量のリスク・知らせ）は条件の上に置く
 // - 打つたびにその場で答えが変わる（読み上げは短い要約の 1 文 = role="status"）。書く要求は送らない（plan-controller.ts）
+// - 根拠の足・崩れの条件（任意）と、答えの下の「保有中に変えたくなったら ›」（保有中の確認。#7）。入力はタブの記憶（plan-memory.ts）に
+//   写し、画面を離れて戻っても残る
 // - 「LC なし」は判定の段 C（極悪）の見た目で「極悪な損失の候補」、2% を超えた数量は段 B（崩れ）の見た目で「過剰リスク」
 // Plan は controller を持つ hook の層、描画は hook を持たない PlanView（計算と文字は lib/plan-form.ts）
 import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
@@ -15,6 +17,8 @@ import { JudgeBadge } from '../components/JudgeBadge';
 import { TierNum } from '../components/Num';
 import { NumberField } from '../components/NumberField';
 import { Segment } from '../components/Segment';
+import { TextField } from '../components/TextField';
+import { isTimeframe, TIMEFRAME_CHOICES } from '../lib/charts';
 import { createPlanController, type PlanState } from '../lib/plan-controller';
 import {
   PLAN_TEXT,
@@ -24,6 +28,7 @@ import {
   type RiskLine,
   readPlan,
 } from '../lib/plan-form';
+import { PlanMemoryContext } from '../lib/plan-memory';
 import { NavigatorContext } from '../lib/router';
 import { backTargetOf } from './TradeDetail';
 import { LoadState } from './Trades';
@@ -31,7 +36,11 @@ import '../styles/plan.css';
 
 export function Plan() {
   const nav = useContext(NavigatorContext);
-  const controller = useMemo(() => createPlanController({ api }), []);
+  const memory = useContext(PlanMemoryContext);
+  const controller = useMemo(
+    () => createPlanController({ api, ...(memory ? { memory } : {}) }),
+    [memory],
+  );
   const [state, setState] = useState<PlanState>(controller.getState());
   useEffect(() => {
     const off = controller.subscribe(setState);
@@ -208,8 +217,41 @@ function PlanBody({
           value={draft.quantity}
           onInput={(v) => onUpdate('quantity', v)}
           hint={PLAN_TEXT.quantityHint}
-          enterKeyHint="done"
+          enterKeyHint="next"
           {...(e.quantity ? { error: e.quantity } : {})}
+        />
+        {/* 根拠の足と崩れの条件（任意。保有中の確認が「入る前に決めたこと」として引用する。#7） */}
+        <div class="field">
+          <div class="field__head">
+            <label class="field__label" for="plan-timeframe">
+              {PLAN_TEXT.timeframeLabel}
+            </label>
+          </div>
+          <select
+            id="plan-timeframe"
+            class="select"
+            value={draft.timeframe}
+            onChange={(ev) => {
+              const v = ev.currentTarget.value;
+              onUpdate('timeframe', isTimeframe(v) ? v : '');
+            }}
+          >
+            <option value="">{PLAN_TEXT.timeframeNone}</option>
+            {TIMEFRAME_CHOICES.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <TextField
+          id="plan-broken"
+          label={PLAN_TEXT.brokenLabel}
+          value={draft.brokenCondition}
+          onInput={(v) => onUpdate('brokenCondition', v)}
+          placeholder={PLAN_TEXT.brokenPlaceholder}
+          enterKeyHint="done"
+          {...(e.brokenCondition ? { error: e.brokenCondition } : {})}
         />
       </section>
     </>
@@ -287,6 +329,12 @@ function PlanAnswer({ reading }: { readonly reading: PlanReading }) {
                 <RiskRow line={r.entered} />
               </div>
             ) : null}
+            {/* 保有中の確認（#7）。入る前の計算の値を引用して、LC・時間足の変更と買い増しを確かめる */}
+            <div class="plan__hold">
+              <RowLink href="/plan/hold" id="plan-hold">
+                {PLAN_TEXT.holdLink}
+              </RowLink>
+            </div>
           </>
         ) : null}
       </div>

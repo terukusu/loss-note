@@ -8,6 +8,8 @@ export type Route =
   | { readonly name: 'record' }
   /** ホームの次の画面「入る前の計算」（保存しない計算機。#6・設計書 7.4・C100） */
   | { readonly name: 'plan' }
+  /** 入る前の計算の次の画面「保有中の確認」（誘惑ガード。保存しない。#7・設計書 7.1・C102） */
+  | { readonly name: 'planHold' }
   | { readonly name: 'trades' }
   | { readonly name: 'review' }
   /** 振り返りの次の画面「数で見る」（#128。ui-guidelines 9.3・9.11） */
@@ -50,6 +52,7 @@ const FIXED: Readonly<Record<string, Route>> = {
   '/': { name: 'home' },
   '/record': { name: 'record' },
   '/plan': { name: 'plan' },
+  '/plan/hold': { name: 'planHold' },
   '/trades': { name: 'trades' },
   '/review': { name: 'review' },
   '/review/table': { name: 'reviewTable' },
@@ -98,6 +101,8 @@ export function hrefOf(route: Route): string {
       return '/record';
     case 'plan':
       return '/plan';
+    case 'planHold':
+      return '/plan/hold';
     case 'trades':
       return '/trades';
     case 'review':
@@ -142,6 +147,7 @@ const NAMES: Readonly<Record<RouteName, string>> = {
   home: 'ホーム',
   record: '記録する',
   plan: '入る前の計算',
+  planHold: '保有中の確認',
   trades: '取引',
   review: '振り返り',
   reviewTable: '数で見る',

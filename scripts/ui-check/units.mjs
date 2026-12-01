@@ -38,7 +38,7 @@ export const UNIT_IDS = UNITS.map((u) => u.id);
 export function unitOfPath(path) {
   const p = path.split('?')[0];
   if (p === '/login') return 'login';
-  if (p === '/' || p === '/plan') return 'home';
+  if (p === '/' || p === '/plan' || p === '/plan/hold') return 'home';
   if (p === '/record') return 'record';
   if (p === '/trades') return 'trades';
   if (p === '/dev/parts') return 'shell';
@@ -291,7 +291,7 @@ export const CHANGE_RULES = [
   [/^ui\/src\/lib\/(tab-nav|router)\./, () => ['detail']],
   [/Home\.tsx$|HomeCards|home-view|home\.css|StreakStrip|streak\.(ts|css)$/, () => ['home']],
   [
-    /pages\/Plan\.tsx$|lib\/plan-(form|controller)\.ts$|plan\.css$|^core\/pre-entry\.ts$/,
+    /pages\/Plan(Hold)?\.tsx$|lib\/(plan-(form|controller|memory)|hold-form)\.ts$|plan\.css$|^core\/(pre-entry|hold-guard)\.ts$/,
     () => ['home'],
   ],
   [

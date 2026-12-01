@@ -1,7 +1,7 @@
 // 文字・日時の入力欄（Issue #13 契約 R-4）。NumberField と同じ見た目・誤りの出し方（文言 + aria-invalid + aria-describedby）。
 // 打った文字列をそのまま親へ返す（解釈・検査は純関数）。文字 16px 以上・高さ 44px 以上。
 // 空の欄は文字を薄くする（日時の欄の「yyyy/mm/dd --:--」が入れた値に見えないように。#58 デザインレビュー 3）
-import { isEnterCommit } from '../lib/keyboard';
+import { isCommandEnter, isEnterCommit } from '../lib/keyboard';
 import { FieldLabelText } from './FieldLabelText';
 
 export interface TextFieldProps {
@@ -73,6 +73,8 @@ export function TextField(p: TextFieldProps) {
             p.onEnter
               ? (e) => {
                   if (!isEnterCommit(e.key, e.isComposing, e.keyCode)) return;
+                  // ⌘ / Ctrl + Enter は欄の決定キーにしない（殻の近道の記録する・保存へ素通し。#353）
+                  if (isCommandEnter(e.key, e.ctrlKey, e.metaKey)) return;
                   e.preventDefault();
                   p.onEnter?.(e.currentTarget);
                 }

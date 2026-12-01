@@ -8,7 +8,7 @@
 // Settings は hook を持たない（App のテストが 1 段だけ呼ぶ）。数の添えは SettingsLinks（controller を購読）が描き、描画は hook を
 // 持たない SettingsLinksView に任せる
 import type { JSX } from 'preact';
-import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from '../auth/session';
 import { AiUsageCard, useAiUsage } from '../components/AiUsage';
 import { type BackTarget, TopBar } from '../components/AppBar';
@@ -17,9 +17,9 @@ import { EmotionChoicesView, useEmotionChoices } from '../components/EmotionChoi
 import { SettingsInstall } from '../components/InstallApp';
 import { PageHeader } from '../components/PageHeader';
 import { Segment } from '../components/Segment';
-import { hiddenOf } from '../lib/emotion-choices-controller';
+import { type EmotionChoicesState, hiddenOf } from '../lib/emotion-choices-controller';
 import { EMOTION_CHOICES_TITLE, emotionChoicesMeta } from '../lib/emotion-tags';
-import { InPaneContext } from '../lib/form-context';
+import { InPaneContext, SettingsChangedContext, SettingsVersionContext } from '../lib/form-context';
 import { GLOSSARY } from '../lib/glossary';
 import { NavigatorContext } from '../lib/router';
 import {
@@ -65,6 +65,8 @@ interface RowPane {
 function rowPaneProps(href: string, p: RowPane) {
   return {
     ...(p.paneHref === href ? { current: true } : {}),
+    // `/settings` の右に出している行は押しても移らない（同じ右のまま履歴だけ積まない。#353 レビュー S1）
+    ...(p.paneHref === href && !p.replaceRows ? { stay: true } : {}),
     // 用語集は右に出さない 1 列の次の画面なので、項目の画面からでも積む
     ...(p.replaceRows && isSettingsPaneHref(href) ? { replace: true } : {}),
   };
@@ -159,6 +161,13 @@ export function SettingsLinks(pane: RowPane) {
   }, [controller]);
   const usage = useAiUsage();
   const choices = useEmotionChoices();
+  // 設定の分割で右が保存したら読み直す（左は作り直さないため。#353 レビュー B2）
+  const version = useContext(SettingsVersionContext);
+  useEffect(() => {
+    if (version === 0) return;
+    void controller.load();
+    choices.onReload();
+  }, [version]);
   const ready = state.phase === 'ready';
   return (
     <SettingsLinksView
@@ -243,13 +252,22 @@ export function SettingsSplit({
   /** 右の項目（替わったら右の列を先頭へ戻す） */
   readonly paneKey: string;
 }) {
+  // 右で保存した回数（左の一覧の読み直しの合図。#353 レビュー B2）
+  const [version, setVersion] = useState(0);
+  const changed = useMemo(() => () => setVersion((v) => v + 1), []);
   return (
-    <div class="split split--settings">
-      <div class="split__list">{root}</div>
-      <section class="split__detail" data-pane="detail" aria-label="選んだ項目" key={paneKey}>
-        <InPaneContext.Provider value={true}>{pane}</InPaneContext.Provider>
-      </section>
-    </div>
+    <SettingsVersionContext.Provider value={version}>
+      <div class="split split--settings">
+        <div class="split__list">{root}</div>
+        <section class="split__detail" data-pane="detail" aria-label="選んだ項目" key={paneKey}>
+          <InPaneContext.Provider value={true}>
+            <SettingsChangedContext.Provider value={changed}>
+              {pane}
+            </SettingsChangedContext.Provider>
+          </InPaneContext.Provider>
+        </section>
+      </div>
+    </SettingsVersionContext.Provider>
   );
 }
 
@@ -262,10 +280,28 @@ export function SettingsAiUsageView({ back }: { readonly back?: BackTarget | nul
   );
 }
 
+/**
+ * 心理のタグの選択肢を保存できたか（#353 レビュー B2。保存できた集合 saved が替わった）。読み込み・失敗・送っている途中は数えない
+ */
+export function settledChoices(prev: EmotionChoicesState, next: EmotionChoicesState): boolean {
+  if (prev.phase !== 'ready' || next.phase !== 'ready') return false;
+  const a = [...prev.saved].sort().join(',');
+  const b = [...next.saved].sort().join(',');
+  return a !== b;
+}
+
 /** 設定の次の画面「心理のタグ」（#163。選択肢に出すタグを押して選ぶ。押した時点で保存） */
 export function SettingsEmotions() {
   const back = useSettingsBack();
   const choices = useEmotionChoices();
+  const changed = useContext(SettingsChangedContext);
+  const saved = useRef(choices.state);
+  // 設定の分割（#353 レビュー B2）: 押した集合を保存できたら（保存中でなくなった）左の一覧へ知らせる
+  useEffect(() => {
+    const prev = saved.current;
+    saved.current = choices.state;
+    if (changed && prev !== choices.state && settledChoices(prev, choices.state)) changed();
+  }, [choices.state, changed]);
   return <SettingsEmotionsView back={back} {...choices} />;
 }
 

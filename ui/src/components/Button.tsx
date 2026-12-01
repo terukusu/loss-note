@@ -141,6 +141,11 @@ export interface RowLinkProps {
   readonly replace?: boolean;
   /** 分割の右に出している行（aria-current。#353） */
   readonly current?: boolean;
+  /**
+   * 押しても移らない（分割の `/settings` で右に出している行。見た目の変わらない履歴を積まない。#353 レビュー S1）。
+   * 代わりにフォーカスを右の見出しへ移す
+   */
+  readonly stay?: boolean;
   readonly children: ComponentChildren;
 }
 
@@ -160,6 +165,16 @@ export function RowLink(p: RowLinkProps) {
         id={p.id}
         {...(p.replace ? { replace: true } : {})}
         {...(p.current ? { 'aria-current': 'true' } : {})}
+        {...(p.stay
+          ? {
+              onClick: (e: MouseEvent) => {
+                e.preventDefault();
+                document
+                  .querySelector<HTMLElement>('[data-pane="detail"] h1')
+                  ?.focus({ preventScroll: true });
+              },
+            }
+          : {})}
       >
         {body}
       </Link>

@@ -8,6 +8,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { FormContext } from '../lib/form-context';
 import {
   isEditableTarget,
+  nextGoAt,
   readSingleKeys,
   SHORTCUT_ROWS,
   SHORTCUT_TARGET,
@@ -99,12 +100,10 @@ export function ShortcutsHost({
         goAt: goAt.current,
         now: Date.now(),
       });
-      // G の後のキーは 1 回で使い切る（当たらなくても取り消す）
-      if (goAt.current !== null && !(e.ctrlKey || e.metaKey || e.altKey) && e.key !== 'Shift')
-        goAt.current = null;
+      // G の後のキーは 1 回で使い切る（当たらなくても取り消す。lib/shortcuts.ts の nextGoAt）
+      goAt.current = nextGoAt(goAt.current, e, action, Date.now());
       if (action === null) return;
       if (action.kind === 'goPending') {
-        goAt.current = Date.now();
         e.preventDefault();
         return;
       }

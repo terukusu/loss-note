@@ -6,7 +6,7 @@
 //   （畳まない。シートの中がスクロール）。閉じるは ✕・Esc・外・戻る（下書きは捨てる。保存の規則は controller のまま）
 // - 数字に損益の色を付けない（資金は損益でない）
 // SettingsAccounts は controller を購読するだけ。描画は hook を持たない SettingsAccountsView
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import type { AccountPut, AccountRecord } from '../../../core/record';
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
@@ -27,6 +27,7 @@ import {
 import { currencyLockedText, unitOf } from '../lib/currency';
 import { formatDateTime } from '../lib/datetime';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
+import { SettingsChangedContext } from '../lib/form-context';
 import { formatAmount } from '../lib/format';
 import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import {
@@ -69,6 +70,8 @@ export const forceOf = (reason: SheetDismiss) => reason === 'back' || reason ===
 export function SettingsAccounts() {
   const controller = useMemo<SettingsController>(() => createSettingsController({ api }), []);
   const [state, setState] = useState<SettingsState>(controller.getState());
+  // 設定の分割の右で保存したら左の一覧へ知らせる（#353 レビュー B2。1 列は null）
+  const changed = useContext(SettingsChangedContext);
   useEffect(() => {
     const off = controller.subscribe(setState);
     void controller.load();
@@ -82,9 +85,10 @@ export function SettingsAccounts() {
       onCloseAccount={controller.closeAccount}
       onAccount={controller.updateAccount}
       onSaveAccount={() => {
-        void controller
-          .saveAccount()
-          .then(() => focusSoon(focusAfter('account', controller.getState())));
+        void controller.saveAccount().then(() => {
+          changed?.();
+          focusSoon(focusAfter('account', controller.getState()));
+        });
       }}
       onReload={() => {
         void controller.load();

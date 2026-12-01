@@ -94,6 +94,23 @@ export function shortcutOf(k: KeyInput, c: KeyContext): ShortcutAction | null {
   }
 }
 
+/**
+ * G を押した時刻の次の値（糊の状態。#353 レビュー N2）: G を押した = 今、修飾キーだけ（Shift・Ctrl・⌘・Alt の単独）・修飾キーつき
+ * = そのまま、それ以外のキー = 取り消し（当たっても外れても 1 回で使い切る）
+ */
+export function nextGoAt(
+  goAt: number | null,
+  k: Pick<KeyInput, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>,
+  action: ShortcutAction | null,
+  now: number,
+): number | null {
+  if (action?.kind === 'goPending') return now;
+  if (goAt === null) return null;
+  if (['Shift', 'Control', 'Meta', 'Alt'].includes(k.key) || k.ctrlKey || k.metaKey || k.altKey)
+    return goAt;
+  return null;
+}
+
 /** 文字の欄か（input は文字を打つ種類だけ。ボタン・チェックボックス・ラジオは欄ではない） */
 export function isEditableTarget(
   tag: string,

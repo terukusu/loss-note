@@ -23,7 +23,12 @@ import {
   ACCOUNTS_LEAD_SET,
   settingsMenu,
 } from '../../ui/src/lib/settings-menu';
-import { Settings, SettingsLinks, SettingsLinksView } from '../../ui/src/pages/Settings';
+import {
+  Settings,
+  SettingsLinks,
+  SettingsLinksView,
+  settledChoices,
+} from '../../ui/src/pages/Settings';
 import {
   ACCOUNT_SHEET_ID,
   SettingsAccountsView,
@@ -936,5 +941,16 @@ describe('銘柄の画面の「同じ銘柄として数える」（#140 の AC-5
     expect(text(byId(unset, 'settings-inst-group') ?? NONE)).toBe(
       '価格の通貨を選ぶと、同じ原資産の銘柄とまとめて数えます',
     );
+  });
+});
+
+describe('設定の分割で右が保存したか（#353 レビュー B2）', () => {
+  const ready = (saved: string[], sending = false) =>
+    ({ phase: 'ready', hidden: saved, saved, sending, error: null }) as never;
+  it('保存できた集合が替わったときだけ（読み込み・同じ集合・並びだけの違いは数えない）', () => {
+    expect(settledChoices(ready([]), ready(['fear']))).toBe(true);
+    expect(settledChoices(ready(['a', 'b']), ready(['b', 'a']))).toBe(false);
+    expect(settledChoices({ phase: 'loading' }, ready(['fear']))).toBe(false);
+    expect(settledChoices(ready(['fear']), ready(['fear'], true))).toBe(false);
   });
 });

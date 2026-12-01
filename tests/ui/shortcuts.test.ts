@@ -1,11 +1,13 @@
 // 広い形のキーボードのショートカット（#353。ui/src/lib/shortcuts.ts）。例は Issue #353 の例の表 11〜17
 import { describe, expect, it } from 'vitest';
 import type { FormFactor } from '../../ui/src/lib/form-factor';
+import { isCommandEnter } from '../../ui/src/lib/keyboard';
 import {
   GO_WAIT_MS,
   isEditableTarget,
   type KeyContext,
   type KeyInput,
+  nextGoAt,
   readSingleKeys,
   SHORTCUT_ROWS,
   SINGLE_KEYS_KEY,
@@ -217,5 +219,32 @@ describe('一覧の行', () => {
       '⌘ / Ctrl',
       'Esc',
     ]);
+  });
+});
+
+describe('nextGoAt（G の後の状態。レビュー N2）', () => {
+  const k = (key: string, extra: Partial<KeyInput> = {}) => ({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...extra,
+  });
+  it('G を押す = 今・Shift だけ / 修飾キーつき = そのまま・ほかのキー = 取り消し（当たっても外れても）', () => {
+    expect(nextGoAt(null, k('g'), { kind: 'goPending' }, NOW)).toBe(NOW);
+    expect(nextGoAt(NOW - 10, k('Shift'), null, NOW)).toBe(NOW - 10);
+    expect(nextGoAt(NOW - 10, k('c', { metaKey: true }), null, NOW)).toBe(NOW - 10);
+    expect(nextGoAt(NOW - 10, k('r'), { kind: 'tab', tab: 'review' }, NOW)).toBeNull();
+    expect(nextGoAt(NOW - 10, k('x'), null, NOW)).toBeNull();
+    expect(nextGoAt(null, k('x'), null, NOW)).toBeNull();
+  });
+});
+
+describe('isCommandEnter（レビュー B1。欄の決定キーにしない）', () => {
+  it('⌘ / Ctrl + Enter だけ', () => {
+    expect(isCommandEnter('Enter', true, false)).toBe(true);
+    expect(isCommandEnter('Enter', false, true)).toBe(true);
+    expect(isCommandEnter('Enter', false, false)).toBe(false);
+    expect(isCommandEnter('a', true, false)).toBe(false);
   });
 });

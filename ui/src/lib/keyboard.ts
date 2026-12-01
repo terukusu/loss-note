@@ -232,6 +232,14 @@ export function isEnterCommit(key: string, isComposing: boolean, keyCode: number
   return key === 'Enter' && !isImeKey(isComposing, keyCode);
 }
 
+/**
+ * ⌘ / Ctrl + Enter か（#353。広い形のキーの近道の「記録する・保存」）。続けて入れる欄の決定キー（次の欄へ・完了）は、これを
+ * 自分の決定キーにしない（素通しにして殻の近道 = ［記録する］ / ［保存］ を押したのと同じ に渡す）
+ */
+export function isCommandEnter(key: string, ctrlKey: boolean, metaKey: boolean): boolean {
+  return key === 'Enter' && (ctrlKey || metaKey);
+}
+
 /** Esc で閉じるか。変換を取り消す Esc（isComposing・keyCode 229）は数えない（#175） */
 export function isEscapeClose(key: string, isComposing: boolean, keyCode: number): boolean {
   return key === 'Escape' && !isImeKey(isComposing, keyCode);

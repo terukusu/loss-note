@@ -365,13 +365,13 @@ function TradeDetailScreen({
  * 上の帯の「‹ 前の画面の名前」（9.2）: 今の並びの 1 つ下の画面の名前と、押すと前の画面へ（無ければ fallback へ置き換え）。
  * 殻の行き来が無い（テストで画面だけ）なら fallback へのリンク
  */
+/** 上の帯の ［編集］ の ID（広い形のキーの近道 E が押す。#353。lib/shortcuts.ts の SHORTCUT_TARGET） */
+export const DETAIL_EDIT_ID = 'detail-edit';
+
 /**
  * 上の帯の「‹ 前の画面」。canReturn = 場所のシートの段を残して進んだ画面で、場所が開き直せるか（#323。省けば開き直せる）。
  * 開き直せない（再読み込みの後・会話を新しくした）なら、実際に着く前の画面の名前
  */
-/** 上の帯の ［編集］ の ID（広い形のキーの近道 E が押す。#353。lib/shortcuts.ts の SHORTCUT_TARGET） */
-export const DETAIL_EDIT_ID = 'detail-edit';
-
 export function backTargetOf(
   nav: Navigator | null,
   fallback: string,

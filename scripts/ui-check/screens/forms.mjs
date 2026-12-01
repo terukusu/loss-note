@@ -889,6 +889,26 @@ export async function flows(kit) {
       expectEq(s0.back, false, '右の ‹ 設定');
       expectEq(s0.cur.join(','), '/settings/accounts', '/settings の現在の印');
       expectEq(s0.over <= 0, true, `横スクロール ${s0.over}px`);
+      // レビュー S1: 右に出している「口座」の行を押しても履歴を積まない（フォーカスは右の見出し）
+      await p.locator('#settings-link-accounts').click();
+      await settle(p);
+      const sS = await st();
+      expectEq(sS.path, '/settings', '口座の行を押した後の URL');
+      expectEq(sS.len, s0.len, '口座の行で履歴を積まない');
+      expectEq(sS.focus, true, '口座の行でフォーカスが右の見出し');
+      // レビュー B2: 右で資金を保存すると、左の口座の行の添えが今の値になる
+      const meta = () => p.locator('#settings-link-accounts .rowlink__meta').textContent();
+      const before = (await meta())?.trim() ?? '';
+      if (!before.includes('未設定')) throw new Error(`左の口座の添え（保存の前）: ${before}`);
+      await p.getByRole('button', { name: '口座 1 を編集' }).click();
+      await p.locator('dialog#settings-account-sheet[open]').waitFor({ timeout: 5000 });
+      await p.locator('#settings-account-capital').fill('1,000,000');
+      await p.locator('#settings-account-save').click();
+      await expectPollAsync(
+        async () => !((await meta()) ?? '').includes('未設定'),
+        '右で保存した後の左の口座の添え',
+      );
+      await p.locator('#settings-link-instruments').waitFor();
       await p.locator('#settings-link-instruments').click();
       await p.waitForFunction(() => location.pathname === '/settings/instruments');
       await settle(p);
@@ -972,7 +992,7 @@ export async function flows(kit) {
   // 一言の欄で n を打つと欄に入る・Ctrl + Enter で ［記録する］ と同じ（足りない欄へ）・取引の分割で J で次の取引。1 文字のキーを
   // 切ると N・? は何もしない（再読み込みの後も）・設定の行の添えは「オフ」。縦 390×844 の N は何もしない
   await check('FF15', async () => {
-    const { c, p, errors } = await wideContext(1440, 900);
+    const { c, p, fake, errors } = await wideContext(1440, 900);
     const path = () => p.evaluate(() => location.pathname);
     try {
       await p.goto(`${base}/`);
@@ -1005,17 +1025,50 @@ export async function flows(kit) {
       await p.keyboard.type('n');
       expectEq(await path(), '/record', '欄の中の n');
       expectEq(await p.locator('#record-broken').inputValue(), 'n', '欄に入った文字');
+      // レビュー B1: 一言の欄の中から Ctrl + Enter = ［記録する］ を押したのと同じ（足りない欄があるので保存せず、押した後の印 =
+      // 足りない欄の名指しと、最初に直す欄へのフォーカスかその欄のシート）。欄の「完了」（フォーカスを外すだけ）では通らない
       await p.keyboard.press('Control+Enter');
       await expectPollAsync(
         () =>
-          p.evaluate(
-            () =>
+          p.evaluate(() => {
+            const a = document.activeElement;
+            const moved =
               document.querySelector('dialog[open]') !== null ||
-              document.activeElement?.id !== 'record-broken',
-          ),
-        'Ctrl + Enter の後に足りない欄へ',
+              (a !== null && a !== document.body && a.id !== 'record-broken');
+            return moved && document.querySelector('[aria-invalid="true"]') !== null;
+          }),
+        'Ctrl + Enter の後に足りない欄へ（押した後の印）',
       );
       expectEq(await path(), '/record', 'Ctrl + Enter で保存していない（足りない欄がある）');
+      // 編集の画面: LC の欄の中から ⌘ + Enter = ［保存］（PUT を送り、詳細へ戻る）
+      await p.goto(`${base}/trades/x-e1/edit`);
+      await waitReady(p, '取引を編集');
+      await p.locator('#edit-submit').waitFor();
+      await settle(p);
+      await p.locator('#record-lc').focus();
+      const puts = fake.puts.length;
+      await p.keyboard.press('Meta+Enter');
+      await p.waitForFunction(() => location.pathname === '/trades/x-e1', null, { timeout: 15000 });
+      expectEq(fake.puts.length, puts + 1, '編集の ⌘ + Enter の PUT');
+      // E（取引の詳細の ［編集］）と K（前の取引）: 取引の分割で
+      await p.goto(`${base}/trades`);
+      await waitReady(p, '取引');
+      await p.locator('.split__detail #detail-edit').waitFor({ timeout: 15000 });
+      await settle(p);
+      const firstRow = await p.locator('a.traderow').first().getAttribute('href');
+      await p.locator('main').click({ position: { x: 5, y: 5 } });
+      await p.keyboard.press('j');
+      await p.waitForFunction(
+        (h) => location.pathname !== '/trades' && location.pathname !== h,
+        firstRow,
+      );
+      await settle(p);
+      await p.keyboard.press('k');
+      await p.waitForFunction((h) => location.pathname === h, firstRow);
+      await settle(p);
+      await p.keyboard.press('e');
+      await p.waitForFunction((h) => location.pathname === `${h}/edit`, firstRow);
+      await waitReady(p, '取引を編集');
       // 1 文字のキーを切る（設定の行 → 一覧のシートの切り替え）
       await p.goto(`${base}/settings`);
       await waitReady(p, '設定');
@@ -1056,6 +1109,6 @@ export async function flows(kit) {
     } finally {
       await v.c.close();
     }
-    return '? で一覧・G → R・G → T・J で次・N で記録する・欄の n は入力・Ctrl + Enter で足りない欄へ・切ると N / ? は何もしない（再読み込みの後も）・縦の N は何もしない';
+    return '? で一覧・G → R・G → T・J で次・N で記録する・欄の n は入力・欄の中の Ctrl + Enter で足りない欄へ・編集の欄の中の ⌘ + Enter で保存・J / K / E・切ると N / ? は何もしない（再読み込みの後も）・縦の N は何もしない';
   });
 }

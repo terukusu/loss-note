@@ -5,7 +5,7 @@
 // - 銘柄のまとまり（#140・設計書 C89）: 2 銘柄以上のまとまりに入る行に「同じ銘柄として数える: …」の 1 行、編集の原資産の欄に
 //   ほかの銘柄の原資産の候補（datalist）、価格の通貨の欄の後に保存したらどの銘柄と一緒に数えるかの 1 行（lib/instrument-group-view.ts）
 // SettingsInstruments は controller を購読するだけ。描画は hook を持たない SettingsInstrumentsView
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import type { InstrumentRecord, ProductForm, UnderlyingKind } from '../../../core/record';
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
@@ -16,6 +16,7 @@ import { SetAddRow, SetRow, SettingsLoad, SettingsNotice } from '../components/S
 import { Sheet } from '../components/Sheet';
 import { TextField } from '../components/TextField';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
+import { SettingsChangedContext } from '../lib/form-context';
 import { groupPreview, groupRowLines, underlyingCandidates } from '../lib/instrument-group-view';
 import { commitFocusedEntry, notePress, takeSubmit } from '../lib/keyboard-reveal';
 import {
@@ -60,6 +61,8 @@ export const PROVISIONAL_NOTE = `「${PROVISIONAL_MARK}」は名前だけで自�
 export function SettingsInstruments() {
   const controller = useMemo<SettingsController>(() => createSettingsController({ api }), []);
   const [state, setState] = useState<SettingsState>(controller.getState());
+  // 設定の分割の右で保存したら左の一覧へ知らせる（#353 レビュー B2。1 列は null）
+  const changed = useContext(SettingsChangedContext);
   useEffect(() => {
     const off = controller.subscribe(setState);
     void controller.load();
@@ -73,17 +76,19 @@ export function SettingsInstruments() {
       onClose={controller.closeInstrument}
       onInstrument={controller.updateInstrument}
       onSaveInstrument={() => {
-        void controller
-          .saveInstrument()
-          .then(() => focusSoon(focusAfter('instrument', controller.getState())));
+        void controller.saveInstrument().then(() => {
+          changed?.();
+          focusSoon(focusAfter('instrument', controller.getState()));
+        });
       }}
       onOpenAdd={controller.openAddInstrument}
       onCloseAdd={controller.closeAddInstrument}
       onNewName={controller.setNewName}
       onAdd={() => {
-        void controller
-          .addInstrument()
-          .then(() => focusSoon(focusAfter('add', controller.getState())));
+        void controller.addInstrument().then(() => {
+          changed?.();
+          focusSoon(focusAfter('add', controller.getState()));
+        });
       }}
       onReload={() => {
         void controller.load();

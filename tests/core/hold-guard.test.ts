@@ -7,6 +7,7 @@ import {
   type HoldChange,
   type HoldPlan,
   holdCheck,
+  planOverRiskPct,
 } from '../../core/hold-guard';
 import { REASON_WEIGHT } from '../../core/judge';
 import { TIMEFRAMES, type TradeInput } from '../../core/trade';
@@ -223,6 +224,35 @@ function addedBreaches(p: Required<HoldPlan>, change: HoldChange): string[] {
   return [...kinds(tradeOf(p, change, true))].filter((k) => !before.has(k)).sort();
 }
 
+describe('入る前の計画の過剰リスク（判定と同じ入口。#7 のレビュー B1）', () => {
+  it('2% ちょうどは無し・3.0% はその %・数量か資金が無ければ無し', () => {
+    expect(planOverRiskPct({ ...plan, quantity: 8_000 })).toBeUndefined();
+    expect(planOverRiskPct({ ...plan, quantity: 12_000 })).toBeCloseTo(3, 9);
+    const { quantity: _q, ...noQty } = plan;
+    expect(planOverRiskPct(noQty)).toBeUndefined();
+    const { capitalYen: _c, ...noCap } = { ...plan, quantity: 12_000 };
+    expect(planOverRiskPct(noCap)).toBeUndefined();
+  });
+});
+
+describe('時間足: 判定のもう 1 つの入口（チャートの時間足）とも同じ', () => {
+  it('4 時間足 → 日足のガードは、エントリー時・決済時のチャートの時間足の違いでも判定が足す理由', () => {
+    const base = tradeOf(
+      plan as Required<HoldPlan>,
+      { kind: 'timeframe', from: '4h', to: '4h' },
+      false,
+    );
+    const e = evaluateTrade({ ...base, entryChartTimeframe: '4h', exitChartTimeframe: '1d' });
+    if (!e.ok || !e.judgment) throw new Error('判定が出ない');
+    expect(e.judgment.reasons.map((r) => r.kind)).toContain('timeframeLonger');
+    expect(holdCheck(plan, { kind: 'timeframe', from: '4h', to: '1d' })?.guard).toEqual([
+      { kind: 'timeframeLonger' },
+    ]);
+  });
+});
+
+// 注: 「LC を広げた」「時間足を変えた」は、判定がタップの答え（lcMove・timeframeChange）を読むだけなので、下の tradeOf が同じ規則で
+// 答えを作る = この 2 つはタップの答えへの写しの確かめ。数の突き合わせになっているのはナンピンと過剰リスク（#7 のレビュー N2）
 describe('性質: ガードの理由は、判定が足す B の理由と同じ（AC-4）', () => {
   it('L / S・3 種類の変更 1,200 件', () => {
     const gen = (r: import('./helpers/prng').Rng) => {

@@ -308,9 +308,12 @@ export interface PlanFacts {
   /** 為替（価格の通貨 = 口座の通貨・未設定なら 1） */
   readonly fx: number;
   readonly multiplier: number;
-  /** 入れた数量、無ければ適正の数量（0 は無し） */
+  /**
+   * 入れた数量、無ければ適正の数量。適正の数量が過剰リスク（2% 超え。許容リスクが 2% を超える口座）なら、入る前の計算が添える
+   * 2% に収まる数量（#6 の B1 と同じ境 = core の OVER_RISK_PCT）。0 は無し
+   */
   readonly quantity?: number;
-  readonly quantitySource?: 'entered' | 'suggested';
+  readonly quantitySource?: 'entered' | 'suggested' | 'capped';
   readonly capitalYen?: number;
   /** 口座の通貨 */
   readonly currency: string;
@@ -338,7 +341,7 @@ export function planFacts(draft: PlanDraft, ctx: PlanContext): PlanFacts | undef
   }
   const capitalYen = account?.capitalYen ?? undefined;
   const entered = draft.quantity.trim() === '' ? undefined : num(draft.quantity);
-  const suggested =
+  const pre =
     entered === undefined
       ? preEntryRisk({
           side: draft.side,
@@ -349,13 +352,20 @@ export function planFacts(draft: PlanDraft, ctx: PlanContext): PlanFacts | undef
           multiplier: instrument.multiplier,
           quantityStep: instrument.quantityStep,
           fx,
-        })?.suggested?.quantity
+        })
       : undefined;
+  // 適正の数量が 2% を超える口座では、入る前の計算が勧めた 2% に収まる数量を前提にする（#7 のレビュー B1）
+  const fromPre =
+    pre?.capped !== undefined
+      ? { quantity: pre.capped.quantity, quantitySource: 'capped' as const }
+      : pre?.suggested !== undefined
+        ? { quantity: pre.suggested.quantity, quantitySource: 'suggested' as const }
+        : undefined;
   const quantity =
     entered !== undefined
       ? { quantity: entered, quantitySource: 'entered' as const }
-      : suggested !== undefined && suggested > 0
-        ? { quantity: suggested, quantitySource: 'suggested' as const }
+      : fromPre !== undefined && fromPre.quantity > 0
+        ? fromPre
         : {};
   const broken = draft.brokenCondition.trim();
   return {

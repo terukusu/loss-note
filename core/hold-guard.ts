@@ -4,8 +4,8 @@
 // 過剰リスク = isOverRisk）。突き合わせは tests/core/hold-guard.test.ts の性質テスト（evaluateTrade）
 import { isAveragingDown } from './judge';
 import { signOf } from './numeric';
-import { isOverRisk } from './pnl';
-import { isLongerTimeframe, type Side, type Timeframe } from './trade';
+import { isOverRisk, oneRYen, riskPct } from './pnl';
+import { type Entry, isLongerTimeframe, type Side, type Timeframe, type TradeInput } from './trade';
 
 export interface HoldPlan {
   readonly side: Side;
@@ -50,6 +50,36 @@ export interface HoldCheck {
   readonly risk?: HoldRisk;
   /** ガードを出す理由（判定が足す B の理由。空 = ガードなし） */
   readonly guard: readonly GuardReason[];
+}
+
+/**
+ * 入る前の計画（と買い増し）を判定と同じ入口（計算の入力 TradeInput → pnl.ts の oneRYen・riskPct）に写す。未決済なので 1R は
+ * 計画時の為替で、エントリーごとのそのときの LC は取引の LC（4.2）。判定の過剰リスク（5.3）と同じ数になる
+ */
+function plannedTrade(plan: HoldPlan, entries: readonly [Entry, ...Entry[]]): TradeInput {
+  return {
+    side: plan.side,
+    instrument: { multiplier: plan.multiplier, quantityStep: 1, priceInAccountCurrency: false },
+    entries,
+    lc: plan.lc,
+    lcBasis: 'chart',
+    lcDecidedBeforeEntry: true,
+    lcMove: { kind: 'none' },
+    timeframeChange: 'none',
+    planFxRate: plan.fx,
+    ...(plan.capitalYen === undefined ? {} : { capitalYen: plan.capitalYen }),
+    riskTolerancePct: 1,
+  };
+}
+
+/**
+ * 入る前の計画のリスク（%）が過剰リスク（5.3 の 2%・`isOverRisk`）なら、その %。数量・資金が無い・過剰でないなら無し。
+ * 許容リスクが 2% を超える口座の適正の数量（#6 の B1）もここで印を付ける
+ */
+export function planOverRiskPct(plan: HoldPlan): number | undefined {
+  if (plan.quantity === undefined || !(plan.quantity > 0)) return undefined;
+  const pct = riskPct(plannedTrade(plan, [{ price: plan.entryPrice, quantity: plan.quantity }]));
+  return pct !== undefined && Number.isFinite(pct) && isOverRisk(pct) ? pct : undefined;
 }
 
 const finite = (...xs: number[]) => xs.every(Number.isFinite);
@@ -109,15 +139,21 @@ export function holdCheck(plan: HoldPlan, change: HoldChange): HoldCheck | undef
       const averaging = isAveragingDown(side, [{ price: entryPrice, quantity: 1 }], price);
       const averagingGuard: GuardReason[] = averaging ? [{ kind: 'averagingDown' }] : [];
       if (qty === undefined) return { guard: averagingGuard };
-      const before = width * qty * unit;
-      const total = before + s * (price - lc) * quantity * unit;
+      // 合計の 1R と %: 判定と同じ入口（買い増しを 2 つ目のエントリーにした計算の入力）
+      const first: Entry = { price: entryPrice, quantity: qty };
+      const one = plannedTrade(plan, [first]);
+      const both = plannedTrade(plan, [first, { price, quantity }]);
+      const before = oneRYen(one);
+      const total = oneRYen(both);
+      if (before === undefined || total === undefined || !(before > 0)) return undefined;
       const risk = riskOf(total / before, total);
       // 並びは判定の理由の並び（5.3 の表の順: 過剰リスク → ナンピン）
       const guard: GuardReason[] = [];
-      if (capital !== undefined && risk.riskPct !== undefined) {
-        const beforePct = (before / capital) * 100;
-        if (isOverRisk(risk.riskPct) && !isOverRisk(beforePct)) {
-          guard.push({ kind: 'overRisk', riskPct: risk.riskPct });
+      const beforePct = riskPct(one);
+      const afterPct = riskPct(both);
+      if (beforePct !== undefined && afterPct !== undefined) {
+        if (isOverRisk(afterPct) && !isOverRisk(beforePct)) {
+          guard.push({ kind: 'overRisk', riskPct: afterPct });
         }
       }
       guard.push(...averagingGuard);

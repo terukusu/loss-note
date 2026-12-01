@@ -34,13 +34,13 @@ import { closedInfoTip } from './helpers/info-tip';
 
 // ── 架空の口座と銘柄 ──
 
-function account(id: string, capitalYen: number | null): AccountRecord {
+function account(id: string, capitalYen: number | null, riskTolerancePct = 1): AccountRecord {
   return {
     id,
     name: '口座 1',
     currency: 'JPY',
     capitalYen,
-    riskTolerancePct: 1,
+    riskTolerancePct,
     capitalHistory: [],
     createdAt: 1,
     updatedAt: 1,
@@ -59,8 +59,8 @@ const FX1: InstrumentRecord = {
   updatedAt: 1,
 };
 
-const ctxOf = (capital: number | null): PlanContext => ({
-  accounts: [account('default', capital)],
+const ctxOf = (capital: number | null, tol = 1): PlanContext => ({
+  accounts: [account('default', capital, tol)],
   instruments: [FX1],
 });
 
@@ -379,6 +379,8 @@ describe('PlanHoldView', () => {
     const stayed = view({}, 0, { kind: 'stayed' });
     expect(byId(stayed, 'hold-guard')).toBeUndefined();
     expect(text(byId(stayed, 'hold-done') as El)).toBe(HOLD_TEXT.stayed);
+    // 押したボタンが消えるので、結果の 1 行へフォーカスを移せる（S2）
+    expect(byId(stayed, 'hold-done')?.props.tabIndex).toBe(-1);
     const changed = view({ lc: '99.2' }, 0, { kind: 'changed', text: HOLD_TEXT.changedLc });
     expect(byId(changed, 'hold-guard')).toBeUndefined();
     expect(text(byId(changed, 'hold-done') as El)).toBe(HOLD_TEXT.changedLc);
@@ -543,3 +545,66 @@ describe('経路', () => {
     expect(chatContextOf({ name: 'planHold' })).toEqual({ screen: 'plan' });
   });
 });
+
+// ── 許容リスクが 2% を超える口座（#7 のレビュー B1。#6 の B1 と同じ境 = core の OVER_RISK_PCT） ──
+
+describe('許容リスク 3% の口座（資金 200,000 円・L 100.00 / 99.50）', () => {
+  const facts3 = (over: Partial<PlanDraft>) => {
+    const f = planFacts(planDraft(over), ctxOf(200_000, 3));
+    if (!f) throw new Error('計画が成り立たない');
+    return f;
+  };
+  it('数量が空: 適正の数量 12,000（3.0%）ではなく、入る前の計算が勧めた 2% に収まる数量 8,000（4,000 円 · 2.0%）を前提にする', () => {
+    const f = facts3({ quantity: '' });
+    expect(f).toMatchObject({ quantity: 8_000, quantitySource: 'capped' });
+    const q = holdQuote(f);
+    expect(q.rows[2]).toEqual({ label: '数量', value: '8,000（2% に収まる数量）' });
+    expect(q.rows[3]).toEqual({ label: '1R', value: '4,000円 · 2.0%' });
+    // ちょうど 2% は過剰でない
+    expect(q.over).toBeNull();
+  });
+  it('8,000 で入って 100.50 × 2,000 買い増す: 4,000 + 1.0 × 2,000 = 6,000 円 = 1.5R · 3.0%・ガード「過剰リスク（3.0%）」', () => {
+    const f = facts3({ quantity: '8000' });
+    const r = hold({ kind: 'add', addPrice: '100.5', addQuantity: '2000' }, f);
+    expect(r.risk).toBe('1.5R · 6,000円 · 3.0%');
+    expect(r.guard?.reasons).toEqual(['過剰リスク（3.0%）']);
+  });
+  it('12,000 で入った計画（6,000 円 · 3.0%）: 引用に段 B の「過剰リスク（3.0%）」、ガードの無い変更は「判定には影響しません」と言わない', () => {
+    const f = facts3({ quantity: '12000' });
+    expect(holdQuote(f).over).toBe('過剰リスク（3.0%）');
+    const add = hold({ kind: 'add', addPrice: '100.4', addQuantity: '1000' }, f);
+    expect(add.guard).toBeNull();
+    expect(add.note).toBe('入る前の計画がすでに過剰リスク（3.0%）です');
+    expect(hold({ lc: '99.7' }, f).note).toBe('入る前の計画がすでに過剰リスク（3.0%）です');
+    expect(hold({ kind: 'timeframe', tfTo: '1h' }, f).note).toBe(
+      '入る前の計画がすでに過剰リスク（3.0%）です',
+    );
+    const nodes = view2(f);
+    expect(text(byId(nodes, 'hold-plan-over') as El)).toContain('過剰リスク（3.0%）');
+  });
+  it('提案が 0 で数量が空（最小の数量でも許容を超える）: 買い増しは「過剰リスクは確認できません」（判定には影響しません、と言わない。S1）', () => {
+    // 許容 1%・L 100 / 90: 2,000 ÷ 10 = 200 → 刻み 1,000 に満たず 0
+    const f = factsOf({ quantity: '', lc: '90' });
+    expect(f.quantity).toBeUndefined();
+    const r = hold({ kind: 'add', addPrice: '100.4', addQuantity: '5000' }, f);
+    expect(r.note).toBe('数量か資金が無いので、過剰リスクは確認できません');
+    expect(r.guard).toBeNull();
+  });
+});
+
+function view2(plan: PlanFacts) {
+  const draft = initialHoldDraft(plan);
+  return expand(
+    <PlanHoldView
+      plan={plan}
+      at={null}
+      draft={draft}
+      reading={readHold(draft, plan)}
+      remaining={0}
+      choice={null}
+      onUpdate={noop}
+      onStay={noop}
+      onChange={noop}
+    />,
+  );
+}

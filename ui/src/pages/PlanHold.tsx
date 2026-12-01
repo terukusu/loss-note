@@ -4,7 +4,7 @@
 // - ガード: ［思いとどまる］ はすぐ押せる・［それでも変える］ は 30 秒たってから（残りの秒数）。どちらも保存しない（要求を送らない）
 // - 記憶が空（入る前の計算に答えが出ていない・再読み込み・ログアウトの後）なら案内と入る前の計算への行だけ
 // PlanHold はタブの記憶と時計を持つ hook の層、描画は hook を持たない PlanHoldView（計算と文字は lib/hold-form.ts）
-import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { GUARD_WAIT_SECONDS, guardRemaining } from '../../../core/hold-guard';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { Button, RowLink } from '../components/Button';
@@ -49,6 +49,13 @@ export function PlanHold() {
   const [now, setNow] = useState(() => Date.now());
   const reading = plan && draft ? readHold(draft, plan) : null;
   const guardKey = choice === null ? (reading?.guard?.key ?? null) : null;
+  // 押したボタンはカードごと消えるので、結果の 1 行へフォーカスを移す（#7 のレビュー S2）
+  const chose = useRef(false);
+  useEffect(() => {
+    if (choice === null || !chose.current) return;
+    chose.current = false;
+    document.getElementById('hold-done')?.focus();
+  }, [choice]);
 
   // ガードの待ちの時計（鍵が替わったら数え直す・無くなったら止める）
   useEffect(() => {
@@ -84,11 +91,14 @@ export function PlanHold() {
       }}
       onStay={() => {
         if (plan && draft) setDraft(clearedHoldDraft(draft, plan));
+        chose.current = true;
         setChoice({ kind: 'stayed' });
       }}
       onChange={() => {
         const text = reading?.guard?.afterChange;
-        if (text) setChoice({ kind: 'changed', text });
+        if (!text) return;
+        chose.current = true;
+        setChoice({ kind: 'changed', text });
       }}
     />
   );
@@ -133,7 +143,7 @@ export function PlanHoldView(p: PlanHoldViewProps) {
               {p.choice ? choiceText(p.choice) : holdStatusText(p.reading)}
             </p>
             {p.choice ? (
-              <p class="card section hold__done" id="hold-done">
+              <p class="card section hold__done" id="hold-done" tabIndex={-1}>
                 {choiceText(p.choice)}
               </p>
             ) : p.reading.guard ? (
@@ -173,6 +183,13 @@ function PlanQuote({ quote, at }: { readonly quote: HoldQuote; readonly at: numb
         {at === null ? null : <p class="hold__at">{atText(at)}</p>}
       </div>
       <p class="hold__heading">{quote.heading}</p>
+      {/* 入る前の計画がすでに過剰リスク（許容リスクが 2% を超える口座の入れた数量など）なら段 B の印（#7 のレビュー B1） */}
+      {quote.over ? (
+        <p class="plan__warn plan__warn--break plan__over" id="hold-plan-over">
+          <JudgeBadge grade="B" />
+          <span>{quote.over}</span>
+        </p>
+      ) : null}
       <dl class="hold__rows">
         {quote.rows.map((r) => (
           <div class="hold__row" key={r.label}>

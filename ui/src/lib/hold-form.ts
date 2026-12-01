@@ -6,8 +6,11 @@ import {
   type GuardReason,
   type HoldChange,
   type HoldCheck,
+  type HoldPlan,
   holdCheck,
+  planOverRiskPct,
 } from '../../../core/hold-guard';
+import { OVER_RISK_PCT } from '../../../core/pnl';
 import type { Side, Timeframe } from '../../../core/trade';
 import { formatAmount, formatPct, formatPrice, formatQuantity, formatR } from './format';
 import type { PlanFacts } from './plan-form';
@@ -19,7 +22,7 @@ export type HoldKind = 'lc' | 'timeframe' | 'add';
 export const HOLD_TEXT = {
   title: '保有中の確認',
   lead: '変える前に、入る前に決めたことと増えるリスクを確認します。保存はしません。',
-  empty: '入る前の計算でイン・LC を入れると、ここで引用します',
+  empty: '入る前の計算でイン・LC（価格）を入れると、ここで引用します',
   emptyLink: '入る前の計算',
   planTitle: '入る前に決めたこと',
   quoteLead: 'あなたは入る前にこう書きました',
@@ -43,6 +46,9 @@ export const HOLD_TEXT = {
   changedLc: '決済の後の記録では「LC を動かしたか」に「広げた」と答えます',
   changedTf: '決済の後の記録では「時間足を変えたか」に「長い足へ」と答えます',
   quantitySuggested: '（適正の数量）',
+  quantityCapped: `（${OVER_RISK_PCT}% に収まる数量）`,
+  /** 数量か資金が無く、買い増しの過剰リスクを見られない（#7 のレビュー S1） */
+  overUnknown: '数量か資金が無いので、過剰リスクは確認できません',
 } as const;
 
 /** 待ちの間の ［それでも変える］ の文字 */
@@ -95,6 +101,27 @@ export interface HoldQuote {
   readonly rows: readonly QuoteRow[];
   /** 崩れの条件の一言（無ければ null） */
   readonly words: string | null;
+  /** 入る前の計画がすでに過剰リスク（2% 超え）なら「過剰リスク（3.0%）」。無ければ null */
+  readonly over: string | null;
+}
+
+/** 計画を core の HoldPlan に写す */
+function holdPlanOf(plan: PlanFacts): HoldPlan {
+  return {
+    side: plan.side,
+    entryPrice: plan.entry,
+    lc: plan.lc,
+    multiplier: plan.multiplier,
+    fx: plan.fx,
+    ...(plan.quantity === undefined ? {} : { quantity: plan.quantity }),
+    ...(plan.capitalYen === undefined ? {} : { capitalYen: plan.capitalYen }),
+  };
+}
+
+/** 入る前の計画の過剰リスクの言葉（判定の理由の言葉 + %）。過剰でなければ null */
+function planOverText(plan: PlanFacts): string | null {
+  const pct = planOverRiskPct(holdPlanOf(plan));
+  return pct === undefined ? null : `${BREACH_NAME.overRisk}（${formatPct(pct)}）`;
 }
 
 /** 入る前の 1R（額。数量が無ければ無し） */
@@ -119,7 +146,13 @@ export function holdQuote(plan: PlanFacts): HoldQuote {
   if (plan.quantity !== undefined) {
     rows.push({
       label: '数量',
-      value: `${formatQuantity(plan.quantity)}${plan.quantitySource === 'suggested' ? HOLD_TEXT.quantitySuggested : ''}`,
+      value: `${formatQuantity(plan.quantity)}${
+        plan.quantitySource === 'suggested'
+          ? HOLD_TEXT.quantitySuggested
+          : plan.quantitySource === 'capped'
+            ? HOLD_TEXT.quantityCapped
+            : ''
+      }`,
     });
     const r = oneRYen(plan);
     if (r !== undefined) rows.push({ label: '1R', value: amountPct(r, plan) });
@@ -129,6 +162,7 @@ export function holdQuote(plan: PlanFacts): HoldQuote {
     heading: `${plan.instrumentName} · ${plan.side}`,
     rows,
     words: plan.brokenCondition === '' ? null : plan.brokenCondition,
+    over: planOverText(plan),
   };
 }
 
@@ -220,15 +254,7 @@ function guardOf(change: HoldChange, c: HoldCheck): HoldGuard | null {
 
 /** 下書きを読む（打つたびに呼ぶ） */
 export function readHold(draft: HoldDraft, plan: PlanFacts): HoldReading {
-  const base = {
-    side: plan.side,
-    entryPrice: plan.entry,
-    lc: plan.lc,
-    multiplier: plan.multiplier,
-    fx: plan.fx,
-    ...(plan.quantity === undefined ? {} : { quantity: plan.quantity }),
-    ...(plan.capitalYen === undefined ? {} : { capitalYen: plan.capitalYen }),
-  };
+  const base = holdPlanOf(plan);
   let change: HoldChange;
   switch (draft.kind) {
     case 'lc': {
@@ -267,7 +293,20 @@ export function readHold(draft: HoldDraft, plan: PlanFacts): HoldReading {
     change.kind === 'add' && plan.quantity === undefined
       ? HOLD_TEXT.needQuantity
       : riskText(c, plan);
-  return { errors: {}, risk, note: guard ? null : HOLD_TEXT.noEffect, guard };
+  return { errors: {}, risk, note: guard ? null : noteOf(change, plan), guard };
+}
+
+/**
+ * ガードの無い変更の知らせ: 入る前の計画がすでに過剰リスクなら「判定には影響しません」と言わずにその 1 行（#7 のレビュー B1）、
+ * 買い増しで数量か資金が無ければ過剰リスクを見られない 1 行（S1）、ほかは「判定には影響しません」
+ */
+function noteOf(change: HoldChange, plan: PlanFacts): string {
+  const over = planOverText(plan);
+  if (over !== null) return `入る前の計画がすでに${over}です`;
+  if (change.kind === 'add' && (plan.quantity === undefined || plan.capitalYen === undefined)) {
+    return HOLD_TEXT.overUnknown;
+  }
+  return HOLD_TEXT.noEffect;
 }
 
 /** 読み上げの短い要約（打つたびに変わる 1 文。ガードの中の押せるものは含めない） */

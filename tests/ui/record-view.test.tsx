@@ -954,6 +954,16 @@ describe('#171: 「なし」で止まった LC の欄を押すと「なし」を
     expect(numberFieldKeyOf({ key: 'Enter' }, { locked: false, onEnter: false })).toBeNull();
     expect(numberFieldKeyOf({ key: '9' }, { locked: false, onEnter: true })).toBeNull();
     expect(unlockKeyOf({ key: 'Enter', keyCode: 229 })).toBeNull();
+    // #353 の例 14・レビュー B1: LC の欄の ⌘ / Ctrl + Enter は次の欄へ移らない（殻の近道の ［記録する］ へ素通し）
+    expect(
+      numberFieldKeyOf({ key: 'Enter', ctrlKey: true }, { locked: false, onEnter: true }),
+    ).toBeNull();
+    expect(
+      numberFieldKeyOf({ key: 'Enter', metaKey: true }, { locked: false, onEnter: true }),
+    ).toBeNull();
+    expect(
+      numberFieldKeyOf({ key: 'Enter', metaKey: true }, { locked: true, onEnter: true }),
+    ).toBeNull();
   });
 
   it('#172: 一言の欄は「完了」。決定キーでフォーカスを外し（送信しない）、変換の確定では外さない', () => {
@@ -983,6 +993,9 @@ describe('#171: 「なし」で止まった LC の欄を押すと「なし」を
     expect(press({ isComposing: true })).toEqual({ prevented: false, blurred: 0 });
     expect(press({ keyCode: 229 })).toEqual({ prevented: false, blurred: 0 });
     expect(press({ key: 'a' })).toEqual({ prevented: false, blurred: 0 });
+    // #353 の例 14・レビュー B1: ⌘ / Ctrl + Enter は欄の決定キーにしない（殻の近道の ［記録する］ へ素通し）
+    expect(press({ ctrlKey: true })).toEqual({ prevented: false, blurred: 0 });
+    expect(press({ metaKey: true })).toEqual({ prevented: false, blurred: 0 });
   });
 
   it('［なし］ のトグルは今のまま（押した状態・押すと外す）', () => {

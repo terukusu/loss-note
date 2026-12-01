@@ -335,3 +335,18 @@ export function shouldInterceptClick(e: ClickLike): boolean {
     !e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
   );
 }
+
+/** ナビの並びの項目（行き先のタブか、真ん中の ［＋ 記録］） */
+export type NavSlot = Tab | 'record';
+
+/**
+ * ナビの DOM の並び = Tab の順（#353・#134 のレビュー N1）: 広い形は ［＋ 記録する］ を行き先の上に置くので、見た目と同じく最初に
+ * Tab が届く。縦・横は真ん中（ホーム → 取引 → ［＋ 記録］ → 振り返り → 設定）。無い（描く前・テスト）は縦
+ */
+export function navOrderOf(
+  form: 'compact' | 'landscape' | 'wide' | null | undefined,
+): readonly NavSlot[] {
+  return form === 'wide'
+    ? ['record', 'home', 'trades', 'review', 'settings']
+    : ['home', 'trades', 'record', 'review', 'settings'];
+}

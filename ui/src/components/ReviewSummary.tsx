@@ -63,6 +63,11 @@ export interface ReviewSlot {
    * （振り返りのタブの hook は必ず渡す）
    */
   readonly trailHref?: (filter: TrailFilter) => string;
+  /**
+   * 2 列（#353。横・広いの振り返りのタブ。review-view.ts の reviewCols）: 左 = いくらと「数で見る」の表（開いたまま）、右 = 率と
+   * 内訳・なぜ・次は。「数で見る ›」の行は出さない。無ければ 1 列（列の箱は display: contents）
+   */
+  readonly cols?: boolean;
 }
 
 /** 見出しの前の記号（差あり = 崩れの △、差 0 = 計画どおりの ○、差 0 だが曲線の外の取引あり = 極悪の ×） */
@@ -78,7 +83,7 @@ export const TABLE_ID = 'review-table';
 export function ReviewSection(p: ReviewSlot) {
   const m = p.model;
   return (
-    <div class="review">
+    <div class={p.cols ? 'review review--cols' : 'review'}>
       {/* 貼り付くのは 5 つの選択肢の行だけ */}
       <div class="review__period-bar">
         <PeriodSegment
@@ -218,33 +223,55 @@ function FlowContent(p: ReviewSlot & { readonly shown: Shown }) {
   const { m, insight } = p.shown;
   if (m.empty) return <ReviewContent {...p} m={m} />;
   const off = offCount(m);
+  // 2 列の間は表が左に見えているので「数で見る ›」を出さない（#353）
+  const tableRow = m.rows.length > 0 && !p.cols;
   return (
+    // 列の箱（#353）: 縦の形は display: contents（並びは今の 1 本の流れのまま）
     <>
-      <ReviewContent {...p} m={m} />
-      {insight && !insight.empty ? (
-        <>
-          <WhyCard m={insight} why={p.why ?? 'emotion'} onWhy={p.onWhy} trailHref={p.trailHref} />
-          {insight.streak ? <StreakCard s={insight.streak} trailHref={p.trailHref} /> : null}
-        </>
-      ) : null}
-      {(p.trailHref && off > 0) || m.rows.length > 0 ? (
-        <div class="review__more review__which">
-          {p.trailHref && off > 0 ? (
-            <RowLink href={p.trailHref({ kind: 'off' })} meta={`${off} 件`}>
-              {OFF_LINK}
-            </RowLink>
-          ) : null}
-          {m.rows.length > 0 ? <RowLink href={p.tableHref}>数で見る</RowLink> : null}
-        </div>
-      ) : null}
-      {insight && !insight.empty && insight.next ? (
-        <NextCard n={insight.next} trailHref={p.trailHref} />
-      ) : null}
+      <div class="review__main">
+        <ReviewContent {...p} m={m} which="cost" />
+        {p.cols && m.rows.length > 0 ? (
+          <section
+            class="card section review__card review__tablecard"
+            aria-labelledby={`${TABLE_ID}-title`}
+          >
+            <h2 class="review__label" id={`${TABLE_ID}-title`}>
+              数で見る
+            </h2>
+            <ReviewTable m={m} />
+          </section>
+        ) : null}
+      </div>
+      <div class="review__side">
+        <ReviewContent {...p} m={m} which="rate" />
+        {insight && !insight.empty ? (
+          <>
+            <WhyCard m={insight} why={p.why ?? 'emotion'} onWhy={p.onWhy} trailHref={p.trailHref} />
+            {insight.streak ? <StreakCard s={insight.streak} trailHref={p.trailHref} /> : null}
+          </>
+        ) : null}
+        {(p.trailHref && off > 0) || tableRow ? (
+          <div class="review__more review__which">
+            {p.trailHref && off > 0 ? (
+              <RowLink href={p.trailHref({ kind: 'off' })} meta={`${off} 件`}>
+                {OFF_LINK}
+              </RowLink>
+            ) : null}
+            {tableRow ? <RowLink href={p.tableHref}>数で見る</RowLink> : null}
+          </div>
+        ) : null}
+        {insight && !insight.empty && insight.next ? (
+          <NextCard n={insight.next} trailHref={p.trailHref} />
+        ) : null}
+      </div>
     </>
   );
 }
 
-function ReviewContent(p: ReviewSlot & { readonly m: ReviewModel }) {
+/** which = 描くカード（いくら = cost・率と内訳 = rate。無ければ両方。#353 の 2 列で左右に分ける） */
+function ReviewContent(
+  p: ReviewSlot & { readonly m: ReviewModel; readonly which?: 'cost' | 'rate' },
+) {
   const m = p.m;
   if (m.empty) {
     return (
@@ -263,96 +290,104 @@ function ReviewContent(p: ReviewSlot & { readonly m: ReviewModel }) {
   const gap = m.review.cost < 0;
   const h = m.headline;
   const dense = curveDense(m.curve.length);
+  const cost = p.which !== 'rate';
+  const rate = p.which !== 'cost';
   return (
     <>
-      <section
-        class="card section review__card review__costcard"
-        aria-labelledby="review-cost-title"
-      >
-        <h2 class="sr-only" id="review-cost-title">
-          規律コスト
-        </h2>
-        <div class="review__head">
-          {h ? (
-            // 主役は崩れで失った R（規律コスト）。数は無色、状態は前の記号の形（○ △ ×）と段の色で。数字の段 display（56px）は
-            // 振り返りの規律コストの見出しだけ（#228・C60・#236・C62）
-            <p class={`review__headline review__headline--${h.kind}`}>
-              <Icon name={HEADLINE_SYMBOL[h.kind]} class="review__headmark" />
-              <span class="review__lead">{h.lead}</span> <TierNum text={h.value} tier="display" />
-              <InfoTip term="disciplineCost" size="sm" />
-            </p>
-          ) : null}
-          <p class="review__subline">{m.subline}</p>
-        </div>
-        <div class="review__curve">
-          {m.curve.length === 0 || !m.curveDates ? (
-            <p class="review__note">{NO_CURVE}</p>
-          ) : (
-            <>
-              <DisciplineCurve
-                curve={m.curve}
-                firstDate={m.curveDates.first}
-                lastDate={m.curveDates.last}
-              />
-              <div aria-hidden="true">
-                <CurveLegend gap={gap} dense={dense} />
-              </div>
-            </>
-          )}
-          {m.noGapText ? <p class="review__note">{m.noGapText}</p> : null}
-        </div>
-      </section>
-      <section
-        class="card section review__card review__ratecard"
-        aria-labelledby="review-rate-title"
-      >
-        <div class="review__ratehead">
-          <h2 class="review__label" id="review-rate-title">
-            計画どおり率
-            <InfoTip term="planRate" size="sm" />
+      {cost ? (
+        <section
+          class="card section review__card review__costcard"
+          aria-labelledby="review-cost-title"
+        >
+          <h2 class="sr-only" id="review-cost-title">
+            規律コスト
           </h2>
-          {m.rateText === null ? null : <p class="review__sub review__nowrap">{m.rateCountText}</p>}
-        </div>
-        <p class="review__value">
-          {m.rateText === null ? (
-            <span class="review__missing">{m.rateMissingText}</span>
-          ) : (
-            <TierNum text={m.rateText} tier="title" />
-          )}
-        </p>
-        {m.rateText === null ? <p class="review__sub">{m.rateCountText}</p> : null}
-        <div class="review__mix">
-          <h3 class="sr-only">判定の内訳</h3>
-          <svg class="review__bar" aria-hidden="true" focusable="false">
-            {m.bar.map((b) => (
-              <rect
-                key={b.key}
-                class={`review__seg review__seg--${b.tier}`}
-                x={`${(b.x * 100).toFixed(3)}%`}
-                width={`${Math.max(0, b.width * 100 - 0.8).toFixed(3)}%`}
-                y="0"
-                height="100%"
-                rx="3"
-              />
-            ))}
-          </svg>
-          <ul class="review__legend" aria-label="判定の内訳">
-            {m.legend.map((l) => (
-              <li key={l.key} class={`review__legend-item review__legend-item--${l.tier}`}>
-                <Icon name={l.symbol} class="review__mark" />
-                <span>{l.label}</span>
-                <span class="review__count">{l.count}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        {m.luckText || m.noRText ? (
-          <ul class="review__notes">
-            {m.luckText ? <li>{m.luckText}</li> : null}
-            {m.noRText ? <li>{m.noRText}</li> : null}
-          </ul>
-        ) : null}
-      </section>
+          <div class="review__head">
+            {h ? (
+              // 主役は崩れで失った R（規律コスト）。数は無色、状態は前の記号の形（○ △ ×）と段の色で。数字の段 display（56px）は
+              // 振り返りの規律コストの見出しだけ（#228・C60・#236・C62）
+              <p class={`review__headline review__headline--${h.kind}`}>
+                <Icon name={HEADLINE_SYMBOL[h.kind]} class="review__headmark" />
+                <span class="review__lead">{h.lead}</span> <TierNum text={h.value} tier="display" />
+                <InfoTip term="disciplineCost" size="sm" />
+              </p>
+            ) : null}
+            <p class="review__subline">{m.subline}</p>
+          </div>
+          <div class="review__curve">
+            {m.curve.length === 0 || !m.curveDates ? (
+              <p class="review__note">{NO_CURVE}</p>
+            ) : (
+              <>
+                <DisciplineCurve
+                  curve={m.curve}
+                  firstDate={m.curveDates.first}
+                  lastDate={m.curveDates.last}
+                />
+                <div aria-hidden="true">
+                  <CurveLegend gap={gap} dense={dense} />
+                </div>
+              </>
+            )}
+            {m.noGapText ? <p class="review__note">{m.noGapText}</p> : null}
+          </div>
+        </section>
+      ) : null}
+      {rate ? (
+        <section
+          class="card section review__card review__ratecard"
+          aria-labelledby="review-rate-title"
+        >
+          <div class="review__ratehead">
+            <h2 class="review__label" id="review-rate-title">
+              計画どおり率
+              <InfoTip term="planRate" size="sm" />
+            </h2>
+            {m.rateText === null ? null : (
+              <p class="review__sub review__nowrap">{m.rateCountText}</p>
+            )}
+          </div>
+          <p class="review__value">
+            {m.rateText === null ? (
+              <span class="review__missing">{m.rateMissingText}</span>
+            ) : (
+              <TierNum text={m.rateText} tier="title" />
+            )}
+          </p>
+          {m.rateText === null ? <p class="review__sub">{m.rateCountText}</p> : null}
+          <div class="review__mix">
+            <h3 class="sr-only">判定の内訳</h3>
+            <svg class="review__bar" aria-hidden="true" focusable="false">
+              {m.bar.map((b) => (
+                <rect
+                  key={b.key}
+                  class={`review__seg review__seg--${b.tier}`}
+                  x={`${(b.x * 100).toFixed(3)}%`}
+                  width={`${Math.max(0, b.width * 100 - 0.8).toFixed(3)}%`}
+                  y="0"
+                  height="100%"
+                  rx="3"
+                />
+              ))}
+            </svg>
+            <ul class="review__legend" aria-label="判定の内訳">
+              {m.legend.map((l) => (
+                <li key={l.key} class={`review__legend-item review__legend-item--${l.tier}`}>
+                  <Icon name={l.symbol} class="review__mark" />
+                  <span>{l.label}</span>
+                  <span class="review__count">{l.count}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          {m.luckText || m.noRText ? (
+            <ul class="review__notes">
+              {m.luckText ? <li>{m.luckText}</li> : null}
+              {m.noRText ? <li>{m.noRText}</li> : null}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
     </>
   );
 }

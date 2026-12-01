@@ -27,9 +27,9 @@ import {
 import { currencyLockedText, unitOf } from '../lib/currency';
 import { formatDateTime } from '../lib/datetime';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
+import { SettingsChangedContext } from '../lib/form-context';
 import { formatAmount } from '../lib/format';
 import { notePress, takeSubmit } from '../lib/keyboard-reveal';
-import { NavigatorContext } from '../lib/router';
 import {
   ACCOUNT_FIELD_ID,
   ADD_ACCOUNT_ID,
@@ -46,7 +46,7 @@ import {
 import { allowanceText, historyRows } from '../lib/settings-form';
 import { ACCOUNTS_INFO, ACCOUNTS_LEAD_SET, accountsLead } from '../lib/settings-menu';
 import type { SheetDismiss } from '../lib/sheet';
-import { backTargetOf } from './TradeDetail';
+import { settingsBackOf, useSettingsBack } from './Settings';
 import '../styles/settings.css';
 
 /** 口座の編集・追加の下のシートの ID */
@@ -68,9 +68,10 @@ export const forceOf = (reason: SheetDismiss) => reason === 'back' || reason ===
 
 /** controller を作って購読する（画面を開くたびに作り直す。下書きは画面を離れると消える） */
 export function SettingsAccounts() {
-  const nav = useContext(NavigatorContext);
   const controller = useMemo<SettingsController>(() => createSettingsController({ api }), []);
   const [state, setState] = useState<SettingsState>(controller.getState());
+  // 設定の分割の右で保存したら左の一覧へ知らせる（#353 レビュー B2。1 列は null）
+  const changed = useContext(SettingsChangedContext);
   useEffect(() => {
     const off = controller.subscribe(setState);
     void controller.load();
@@ -79,14 +80,15 @@ export function SettingsAccounts() {
   return (
     <SettingsAccountsView
       state={state}
-      back={backTargetOf(nav, '/settings')}
+      back={useSettingsBack()}
       onOpenAccount={controller.openAccount}
       onCloseAccount={controller.closeAccount}
       onAccount={controller.updateAccount}
       onSaveAccount={() => {
-        void controller
-          .saveAccount()
-          .then(() => focusSoon(focusAfter('account', controller.getState())));
+        void controller.saveAccount().then(() => {
+          changed?.();
+          focusSoon(focusAfter('account', controller.getState()));
+        });
       }}
       onReload={() => {
         void controller.load();
@@ -102,7 +104,7 @@ export function SettingsAccounts() {
 export interface SettingsAccountsViewProps {
   readonly state: SettingsState;
   /** 上の帯の「‹ 前の画面」（無ければ「‹ 設定」で設定へのリンク） */
-  readonly back?: BackTarget;
+  readonly back?: BackTarget | null;
   /** 口座の行（id）・[＋ 口座を追加]（null） */
   readonly onOpenAccount: (id: string | null) => void;
   /** シートを閉じる（force = 保存中でも。シートが先に閉じたとき） */
@@ -116,7 +118,7 @@ export interface SettingsAccountsViewProps {
 
 export function SettingsAccountsView(p: SettingsAccountsViewProps) {
   const { state } = p;
-  const back: BackTarget = p.back ?? { label: '設定', href: '/settings' };
+  const back = settingsBackOf(p.back);
   const ed = state.account;
   const notice = state.notice?.area === 'accounts' ? state.notice : null;
   const rec = ed && ed.id !== null ? (state.accounts.find((a) => a.id === ed.id) ?? null) : null;

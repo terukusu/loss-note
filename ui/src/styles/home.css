@@ -521,10 +521,50 @@
    入らないことから決めた。iPhone SE（375×667）や Safari のツールバーで窓が 650〜700px になるときは縦に送る（9.4 の目標の外。
    コードレビュー N5） */
 @media (max-height: 819.98px) {
-  .homerecent__item:nth-child(n + 3),
-  .home:has(.homedraft) .homerecent__item:nth-child(n + 2) {
+  :root:not([data-form="landscape"], [data-form="wide"]) .homerecent__item:nth-child(n + 3),
+  :root:not([data-form="landscape"], [data-form="wide"])
+    .home:has(.homedraft)
+    .homerecent__item:nth-child(n + 2) {
     display: none;
   }
+}
+
+/* ── 2 列（#353。横・広いの形。設計書 9.2 のホーム・C103）: 見出しと書きかけの行は 2 列の上、左 = 直近の流れと今月の規律、
+   右 = 直近の取引（横 4 件・広い 8 件。件数は home-view.ts の homeLayoutOf）。縦の形は列の箱を display: contents にして、
+   今の 1 列の並び（流れ → 今月 → 直近）のまま。左右の列はそれぞれ列の幅のコンテナ（col） */
+.home__cols,
+.home__main,
+.home__side {
+  display: contents;
+}
+
+.home--cols .home__cols {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  align-items: start;
+  gap: var(--sp-6);
+}
+
+.home--cols :is(.home__main, .home__side) {
+  container: col / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+:root[data-form="landscape"] .home--cols .home__cols {
+  gap: var(--sp-4);
+}
+
+:root[data-form="landscape"] .home--cols :is(.home__main, .home__side) {
+  gap: var(--sp-3);
+}
+
+/* 広い形の今月の規律の大きな曲線（目盛り・札は置かない。数は 2 つの数字と振り返りのタブ） */
+.minicurve--large {
+  height: 160px;
+  margin-block-start: var(--sp-2);
 }
 
 /* 広い形は左のサイドバー・レールに印（サイドバーは名前も）があるので、ホームの見出しの印と名前は見せず、日付だけを見せる（2 回

@@ -17,6 +17,7 @@ import {
   reviewPeriod,
 } from '../../../core/review';
 import { badgeModel, type Tier, type TierSymbol } from './badge';
+import type { FormFactor } from './form-factor';
 import { formatDay, formatR, formatRate } from './format';
 import { type MetricsModel, metricItemOf, metricsModel } from './metrics-view';
 import type { PeriodRange } from './period';
@@ -357,4 +358,12 @@ export function reviewModelFor(
     groups: state.groups,
     groupMembers: state.groupMembers,
   });
+}
+
+/**
+ * 振り返りのタブを 2 列にする形か（#353。横・広い。設計書 9.2 の振り返り・C103）: 左 = いくら（規律コストと曲線）と「数で見る」の表
+ * （開いたまま）、右 = 計画どおり率と内訳・なぜ・連勝の後・崩れの取引・次は。2 列の間は「数で見る ›」の行を出さない
+ */
+export function reviewCols(form: FormFactor | null | undefined): boolean {
+  return form === 'landscape' || form === 'wide';
 }

@@ -7,6 +7,7 @@ import {
   compactRowModel,
   HOME_RECENT,
   homeDate,
+  homeLayoutOf,
   type MonthSlot,
   monthCard,
   monthHrefAt,
@@ -94,7 +95,10 @@ const ready = (trades: readonly StoredTrade[]): TradesState => ({
   more: 'done',
 });
 
-function home(trades: readonly StoredTrade[], extra: { draft?: boolean } = {}) {
+function home(
+  trades: readonly StoredTrade[],
+  extra: { draft?: boolean; form?: 'compact' | 'landscape' | 'wide' } = {},
+) {
   return expand(
     <HomeView
       state={ready(trades)}
@@ -105,6 +109,7 @@ function home(trades: readonly StoredTrade[], extra: { draft?: boolean } = {}) {
       today={homeDate(REVIEW_NOW)}
       month={slotOf(trades)}
       draft={extra.draft ?? false}
+      {...(extra.form ? { form: extra.form } : {})}
     />,
   );
 }
@@ -313,5 +318,49 @@ describe('今月の規律の行き先は押した時点で決める（#142 の�
     expect(monthHrefAt(at(2026, 11, 19, 23), at(2026, 11, 20, 7))).toBe(
       '/review?period=custom&from=2026-11-01&to=2026-11-19',
     );
+  });
+});
+
+describe('横・広いの 2 列（#353 の R1・R2・例 1〜4）', () => {
+  it('homeLayoutOf: 縦 = 1 列・3 件・小さな曲線 / 横 = 2 列・4 件・曲線なし / 広い = 2 列・8 件・大きな曲線', () => {
+    expect(homeLayoutOf('compact')).toEqual({ cols: false, recent: 3, curve: 'mini' });
+    expect(homeLayoutOf(null)).toEqual({ cols: false, recent: 3, curve: 'mini' });
+    expect(homeLayoutOf('landscape')).toEqual({ cols: true, recent: 4, curve: 'none' });
+    expect(homeLayoutOf('wide')).toEqual({ cols: true, recent: 8, curve: 'large' });
+    // 読むのは先頭 10 件（HOME_LIMIT）なので、どの形もそれ以下
+    for (const f of ['compact', 'landscape', 'wide'] as const)
+      expect(homeLayoutOf(f).recent).toBeLessThanOrEqual(10);
+  });
+
+  const cols = (tree: Node[]) => ({
+    main: all(tree, hasClass('home__main')).length,
+    side: all(tree, hasClass('home__side')).length,
+    rows: all(tree, hasClass('homerow')).length,
+    mini: all(tree, (e) => e.props.class === 'minicurve').length,
+    large: all(tree, hasClass('minicurve--large')).length,
+    home: all(tree, (e) => e.props.class === 'home home--cols').length,
+  });
+
+  it('例 1: 縦は今のまま（2 列の印なし・3 件・小さな曲線）。列の箱は流れ・今月の規律 / 直近の順', () => {
+    const tree = home(S1);
+    expect(cols(tree)).toEqual({ main: 1, side: 1, rows: 3, mini: 1, large: 0, home: 0 });
+    const main = all(tree, hasClass('home__main'))[0] as El;
+    expect(all([main], hasClass('streak')).length + all([main], hasClass('homemonth')).length).toBe(
+      2,
+    );
+    expect(all([all(tree, hasClass('home__side'))[0] as El], hasClass('homerecent'))).toHaveLength(
+      1,
+    );
+  });
+
+  it('例 2: 横は 2 列・直近 4 件・曲線なし（2 つの数字は残る）', () => {
+    const tree = home(S1, { form: 'landscape' });
+    expect(cols(tree)).toEqual({ main: 1, side: 1, rows: 4, mini: 0, large: 0, home: 1 });
+    expect(text(all(tree, hasClass('homemonth__label')))).toBe('計画どおり率規律コスト');
+  });
+
+  it('例 3・4: 広いは 2 列・大きな曲線・直近は最大 8 件（S1 は 7 件なので 7 行。空の行を足さない）', () => {
+    const tree = home(S1, { form: 'wide' });
+    expect(cols(tree)).toEqual({ main: 1, side: 1, rows: 7, mini: 0, large: 1, home: 1 });
   });
 });

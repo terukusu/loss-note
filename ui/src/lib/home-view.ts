@@ -5,6 +5,7 @@
 // 成績は R と % だけ（円を出さない。P2・P3）
 import { type CurvePoint, MIN_JUDGED_FOR_RATE } from '../../../core/review';
 import type { Tier, TierSymbol } from './badge';
+import type { FormFactor } from './form-factor';
 import { splitNumUnit } from './num-tier';
 import type { PeriodRange, PeriodSelection } from './period';
 import { monthSelection, reviewHref, ymdOf, ymdText } from './period';
@@ -15,6 +16,24 @@ import type { TradeRow } from './trade-view';
 
 /** ホームに並べる直近の取引の件数（入らない高さでは 3 件目から CSS で隠す。9.4） */
 export const HOME_RECENT = 3;
+
+/** 今月の規律の曲線の出し方: 縦 = 小さな曲線・横 = 出さない（高さ 400px 前後に 2 つの数字だけ）・広い = 大きな曲線 */
+export type HomeCurve = 'mini' | 'none' | 'large';
+
+/** 形ごとのホームの並び（#353・設計書 9.2 のホーム・C103）。cols = 2 列（左 = 直近の流れと今月の規律・右 = 直近の取引） */
+export interface HomeLayout {
+  readonly cols: boolean;
+  readonly recent: number;
+  readonly curve: HomeCurve;
+}
+
+/** 形 → ホームの並び（無い = 描く前・テストは縦）。読むのは先頭 HOME_LIMIT（10）件なので、件数はそれ以下 */
+export function homeLayoutOf(form: FormFactor | null | undefined): HomeLayout {
+  if (form === 'landscape') return { cols: true, recent: 4, curve: 'none' };
+  if (form === 'wide') return { cols: true, recent: 8, curve: 'large' };
+  return { cols: false, recent: HOME_RECENT, curve: 'mini' };
+}
+
 export const MONTH_TITLE = '今月の規律';
 export const MONTH_EMPTY = '今月の取引はまだありません';
 export const MONTH_ONLY_IMPORTS = '今月の取引は取り込んだものだけです';

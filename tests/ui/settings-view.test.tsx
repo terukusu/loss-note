@@ -23,7 +23,12 @@ import {
   ACCOUNTS_LEAD_SET,
   settingsMenu,
 } from '../../ui/src/lib/settings-menu';
-import { Settings, SettingsLinks, SettingsLinksView } from '../../ui/src/pages/Settings';
+import {
+  Settings,
+  SettingsLinks,
+  SettingsLinksView,
+  settledChoices,
+} from '../../ui/src/pages/Settings';
 import {
   ACCOUNT_SHEET_ID,
   SettingsAccountsView,
@@ -201,7 +206,7 @@ describe('設定の根（#133 の AC-1）', () => {
 
   it('大きな題「設定」の下に説明の文が無い。口座・記録の区切り → 表示 → アプリ → アカウントの順', () => {
     const kids = root().props.children as VNode[];
-    expect(kids.map((c) => c?.type).indexOf(SettingsLinks)).toBe(1);
+    expect(kids.map((c) => c?.type as unknown).indexOf(SettingsLinks)).toBe(1);
     const tree = rootTree();
     expect(all(tree, (e) => cls(e).includes('pagehead__desc'))).toEqual([]);
     expect(text(all(tree, (e) => e.type === 'h1'))).toBe('設定');
@@ -936,5 +941,16 @@ describe('銘柄の画面の「同じ銘柄として数える」（#140 の AC-5
     expect(text(byId(unset, 'settings-inst-group') ?? NONE)).toBe(
       '価格の通貨を選ぶと、同じ原資産の銘柄とまとめて数えます',
     );
+  });
+});
+
+describe('設定の分割で右が保存したか（#353 レビュー B2）', () => {
+  const ready = (saved: string[], sending = false) =>
+    ({ phase: 'ready', hidden: saved, saved, sending, error: null }) as never;
+  it('保存できた集合が替わったときだけ（読み込み・同じ集合・並びだけの違いは数えない）', () => {
+    expect(settledChoices(ready([]), ready(['fear']))).toBe(true);
+    expect(settledChoices(ready(['a', 'b']), ready(['b', 'a']))).toBe(false);
+    expect(settledChoices({ phase: 'loading' }, ready(['fear']))).toBe(false);
+    expect(settledChoices(ready(['fear']), ready(['fear'], true))).toBe(false);
   });
 });

@@ -10,7 +10,7 @@
 // 決定キー（#172）: onEnter を渡した欄は、止まっていない間の Enter（変換の確定を除く）で既定の送信を止めて呼ぶ。止まった欄の
 // Enter は「外す」（#171）が先（外れた後の Enter が onEnter）。キーの振り分けは純関数 numberFieldKeyOf
 import type { ComponentChildren } from 'preact';
-import { isEnterCommit, isImeKey } from '../lib/keyboard';
+import { isCommandEnter, isEnterCommit, isImeKey } from '../lib/keyboard';
 import { FieldLabelText } from './FieldLabelText';
 
 export interface NumberFieldProps {
@@ -70,6 +70,8 @@ export function numberFieldKeyOf(
   at: { readonly locked: boolean; readonly onEnter: boolean },
 ): 'press' | 'type' | 'enter' | null {
   if (at.locked) return unlockKeyOf(e);
+  // ⌘ / Ctrl + Enter は欄の決定キーにしない（殻の近道の記録する・保存へ素通し。#353）
+  if (isCommandEnter(e.key, e.ctrlKey === true, e.metaKey === true)) return null;
   if (at.onEnter && isEnterCommit(e.key, e.isComposing ?? false, e.keyCode ?? 0)) return 'enter';
   return null;
 }

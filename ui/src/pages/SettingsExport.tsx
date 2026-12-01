@@ -4,7 +4,7 @@
 // - 書き出している間はどちらのボタンも押せない（二重に送らない）。終わった文は role="status"、失敗は role="alert"
 //   （ログインが切れたら ［もう一度ログイン］）
 // SettingsExport は controller を持つ hook の層、描画は hook を持たない SettingsExportView
-import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { Button } from '../components/Button';
@@ -15,12 +15,10 @@ import {
   type ExportState,
 } from '../lib/export-controller';
 import { EXPORT_TEXT, type ExportKind } from '../lib/export-data';
-import { NavigatorContext } from '../lib/router';
-import { backTargetOf } from './TradeDetail';
+import { settingsBackOf, useSettingsBack } from './Settings';
 import '../styles/settings.css';
 
 export function SettingsExport() {
-  const nav = useContext(NavigatorContext);
   const controller = useMemo<ExportController>(
     () => createExportController({ api, save: saveTextFile }),
     [],
@@ -29,7 +27,7 @@ export function SettingsExport() {
   useEffect(() => controller.subscribe(setState), [controller]);
   return (
     <SettingsExportView
-      back={backTargetOf(nav, '/settings')}
+      back={useSettingsBack()}
       state={state}
       onExport={(kind) => void controller.run(kind)}
       onRelogin={() => void signOutActive()}
@@ -38,7 +36,7 @@ export function SettingsExport() {
 }
 
 export interface SettingsExportViewProps {
-  readonly back?: BackTarget;
+  readonly back?: BackTarget | null;
   readonly state: ExportState;
   readonly onExport: (kind: ExportKind) => void;
   readonly onRelogin: () => void;
@@ -57,7 +55,7 @@ export function SettingsExportView({ back, state, onExport, onRelogin }: Setting
   const busy = state.phase === 'busy';
   return (
     <>
-      <TopBar back={back ?? { label: '設定', href: '/settings' }} title={EXPORT_TEXT.title} />
+      <TopBar back={settingsBackOf(back)} title={EXPORT_TEXT.title} />
       <ul class="setlist setexport">
         {OPTIONS.map((o) => (
           <li key={o.kind} class="setlist__item setexport__option">

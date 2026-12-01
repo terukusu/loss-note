@@ -13,7 +13,7 @@ import {
   TAP,
   waitReady,
 } from '../base.mjs';
-import { installFakeApi } from '../fixtures.mjs';
+import { installFakeApi, REVIEW_STREAK } from '../fixtures.mjs';
 import { sheetBox, toReview } from '../helpers.mjs';
 
 /**
@@ -755,5 +755,360 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
+  });
+
+  /** 広い・横の形の文脈（偽の記録の API の指定つき。#353） */
+  const wideContext = async (w, h, fakeOpts = {}) => {
+    const c = await browser.newContext({
+      viewport: { width: w, height: h },
+      storageState: signedIn,
+      reducedMotion: 'reduce',
+      hasTouch: h < 500,
+    });
+    await setupContext(c, 'dark');
+    const fake = await installFakeApi(c, fakeOpts);
+    const p = await c.newPage();
+    const errors = [];
+    p.on('pageerror', (e) => errors.push(e.message));
+    return { c, p, fake, errors };
+  };
+
+  // FF12（#353 AC-1・AC-2・AC-3・KEEP-1）: ホームと振り返りの 2 列。取引 15 件で、横 844×390 = 左右の列・直近 4 件・曲線なし、
+  // 広い 1440×900・1280×800 = 直近 8 件・小さな曲線なし（曲線は大きい形だけ）・縦のスクロール 0。振り返り（7 日）は左にいくらと
+  // 表（15 行）・右に率となぜ・「数で見る ›」なし。縦 390×844 は今のまま（3 件・表なし・「数で見る ›」あり）。どれも横スクロール 0
+  await check('FF12', async () => {
+    const out = [];
+    for (const [w, h, rows, cols] of [
+      [844, 390, 4, true],
+      [1280, 800, 8, true],
+      [1440, 900, 8, true],
+      [390, 844, 3, false],
+    ]) {
+      const { c, p, errors } = await wideContext(w, h, { trades: REVIEW_STREAK });
+      const where = `${w}x${h}`;
+      try {
+        await p.goto(`${base}/`);
+        await waitReady(p, 'ホーム');
+        await p.locator('a.homerow').first().waitFor({ timeout: 15000 });
+        await settle(p);
+        const hm = await p.evaluate(() => {
+          const r = (q) => document.querySelector(q)?.getBoundingClientRect() ?? null;
+          const main = r('.home__main');
+          const side = r('.home__side');
+          return {
+            cols: !!document.querySelector('.home--cols'),
+            sideRight: main && side ? side.left >= main.right - 0.5 : false,
+            rows: [...document.querySelectorAll('a.homerow')].filter((a) => a.offsetParent !== null)
+              .length,
+            mini: document.querySelectorAll('.minicurve:not(.minicurve--large)').length,
+            over: document.documentElement.scrollWidth - window.innerWidth,
+            scroll: document.documentElement.scrollHeight - window.innerHeight,
+          };
+        });
+        expectEq(hm.cols, cols, `${where} ホームの 2 列`);
+        if (cols && !hm.sideRight) throw new Error(`${where}: 直近の取引が右の列に無い`);
+        expectEq(hm.rows, rows, `${where} ホームの直近の行`);
+        if (cols) expectEq(hm.mini, 0, `${where} 小さな曲線`);
+        expectEq(hm.over <= 0, true, `${where} ホームの横スクロール ${hm.over}px`);
+        if (w >= 1024 && hm.scroll > 0)
+          throw new Error(`${where}: ホームの縦のスクロール ${hm.scroll}px`);
+        await p.goto(`${base}/review?period=7d`);
+        await waitReady(p, '振り返り');
+        await p.locator('.review__costcard').first().waitFor({ timeout: 15000 });
+        await settle(p);
+        const rv = await p.evaluate(() => {
+          const r = (q) => document.querySelector(q)?.getBoundingClientRect() ?? null;
+          const cost = r('.review__costcard');
+          const rate = r('.review__ratecard');
+          return {
+            cols: !!document.querySelector('.review--cols'),
+            rateRight: cost && rate ? rate.left >= cost.right - 0.5 : false,
+            tableRows: document.querySelectorAll('.review__tablecard tbody tr').length,
+            tableLink: [...document.querySelectorAll('main a.rowlink')].filter((a) =>
+              a.textContent?.includes('数で見る'),
+            ).length,
+            over: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        });
+        expectEq(rv.cols, cols, `${where} 振り返りの 2 列`);
+        if (cols && !rv.rateRight) throw new Error(`${where}: 率のカードが右の列に無い`);
+        expectEq(rv.tableRows, cols ? REVIEW_STREAK.length : 0, `${where} 左の表の行`);
+        expectEq(rv.tableLink, cols ? 0 : 1, `${where} 「数で見る ›」`);
+        expectEq(rv.over <= 0, true, `${where} 振り返りの横スクロール ${rv.over}px`);
+        expectEq(errors.length, 0, `${where} のページのエラー`);
+        if (opts.shots) {
+          await p.screenshot({ path: join(opts.shots, `${where}-dark-form-review-cols.png`) });
+          await p.goto(`${base}/`);
+          await waitReady(p, 'ホーム');
+          await p.locator('a.homerow').first().waitFor({ timeout: 15000 });
+          await settle(p);
+          await p.screenshot({ path: join(opts.shots, `${where}-dark-form-home-cols.png`) });
+        }
+        out.push(`${where} ${cols ? '2 列' : '1 列'}・直近 ${rows}`);
+      } finally {
+        await c.close();
+      }
+    }
+    return out.join('・');
+  });
+
+  // FF13（#353 AC-4・AC-5・例 7〜10）: 広い 1440×900 の設定は分割（右 = 口座・‹ 設定なし）。「銘柄 ›」で積み・「心理のタグ ›」で
+  // 置き換え（窓の位置は動かず・フォーカスは右の見出し）・戻るで /settings。入る前の計算から進んだ口座は 1 列（‹ 入る前の計算）。
+  // 横 844×390 の設定は分割しない
+  await check('FF13', async () => {
+    const { c, p, errors } = await wideContext(1440, 900);
+    const st = () =>
+      p.evaluate(() => {
+        const pane = document.querySelector('.split--settings .split__detail');
+        return {
+          path: location.pathname,
+          len: history.length,
+          split: !!pane,
+          title: pane?.querySelector('h1')?.textContent?.trim() ?? null,
+          back: !!pane?.querySelector('.appbar__back'),
+          focus:
+            document.activeElement?.closest?.('[data-pane="detail"]') !== null &&
+            document.activeElement?.tagName === 'H1',
+          cur: [...document.querySelectorAll('.split__list a[aria-current="true"]')].map((a) =>
+            a.getAttribute('href'),
+          ),
+          y: Math.round(window.scrollY),
+          over: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+    try {
+      await p.goto(`${base}/`);
+      await waitReady(p, 'ホーム');
+      await p.locator('#appnav-settings').click();
+      await waitReady(p, '設定');
+      await p.locator('.split--settings .split__detail h1').first().waitFor({ timeout: 15000 });
+      await settle(p);
+      const s0 = await st();
+      expectEq(s0.path, '/settings', '設定のタブの URL');
+      expectEq(s0.title, '口座', '/settings の右');
+      expectEq(s0.back, false, '右の ‹ 設定');
+      expectEq(s0.cur.join(','), '/settings/accounts', '/settings の現在の印');
+      expectEq(s0.over <= 0, true, `横スクロール ${s0.over}px`);
+      // レビュー S1: 右に出している「口座」の行を押しても履歴を積まない（フォーカスは右の見出し）
+      await p.locator('#settings-link-accounts').click();
+      await settle(p);
+      const sS = await st();
+      expectEq(sS.path, '/settings', '口座の行を押した後の URL');
+      expectEq(sS.len, s0.len, '口座の行で履歴を積まない');
+      expectEq(sS.focus, true, '口座の行でフォーカスが右の見出し');
+      // レビュー B2: 右で資金を保存すると、左の口座の行の添えが今の値になる
+      const meta = () => p.locator('#settings-link-accounts .rowlink__meta').textContent();
+      const before = (await meta())?.trim() ?? '';
+      if (!before.includes('未設定')) throw new Error(`左の口座の添え（保存の前）: ${before}`);
+      await p.getByRole('button', { name: '口座 1 を編集' }).click();
+      await p.locator('dialog#settings-account-sheet[open]').waitFor({ timeout: 5000 });
+      await p.locator('#settings-account-capital').fill('1,000,000');
+      await p.locator('#settings-account-save').click();
+      await expectPollAsync(
+        async () => !((await meta()) ?? '').includes('未設定'),
+        '右で保存した後の左の口座の添え',
+      );
+      await p.locator('#settings-link-instruments').waitFor();
+      await p.locator('#settings-link-instruments').click();
+      await p.waitForFunction(() => location.pathname === '/settings/instruments');
+      await settle(p);
+      const s1 = await st();
+      expectEq(s1.len, s0.len + 1, '根から押すと積む');
+      expectEq(s1.title, '銘柄', '右の題');
+      expectEq(s1.focus, true, 'フォーカスが右の見出し');
+      expectEq(s1.y, s0.y, '窓の位置');
+      await p.locator('#settings-link-emotions').click();
+      await p.waitForFunction(() => location.pathname === '/settings/emotions');
+      await settle(p);
+      const s2 = await st();
+      expectEq(s2.len, s1.len, '項目の画面から押すと置き換える');
+      expectEq(s2.cur.join(','), '/settings/emotions', '現在の印');
+      await p.goBack();
+      await p.waitForFunction(() => location.pathname === '/settings');
+      await settle(p);
+      expectEq((await st()).title, '口座', '戻った /settings の右');
+      // 用語集は右に出さない 1 列の次の画面（‹ 設定）。設定の根から開いた項目の画面でない画面の例
+      await p.locator('#settings-link-glossary').click();
+      await waitReady(p, '用語集');
+      await settle(p);
+      expectEq(await p.locator('.split').count(), 0, '用語集の分割');
+      expectEq(
+        (await p.locator('main .appbar__back .appbar__backlabel').first().textContent())?.trim(),
+        '設定',
+        '用語集の ‹',
+      );
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    // 例 10: 横の設定
+    const l = await wideContext(844, 390);
+    try {
+      await l.p.goto(`${base}/settings`);
+      await waitReady(l.p, '設定');
+      await settle(l.p);
+      expectEq(await l.p.locator('.split').count(), 0, '844x390 の設定の分割');
+    } finally {
+      await l.c.close();
+    }
+    return '1440: /settings の右は口座・積む → 置き換え → 戻ると口座・右に ‹ なし・フォーカスは右の見出し / 844x390 は 1 列';
+  });
+
+  // FF14（#353 AC-6・R7）: ナビの中の Tab の順。広い 1440×900 は ［＋ 記録する］ が最初、縦 390×844・横 844×390 は真ん中
+  await check('FF14', async () => {
+    const out = [];
+    for (const [w, h, want] of [
+      [1440, 900, 'record,home,trades,review,settings'],
+      [1024, 768, 'record,home,trades,review,settings'],
+      [844, 390, 'home,trades,record,review,settings'],
+      [390, 844, 'home,trades,record,review,settings'],
+    ]) {
+      const { c, p } = await wideContext(w, h);
+      try {
+        await p.goto(`${base}/`);
+        await waitReady(p, 'ホーム');
+        // Tab で届く順（nav の中の a を Tab で 1 つずつ。DOM の順 = Tab の順で、tabindex は付けていない）
+        const order = await p.evaluate(() =>
+          [...document.querySelectorAll('nav.appnav a')]
+            .filter((a) => a.tabIndex >= 0)
+            .map((a) => a.id.replace('appnav-', '')),
+        );
+        const tabbed = await p.evaluate(() =>
+          [...document.querySelectorAll('nav.appnav [tabindex]')].map((e) =>
+            e.getAttribute('tabindex'),
+          ),
+        );
+        expectEq(order.join(','), want, `${w}x${h} のナビの Tab の順`);
+        expectEq(tabbed.length, 0, `${w}x${h} のナビの tabindex`);
+        out.push(`${w}x${h} ${order[0]} が最初`);
+      } finally {
+        await c.close();
+      }
+    }
+    return out.join('・');
+  });
+
+  // FF15（#353 AC-8・AC-9・KEEP-3）: 広い 1440×900 のキーの近道。? で一覧のシート・G → R で振り返り・N で記録する・記録する画面の
+  // 一言の欄で n を打つと欄に入る・Ctrl + Enter で ［記録する］ と同じ（足りない欄へ）・取引の分割で J で次の取引。1 文字のキーを
+  // 切ると N・? は何もしない（再読み込みの後も）・設定の行の添えは「オフ」。縦 390×844 の N は何もしない
+  await check('FF15', async () => {
+    const { c, p, fake, errors } = await wideContext(1440, 900);
+    const path = () => p.evaluate(() => location.pathname);
+    try {
+      await p.goto(`${base}/`);
+      await waitReady(p, 'ホーム');
+      await settle(p);
+      await p.keyboard.press('?');
+      await p.locator('dialog#shortcuts-sheet[open]').waitFor({ timeout: 5000 });
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.querySelector('dialog#shortcuts-sheet')?.open);
+      await settle(p);
+      await p.keyboard.press('g');
+      await p.keyboard.press('r');
+      await waitReady(p, '振り返り');
+      expectEq(await path(), '/review', 'G → R');
+      await p.keyboard.press('g');
+      await p.keyboard.press('t');
+      await waitReady(p, '取引');
+      await p.locator('.split__detail h1').first().waitFor({ timeout: 15000 });
+      await settle(p);
+      const second = await p.locator('a.traderow').nth(1).getAttribute('href');
+      await p.keyboard.press('j');
+      await p.waitForFunction((h) => location.pathname === h, second);
+      await settle(p);
+      await p.keyboard.press('n');
+      await waitReady(p, '記録する');
+      expectEq(await path(), '/record', 'N');
+      await toReview(p);
+      await settle(p);
+      await p.locator('#record-broken').focus();
+      await p.keyboard.type('n');
+      expectEq(await path(), '/record', '欄の中の n');
+      expectEq(await p.locator('#record-broken').inputValue(), 'n', '欄に入った文字');
+      // レビュー B1: 一言の欄の中から Ctrl + Enter = ［記録する］ を押したのと同じ（足りない欄があるので保存せず、押した後の印 =
+      // 足りない欄の名指しと、最初に直す欄へのフォーカスかその欄のシート）。欄の「完了」（フォーカスを外すだけ）では通らない
+      await p.keyboard.press('Control+Enter');
+      await expectPollAsync(
+        () =>
+          p.evaluate(() => {
+            const a = document.activeElement;
+            const moved =
+              document.querySelector('dialog[open]') !== null ||
+              (a !== null && a !== document.body && a.id !== 'record-broken');
+            return moved && document.querySelector('[aria-invalid="true"]') !== null;
+          }),
+        'Ctrl + Enter の後に足りない欄へ（押した後の印）',
+      );
+      expectEq(await path(), '/record', 'Ctrl + Enter で保存していない（足りない欄がある）');
+      // 編集の画面: LC の欄の中から ⌘ + Enter = ［保存］（PUT を送り、詳細へ戻る）
+      await p.goto(`${base}/trades/x-e1/edit`);
+      await waitReady(p, '取引を編集');
+      await p.locator('#edit-submit').waitFor();
+      await settle(p);
+      await p.locator('#record-lc').focus();
+      const puts = fake.puts.length;
+      await p.keyboard.press('Meta+Enter');
+      await p.waitForFunction(() => location.pathname === '/trades/x-e1', null, { timeout: 15000 });
+      expectEq(fake.puts.length, puts + 1, '編集の ⌘ + Enter の PUT');
+      // E（取引の詳細の ［編集］）と K（前の取引）: 取引の分割で
+      await p.goto(`${base}/trades`);
+      await waitReady(p, '取引');
+      await p.locator('.split__detail #detail-edit').waitFor({ timeout: 15000 });
+      await settle(p);
+      const firstRow = await p.locator('a.traderow').first().getAttribute('href');
+      await p.locator('main').click({ position: { x: 5, y: 5 } });
+      await p.keyboard.press('j');
+      await p.waitForFunction(
+        (h) => location.pathname !== '/trades' && location.pathname !== h,
+        firstRow,
+      );
+      await settle(p);
+      await p.keyboard.press('k');
+      await p.waitForFunction((h) => location.pathname === h, firstRow);
+      await settle(p);
+      await p.keyboard.press('e');
+      await p.waitForFunction((h) => location.pathname === `${h}/edit`, firstRow);
+      await waitReady(p, '取引を編集');
+      // 1 文字のキーを切る（設定の行 → 一覧のシートの切り替え）
+      await p.goto(`${base}/settings`);
+      await waitReady(p, '設定');
+      await settle(p);
+      await p.locator('#settings-shortcuts').click();
+      await p.locator('dialog#shortcuts-sheet[open]').waitFor({ timeout: 5000 });
+      await p.locator('dialog#shortcuts-sheet label', { hasText: '使わない' }).click();
+      await p.keyboard.press('Escape');
+      await p.waitForFunction(() => !document.querySelector('dialog#shortcuts-sheet')?.open);
+      expectEq(
+        (await p.locator('#settings-shortcuts .rowlink__meta').textContent())?.trim(),
+        'オフ',
+        '設定の行の添え',
+      );
+      // 読み直し（シートを閉じた戻るの層の後始末と重ならないよう、落ち着いてから開き直す）
+      await settle(p);
+      await p.goto(`${base}/settings`);
+      await waitReady(p, '設定');
+      await settle(p);
+      await p.locator('main').click({ position: { x: 5, y: 5 } });
+      await p.keyboard.press('n');
+      await p.keyboard.press('?');
+      await p.waitForTimeout(400);
+      expectEq(await path(), '/settings', '切った後の N');
+      expectEq(await p.locator('dialog#shortcuts-sheet[open]').count(), 0, '切った後の ?');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    const v = await wideContext(390, 844);
+    try {
+      await v.p.goto(`${base}/`);
+      await waitReady(v.p, 'ホーム');
+      await settle(v.p);
+      await v.p.keyboard.press('n');
+      await v.p.waitForTimeout(400);
+      expectEq(await v.p.evaluate(() => location.pathname), '/', '390x844 の N');
+    } finally {
+      await v.c.close();
+    }
+    return '? で一覧・G → R・G → T・J で次・N で記録する・欄の n は入力・欄の中の Ctrl + Enter で足りない欄へ・編集の欄の中の ⌘ + Enter で保存・J / K / E・切ると N / ? は何もしない（再読み込みの後も）・縦の N は何もしない';
   });
 }

@@ -24,7 +24,7 @@ import {
 import { createReviewController, type ReviewState } from '../../ui/src/lib/review-controller';
 import { reviewNavActions } from '../../ui/src/lib/review-nav';
 import { reviewTradesHref } from '../../ui/src/lib/review-trades';
-import { REVIEW_ONLY_IMPORTS, reviewModelFor } from '../../ui/src/lib/review-view';
+import { REVIEW_ONLY_IMPORTS, reviewCols, reviewModelFor } from '../../ui/src/lib/review-view';
 import { createNavigator, Link, type NavEnv } from '../../ui/src/lib/router';
 import type { TradesState } from '../../ui/src/lib/trades-controller';
 import { ReviewView } from '../../ui/src/pages/Review';
@@ -151,9 +151,19 @@ describe('AC-1・AC-2: 1 本の流れ（セグメントなし）', () => {
     expect(radios(r, 'review-view')).toEqual([]);
     expect(radios(r, 'review-period')).toHaveLength(5);
     expect(text(all([r], hasClass('review__meta')))).toBe('11/13〜11/19 · 11 件');
-    const cards = (all([r], hasClass('review__cards'))[0] as El).children.filter(
-      (n): n is El => typeof n !== 'string',
-    );
+    // 列の箱（#353。縦の形は display: contents）の中を順に並べる
+    const cards = (all([r], hasClass('review__cards'))[0] as El).children
+      .filter((n): n is El => typeof n !== 'string')
+      .flatMap((c) =>
+        hasClass('review__main')(c) || hasClass('review__side')(c)
+          ? c.children.filter((n): n is El => typeof n !== 'string')
+          : [c],
+      );
+    expect(
+      (all([r], hasClass('review__cards'))[0] as El).children
+        .filter((n): n is El => typeof n !== 'string')
+        .map((c) => c.props.class),
+    ).toEqual(['review__main', 'review__side']);
     const kinds = cards.map((c) =>
       ['review__costcard', 'review__ratecard', 'why', 'winrun', 'review__which', 'next'].find((k) =>
         hasClass(k)(c),
@@ -582,5 +592,46 @@ describe('KEEP-2: 振り返りを見ても書き込まない', () => {
     expect(fake.calls.length).toBeGreaterThan(0);
     expect(fake.calls.every((c) => c.method === 'GET')).toBe(true);
     review.dispose();
+  });
+});
+
+describe('横・広いの 2 列（#353 の R3・例 5・6）', () => {
+  const base = slot(SEVEN, ready(E1), 'emotion', E1_HIDDEN, noop, true);
+  const side = (r: El, cls: string) => all([all([r], hasClass(cls))[0] as El], () => true);
+  const tableRows = (r: El) => all([r], (e) => e.type === 'tr').length;
+  const tableLinks = (r: El) =>
+    all([r], hasClass('rowlink')).filter((e) => text([e]).includes('数で見る')).length;
+
+  it('reviewCols: 横・広いだけ', () => {
+    expect([null, 'compact', 'landscape', 'wide'].map((f) => reviewCols(f as never))).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
+  });
+
+  it('例 6: 1 列は今のまま（表なし・「数で見る ›」あり・2 列の印なし）', () => {
+    const r = render(base);
+    expect(r.props.class).toBe('review');
+    expect(all([r], hasClass('review__tablecard'))).toEqual([]);
+    expect(tableLinks(r)).toBe(1);
+  });
+
+  it('例 5: 2 列は左にいくらと表（対象の件数の行）、右に率・なぜ・次は。「数で見る ›」は無い', () => {
+    const r = render({ ...base, cols: true });
+    expect(r.props.class).toBe('review review--cols');
+    const main = side(r, 'review__main');
+    expect(main.some(hasClass('review__costcard'))).toBe(true);
+    expect(main.some(hasClass('review__tablecard'))).toBe(true);
+    expect(main.some(hasClass('review__ratecard'))).toBe(false);
+    const right = side(r, 'review__side');
+    for (const c of ['review__ratecard', 'why', 'next'])
+      expect(right.some(hasClass(c)), c).toBe(true);
+    expect(right.some(hasClass('review__costcard'))).toBe(false);
+    const m = base.model;
+    // 見出しの行 1 + 取引ごとの行
+    expect(tableRows(r)).toBe((m?.rows.length ?? 0) + 1);
+    expect(tableLinks(r)).toBe(0);
   });
 });

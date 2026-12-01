@@ -238,7 +238,12 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     for (const fn of listeners) fn();
   };
   /** 移る前の画面（announce に渡す。sync の前に取る） */
-  const before = () => ({ route: current.route, depth: current.mark.depth, href: at });
+  const before = () => ({
+    route: current.route,
+    depth: current.mark.depth,
+    href: at,
+    stack: current.mark.stack,
+  });
   /** 画面に知らせる（動きの糊があれば包む）。from = before() の値、cause = 戻る / 進むの出どころ */
   const announce = (from: ReturnType<typeof before>, cause: PopCause | null = null) => {
     if (!hooks.transition) {
@@ -249,7 +254,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     hooks.transition(
       {
         from,
-        to: { route: to.route, depth: to.mark.depth, href: at },
+        to: { route: to.route, depth: to.mark.depth, href: at, stack: to.mark.stack },
         via: to.via,
         cause: to.via === 'pop' ? (cause ?? 'app') : null,
       },

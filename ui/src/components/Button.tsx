@@ -71,7 +71,7 @@ export function Button(p: ButtonProps) {
   );
   if (p.href !== undefined) {
     return (
-      <Link href={p.href} class={cls} aria-label={p.label} keep={p.keep}>
+      <Link href={p.href} class={cls} aria-label={p.label} keep={p.keep} id={p.id}>
         {body}
       </Link>
     );
@@ -137,6 +137,15 @@ export interface RowLinkProps {
   readonly describedBy?: string | undefined;
   /** 押した後に直す先の誤り（aria-invalid と危険の色の枠。#290） */
   readonly invalid?: boolean;
+  /** 押すと今の履歴を置き換える（設定の分割の右に項目の画面を出している間。#353） */
+  readonly replace?: boolean;
+  /** 分割の右に出している行（aria-current。#353） */
+  readonly current?: boolean;
+  /**
+   * 押しても移らない（分割の `/settings` で右に出している行。見た目の変わらない履歴を積まない。#353 レビュー S1）。
+   * 代わりにフォーカスを右の見出しへ移す
+   */
+  readonly stay?: boolean;
   readonly children: ComponentChildren;
 }
 
@@ -150,7 +159,23 @@ export function RowLink(p: RowLinkProps) {
   );
   if (p.href !== undefined) {
     return (
-      <Link href={p.href} class="rowlink" id={p.id}>
+      <Link
+        href={p.href}
+        class="rowlink"
+        id={p.id}
+        {...(p.replace ? { replace: true } : {})}
+        {...(p.current ? { 'aria-current': 'true' } : {})}
+        {...(p.stay
+          ? {
+              onClick: (e: MouseEvent) => {
+                e.preventDefault();
+                document
+                  .querySelector<HTMLElement>('[data-pane="detail"] h1')
+                  ?.focus({ preventScroll: true });
+              },
+            }
+          : {})}
+      >
         {body}
       </Link>
     );

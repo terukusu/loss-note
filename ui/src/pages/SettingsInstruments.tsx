@@ -16,9 +16,9 @@ import { SetAddRow, SetRow, SettingsLoad, SettingsNotice } from '../components/S
 import { Sheet } from '../components/Sheet';
 import { TextField } from '../components/TextField';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
+import { SettingsChangedContext } from '../lib/form-context';
 import { groupPreview, groupRowLines, underlyingCandidates } from '../lib/instrument-group-view';
 import { commitFocusedEntry, notePress, takeSubmit } from '../lib/keyboard-reveal';
-import { NavigatorContext } from '../lib/router';
 import {
   createSettingsController,
   type EditingInstrument,
@@ -41,8 +41,8 @@ import {
   UNDERLYING_KIND_LABEL,
   UNDERLYING_KINDS,
 } from '../lib/settings-form';
+import { settingsBackOf, useSettingsBack } from './Settings';
 import { focusSoon, forceOf } from './SettingsAccounts';
-import { backTargetOf } from './TradeDetail';
 import '../styles/settings.css';
 
 /** 銘柄の編集・追加の下のシートの ID */
@@ -59,9 +59,10 @@ export const GROUP_PREVIEW_ID = 'settings-inst-group';
 export const PROVISIONAL_NOTE = `「${PROVISIONAL_MARK}」は名前だけで自動で追加した銘柄です。原資産の種類・価格の通貨・乗数を直せます。`;
 
 export function SettingsInstruments() {
-  const nav = useContext(NavigatorContext);
   const controller = useMemo<SettingsController>(() => createSettingsController({ api }), []);
   const [state, setState] = useState<SettingsState>(controller.getState());
+  // 設定の分割の右で保存したら左の一覧へ知らせる（#353 レビュー B2。1 列は null）
+  const changed = useContext(SettingsChangedContext);
   useEffect(() => {
     const off = controller.subscribe(setState);
     void controller.load();
@@ -70,22 +71,24 @@ export function SettingsInstruments() {
   return (
     <SettingsInstrumentsView
       state={state}
-      back={backTargetOf(nav, '/settings')}
+      back={useSettingsBack()}
       onOpen={controller.openInstrument}
       onClose={controller.closeInstrument}
       onInstrument={controller.updateInstrument}
       onSaveInstrument={() => {
-        void controller
-          .saveInstrument()
-          .then(() => focusSoon(focusAfter('instrument', controller.getState())));
+        void controller.saveInstrument().then(() => {
+          changed?.();
+          focusSoon(focusAfter('instrument', controller.getState()));
+        });
       }}
       onOpenAdd={controller.openAddInstrument}
       onCloseAdd={controller.closeAddInstrument}
       onNewName={controller.setNewName}
       onAdd={() => {
-        void controller
-          .addInstrument()
-          .then(() => focusSoon(focusAfter('add', controller.getState())));
+        void controller.addInstrument().then(() => {
+          changed?.();
+          focusSoon(focusAfter('add', controller.getState()));
+        });
       }}
       onReload={() => {
         void controller.load();
@@ -99,7 +102,7 @@ export function SettingsInstruments() {
 
 export interface SettingsInstrumentsViewProps {
   readonly state: SettingsState;
-  readonly back?: BackTarget;
+  readonly back?: BackTarget | null;
   readonly onOpen: (id: string) => void;
   readonly onClose: (force?: boolean) => void;
   readonly onInstrument: <K extends InstrumentField>(field: K, value: InstrumentDraft[K]) => void;
@@ -114,7 +117,7 @@ export interface SettingsInstrumentsViewProps {
 
 export function SettingsInstrumentsView(p: SettingsInstrumentsViewProps) {
   const { state } = p;
-  const back: BackTarget = p.back ?? { label: '設定', href: '/settings' };
+  const back = settingsBackOf(p.back);
   const notice = state.notice?.area === 'instruments' ? state.notice : null;
   const ready = state.phase === 'ready';
   const ed = state.editing;

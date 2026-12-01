@@ -7,6 +7,7 @@ import { type AuthState, gate } from './auth/gate';
 import { type AuthSession, api, forbiddenFlag } from './auth/session';
 import { ChatButton, ChatHost } from './components/Chat';
 import { InfoHost } from './components/InfoSheet';
+import { ShortcutsHost, ShortcutsRow } from './components/Shortcuts';
 import { DRAFT_UNDO_ID, TOAST_UNDO_ID, Toast, UNLINK_UNDO_ID } from './components/Toast';
 import { loadParts } from './devPages';
 import { RootTitleBar, Shell, tabLabel } from './layout/Shell';
@@ -27,7 +28,15 @@ import { type Navigator, NavigatorContext, useCurrent } from './lib/router';
 import { hrefOf, type Route, titleOf } from './lib/routes';
 import { shareInbox } from './lib/share-inbox';
 import { createSheetsHost, SheetsContext } from './lib/sheets-context';
-import { contextRoute, isPaneChange, splitOf } from './lib/split-view';
+import {
+  contextRoute,
+  isPaneChange,
+  isSettingsPaneChange,
+  type SettingsPane,
+  settingsRowNav,
+  settingsSplitOf,
+  splitOf,
+} from './lib/split-view';
 import { applyTheme, type StorageLike, type Theme, writeTheme } from './lib/theme';
 import { createTradesCache, TradesCacheContext } from './lib/trades-cache';
 import { createUnlinks, type UnlinksState } from './lib/unlinks';
@@ -43,7 +52,7 @@ import { Record } from './pages/Record';
 import { Review, ReviewTablePage } from './pages/Review';
 import { ReviewNotesPage } from './pages/ReviewNotes';
 import { ReviewTradesPage } from './pages/ReviewTrades';
-import { Settings, SettingsAiUsage, SettingsEmotions } from './pages/Settings';
+import { Settings, SettingsAiUsage, SettingsEmotions, SettingsSplit } from './pages/Settings';
 import { SettingsAccounts } from './pages/SettingsAccounts';
 import { SettingsExport } from './pages/SettingsExport';
 import { SettingsInstruments } from './pages/SettingsInstruments';
@@ -81,6 +90,26 @@ export interface PageProps {
   readonly Parts: ComponentType | null;
   /** 取引のタブを一覧と詳細の分割で描く（#135。横・広いの形。split-view.ts の splitOf） */
   readonly split?: boolean;
+  /** 設定の分割の右の項目（#353。広いの形。split-view.ts の settingsSplitOf）。無ければ 1 列 */
+  readonly settingsPane?: SettingsPane | null;
+  /** 設定の「表示」の区切りに足す行（広い形のキーボードのショートカット。#353） */
+  readonly settingsExtra?: JSX.Element | null;
+}
+
+/** 設定の分割の右の項目の画面（#353） */
+function settingsPaneOf(pane: SettingsPane): JSX.Element {
+  switch (pane) {
+    case 'settingsAccounts':
+      return <SettingsAccounts />;
+    case 'settingsInstruments':
+      return <SettingsInstruments />;
+    case 'settingsEmotions':
+      return <SettingsEmotions />;
+    case 'settingsAiUsage':
+      return <SettingsAiUsage />;
+    case 'settingsExport':
+      return <SettingsExport />;
+  }
 }
 
 /** 分割の右の詳細（#135。取引ごとに作り直す） */
@@ -91,6 +120,29 @@ function paneDetail(id: string) {
 /** 門を通った後の画面の中身（hooks を持たない。テストで直接呼べる） */
 export function Page(p: PageProps) {
   const { route, theme, onTheme, onSignOut, Parts } = p;
+  const settingsRoot = (pane?: { readonly href: string; readonly replace: boolean }) => (
+    <Settings
+      theme={theme}
+      onTheme={onTheme}
+      onSignOut={onSignOut}
+      signOutBusy={p.signOutBusy ?? false}
+      signOutError={p.signOutError ?? null}
+      accountEmail={p.accountEmail ?? null}
+      displayExtra={p.settingsExtra ?? null}
+      {...(pane ? { paneHref: pane.href, replaceRows: pane.replace } : {})}
+    />
+  );
+  // 設定の分割（#353）: `/settings` と設定の根から開いた項目の画面で同じ部品を描く（URL が替わっても左の一覧を作り直さない）
+  if (p.settingsPane) {
+    const href = hrefOf({ name: p.settingsPane });
+    return (
+      <SettingsSplit
+        root={settingsRoot({ href, replace: settingsRowNav(route) === 'replace' })}
+        pane={settingsPaneOf(p.settingsPane)}
+        paneKey={p.settingsPane}
+      />
+    );
+  }
   switch (route.name) {
     case 'login':
       // 門がログイン画面を描くので、ここには来ない（ログイン済みは next へ置き換える）
@@ -129,16 +181,7 @@ export function Page(p: PageProps) {
     case 'tradeGroup':
       return <TradeGroup id={route.id} />;
     case 'settings':
-      return (
-        <Settings
-          theme={theme}
-          onTheme={onTheme}
-          onSignOut={onSignOut}
-          signOutBusy={p.signOutBusy ?? false}
-          signOutError={p.signOutError ?? null}
-          accountEmail={p.accountEmail ?? null}
-        />
-      );
+      return settingsRoot();
     case 'settingsAccounts':
       return <SettingsAccounts />;
     case 'settingsInstruments':
@@ -222,9 +265,12 @@ export function App(props: AppProps) {
       typeof document === 'undefined' ? undefined : watchForm(document.documentElement, setForm),
     [],
   );
-  const split = splitOf(form, route, mark.stack) !== null;
-  /** 前の画面が分割だったか（右だけの替わりを見分ける。#135） */
-  const lastSplit = useRef(split);
+  const tradesSplit = splitOf(form, route, mark.stack) !== null;
+  // 設定の分割（#353。広いの形だけ）
+  const settingsSplit = settingsSplitOf(form, route, mark.stack);
+  const split = tradesSplit || settingsSplit !== null;
+  /** 前の画面の積み重ね（右だけの替わりを、前の画面の分割を今の形で決め直して見分ける。#135 レビュー S5・#353） */
+  const lastStack = useRef(mark.stack);
   // 分割の `/trades` の右に出している取引（AI に聞くの文脈に写す。#135 レビュー B2）。TradesSplit が知らせる
   const [paneTrade, setPaneTrade] = useState<string | null>(null);
   // 取引を消す + [元に戻す]（Issue #9。ADR-0007）: アプリの殻に 1 つ。画面を移っても取り消せる
@@ -444,8 +490,8 @@ export function App(props: AppProps) {
     lastHref.current = href;
     const prevRoute = lastRoute.current;
     lastRoute.current = route;
-    const prevSplit = lastSplit.current;
-    lastSplit.current = split;
+    const prevStack = lastStack.current;
+    lastStack.current = mark.stack;
     if (first.current) {
       first.current = false;
       return;
@@ -455,12 +501,14 @@ export function App(props: AppProps) {
     const undo = focusUndo.current ? document.getElementById(focusUndo.current) : null;
     focusUndo.current = null;
     // 取引のタブの分割で右だけが替わった（#135。行を押した・消して戻った）: 一覧の位置は動かさず、フォーカスは右の詳細の見出しへ
+    // 前の画面の分割は、前の画面と積み重ねを今の形で決め直す（形だけが替わった直後の 1 回目の押下でも合う。#135 レビュー S5）
     const pane =
-      prevSplit &&
-      split &&
-      isPaneChange(form, prevRoute, route) &&
       via !== 'tab' &&
-      via !== 'retap';
+      via !== 'retap' &&
+      ((tradesSplit &&
+        splitOf(form, prevRoute, prevStack) !== null &&
+        isPaneChange(form, prevRoute, route)) ||
+        isSettingsPaneChange(form, prevRoute, route, prevStack, mark.stack));
     if (undo) undo.focus({ preventScroll: true });
     else if (pane)
       (
@@ -507,6 +555,7 @@ export function App(props: AppProps) {
       <Shell
         route={route}
         split={split}
+        form={form}
         tab={mark.tab}
         rootbar={<RootTitleBar title={tabLabel(mark.tab)} />}
         ai={<ChatButton />}
@@ -574,7 +623,9 @@ export function App(props: AppProps) {
           signOutError={signOutError}
           accountEmail={auth.kind === 'signedIn' ? (auth.email ?? null) : null}
           Parts={Parts}
-          split={split}
+          split={tradesSplit}
+          settingsPane={settingsSplit?.pane ?? null}
+          settingsExtra={<ShortcutsRow />}
         />
       </Shell>
     );
@@ -589,29 +640,32 @@ export function App(props: AppProps) {
                 <TradesCacheContext.Provider value={tradesCache}>
                   <PlanMemoryContext.Provider value={planMemory}>
                     <SheetsContext.Provider value={sheets}>
-                      <UnlinksContext.Provider
-                        value={{
-                          done: (label, b) => {
-                            focusUndo.current = UNLINK_UNDO_ID;
-                            unlinks.done(label, b);
-                          },
-                        }}
-                      >
-                        {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
-                        <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
-                          {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
-                          <ChatHost
-                            controller={chat}
-                            context={chatContext}
-                            pathKey={hrefOf(route)}
-                            resume={cur.resume}
-                          >
-                            <FillHostContext.Provider value={fillHost}>
-                              {body}
-                            </FillHostContext.Provider>
-                          </ChatHost>
-                        </InfoHost>
-                      </UnlinksContext.Provider>
+                      {/* 広い形のキーボードのショートカット（アプリに 1 つ。#353） */}
+                      <ShortcutsHost storage={storage}>
+                        <UnlinksContext.Provider
+                          value={{
+                            done: (label, b) => {
+                              focusUndo.current = UNLINK_UNDO_ID;
+                              unlinks.done(label, b);
+                            },
+                          }}
+                        >
+                          {/* 「i」の説明のシート（アプリに 1 つ。画面が替わったら閉じる。#129） */}
+                          <InfoHost pathKey={hrefOf(route)} resume={cur.resume}>
+                            {/* AI に聞くの会話のシート（アプリに 1 つ。画面が替わったら閉じる。#303） */}
+                            <ChatHost
+                              controller={chat}
+                              context={chatContext}
+                              pathKey={hrefOf(route)}
+                              resume={cur.resume}
+                            >
+                              <FillHostContext.Provider value={fillHost}>
+                                {body}
+                              </FillHostContext.Provider>
+                            </ChatHost>
+                          </InfoHost>
+                        </UnlinksContext.Provider>
+                      </ShortcutsHost>
                     </SheetsContext.Provider>
                   </PlanMemoryContext.Provider>
                 </TradesCacheContext.Provider>

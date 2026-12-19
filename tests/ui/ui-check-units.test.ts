@@ -162,3 +162,18 @@ describe('振り返り待ちに答えを入れる画面の単位（#370）', () 
     expect(unitsForChanges(['scripts/ui-check/screens/answer.mjs']).units).toEqual(['answer']);
   });
 });
+
+describe('約定の履歴から取り込む画面の単位（#364）', () => {
+  it('/record/import は import の単位・組み方と画面の変更は import と形の単位', () => {
+    expect(unitOfPath('/record/import')).toBe('import');
+    expect(UNIT_IDS).toContain('import');
+    expect(unitsForChanges(['ui/src/pages/RecordImport.tsx']).units).toEqual(
+      expect.arrayContaining(['import', 'forms']),
+    );
+    expect(unitsForChanges(['ui/src/lib/fill-import.ts']).units).toEqual(['import', 'forms']);
+    expect(unitsForChanges(['core/fill-match.ts']).units).toEqual(['import', 'forms']);
+    expect(unitsForChanges(['ui/src/styles/import.css']).units).toEqual(['import', 'forms']);
+    expect(unitsForChanges(['ui/src/pages/Record.tsx']).units).toContain('import');
+    expect(unitsForChanges(['scripts/ui-check/screens/import.mjs']).units).toEqual(['import']);
+  });
+});

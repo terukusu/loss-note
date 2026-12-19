@@ -24,8 +24,11 @@ export const DRAFT_DOT_TEXT = '入力の途中あり';
 /** 取り消しの時間（ミリ秒。削除の [元に戻す] と同じ） */
 export const DRAFT_UNDO_MS = 8_000;
 
-/** record = 記録する画面、edit = 編集の画面、answer = 振り返り待ちに答えを入れる画面（#370） */
-export type DraftKind = 'record' | 'edit' | 'answer';
+/**
+ * record = 記録する画面、edit = 編集の画面、answer = 振り返り待ちに答えを入れる画面（#370）、import = 約定の履歴から取り込む
+ * 画面（#364。読み取りの後から保存の前まで）
+ */
+export type DraftKind = 'record' | 'edit' | 'answer' | 'import';
 
 /** 書きかけの画像（破棄の知らせに「チャート 2 枚・明細を含む」と添える） */
 export interface DraftImages {
@@ -54,19 +57,29 @@ export const DRAFT_TOAST_TEXT = {
       ? `記録の入力を破棄しました${imagesNote(images)}`
       : kind === 'answer'
         ? `${answerHead(label)}の入力を破棄しました${imagesNote(images)}`
-        : `${editHead(label)}の変更を破棄しました${imagesNote(images)}`,
+        : kind === 'import'
+          ? `約定の履歴の取り込みを破棄しました${label ? `（${label}）` : ''}`
+          : `${editHead(label)}の変更を破棄しました${imagesNote(images)}`,
   kept: (kind: DraftKind, label: string) =>
     kind === 'record'
       ? '記録の入力は残っています'
       : kind === 'answer'
         ? `${answerHead(label)}は残っています`
-        : `${editHead(label)}の変更は残っています`,
-  back: { record: '記録に戻る', edit: '編集に戻る', answer: '振り返りに戻る' },
+        : kind === 'import'
+          ? '約定の履歴の取り込みは残っています'
+          : `${editHead(label)}の変更は残っています`,
+  back: {
+    record: '記録に戻る',
+    edit: '編集に戻る',
+    answer: '振り返りに戻る',
+    import: '取り込みに戻る',
+  },
   /** [元に戻す] の読み上げの名前（削除の [元に戻す] と並んだときに見分ける。#75 N8） */
   undoName: {
     record: '記録の入力を元に戻す',
     edit: '編集の変更を元に戻す',
     answer: '振り返りの入力を元に戻す',
+    import: '取り込みを元に戻す',
   },
 } as const;
 
@@ -167,6 +180,9 @@ export function recordKey(): string {
 export function editKey(id: string): string {
   return `edit:${id}`;
 }
+
+/** 約定の履歴から取り込む画面の書きかけの鍵（#364。1 つだけ） */
+export const IMPORT_KEY = 'import';
 
 /** 振り返り待ちに答えを入れる画面の書きかけの鍵（#370。取引ごと） */
 export function answerKey(id: string): string {

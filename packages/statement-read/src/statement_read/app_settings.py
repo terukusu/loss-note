@@ -17,6 +17,11 @@ APP_MAX_OUTPUT_TOKENS = 16_000
 # JSON が数百〜数千 B のときの値で、結果の外の出力（ツールの呼び出しの枠など）を含めても数百トークンに収まる見込み。
 # その数倍の余裕を取る。予約額（pricing.reserve_micro_usd）を明細の半分以下にして、明細と同時に通るようにする
 APP_CHART_MAX_OUTPUT_TOKENS = 2_000
+# 約定の履歴の読み取りの最大出力（トークン。Issue #364・ADR-0033）。結果（report_fills の入力）は 1 枚 30 行まで
+# （明細の 20 行より多い）で、最も長い行（銘柄の名前 40 字の漢字・手数料 8 欄・桁の多い数）は JSON で約 400 B、
+# 30 行で約 12 KB（トークン数 ≤ バイト数）。明細の 16,000 より小さくして、1 回の予約額を明細の予約額以下に収める
+# （同じ予約額で数える。api/tests/test_fill_read.py・tests/test_fill_history.py で固定）
+APP_FILLS_MAX_OUTPUT_TOKENS = 14_000
 # 先立ての CLI（Issue #65・ADR-0013）: 使われない先立ては作ってから 10 分で捨てる（federation の ID トークンの
 # 期限 1 時間より十分短く、Cloud Run が使われないインスタンスを止めるまでの目安より短い）
 APP_WARM_TTL_SECONDS = 600

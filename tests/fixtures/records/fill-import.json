@@ -1,0 +1,146 @@
+{
+  "settings": {
+    "capitalYen": 1000000,
+    "riskTolerancePct": 1,
+    "performanceUnit": "R"
+  },
+  "instruments": {
+    "INSTRUMENT_A": {
+      "name": "先物A",
+      "underlyingKind": "index",
+      "productForm": "future",
+      "priceCurrency": "JPY",
+      "multiplier": 1,
+      "quantityStep": 0.1
+    },
+    "INSTRUMENT_B": {
+      "name": "先物B",
+      "underlyingKind": "index",
+      "productForm": "future",
+      "priceCurrency": "JPY",
+      "multiplier": 1,
+      "quantityStep": 0.1
+    }
+  },
+  "accountB": {
+    "name": "口座 B",
+    "capitalYen": 3000000,
+    "riskTolerancePct": 2
+  },
+  "e24": [
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_B",
+      "side": "S",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 200,
+          "quantity": 10,
+          "time": 1796083200000
+        }
+      ],
+      "exit": {
+        "time": 1796085600000,
+        "price": 197,
+        "orderType": "market",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 30,
+      "fees": []
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_A",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 100,
+          "quantity": 100,
+          "time": 1796086800000
+        }
+      ],
+      "exit": {
+        "time": 1796090400000,
+        "price": 99.5,
+        "orderType": "market",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -50,
+      "fees": []
+    }
+  ],
+  "e4": [
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_A",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "placed",
+      "entries": [
+        {
+          "price": 100,
+          "quantity": 1,
+          "time": 1796083200000
+        },
+        {
+          "price": 98,
+          "quantity": 1,
+          "time": 1796085000000
+        }
+      ],
+      "exit": {
+        "time": 1796086800000,
+        "price": 101,
+        "orderType": "stop",
+        "reason": "lc",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 4,
+      "fees": [
+        {
+          "amountYen": 8
+        }
+      ]
+    }
+  ],
+  "e25": [
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_A",
+      "accountId": "ACCOUNT_B",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 100,
+          "quantity": 100,
+          "time": 1796086800000
+        }
+      ],
+      "exit": {
+        "time": 1796090400000,
+        "price": 99.5,
+        "orderType": "market",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -50,
+      "fees": []
+    }
+  ]
+}

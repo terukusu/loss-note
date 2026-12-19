@@ -33,6 +33,9 @@
 //   チャートの枠で時間足を見て（無い枠に時間足 → 400 noChart）、charts の要約と charts の Map を直す（本物と同じ 1 回で）
 // - POST /api/chart-reads（#27）: opts.chartReads の台本を順に返す（無ければ { kind: 'chart', timeframe: null } =
 //   時間足を読めなかった）。要求は calls に Content-Type とバイト数だけを残す。holdChartReads / releaseChartReads で止める
+// - POST /api/fill-reads（#364）: opts.fillReads の台本を順に返す（無ければ 0 行の fills）。要求は calls に Content-Type と
+//   バイト数だけを残す。holdFillReads / releaseFillReads で止める。取引の作成の n 回目の振る舞いは opts.tradePost で差し替える
+//   （失敗の状態・通信の失敗・保存した後に通信の失敗 = 届いたか分からない）
 // - 口座の通貨（#47 PR-2）: 口座はいつも currency を返す（無い = JPY）。POST の currency は任意（既定 JPY）、PUT の currency は
 //   任意（省くと今のまま）。形は英大文字 3 文字。取引のある口座の通貨を変える PUT は 409 currencyLocked。履歴の新しい行は
 //   currency を持つ（通貨だけを変えても 1 行）。取引の snapshot に口座の通貨（accountCurrency）を写す
@@ -158,6 +161,13 @@ export interface FakeOptions {
   readonly accounts?: readonly AccountRecord[];
   /** POST /api/chart-reads の応答（順に使う。#27） */
   readonly chartReads?: readonly ReadScript[];
+  /** POST /api/fill-reads の応答（順に使う。#364） */
+  readonly fillReads?: readonly ReadScript[];
+  /**
+   * POST /api/trades の n 回目（1 から）の振る舞い（#364）。ok = 普通に保存 / 状態の数 = その状態で失敗（保存しない）/
+   * throw = 通信の失敗（保存しない）/ saveThenThrow = 保存した後に通信の失敗（届いたか分からない）
+   */
+  readonly tradePost?: (n: number) => 'ok' | number | 'throw' | 'saveThenThrow';
   /** 両建てのまとまり（#266・#267。取引の positionGroupId はテストの側でそろえる） */
   readonly groups?: readonly StoredPositionGroup[];
   /** 会話の同意が済んでいるか（#303。既定 false） */
@@ -194,6 +204,9 @@ export interface FakeApi {
   /** チャートの時間足の読み取りの応答だけを止める / 進める（#27） */
   holdChartReads(): void;
   releaseChartReads(): void;
+  /** 約定の履歴の読み取りの応答だけを止める / 進める（#364） */
+  holdFillReads(): void;
+  releaseFillReads(): void;
   /** 会話の要求の本文（届いた順。#303） */
   readonly chatBodies: unknown[];
   /** 今の会話の同意（#303） */
@@ -414,6 +427,10 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
   const chartReads = [...(opts.chartReads ?? [])];
   let chartReadGate: Promise<void> | null = null;
   let chartReadOpen: (() => void) | null = null;
+  const fillReads = [...(opts.fillReads ?? [])];
+  let fillReadGate: Promise<void> | null = null;
+  let fillReadOpen: (() => void) | null = null;
+  let tradePosts = 0;
 
   let current: SettingsRecord = {
     capitalYen: opts.capitalYen ?? null,
@@ -526,6 +543,23 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       };
       if (script === 'throw')
         throw new TypeError('チャートの読み取りの通信の誤り（偽物。SECRET-本文）');
+      return json(script.status, script.body ?? { error: 'x', detail: 'SECRET-本文' });
+    }
+    if (key === 'POST /api/fill-reads') {
+      const raw = init.body;
+      calls.push({
+        method,
+        path,
+        contentType: new Headers(init.headers).get('Content-Type') ?? '',
+        bytes: raw instanceof Uint8Array ? raw.length : -1,
+      });
+      if (fillReadGate) await fillReadGate;
+      const script = fillReads.shift() ?? {
+        status: 200,
+        body: { kind: 'fills', truncated: false, rows: [] },
+      };
+      if (script === 'throw')
+        throw new TypeError('約定の履歴の読み取りの通信の誤り（偽物。SECRET-本文）');
       return json(script.status, script.body ?? { error: 'x', detail: 'SECRET-本文' });
     }
     const form = init.body instanceof FormData ? init.body : undefined;
@@ -1097,6 +1131,11 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       return json(201, inst);
     }
     if (key === 'POST /api/trades') {
+      tradePosts += 1;
+      const plan = opts.tradePost?.(tradePosts) ?? 'ok';
+      if (plan === 'throw')
+        throw new TypeError('ネットワークの誤り（偽物。この文字列は画面に出ないこと）');
+      if (typeof plan === 'number') return json(plan, { error: 'unavailable' });
       const record = body as TradeRecord;
       const inst = instruments.find((i) => i.id === record.instrumentId);
       if (!inst) return json(400, { error: 'invalid', issues: [{ field: 'instrumentId' }] });
@@ -1150,6 +1189,7 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       };
       for (const [slot, c] of Object.entries(parts)) charts.set(`${stored.id}-${slot}`, c);
       trades.push(stored);
+      if (plan === 'saveThenThrow') throw new TypeError('ネットワークの誤り（偽物。保存の後）');
       return json(201, stored);
     }
     return json(404, { error: 'not_found' });
@@ -1200,6 +1240,17 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       const o = chartReadOpen;
       chartReadGate = null;
       chartReadOpen = null;
+      o?.();
+    },
+    holdFillReads() {
+      fillReadGate = new Promise((ok) => {
+        fillReadOpen = ok;
+      });
+    },
+    releaseFillReads() {
+      const o = fillReadOpen;
+      fillReadGate = null;
+      fillReadOpen = null;
       o?.();
     },
   };

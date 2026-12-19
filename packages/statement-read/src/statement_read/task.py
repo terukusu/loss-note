@@ -2,7 +2,8 @@
 結果を返すツールの名前・説明・入力の形と、結果の検査の組。
 
 送り口の守り（子の環境・一時ディレクトリ・締め切り・フック・失敗の分類）は種類によらず同じものを使い、
-種類ごとに変わるのはこの組だけ。決済明細（``STATEMENT_TASK``）と、チャートの時間足（``chart_timeframe.CHART_TASK``）。
+種類ごとに変わるのはこの組だけ。決済明細（``STATEMENT_TASK``）と、チャートの時間足（``chart_timeframe.CHART_TASK``）と、
+約定の履歴（``fill_history.FILL_TASK``。#364）。
 """
 
 import json

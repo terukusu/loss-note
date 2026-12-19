@@ -2,6 +2,7 @@
 // - 明細: POST /api/statement-reads → 読めた行 / 決まった文言の失敗 / ログイン切れ。AI へ送った応答（200・送り口の 5xx）と
 //   時間切れ・通信の失敗の後は onSent（読み取りの準備を立て直す。#99 の続き。1 枚ずつのときと同じ）
 // - チャート: POST /api/chart-reads → 読めた結果 / 決まった文言の失敗 / ログイン切れ
+// - 約定の履歴（#364）: POST /api/fill-reads → 読めた結果 / 失敗の理由 / ログイン切れ
 // - 応答の本文・例外の文字列は持ち出さない（失敗は決まった文言だけ）
 import { CANCELLED_REASON } from './batch-runner';
 import {
@@ -11,6 +12,13 @@ import {
   chartReadFailureMessage,
   parseChartReadResponse,
 } from './chart-read';
+import {
+  FILL_READ_PATH,
+  type FillReadFailure,
+  type FillReadResult,
+  fillFailureOf,
+  parseFillRead,
+} from './fill-read';
 import type { ImageType } from './image-limits';
 import { kindOf, type RequestFn } from './request';
 import { parseReadResponse, READ_MSG, type ReadResult, readFailureOf } from './statement-fill';
@@ -113,6 +121,51 @@ export async function fetchChartRead(
     if (kindOf(e) === 'auth') return { kind: 'auth' };
     return { kind: 'failed', note: CHART_READ_MSG.failed, limited: false };
   }
+}
+
+export type FillFetch =
+  | { readonly kind: 'ok'; readonly result: FillReadResult }
+  | { readonly kind: 'failed'; readonly reason: Exclude<FillReadFailure, 'skipped' | 'overCap'> }
+  | { readonly kind: 'auth' };
+
+export async function fetchFillRead(
+  request: RequestFn,
+  upload: Upload,
+  limit: { readonly ms: number; readonly ctl: AbortController },
+): Promise<FillFetch> {
+  try {
+    const res = await request(
+      FILL_READ_PATH,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': upload.contentType },
+        body: upload.bytes as BodyInit,
+      },
+      limit,
+    );
+    if (res.status !== 200) {
+      const reason = fillFailureOf(res.status);
+      return reason === 'auth' ? { kind: 'auth' } : { kind: 'failed', reason };
+    }
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    const result = parseFillRead(json);
+    if (result === null) return { kind: 'failed', reason: 'failed' };
+    if (result.kind !== 'fills') return { kind: 'failed', reason: 'notFills' };
+    return { kind: 'ok', result };
+  } catch (e) {
+    if (kindOf(e) === 'auth') return { kind: 'auth' };
+    return { kind: 'failed', reason: 'failed' };
+  }
+}
+
+/** 約定の履歴の読み取りで残りを送らない結果（上限・ログイン切れ） */
+export function fatalFill(out: FillFetch): boolean {
+  return out.kind === 'auth' || (out.kind === 'failed' && out.reason === 'limited');
 }
 
 /** 上限・ログイン切れ（まとめて読むとき、残りを送らない。#299 R5） */

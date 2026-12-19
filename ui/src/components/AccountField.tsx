@@ -18,14 +18,19 @@ export interface AccountFieldProps {
   readonly hint?: string | null;
   /** 欄の印（前にこの明細で選んだ口座を自動で選んだとき「自動で選択」。記録する画面だけ。#66） */
   readonly mark?: string;
+  /** Segment の項目を等分にし、見出しの右の「選択中: …」を出さない（約定の履歴の取り込みの画面。#364） */
+  readonly even?: boolean;
+  /** 口座が 2〜3 つでも select にする（約定の履歴の取り込みの画面で、どれかの名前が Segment に収まらないとき。#364） */
+  readonly select?: boolean;
 }
 
 /** 自動で選んだ理由の読み上げの説明（見えない 1 文） */
 const AUTO_DESC_ID = 'record-account-auto-desc';
 
 export function AccountField(p: AccountFieldProps) {
-  const kind = accountChoiceKind(p.accounts.length);
-  if (kind === 'none') return null;
+  const base = accountChoiceKind(p.accounts.length);
+  if (base === 'none') return null;
+  const kind = p.select ? 'select' : base;
   const hint = p.hint ? (
     <p class="field__hint" id={`${ACCOUNT_FIELD_ID}-hint`}>
       {p.hint}
@@ -50,8 +55,8 @@ export function AccountField(p: AccountFieldProps) {
               .filter(Boolean)
               .join(' ') || undefined
           }
-          grow={segmentGrowIndex(p.accounts.map((a) => a.name))}
-          note={selectedNote(p.accounts, p.value)}
+          grow={p.even ? null : segmentGrowIndex(p.accounts.map((a) => a.name))}
+          note={p.even ? null : selectedNote(p.accounts, p.value)}
           value={p.value}
           onChange={p.onChange}
           options={p.accounts.map((a) => ({ value: a.id, label: a.name }))}

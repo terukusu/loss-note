@@ -106,6 +106,7 @@ import {
 } from '../lib/emotion-controller';
 import { loadEmotionCounts } from '../lib/emotion-history';
 import { emotionSheetTitle, type SavedVerdict, savedCandidates } from '../lib/emotion-tags';
+import { IMPORT_ENTRY } from '../lib/fill-import-view';
 import { FormContext } from '../lib/form-context';
 import { formatPrice, formatQuantity } from '../lib/format';
 import {
@@ -156,6 +157,7 @@ import {
 } from '../lib/record-screen';
 import { createStageLayer, type StageLayer } from '../lib/record-stage-layer';
 import { createRequest } from '../lib/request';
+import { NavigatorContext } from '../lib/router';
 import { deliverShare } from '../lib/share-inbox';
 import { stepDismiss } from '../lib/sheet';
 import { isSplitForm } from '../lib/split-view';
@@ -350,6 +352,7 @@ export function RecordBarView(p: {
  */
 export function RecordScreen() {
   const ctx = useContext(DraftsContext);
+  const nav = useContext(NavigatorContext);
   // 横・広いの 2 列（#135）: 右の列の判定のカードを描くか（形の属性。App が渡す）
   const form = useContext(FormContext);
   const draft = useRecordDraft();
@@ -852,6 +855,7 @@ export function RecordScreen() {
         onSheet({ kind: 'fields', step: 'main', focus: 'instrumentName' });
         controller.startManual();
       }}
+      onImport={() => nav?.push('/record/import')}
       onStage={controller.setStage}
       onUpdate={onUpdate}
       attempted={attempt !== null && attempt === attemptKey}
@@ -1035,6 +1039,8 @@ export interface RecordViewProps {
   readonly onAddStatementLegs?: (files: File[]) => void;
   /** ［明細なしで手入力］・［手入力で続ける］ */
   readonly onManual?: () => void;
+  /** 1 段目の ［約定の履歴から取り込む］（/record/import へ進む。#364） */
+  readonly onImport?: () => void;
   /** 段を替える（［振り返りへ進む］・［スクショを選ぶ］。2026-11-21） */
   readonly onStage?: (stage: RecordStage) => void;
   /** 明細のスクショを選ぶ画面を開いた（押した操作の中。2 段目の戻るの層を先に積む。#327） */
@@ -1166,6 +1172,8 @@ function focusAfterSheet() {
   target?.focus({ preventScroll: true });
 }
 const MANUAL_ID = 'record-manual';
+/** 1 段目の ［約定の履歴から取り込む］（#364） */
+export const IMPORT_ENTRY_ID = 'record-import-entry';
 const MORE_ROW_ID = 'record-more';
 const TZ_OPEN_ID = 'record-tz-open';
 const TZ_MARK_ID = 'record-tz-mark';
@@ -2630,18 +2638,34 @@ function StageInputFoot(p: RecordViewProps) {
           振り返りへ進む
         </Button>
       ) : (
-        <>
-          <p class="rin__footlead">スクショが無いとき</p>
-          <Button
-            variant="secondary"
-            block
-            class="rstmt__manual"
-            id={MANUAL_ID}
-            onClick={() => p.onManual?.()}
-          >
-            明細なしで手入力
-          </Button>
-        </>
+        // 入口 2 つを横に並べる（#364。縦に積むと 390×844 の 1 段目がスクロールする = R12）。左は ［明細なしで手入力］ のまま、
+        // 右は約定の履歴から一括で取り込む別の画面への入口（設計書 7.5・C107。欄ではない）
+        <div class="rin__alts">
+          <div class="rin__alt">
+            <p class="rin__footlead">スクショが無いとき</p>
+            <Button
+              variant="secondary"
+              block
+              class="rstmt__manual"
+              id={MANUAL_ID}
+              onClick={() => p.onManual?.()}
+            >
+              明細なしで手入力
+            </Button>
+          </div>
+          <div class="rin__alt">
+            <p class="rin__footlead">{IMPORT_ENTRY.lead}</p>
+            <Button
+              variant="tonal"
+              block
+              id={IMPORT_ENTRY_ID}
+              label={IMPORT_ENTRY.label}
+              onClick={() => p.onImport?.()}
+            >
+              {IMPORT_ENTRY.button}
+            </Button>
+          </div>
+        </div>
       )}
     </div>
   );

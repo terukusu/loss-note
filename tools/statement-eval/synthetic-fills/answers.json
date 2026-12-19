@@ -1,0 +1,719 @@
+{
+  "images": [
+    {
+      "file": "f01.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-04T09:12",
+          "time_zone": "JST",
+          "price": 38250,
+          "qty": 2,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-04T10:40",
+          "time_zone": "JST",
+          "price": 38190,
+          "qty": 2,
+          "pnl": -12000,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物B",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-11-05T13:05",
+          "time_zone": "JST",
+          "price": 2450.5,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物B",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2026-11-05T14:20",
+          "time_zone": "JST",
+          "price": 2440.0,
+          "qty": 1,
+          "pnl": 10500,
+          "order_type": "unknown",
+          "form": "fill"
+        }
+      ]
+    },
+    {
+      "file": "f02.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "KAKUUA",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-03T08:30",
+          "time_zone": "GMT",
+          "price": 152.34,
+          "qty": 10000,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "KAKUUA",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-03T11:05",
+          "time_zone": "GMT",
+          "price": 152.11,
+          "qty": 10000,
+          "pnl": -2300,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "KAKUUA",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-11-07T02:15",
+          "time_zone": "GMT",
+          "price": 151.9,
+          "qty": 5000,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "KAKUUA",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2026-11-07T04:45",
+          "time_zone": "GMT",
+          "price": 151.7,
+          "qty": 5000,
+          "pnl": 1000,
+          "order_type": "unknown",
+          "form": "fill"
+        }
+      ]
+    },
+    {
+      "file": "f03.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-10T09:00",
+          "time_zone": "JST",
+          "price": 38000,
+          "qty": 3,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-10T09:45",
+          "time_zone": "JST",
+          "price": 38100,
+          "qty": 1,
+          "pnl": 10000,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-10T10:30",
+          "time_zone": "JST",
+          "price": 37950,
+          "qty": 2,
+          "pnl": -10000,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物B",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-11-11T13:00",
+          "time_zone": "JST",
+          "price": 2460.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物B",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-11-11T13:20",
+          "time_zone": "JST",
+          "price": 2465.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物B",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2026-11-11T14:10",
+          "time_zone": "JST",
+          "price": 2455.0,
+          "qty": 2,
+          "pnl": 15000,
+          "order_type": "unknown",
+          "form": "fill"
+        }
+      ]
+    },
+    {
+      "file": "f04.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "架空指数C",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-12T22:31",
+          "time_zone": "JST",
+          "price": 44125.5,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "market",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空指数C",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-12T23:02",
+          "time_zone": "JST",
+          "price": 44050.0,
+          "qty": 1,
+          "pnl": -11325,
+          "order_type": "stop",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空指数C",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-11-13T21:10",
+          "time_zone": "JST",
+          "price": 44300.0,
+          "qty": 2,
+          "pnl": null,
+          "order_type": "limit",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空指数C",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2026-11-13T22:40",
+          "time_zone": "JST",
+          "price": 44180.5,
+          "qty": 2,
+          "pnl": 35850,
+          "order_type": "market",
+          "form": "fill"
+        }
+      ]
+    },
+    {
+      "file": "f05.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "架空指数A 12月限 P 37000",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-17T09:05",
+          "time_zone": "JST",
+          "price": 120,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "option"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-17T09:30",
+          "time_zone": "JST",
+          "price": 38300,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空指数A 12月限 P 37000",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-17T11:00",
+          "time_zone": "JST",
+          "price": 95,
+          "qty": 1,
+          "pnl": -25000,
+          "order_type": "unknown",
+          "form": "option"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-17T11:15",
+          "time_zone": "JST",
+          "price": 38360,
+          "qty": 1,
+          "pnl": 6000,
+          "order_type": "unknown",
+          "form": "fill"
+        }
+      ]
+    },
+    {
+      "file": "f06.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "架空先物B",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-18T09:10",
+          "time_zone": "JST",
+          "price": 2470.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物B",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-18T10:00",
+          "time_zone": "JST",
+          "price": 2475.5,
+          "qty": 1,
+          "pnl": 5500,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-18T13:40",
+          "time_zone": "JST",
+          "price": 38420,
+          "qty": 1,
+          "pnl": -8000,
+          "order_type": "unknown",
+          "form": "round_trip"
+        }
+      ]
+    },
+    {
+      "file": "f07.png",
+      "kind": "fills",
+      "truncated": true,
+      "rows": [
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-01T09:00",
+          "time_zone": "JST",
+          "price": 100.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-01T10:07",
+          "time_zone": "JST",
+          "price": 101.5,
+          "qty": 1,
+          "pnl": 510,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-01T11:14",
+          "time_zone": "JST",
+          "price": 102.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-01T12:21",
+          "time_zone": "JST",
+          "price": 103.5,
+          "qty": 1,
+          "pnl": 530,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-01T13:28",
+          "time_zone": "JST",
+          "price": 104.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-01T14:35",
+          "time_zone": "JST",
+          "price": 105.5,
+          "qty": 1,
+          "pnl": 550,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-01T15:42",
+          "time_zone": "JST",
+          "price": 106.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-01T16:49",
+          "time_zone": "JST",
+          "price": 107.5,
+          "qty": 1,
+          "pnl": 570,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-02T09:56",
+          "time_zone": "JST",
+          "price": 108.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-02T10:03",
+          "time_zone": "JST",
+          "price": 109.5,
+          "qty": 1,
+          "pnl": 590,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-02T11:10",
+          "time_zone": "JST",
+          "price": 110.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-02T12:17",
+          "time_zone": "JST",
+          "price": 111.5,
+          "qty": 1,
+          "pnl": 610,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-02T13:24",
+          "time_zone": "JST",
+          "price": 112.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-02T14:31",
+          "time_zone": "JST",
+          "price": 113.5,
+          "qty": 1,
+          "pnl": 630,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-02T15:38",
+          "time_zone": "JST",
+          "price": 114.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-02T16:45",
+          "time_zone": "JST",
+          "price": 115.5,
+          "qty": 1,
+          "pnl": 650,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-03T09:52",
+          "time_zone": "JST",
+          "price": 116.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-03T10:59",
+          "time_zone": "JST",
+          "price": 117.5,
+          "qty": 1,
+          "pnl": 670,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-03T11:06",
+          "time_zone": "JST",
+          "price": 118.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-03T12:13",
+          "time_zone": "JST",
+          "price": 119.5,
+          "qty": 1,
+          "pnl": 690,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-03T13:20",
+          "time_zone": "JST",
+          "price": 120.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-03T14:27",
+          "time_zone": "JST",
+          "price": 121.5,
+          "qty": 1,
+          "pnl": 710,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-03T15:34",
+          "time_zone": "JST",
+          "price": 122.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-03T16:41",
+          "time_zone": "JST",
+          "price": 123.5,
+          "qty": 1,
+          "pnl": 730,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-04T09:48",
+          "time_zone": "JST",
+          "price": 124.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-04T10:55",
+          "time_zone": "JST",
+          "price": 125.5,
+          "qty": 1,
+          "pnl": 750,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-04T11:02",
+          "time_zone": "JST",
+          "price": 126.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-04T12:09",
+          "time_zone": "JST",
+          "price": 127.5,
+          "qty": 1,
+          "pnl": 770,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-11-04T13:16",
+          "time_zone": "JST",
+          "price": 128.0,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-11-04T14:23",
+          "time_zone": "JST",
+          "price": 129.5,
+          "qty": 1,
+          "pnl": 790,
+          "order_type": "unknown",
+          "form": "fill"
+        }
+      ]
+    },
+    {
+      "file": "f08.png",
+      "kind": "not_fills",
+      "truncated": false,
+      "rows": []
+    }
+  ]
+}

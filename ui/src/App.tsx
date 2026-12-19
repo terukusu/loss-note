@@ -49,6 +49,7 @@ import { Login } from './pages/Login';
 import { Plan } from './pages/Plan';
 import { PlanHold } from './pages/PlanHold';
 import { Record } from './pages/Record';
+import { RecordImport } from './pages/RecordImport';
 import { Review, ReviewTablePage } from './pages/Review';
 import { ReviewNotesPage } from './pages/ReviewNotes';
 import { ReviewTradesPage } from './pages/ReviewTrades';
@@ -152,6 +153,8 @@ export function Page(p: PageProps) {
       return <Home />;
     case 'record':
       return <Record />;
+    case 'recordImport':
+      return <RecordImport />;
     case 'plan':
       return <Plan />;
     case 'planHold':

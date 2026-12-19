@@ -6,6 +6,8 @@ export type Route =
   | { readonly name: 'login' }
   | { readonly name: 'home' }
   | { readonly name: 'record' }
+  /** 約定の履歴から一括で取り込む画面（全画面のシート。記録する画面の 1 段目から。#364・設計書 7.5・C107） */
+  | { readonly name: 'recordImport' }
   /** ホームの次の画面「入る前の計算」（保存しない計算機。#6・設計書 7.4・C100） */
   | { readonly name: 'plan' }
   /** 入る前の計算の次の画面「保有中の確認」（誘惑ガード。保存しない。#7・設計書 7.1・C102） */
@@ -53,6 +55,7 @@ const FIXED: Readonly<Record<string, Route>> = {
   '/login': { name: 'login' },
   '/': { name: 'home' },
   '/record': { name: 'record' },
+  '/record/import': { name: 'recordImport' },
   '/plan': { name: 'plan' },
   '/plan/hold': { name: 'planHold' },
   '/trades': { name: 'trades' },
@@ -104,6 +107,8 @@ export function hrefOf(route: Route): string {
       return '/';
     case 'record':
       return '/record';
+    case 'recordImport':
+      return '/record/import';
     case 'plan':
       return '/plan';
     case 'planHold':
@@ -153,6 +158,7 @@ const NAMES: Readonly<Record<RouteName, string>> = {
   login: 'ログイン',
   home: 'ホーム',
   record: '記録する',
+  recordImport: '約定の履歴から取り込む',
   plan: '入る前の計算',
   planHold: '保有中の確認',
   trades: '取引',
@@ -279,7 +285,12 @@ export function rootTabOf(route: Route): Tab | null {
 
 /** 全画面のシート（作業）の画面か（記録する・編集。タブを隠し、どのタブの積み重ねにも残さない。9.3） */
 export function isSheetRoute(route: Route): boolean {
-  return route.name === 'record' || route.name === 'tradeEdit' || route.name === 'tradeAnswer';
+  return (
+    route.name === 'record' ||
+    route.name === 'recordImport' ||
+    route.name === 'tradeEdit' ||
+    route.name === 'tradeAnswer'
+  );
 }
 
 /** 画面の種類（殻の上の帯と余白の決め方。root = タブの根・push = 次の画面・sheet = 全画面のシート・bare = それ以外） */

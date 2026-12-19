@@ -17,6 +17,7 @@ export const UNITS = [
   { id: 'detail', weight: 240 },
   { id: 'edit', weight: 200 },
   { id: 'answer', weight: 150 },
+  { id: 'import', weight: 150 },
   { id: 'review', weight: 200 },
   { id: 'review-more', weight: 150 },
   { id: 'review-insight', weight: 100 },
@@ -41,6 +42,7 @@ export function unitOfPath(path) {
   if (p === '/login') return 'login';
   if (p === '/' || p === '/plan' || p === '/plan/hold') return 'home';
   if (p === '/record') return 'record';
+  if (p === '/record/import') return 'import';
   if (p === '/trades') return 'trades';
   if (p === '/dev/parts') return 'shell';
   if (p === '/review') return 'review';
@@ -308,6 +310,11 @@ export const CHANGE_RULES = [
     () => ['detail', 'edit'],
   ],
   [/TradeEdit|edit-(form|screen|controller)/, () => ['edit', 'answer']],
+  // 約定の履歴から取り込む（#364・C107）: 画面・組み方・読み取り・記録する画面の 1 段目の入口
+  [
+    /RecordImport|fill-(import|read|match)|import\.css$|^core\/fill-match\.ts$/,
+    () => ['import', 'forms'],
+  ],
   // 振り返り待ちに答えを入れる（#370・C106）: 1 件の画面・列・ホームの行・詳細の ［答えを入れる］
   [/TradeAnswer|answer-queue/, () => ['answer', 'home', 'detail', 'forms']],
   // 判定のピクトグラム・答えの札の絵（#68・C97）: 詳細の D68・判定のカード（記録する・編集の判定のシート）
@@ -372,7 +379,7 @@ export const CHANGE_RULES = [
   [/sizing/, () => ['record-fx']],
   [
     /^ui\/src\/(pages\/Record|lib\/record-|lib\/keyboard|lib\/enter-chain|styles\/record\.css|components\/(RecordParts|TradeFields|Verdict))/,
-    () => [...RECORD_ALL, 'edit', 'answer'],
+    () => [...RECORD_ALL, 'edit', 'answer', 'import'],
   ],
   // 横・広いの 2 列の CSS（記録する・編集・答えを入れる画面。形の単位の FF8・FF16。#370 のデザインレビュー 1）
   [/^ui\/src\/styles\/record\.css$/, () => ['forms']],

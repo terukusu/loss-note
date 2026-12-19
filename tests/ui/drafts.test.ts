@@ -19,6 +19,7 @@ import {
   DRAFT_UNDO_MS,
   type DraftEntry,
   editKey,
+  IMPORT_KEY,
   imagesNote,
   recordKey,
 } from '../../ui/src/lib/drafts';
@@ -66,7 +67,7 @@ function fakeTimers() {
 
 /** 状態を手で替えられる偽の書きかけ */
 function fakeEntry(
-  kind: 'record' | 'edit' | 'answer',
+  kind: 'record' | 'edit' | 'answer' | 'import',
   href: string,
   status: DraftStatus = 'empty',
 ) {
@@ -601,6 +602,8 @@ describe('レビュー後の修正（#75 N1〜N3・N8・デザイン 1・5）', 
       edit: '編集の変更を元に戻す',
       // 振り返り待ちに答えを入れる画面（#370・C106）
       answer: '振り返りの入力を元に戻す',
+      // 約定の履歴から取り込む画面（#364・C107）
+      import: '取り込みを元に戻す',
     });
   });
 
@@ -854,5 +857,28 @@ describe('振り返り待ちに答えを入れる画面の書きかけ（#370・
     expect(d.getState().toast).toBeNull();
     // 書きかけそのものは残る
     expect(d.getState().kept).toEqual(new Set(['answer:p1']));
+  });
+});
+
+describe('#364 約定の履歴の取り込みの書きかけ', () => {
+  it('鍵は import・文は取り込みの言葉', () => {
+    expect(IMPORT_KEY).toBe('import');
+    expect(DRAFT_TOAST_TEXT.discarded('import', 'スクショ 3 枚')).toBe(
+      '約定の履歴の取り込みを破棄しました（スクショ 3 枚）',
+    );
+    expect(DRAFT_TOAST_TEXT.kept('import', 'スクショ 3 枚')).toBe(
+      '約定の履歴の取り込みは残っています',
+    );
+    expect(DRAFT_TOAST_TEXT.back.import).toBe('取り込みに戻る');
+    expect(DRAFT_TOAST_TEXT.undoName.import).toBe('取り込みを元に戻す');
+  });
+
+  it('入力があれば ［キャンセル］ で破棄して ［元に戻す］', () => {
+    const { d } = setup();
+    const f = fakeEntry('import', '/record/import', 'input');
+    d.acquire(IMPORT_KEY, () => f.entry);
+    expect(d.cancel(IMPORT_KEY)).toBe('discarded');
+    expect(d.getState().toast).toMatchObject({ type: 'discarded', kind: 'import', key: 'import' });
+    expect(d.undo()).toBe('/record/import');
   });
 });

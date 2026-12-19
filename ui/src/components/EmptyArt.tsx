@@ -4,7 +4,7 @@
 // 箱は 96 × 56（今までのアイコンの枠と同じ高さ = 空の状態の部品の高さを変えない）。線は #68 の決まり（線 1.8・丸い端と角）
 import type { JSX } from 'preact';
 
-export type EmptyArtName = 'firstRecord' | 'noTrades' | 'noReview' | 'notFound';
+export type EmptyArtName = 'firstRecord' | 'noTrades' | 'noReview' | 'notFound' | 'imported';
 
 /** 絵の箱（SVG の viewBox。CSS の大きさと同じ 1:1） */
 export const EMPTY_ART_BOX = { width: 96, height: 56 } as const;
@@ -51,6 +51,15 @@ const ARTS: Readonly<Record<EmptyArtName, () => JSX.Element>> = {
       <path class="eart__line" d="M24 20h22M24 28h14" stroke-dasharray={DASH} />
       <circle class="eart__badge eart__focus" cx="62" cy="30" r="10" />
       <path class="eart__focus" d="M69.5 37.5l8 8" />
+    </>
+  ),
+  // 取り込みの保存の後（#364）: 約定の行の並んだ 1 枚と、済んだ印（丸の中のチェック）
+  imported: () => (
+    <>
+      <rect class="eart__face" x="22" y="5" width="40" height="46" rx="6" />
+      <path class="eart__line" d="M30 16h24M30 24h18M30 32h24M30 40h12" />
+      <circle class="eart__badge eart__focus" cx="66" cy="40" r="10" />
+      <path class="eart__focus" d="M61.5 40.5l3.2 3.2 6-6.4" />
     </>
   ),
 };

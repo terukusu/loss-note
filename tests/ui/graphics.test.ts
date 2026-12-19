@@ -75,11 +75,17 @@ describe('行き先のタブのアイコン（AC-1・R1）', () => {
 });
 
 describe('空の状態の絵（AC-2・R4）', () => {
-  const arts: readonly EmptyArtName[] = ['firstRecord', 'noTrades', 'noReview', 'notFound'];
+  const arts: readonly EmptyArtName[] = [
+    'firstRecord',
+    'noTrades',
+    'noReview',
+    'notFound',
+    'imported',
+  ];
 
-  it('4 つの場面は互いに違う形で、絵は aria-hidden の SVG・文字を持たない', () => {
+  it('5 つの場面（取り込みの保存の後 #364 を含む）は互いに違う形で、絵は aria-hidden の SVG・文字を持たない', () => {
     const trees = arts.map((a) => json(EmptyArt({ name: a })));
-    expect(new Set(trees.map((t) => t.replace(/"data-art":"[^"]*"/, ''))).size).toBe(4);
+    expect(new Set(trees.map((t) => t.replace(/"data-art":"[^"]*"/, ''))).size).toBe(5);
     for (const t of trees) {
       expect(t).toContain('"aria-hidden":"true"');
       expect(t).toContain('"focusable":"false"');

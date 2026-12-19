@@ -302,3 +302,14 @@ describe('利用状況の会話の 1 行（AC-13）', () => {
     expect(old && 'chat' in old).toBe(false);
   });
 });
+
+describe('振り返り待ちに答えを入れる画面の文脈（#370・ルール 15）', () => {
+  it('編集の画面と同じ文脈（取引の ID と trade_detail の事前計算）', () => {
+    const r = parseRoute('/trades/p1/answer', { dev: true }) as Route;
+    expect(chatContextOf(r)).toEqual({
+      screen: 'tradeEdit',
+      tradeId: 'p1',
+      precompute: { name: 'trade_detail', input: { trade_id: 'p1' } },
+    });
+  });
+});

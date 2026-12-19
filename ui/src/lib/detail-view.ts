@@ -4,12 +4,13 @@
 // - 「すべての欄」「総評」は次の画面（その場で開かない）
 // - チャートの下に「なぜ」のカード 1 枚（心理 → Good / More → 総評。題と Good / More の並びは判定の段。#248・C69）
 import type { Grade, Judgment } from '../../../core/judge';
-import { isPendingReview, type StoredTrade } from '../../../core/record';
+import { factPnlYen } from '../../../core/pending-facts';
+import { accountCurrencyOf, isPendingReview, type StoredTrade } from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
 import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
 import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
-import { formatPrice, formatQuantity } from './format';
+import { formatMoney, formatPrice, formatQuantity } from './format';
 import type { GroupDetail } from './trade-detail-controller';
 import type { ChartSlotView } from './trade-view';
 
@@ -89,20 +90,32 @@ export const PENDING_ASK_VALUE = '未入力';
 /** 札の一覧の読み上げの名前 */
 export const PENDING_ASKS_LABEL = 'まだ答えていない欄';
 
+/** 事実の段の出ない値 */
+const DASH = '—';
+
 /**
- * 振り返り待ちのカードの事実の段（#369 のデザインレビュー 2）: どの取引だったかを思い出せるよう、イン・決済・数量（足を持つ
- * 取引は原資産のイン・決済と足の本数）。損益は出さない（勝ちの額を 1 画面目に先に見せない = 例 E2。C34・C59）。R・リスクは
- * LC が無いので出せない。買い増し（エントリーが 2 つ以上）のインは「 / 」でつなぎ、数量は合計（15 桁に丸める）
+ * 振り返り待ちのカードの事実の段（#369 のデザインレビュー 2・#370・C106）: どの取引だったかを思い出せるよう、イン・決済・数量（足を
+ * 持つ取引は原資産のイン・決済と足の本数）と、最後に損益（答えに依らない事実の値 = core/pending-facts の factPnlYen。明細の損益が
+ * あればその値。「すべての欄」・埋めた後と同じ値。為替が要るのに無ければ「—」）。R・リスクは LC が無いので出せない。買い増し
+ * （エントリーが 2 つ以上）のインは「 / 」でつなぎ、数量は合計（15 桁に丸める）。pnl は損益の行の数（出ないときは無い）
  */
-export function pendingFacts(t: StoredTrade): readonly { label: string; value: string }[] {
+export function pendingFacts(
+  t: StoredTrade,
+): readonly { label: string; value: string; pnl?: number }[] {
   const r = t.record;
   const entry = r.entries.map((e) => formatPrice(e.price)).join(' / ');
   const exit = formatPrice(r.exit.price);
+  const pnl = factPnlYen(t);
+  const pnlRow =
+    pnl === undefined
+      ? { label: '損益', value: DASH }
+      : { label: '損益', value: formatMoney(pnl, accountCurrencyOf(t.snapshot)), pnl };
   if (r.legs) {
     return [
       { label: 'イン（原資産）', value: entry },
       { label: '決済（原資産）', value: exit },
       { label: '足', value: `${r.legs.length} 本` },
+      pnlRow,
     ];
   }
   const quantity = Number(r.entries.reduce((sum, e) => sum + e.quantity, 0).toPrecision(15));
@@ -110,6 +123,7 @@ export function pendingFacts(t: StoredTrade): readonly { label: string; value: s
     { label: 'イン', value: entry },
     { label: '決済', value: exit },
     { label: '数量', value: formatQuantity(quantity) },
+    pnlRow,
   ];
 }
 

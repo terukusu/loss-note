@@ -56,6 +56,7 @@ import { Settings, SettingsAiUsage, SettingsEmotions, SettingsSplit } from './pa
 import { SettingsAccounts } from './pages/SettingsAccounts';
 import { SettingsExport } from './pages/SettingsExport';
 import { SettingsInstruments } from './pages/SettingsInstruments';
+import { TradeAnswer } from './pages/TradeAnswer';
 import { TradeDetail } from './pages/TradeDetail';
 import { TradeEdit } from './pages/TradeEdit';
 import { TradeGroup } from './pages/TradeGroup';
@@ -174,6 +175,9 @@ export function Page(p: PageProps) {
       );
     case 'tradeEdit':
       return <TradeEdit id={route.id} />;
+    case 'tradeAnswer':
+      // 取引ごとに作り直す（［次へ］ で同じ画面のまま次の件へ置き換えるので、開いているシート・押した後の印を持ち越さない）
+      return <TradeAnswer key={route.id} id={route.id} />;
     case 'tradeFields':
       return <TradeFieldsPage id={route.id} />;
     case 'tradeComment':

@@ -3,7 +3,8 @@
 //   取引は行の下に決めていたかの問い。#202）・一言・決済までの行動のタップ・チャートの小さな 2 枠（チャートのシート）・
 //   下の帯に判定の 1 行と ［保存］。比較（#31）はシートの中の 1 行「今の値と比べる」→ 比較のシート
 // - 判定の 1 行は記録する画面と同じ規則（record-screen.ts の verdictLine）で、編集のプレビュー（写した値・今の値）で出す
-import type { InstrumentRecord, StoredTrade } from '../../../core/record';
+import { type InstrumentRecord, isPendingReview, type StoredTrade } from '../../../core/record';
+import { answerHref } from './answer-queue';
 import type { DraftField, DraftReading, Preview } from './record-form';
 import { type VerdictLine, verdictLine } from './record-screen';
 import { detailHeading, instrumentNameOf, sideTextOf } from './trade-view';
@@ -103,6 +104,38 @@ export function editHeading(
 }
 
 /**
+ * 振り返り待ちに答えを入れる画面の上の帯（#370・C106）: 題は詳細と同じ「どの取引か」（「US30 · L」）、下の行は進み具合
+ * （「1 / 5 件」。列が読めていなければ無し）、読み上げ「〈銘柄〉 L の振り返り待ちに答えを入れる」。足を持つ取引は題を銘柄の名前だけ
+ * にし、向き（「ΔL νS」）は下の行の後ろ（「1 / 4 件 · ΔL νS」）
+ */
+export function answerHeading(
+  trade: StoredTrade | null,
+  instruments: readonly InstrumentRecord[],
+  progress: string | null,
+): { readonly title: string; readonly sub: string | null; readonly label: string } {
+  if (trade === null)
+    return { title: ANSWER_TITLE_FALLBACK, sub: progress, label: ANSWER_TITLE_FALLBACK };
+  const name = instrumentNameOf(trade, instruments);
+  const side = sideTextOf(trade, 'short');
+  // 足を持つ取引の向き（「ΔL νS」）は題を切らないよう下の行へ（#370 のデザインレビュー 8）
+  if (trade.record.legs !== undefined) {
+    return {
+      title: name,
+      sub: progress ? `${progress} · ${side}` : side,
+      label: `${name} ${side} の振り返り待ちに答えを入れる`,
+    };
+  }
+  return {
+    title: detailHeading(trade, name).title,
+    sub: progress,
+    label: `${name} ${side} の振り返り待ちに答えを入れる`,
+  };
+}
+
+/** 取引がまだ読めていない間の 1 件の画面の題 */
+export const ANSWER_TITLE_FALLBACK = '答えを入れる';
+
+/**
  * 詳細の部分から入る編集の部分（#283・設計書 C83 の段階 E・9.2）: 足・計画・実行・チャート。編集の URL の検索部分 `?part=` で
  * 渡し、編集の画面は読み込んだ後にその部分のカードへスクロールして見出しへフォーカスする（`?values=current` と同じく、開いた
  * 後の位置だけ。URL・戻るの規則は変えない）
@@ -120,4 +153,18 @@ export function editPartOf(search: string): EditPart | null {
     return null;
   }
   return (EDIT_PARTS as readonly string[]).includes(v ?? '') ? (v as EditPart) : null;
+}
+
+/**
+ * 編集の画面の守りの置き換え（#370・C106・ADR-0032 の決定 9・#370 の追記）: 振り返り待ちの取引の編集の画面は、controller が
+ * blocked（EDIT_PENDING）になった時点で、履歴を置き換えてその取引の 1 件ずつ答えを入れる画面へ（戻るで詳細）。置き換える先の URL
+ * （置き換えないなら null）。既定の答えで埋めた欄はどの時点でも描かない（blocked は下書きを作らない）
+ */
+export function pendingRedirectOf(state: {
+  readonly phase: string;
+  readonly trade: StoredTrade | null;
+}): string | null {
+  const t = state.trade;
+  if (state.phase !== 'blocked' || t === null || !isPendingReview(t.record)) return null;
+  return answerHref(t.id);
 }

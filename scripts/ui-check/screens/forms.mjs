@@ -13,8 +13,8 @@ import {
   TAP,
   waitReady,
 } from '../base.mjs';
-import { installFakeApi, REVIEW_STREAK } from '../fixtures.mjs';
-import { sheetBox, toReview } from '../helpers.mjs';
+import { installFakeApi, PENDING_TRADES, REVIEW_STREAK } from '../fixtures.mjs';
+import { seg, sheetBox, toReview } from '../helpers.mjs';
 
 /**
  * 画面の検査の単位「画面の形」（#134。ui-guidelines 9.5・9.10）: 形（縦・横・広い）とナビの段（下のタブ・レール・サイドバー）が
@@ -104,11 +104,11 @@ async function newPage(browser, signedIn, w, h, theme = 'dark', init) {
   });
   await setupContext(c, theme);
   if (init) await c.addInitScript(init);
-  await installFakeApi(c);
+  const fake = await installFakeApi(c);
   const p = await c.newPage();
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.message));
-  return { c, p, errors };
+  return { c, p, errors, fake };
 }
 
 /** 縦・横・広いの左の列（.apphead）の期待の幅（左の安全域 0） */
@@ -183,6 +183,7 @@ function twoCols(page, prefix) {
     };
     return {
       fields: r(`form.record .record__fields`),
+      bar: r(`form.record > .record__submit--bar`),
       verdict: r(`#${pre}-aside-verdict-title`),
       card: r(`.record__aside .verdict`),
       submit: r(`#${pre}-submit`),
@@ -1110,5 +1111,86 @@ export async function flows(kit) {
       await v.c.close();
     }
     return '? で一覧・G → R・G → T・J で次・N で記録する・欄の n は入力・欄の中の Ctrl + Enter で足りない欄へ・編集の欄の中の ⌘ + Enter で保存・J / K / E・切ると N / ? は何もしない（再読み込みの後も）・縦の N は何もしない';
+  });
+  // FF16（#370 のデザインレビュー 1）: 振り返り待ちに答えを入れる 1 件の画面も、横・広いの 5 つの窓で記録する画面・編集の画面と
+  // 同じ 2 列（判定のカードと ［保存］ が欄の右・下の帯が欄に重ならない・ボタンが窓の中・縦の判定の 1 行を出さない = 状態の 1 行は
+  // 右の列の 1 つだけ）。開いた直後と答えを入れた後（判定のカードが伸びる）の 2 つの状態で、横スクロール 0・当たり 44・はみ出し 0
+  await check('FF16', async () => {
+    const out = [];
+    const bad = [];
+    for (const [w, h] of FORM_SIZES) {
+      const { c, p, errors, fake } = await newPage(browser, signedIn, w, h);
+      try {
+        fake.trades.push(...PENDING_TRADES);
+        await p.goto(`${base}/trades/px-1/answer`);
+        await p.locator('#answer-submit').waitFor({ timeout: 15000 });
+        for (const step of ['開いた', '答えを入れた']) {
+          if (step === '答えを入れた') {
+            await p.locator('#record-lc').fill('99.5');
+            await p.locator('#record-broken').fill('架空の崩れの条件');
+            await seg(p, 'LC を動かしたか', 'そのまま').click();
+            await seg(p, '時間足を変えたか', 'そのまま').click();
+            await p.locator('#record-lc').blur();
+          }
+          await p.mouse.move(0, 0);
+          await settle(p);
+          const where = `${w}x${h} ${step}`;
+          const m = await measure(p, true, TAP);
+          if (m.h > 0) bad.push(`${where}: 横スクロール ${m.h}px`);
+          for (const x of m.small) bad.push(`${where}: 当たり ${x}`);
+          for (const x of m.clipped) bad.push(`${where}: はみ出し ${x}`);
+          const g = await twoCols(p, 'answer');
+          if (!g.card || !g.submit || !g.fields || !g.bar) {
+            bad.push(`${where}: 右の列が無い`);
+            continue;
+          }
+          if (g.bar.left < g.fields.right - 0.5)
+            bad.push(`${where}: 下の帯が欄に重なる（${g.bar.left} < ${g.fields.right}）`);
+          if (g.card.left < g.fields.right - 0.5) bad.push(`${where}: 判定のカードが欄の右に無い`);
+          if (g.submit.bottom > g.vh + 0.5 || g.submit.top < 0)
+            bad.push(`${where}: ボタンが窓の外（${Math.round(g.submit.bottom)}/${g.vh}）`);
+          if (g.line) bad.push(`${where}: 判定の 1 行が見える（状態の 1 行が 2 回）`);
+          // 進み具合の線は上の帯（題の行）の下の端に付く（横・広いの帯は貼り付けないが線の包み。#370 の見直し 1）
+          const pr = await p.evaluate(() => {
+            const bar = document.querySelector('.appbar:has(.appbar__progress)');
+            const line = bar?.querySelector('.appbar__progress');
+            if (!bar || !line) return null;
+            const b = bar.getBoundingClientRect();
+            const l = line.getBoundingClientRect();
+            return {
+              top: l.top,
+              left: l.left,
+              width: l.width,
+              barBottom: b.bottom,
+              barLeft: b.left,
+              barWidth: b.width,
+            };
+          });
+          if (!pr) bad.push(`${where}: 進み具合の線が無い`);
+          else if (
+            Math.abs(pr.top - pr.barBottom) > 2 ||
+            Math.abs(pr.left - pr.barLeft) > 1 ||
+            Math.abs(pr.width - pr.barWidth) > 1
+          )
+            bad.push(
+              `${where}: 進み具合の線が帯の下の端に無い（線 ${Math.round(pr.top)}px・帯の下 ${Math.round(pr.barBottom)}px）`,
+            );
+          if (opts.shots)
+            await p.screenshot({
+              path: join(
+                opts.shots,
+                `${w}x${h}-dark-form-answer${step === '開いた' ? '' : '-typed'}.png`,
+              ),
+            });
+        }
+        for (const e of errors) bad.push(`${w}x${h}: ページのエラー ${e}`);
+        out.push(`${w}x${h} 2 列`);
+      } finally {
+        await c.close();
+      }
+    }
+    for (const x of bad) console.log(`    ${x}`);
+    if (bad.length > 0) throw new Error(`${bad.length} 件: ${bad.slice(0, 6).join(' / ')}`);
+    return `${out.join('・')}（開いた直後・答えを入れた後）: 下の帯が欄に重ならない・横 0・当たり 0・はみ出し 0`;
   });
 }

@@ -103,8 +103,9 @@ export function requestMessages(messages: readonly ChatMessage[]): ChatMessage[]
 // ── 文脈 ──
 
 // 保有中の確認（planHold。#7）は会話の画面の名前を足さず、入る前の計算（plan）として送る（会話の指示の長さ = 予約額の天井の余りが
-// ほとんど無い。#6）
-export type ChatScreen = Exclude<RouteName, 'login' | 'parts' | 'planHold'>;
+// ほとんど無い。#6）。振り返り待ちに答えを入れる画面（tradeAnswer。#370）も同じく名前を足さず、編集の画面（tradeEdit）として送る
+// （取引と今の下書き。本人の答えの欄は入っているかだけ = 8.2。API の chat_request を変えない）
+export type ChatScreen = Exclude<RouteName, 'login' | 'parts' | 'planHold' | 'tradeAnswer'>;
 
 /** 送る前に画面が計算する読むだけの道具（#305。名前と入力） */
 export interface PrecomputeCall {
@@ -163,6 +164,13 @@ export function chatContextOf(route: Route, search = '', now?: number): ChatCont
     case 'tradeComment':
       return {
         screen: route.name,
+        tradeId: route.id,
+        ...today,
+        precompute: { name: 'trade_detail', input: { trade_id: route.id } },
+      };
+    case 'tradeAnswer':
+      return {
+        screen: 'tradeEdit',
         tradeId: route.id,
         ...today,
         precompute: { name: 'trade_detail', input: { trade_id: route.id } },

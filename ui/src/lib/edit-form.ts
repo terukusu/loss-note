@@ -10,6 +10,8 @@
 // - チャートの無い枠の時間足（#12 より前の形）は本文に入れない（保存の前に orphanTimeframes をその旨として出す）。
 //   チャートの有無は編集の今の枠（#89。足した・外したチャートを含む）で見る
 // - 建てが複数・建てごとの LC の取引は下書きで表せない（直すと判定が変わる）ので直せない（editBlock）
+// - 振り返り待ちを埋める（#370・C106）: 事実だけの下書き（draftFromPending。答えは空）と、答えをすべて本文から取る保存の本文
+//   （mergeAnswer。事実の規則は mergeEdit と同じ mergeRecord）
 // - 口座（#47）: 下書きの口座は取引の口座（accountId の無い取引は既定の口座）。口座が元と同じなら写した資金・許容リスク、
 //   付け替えたら付け替え先の今の値で計算する（API と同じ）。本文の口座は、口座が 2 つ以上なら下書きの口座、
 //   1 つなら元の値（元に無ければ入れない）
@@ -21,6 +23,8 @@ import type {
   AnsweredTrade,
   Fee,
   InstrumentRecord,
+  PendingTradeRecord,
+  StoredRecord,
   StoredTrade,
   TradeRecord,
   TradeSnapshot,
@@ -53,7 +57,8 @@ export const EDIT_BLOCKED =
   'エントリーが複数（またはエントリーごとの LC）の取引は、まだ編集できません。削除して、もう一度記録することはできます。';
 
 /**
- * 振り返り待ち（#363・C104）の取引は編集の画面で直させない（答えの欄を既定で埋めて保存させない。埋める画面は後の Issue の「振り返り待ちを埋める」）
+ * 振り返り待ち（#363・C104）の取引は編集の画面で直させない（答えの欄を既定で埋めて保存させない）。埋めるのは 1 件ずつ答えを入れる画面
+ * （#370・C106。編集の画面の URL は履歴を置き換えてそちらへ = edit-screen の pendingRedirectOf）
  */
 export const EDIT_PENDING =
   '振り返り待ちの取引（LC と 2 つの質問にまだ答えていない取引）は、まだ編集できません。削除はできます。';
@@ -66,14 +71,13 @@ export function editBlock(t: Pick<StoredTrade, 'record'>): string | null {
   return null;
 }
 
-/** 保存した取引 → 下書き（記録する画面と同じ形。数は指数表記にしない、時刻は端末の時間帯の分まで） */
-export function draftFromStored(t: AnsweredTrade, instruments: readonly InstrumentRecord[]): Draft {
-  const r = t.record;
+/**
+ * 保存した取引の事実だけの下書き（答えの欄は EMPTY_DRAFT の空のまま。#370）。答えのある取引の draftFromStored と、振り返り待ちの
+ * draftFromPending が共有する（事実の写し方を 1 つにする）
+ */
+export function factsDraftOf(r: StoredRecord, instruments: readonly InstrumentRecord[]): Draft {
   const e = r.entries[0];
   const x = r.exit;
-  // 「最大損失まで」（#117・C50）は LC の価格を置かない計画で、「なし」ではない
-  const maxLoss = r.legs !== undefined && r.riskPlan === 'maxLoss';
-  const noLc = r.lc === undefined && !maxLoss;
   return {
     ...EMPTY_DRAFT,
     instrumentName: instruments.find((i) => i.id === r.instrumentId)?.name ?? '',
@@ -86,16 +90,6 @@ export function draftFromStored(t: AnsweredTrade, instruments: readonly Instrume
     entryTime: e.time === undefined ? '' : toLocalInput(e.time),
     pnlYen: r.statementPnlYen === undefined ? '' : formatPlain(r.statementPnlYen),
     feeYen: r.fees.length === 0 ? '' : formatPlain(feesTotalYen(r.fees)),
-    lc: noLc ? '' : formatPlain(r.lc as number),
-    lcNone: noLc,
-    lcAfter:
-      !noLc && r.lcMove.kind === 'widened' && r.lcMove.after !== undefined
-        ? formatPlain(r.lcMove.after)
-        : '',
-    brokenCondition: r.brokenCondition ?? '',
-    lcDecided: noLc ? null : r.lcDecidedBeforeEntry,
-    lcMove: noLc || maxLoss ? null : r.lcMove.kind,
-    timeframeChange: r.timeframeChange,
     lcBasis: r.lcBasis,
     exitReason: x.reason,
     gapSlip: x.gapSlip,
@@ -110,9 +104,41 @@ export function draftFromStored(t: AnsweredTrade, instruments: readonly Instrume
     accountId: accountIdOf(r),
     // オプションのポジション（#117。足を落とさない。#116 の 409）
     legs: r.legs === undefined ? [] : legDraftsFromStored(r.legs),
+  };
+}
+
+/** 保存した取引 → 下書き（記録する画面と同じ形。数は指数表記にしない、時刻は端末の時間帯の分まで） */
+export function draftFromStored(t: AnsweredTrade, instruments: readonly InstrumentRecord[]): Draft {
+  const r = t.record;
+  // 「最大損失まで」（#117・C50）は LC の価格を置かない計画で、「なし」ではない
+  const maxLoss = r.legs !== undefined && r.riskPlan === 'maxLoss';
+  const noLc = r.lc === undefined && !maxLoss;
+  return {
+    ...factsDraftOf(r, instruments),
+    lc: noLc ? '' : formatPlain(r.lc as number),
+    lcNone: noLc,
+    lcAfter:
+      !noLc && r.lcMove.kind === 'widened' && r.lcMove.after !== undefined
+        ? formatPlain(r.lcMove.after)
+        : '',
+    brokenCondition: r.brokenCondition ?? '',
+    lcDecided: noLc ? null : r.lcDecidedBeforeEntry,
+    lcMove: noLc || maxLoss ? null : r.lcMove.kind,
+    timeframeChange: r.timeframeChange,
     lcMaxLoss: maxLoss,
     lcLossPlan: r.lcLossPlanYen === undefined ? '' : formatPlain(r.lcLossPlanYen),
   };
+}
+
+/**
+ * 振り返り待ち（#363・C104）の取引 → 1 件ずつ答えを入れる画面の下書き（#370・C106）: 事実は draftFromStored と同じ写し、答えの欄は空
+ * （LC 空・「LC なし」「最大損失まで」も未選択・2 つのタップ未選択・一言は空・LC を入る前に決めていたかは聞かない = null）
+ */
+export function draftFromPending(
+  t: StoredTrade<PendingTradeRecord>,
+  instruments: readonly InstrumentRecord[],
+): Draft {
+  return factsDraftOf(t.record, instruments);
 }
 
 /**
@@ -193,22 +219,32 @@ function pick<T extends object, K extends keyof T>(o: T, keys: readonly K[]): Pa
   return out;
 }
 
+/** mergeEdit・mergeAnswer の組み立ての選択 */
+export interface MergeOpts {
+  readonly fxShown?: boolean;
+  readonly keepOriginalFx?: boolean;
+  /** 明細から追加した足の手数料（#263・C82。readDraft の option.addedFees） */
+  readonly addedFees?: number;
+}
+
+/** 答えの 3 つ（LC を入る前に決めていたか・LC を動かしたか・窓・滑りの答え）。mergeEdit は触っていなければ元の値を保つ */
+interface MergeAnswers {
+  readonly lcDecidedBeforeEntry: boolean;
+  readonly lcMove: TradeRecord['lcMove'];
+  readonly gapSlip: TradeRecord['exit']['gapSlip'];
+}
+
 /**
- * 直しの保存の本文。original = 元の記録、initial = 開いたときの下書き、draft = 今の下書き、body = readDraft の本文、
- * instrumentId = 保存のときに決めた銘柄の ID。fxShown = 為替の欄が出ているか（出ていれば本文の為替、出ていなければ元の為替）
+ * 事実の欄の組み立て（mergeEdit と mergeAnswer が共有。#370）: 下書きが持たない欄は元の値、手数料・時刻・為替は触っていなければ元の値
  */
-export function mergeEdit(
-  original: TradeRecord,
+function mergeRecord(
+  original: StoredRecord,
   initial: Draft,
   draft: Draft,
   body: TradeBody,
   instrumentId: string,
-  opts: {
-    readonly fxShown?: boolean;
-    readonly keepOriginalFx?: boolean;
-    /** 明細から追加した足の手数料（#263・C82。readDraft の option.addedFees） */
-    readonly addedFees?: number;
-  } = {},
+  opts: MergeOpts,
+  answers: MergeAnswers,
 ): TradeRecord {
   const fxRate = opts.fxShown
     ? body.exit.fxRate
@@ -220,9 +256,6 @@ export function mergeEdit(
   const keepEntryTime = draft.entryTime === initial.entryTime && e0.time !== undefined;
   const keepExitTime = draft.exitTime === initial.exitTime;
   const keepFees = draft.feeYen === initial.feeYen;
-  // 触っていない答えは元の値（下書きで表せない組み合わせを保存でそろえない）
-  const keepGapSlip = draft.gapSlip === initial.gapSlip;
-  const keepNoLcAnswers = draft.lcNone && initial.lcNone && original.lc === undefined;
   return {
     ...pick(original, KEPT_KEYS),
     status: original.status,
@@ -238,10 +271,8 @@ export function mergeEdit(
     ...(body.brokenCondition === undefined ? {} : { brokenCondition: body.brokenCondition }),
     lcBasis: body.lcBasis,
     stopOrderPlaced: body.stopOrderPlaced,
-    lcDecidedBeforeEntry: keepNoLcAnswers
-      ? original.lcDecidedBeforeEntry
-      : body.lcDecidedBeforeEntry,
-    lcMove: keepNoLcAnswers ? original.lcMove : body.lcMove,
+    lcDecidedBeforeEntry: answers.lcDecidedBeforeEntry,
+    lcMove: answers.lcMove,
     timeframeChange: body.timeframeChange,
     entries: [
       {
@@ -261,7 +292,7 @@ export function mergeEdit(
       ...(fxRate === undefined ? {} : { fxRate }),
       orderType: body.exit.orderType,
       reason: body.exit.reason,
-      gapSlip: keepGapSlip ? original.exit.gapSlip : body.exit.gapSlip,
+      gapSlip: answers.gapSlip,
     },
     ...(body.statementPnlYen === undefined ? {} : { statementPnlYen: body.statementPnlYen }),
     // 手数料の欄が開いたときのままなら保存済みの内訳（ラベル）を保ち、明細から追加した足の手数料を足す（#263・C82）
@@ -276,6 +307,53 @@ export function mergeEdit(
     ...(body.legs === undefined ? {} : { legs: body.legs }),
     ...(body.riskPlan === undefined ? {} : { riskPlan: body.riskPlan }),
     ...(body.lcLossPlanYen === undefined ? {} : { lcLossPlanYen: body.lcLossPlanYen }),
+  };
+}
+
+/**
+ * 直しの保存の本文。original = 元の記録、initial = 開いたときの下書き、draft = 今の下書き、body = readDraft の本文、
+ * instrumentId = 保存のときに決めた銘柄の ID。fxShown = 為替の欄が出ているか（出ていれば本文の為替、出ていなければ元の為替）
+ */
+export function mergeEdit(
+  original: TradeRecord,
+  initial: Draft,
+  draft: Draft,
+  body: TradeBody,
+  instrumentId: string,
+  opts: MergeOpts = {},
+): TradeRecord {
+  // 触っていない答えは元の値（下書きで表せない組み合わせを保存でそろえない）
+  const keepGapSlip = draft.gapSlip === initial.gapSlip;
+  const keepNoLcAnswers = draft.lcNone && initial.lcNone && original.lc === undefined;
+  return mergeRecord(original, initial, draft, body, instrumentId, opts, {
+    lcDecidedBeforeEntry: keepNoLcAnswers
+      ? original.lcDecidedBeforeEntry
+      : body.lcDecidedBeforeEntry,
+    lcMove: keepNoLcAnswers ? original.lcMove : body.lcMove,
+    gapSlip: keepGapSlip ? original.exit.gapSlip : body.exit.gapSlip,
+  });
+}
+
+/**
+ * 振り返り待ちを埋める保存の本文（#370・C106）: 事実は mergeEdit と同じ規則（触っていない手数料・時刻・為替は保存済みの値）、
+ * 答えはすべて readDraft の本文から（LC を入る前に決めていたかは LC の欄から = record-form の lcDecidedOf。記録する画面と同じ）。
+ * 印 pendingReview: false を明示する（API は鍵を保存しない。ADR-0032 の決定 4）
+ */
+export function mergeAnswer(
+  pending: PendingTradeRecord,
+  initial: Draft,
+  draft: Draft,
+  body: TradeBody,
+  instrumentId: string,
+  opts: MergeOpts = {},
+): TradeRecord & { readonly pendingReview: false } {
+  return {
+    ...mergeRecord(pending, initial, draft, body, instrumentId, opts, {
+      lcDecidedBeforeEntry: body.lcDecidedBeforeEntry,
+      lcMove: body.lcMove,
+      gapSlip: body.exit.gapSlip,
+    }),
+    pendingReview: false,
   };
 }
 
@@ -400,6 +478,27 @@ export function mergedOf(
   return read.body === undefined
     ? undefined
     : mergeEdit(
+        trade.record,
+        initial,
+        draft,
+        read.body,
+        instrumentId,
+        editFxOpts(read, ctx, initial, draft),
+      );
+}
+
+/** 埋める保存の記録（足りない欄・誤りがあれば undefined。#370。mergedOf の振り返り待ちの形） */
+export function answerMergedOf(
+  trade: StoredTrade<PendingTradeRecord>,
+  initial: Draft,
+  draft: Draft,
+  read: DraftReading,
+  instrumentId: string,
+  ctx: DraftContext,
+): (TradeRecord & { readonly pendingReview: false }) | undefined {
+  return read.body === undefined
+    ? undefined
+    : mergeAnswer(
         trade.record,
         initial,
         draft,

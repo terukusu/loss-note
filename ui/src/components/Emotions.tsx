@@ -56,6 +56,13 @@ export interface EmotionSheetBodyProps {
    * 出す。省けば今の全部の形（詳細のシート）
    */
   readonly short?: EmotionShort;
+  /**
+   * 下のボタンの文字（#370: 振り返り待ちに答えを入れる画面の流れの主のボタン「次へ（残り N 件）」/「完了」。押すとシートを閉じて
+   * 進む）。省けば今の ［あとで］ / ［完了］
+   */
+  readonly closeLabel?: string;
+  /** 下のボタンをいつも主の重さにする（振り返り待ちの流れの ［次へ］ / ［完了］ = 流れの主の行動。#370 の見直し 3） */
+  readonly closePrimary?: boolean;
 }
 
 /** 保存の後のシートの短い形（#230 R1・R5） */
@@ -250,10 +257,10 @@ export function EmotionSheetBody(p: EmotionSheetBodyProps) {
       <div class="emotions__actions">
         <Button
           block
-          variant={p.state.selected.length > 0 ? 'primary' : 'secondary'}
+          variant={p.closePrimary || p.state.selected.length > 0 ? 'primary' : 'secondary'}
           onClick={p.onClose}
         >
-          {closeLabelOf(p.context, p.state.selected.length)}
+          {p.closeLabel ?? closeLabelOf(p.context, p.state.selected.length)}
         </Button>
       </div>
     </div>

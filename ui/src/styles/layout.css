@@ -194,6 +194,23 @@ body:has(.shell--bare) {
   border-bottom: 1px solid var(--line);
 }
 
+/* 帯の下の端の進み具合の線（振り返り待ちに答えを入れる流れ。#370 のデザインレビュー 7）: 2px・地は --line・済んだ分は --accent。
+   帯の下の線（border-bottom）に重ねる */
+.appbar__progress {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--line);
+  pointer-events: none;
+}
+
+.appbar__progressbar {
+  fill: var(--accent);
+}
+
 .appbar__start {
   display: flex;
   align-items: center;
@@ -774,7 +791,9 @@ body:has(.shell--bare) {
 
 /* 横と広いの画面ごとの帯は、中身の先頭の題の行（貼り付けない・面を敷かない） */
 :root:is([data-form="landscape"], [data-form="wide"]) .appbar {
-  position: static;
+  /* 貼り付けない。帯の下の端の進み具合の線（.appbar__progress）の包みにはなる（#370 の見直し 1） */
+  position: relative;
+  z-index: auto;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   min-height: 0;
   margin-inline: 0;

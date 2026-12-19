@@ -270,13 +270,16 @@ describe('AC-11: ホーム・記録する画面は全件を読まない', () => 
     // trade-pages.ts の tradesPath は必ず limit を付けて組み立てる（件数つきのパスの唯一の組み立て）
     // 例外: 設定の画面で口座の通貨を変える操作の最初の 1 回だけ、取引のある口座を知るために全件を読む（#47 PR-2。
     // 守りは API の 409）。口座ごとに「取引あり」を API が返す形にするのは別の Issue
+    // 振り返り待ちの列（#370・C106）は `?pending=true` の付いた別の道（ID と時刻だけ・500 件まで）で、一覧の全件を読まない
     expect(hits.map((h) => h.file)).toEqual([
+      'lib/answer-queue.ts',
       'lib/record-controller.ts',
       'lib/settings-controller.ts',
       'lib/trade-pages.ts',
     ]);
-    expect(hits[2]?.after).toMatch(/^`\/api\/trades\?\$\{q\.toString\(\)\}`/);
-    expect(hits[0]?.after).toMatch(/method: 'POST'/);
+    expect(hits[0]?.after).toMatch(/^'\/api\/trades\?pending=true'/);
+    expect(hits[3]?.after).toMatch(/^`\/api\/trades\?\$\{q\.toString\(\)\}`/);
+    expect(hits[1]?.after).toMatch(/method: 'POST'/);
     const settings = readFileSync(
       join(__dirname, '../../ui/src/lib/settings-controller.ts'),
       'utf8',

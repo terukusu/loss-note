@@ -24,7 +24,8 @@ export const DRAFT_DOT_TEXT = '入力の途中あり';
 /** 取り消しの時間（ミリ秒。削除の [元に戻す] と同じ） */
 export const DRAFT_UNDO_MS = 8_000;
 
-export type DraftKind = 'record' | 'edit';
+/** record = 記録する画面、edit = 編集の画面、answer = 振り返り待ちに答えを入れる画面（#370） */
+export type DraftKind = 'record' | 'edit' | 'answer';
 
 /** 書きかけの画像（破棄の知らせに「チャート 2 枚・明細を含む」と添える） */
 export interface DraftImages {
@@ -44,17 +45,29 @@ export function imagesNote(images: DraftImages | undefined): string {
 
 /** 編集の知らせの頭（どの取引か。削除のトーストと同じ短い名前） */
 const editHead = (label: string) => (label ? `${label} の編集` : '編集');
+/** 振り返りの知らせの頭（#370） */
+const answerHead = (label: string) => (label ? `${label} の振り返り` : '振り返り');
 
 export const DRAFT_TOAST_TEXT = {
   discarded: (kind: DraftKind, label: string, images?: DraftImages) =>
     kind === 'record'
       ? `記録の入力を破棄しました${imagesNote(images)}`
-      : `${editHead(label)}の変更を破棄しました${imagesNote(images)}`,
+      : kind === 'answer'
+        ? `${answerHead(label)}の入力を破棄しました${imagesNote(images)}`
+        : `${editHead(label)}の変更を破棄しました${imagesNote(images)}`,
   kept: (kind: DraftKind, label: string) =>
-    kind === 'record' ? '記録の入力は残っています' : `${editHead(label)}の変更は残っています`,
-  back: { record: '記録に戻る', edit: '編集に戻る' },
+    kind === 'record'
+      ? '記録の入力は残っています'
+      : kind === 'answer'
+        ? `${answerHead(label)}は残っています`
+        : `${editHead(label)}の変更は残っています`,
+  back: { record: '記録に戻る', edit: '編集に戻る', answer: '振り返りに戻る' },
   /** [元に戻す] の読み上げの名前（削除の [元に戻す] と並んだときに見分ける。#75 N8） */
-  undoName: { record: '記録の入力を元に戻す', edit: '編集の変更を元に戻す' },
+  undoName: {
+    record: '記録の入力を元に戻す',
+    edit: '編集の変更を元に戻す',
+    answer: '振り返りの入力を元に戻す',
+  },
 } as const;
 
 /** 書きかけの知らせ（discarded = [元に戻す]、kept = [記録に戻る] / [編集に戻る]）。text は出したときに決めた文 */
@@ -155,6 +168,11 @@ export function editKey(id: string): string {
   return `edit:${id}`;
 }
 
+/** 振り返り待ちに答えを入れる画面の書きかけの鍵（#370。取引ごと） */
+export function answerKey(id: string): string {
+  return `answer:${id}`;
+}
+
 interface Slot {
   readonly entry: DraftEntry<unknown>;
   /** entry.subscribe の解除 */
@@ -248,10 +266,15 @@ export function createDrafts(deps: DraftsDeps): Drafts {
     },
     acquire<C>(key: string, create: () => DraftEntry<C>, opts: AcquireOptions = {}) {
       // 書きかけの画面を開いた: その画面自身の知らせ（同じ鍵。取り消し待ちは [元に戻す] を押さなかったので確定する）と、
-      // 別の取引の編集の知らせ（編集を開いたとき。#75 N3）は役目を終えた。ほかの知らせは残す（記録を破棄して編集の画面へ
+      // 別の取引の編集の知らせ（編集を開いたとき。#75 N3。振り返り待ちに答えを入れる画面も同じ。#370）は役目を終えた。ほかの知らせは残す（記録を破棄して編集の画面へ
       // 戻っても [元に戻す] を押せる。#75 R1）
       const t = state.toast;
-      if (t !== null && (t.key === key || (t.kind === 'edit' && key.startsWith('edit:')))) {
+      if (
+        t !== null &&
+        (t.key === key ||
+          (t.kind === 'edit' && key.startsWith('edit:')) ||
+          (t.kind === 'answer' && key.startsWith('answer:')))
+      ) {
         closeToast();
         emit({ toast: null });
       }

@@ -167,6 +167,11 @@ export function tradeSummary(
    * 手数料の誤りも名指す。省けば記録する画面の 3 行（#164）
    */
   shape: 'record' | 'edit' = 'record',
+  /**
+   * 明細の損益の欄が空のときに出す計算の損益（口座の通貨。#370・C106 の振り返り待ちに答えを入れる画面: 答えに依らない事実の損益 =
+   * core/pending-facts の factPnlYen と同じ計算）。渡すと 3 行目に「損益 〈額〉」。省けば今の形
+   */
+  factPnl?: number,
 ): TradeSummary {
   const name =
     errors.instrumentName !== undefined
@@ -200,11 +205,14 @@ export function tradeSummary(
   const timeMissing = `${FIELD_LABEL.exitTime} ${SUMMARY_MISSING}`;
   // 足を追加して明細の損益に足したときは、欄の値（1 枚目の明細）ではなく足した合計を出す（保存の本文と同じ値）
   const summed = option?.summedPnl;
-  const pnl =
+  const statementPnl =
     summed !== undefined
       ? formatMoney(summed, currency)
       : pnlText(draft.pnlYen, errors.pnlYen !== undefined || option?.legsEdited === true, currency);
-  const pnlLabel = summed !== undefined ? '明細の損益（合計）' : '明細の損益';
+  // 明細の損益が無ければ計算の損益（#370。渡したときだけ）
+  const computed = statementPnl === null && factPnl !== undefined;
+  const pnlLabel = computed ? '損益' : summed !== undefined ? '明細の損益（合計）' : '明細の損益';
+  const pnl = computed ? formatMoney(factPnl as number, currency) : statementPnl;
   const at = time === DASH && errors.exitTime === undefined ? timeMissing : `${time} 決済`;
   const say = (t: string) => (t === DASH ? SUMMARY_MISSING : t);
   const head = [

@@ -38,6 +38,7 @@ import { ResnapshotSummary } from '../components/Resnapshot';
 import { Sheet } from '../components/Sheet';
 import { Verdict } from '../components/Verdict';
 import { hasManyAccounts, tradeAccountName, verdictAsideText } from '../lib/accounts';
+import { answerHref } from '../lib/answer-queue';
 import { APP_NAME } from '../lib/app-name';
 import { type AnySlot, isMainSlot } from '../lib/charts';
 import { INTERVIEW_BUTTON, interviewGrade } from '../lib/chat';
@@ -63,7 +64,7 @@ import {
   WHY_TITLE_ID,
   whyCardModel,
 } from '../lib/detail-view';
-import { DRAFT_DOT_TEXT, editKey } from '../lib/drafts';
+import { answerKey, DRAFT_DOT_TEXT, editKey } from '../lib/drafts';
 import { DraftsKeptContext } from '../lib/drafts-context';
 import { editBlock } from '../lib/edit-form';
 import { hiddenOf } from '../lib/emotion-choices-controller';
@@ -338,6 +339,7 @@ function TradeDetailScreen({
       hidden={del?.state.hidden ?? NO_HIDDEN}
       notFound={notFound}
       editDraft={kept.has(editKey(id))}
+      answerDraft={kept.has(answerKey(id))}
       onDelete={() => {
         // 確認を挟まずに消す（取り消しはトーストの [元に戻す]。P4）。前の画面（取引のタブなら一覧）へ戻る（9.7 の 6。
         // 置き換えると同じ URL の一覧が 2 段並ぶ。消した取引は印で隠れる）。操作のシートの段は back が先に巻き戻す
@@ -368,6 +370,10 @@ function TradeDetailScreen({
  */
 /** 上の帯の ［編集］ の ID（広い形のキーの近道 E が押す。#353。lib/shortcuts.ts の SHORTCUT_TARGET） */
 export const DETAIL_EDIT_ID = 'detail-edit';
+/** 振り返り待ちのカードの直後の ［答えを入れる］（#370） */
+export const DETAIL_ANSWER_ID = 'detail-answer';
+/** ［答えを入れる］ の文字（ui-guidelines 8.1 の操作の言葉） */
+export const ANSWER_LABEL = '答えを入れる';
 
 /**
  * 上の帯の「‹ 前の画面」。canReturn = 場所のシートの段を残して進んだ画面で、場所が開き直せるか（#323。省けば開き直せる）。
@@ -408,6 +414,8 @@ export interface TradeDetailViewProps {
   readonly onRelogin: () => void;
   /** この取引の編集の書きかけを残している（[編集] に印の点。#75） */
   readonly editDraft?: boolean;
+  /** 振り返り待ちに答えを入れる画面の書きかけを残している（［答えを入れる］ の点。#370） */
+  readonly answerDraft?: boolean;
   /** 開いているシート（#131。省けばどれも閉じている） */
   readonly sheet?: DetailSheet | null;
   /** シートを開く・替える・閉じる（null） */
@@ -550,8 +558,23 @@ function DetailBody(p: TradeDetailViewProps) {
   // 振り返り待ち（#369・C105）: 判定のカードの代わりに「振り返り待ち」のカード（判定・物差し・R・リスク・損益・口座の 1 行・
   // 答えの札を出さない）。振り返り待ちを説明する文はカードの 1 行だけ（編集できない理由の 1 行を重ねない）
   const pending = isPendingReview(t.record);
+  // ［答えを入れる］（#370・C106）: 振り返り待ちの取引で唯一の次の行動なので主の重さ・幅いっぱい。カードの状態の 1 行の直下に、
+  // カードと 1 枚の面に見えるよう包みの中に置く（PendingCard の section の中には置かない = C105 のカードは押せるものを持たない。
+  // デザインレビュー 2）。押すとこの取引から 1 件ずつ答えを入れる流れ
   const verdict = pending ? (
-    <PendingCard trade={t} />
+    <div class="card pendingcard__group">
+      <PendingCard trade={t} />
+      <div class="pendingcard__act">
+        <Button
+          href={answerHref(t.id)}
+          id={DETAIL_ANSWER_ID}
+          block
+          {...(p.answerDraft ? { dot: DRAFT_DOT_TEXT } : {})}
+        >
+          {ANSWER_LABEL}
+        </Button>
+      </div>
+    </div>
   ) : (
     <Verdict
       summary={state.summary}

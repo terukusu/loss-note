@@ -30,8 +30,8 @@ export const GRADE_LEAD: Partial<Record<Grade, string>> = {
 export interface VerdictProps {
   readonly summary: Summary | Preview;
   readonly side: Side;
-  /** 保存の後の知らせ（「記録しました」） */
-  readonly status?: string;
+  /** 保存の後の知らせ（「記録しました」。折らない塊を含めるときは要素） */
+  readonly status?: ComponentChildren;
   readonly caption?: string;
   /** 保存の後の添え書き（「チャート 2 枚も保存しました」） */
   readonly note?: string;

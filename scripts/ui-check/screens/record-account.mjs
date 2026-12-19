@@ -49,7 +49,8 @@ export async function flows(kit) {
       // 1 タップで口座 B へ（要約の下の Segment。#130）→ リスク・1 行がその場で変わる（1R 5,000 ÷ 200,000 = 2.5%）
       await closeSheets(p);
       await seg(p, '口座', '口座 B').click();
-      await p.locator('.vline__risk', { hasText: '2.5%' }).waitFor();
+      // 幅 360・390 の帯ではリスクを見せない（判定の札・R を 1 行に。#370）。値はその場で変わる
+      await p.locator('.vline__risk', { hasText: '2.5%' }).waitFor({ state: 'attached' });
       await openVerdict(p);
       await p
         .locator('.verdict__account', { hasText: '口座 B の資金 200,000円 に対して' })

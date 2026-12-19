@@ -532,6 +532,47 @@
   }
 }
 
+/* 振り返り待ちの行（#370・デザインレビュー 3）: 先頭に直近の行と同じ破線の札（.homerow__mark--pending。行の高さ 44px を変えない
+   28px のマス）、件数は数字の部品（.num）、右の添え「答えを入れる」は本文の 2 番目の色 */
+.homepending__body {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.homepending__mark {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.homepending__mark .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.homepending__num {
+  font-weight: var(--fw-bold);
+}
+
+/* 添えは › のすぐ左（行の真ん中に浮かせない。› との間は --sp-2 = 行の間（--sp-3）から差し引く。#370 の見直し 2） */
+.homepending .rowlink__meta {
+  margin-inline-end: calc(var(--sp-2) - var(--sp-3));
+  color: var(--ink-2);
+}
+
+.homepending .rowlink::after {
+  margin-inline-start: 0;
+}
+
+/* 記録の書きかけの行と振り返り待ちの行（#370）が両方あるときは、窓の高さによらず直近の取引を 2 件まで（390×844 で縦 0px。行 1 つ
+   分 = 44px と余白が 3 件目の行を押し出す） */
+:root:not([data-form="landscape"], [data-form="wide"])
+  .home:has(.homedraft):has(.homepending)
+  .homerecent__item:nth-child(n + 3) {
+  display: none;
+}
+
 /* 等倍の文字で窓に入らない高さ（360×780 など）では、直近の取引を下の行から隠す（9.4。最低 1 行。高さの段はこの 1 つだけ）:
    3 件目から隠し、書きかけの行（44px）があるときは 2 件目から（#128 デザイン AC-2）。境の 820px は、390×844 で 3 件と
    書きかけの行が入る（中身の下端 674px・下のタブと ［＋ 記録］ の浮きを除いた余り）ことと、360×780 では 3 件目の行（55px）が
@@ -540,8 +581,15 @@
 @media (max-height: 819.98px) {
   :root:not([data-form="landscape"], [data-form="wide"]) .homerecent__item:nth-child(n + 3),
   :root:not([data-form="landscape"], [data-form="wide"])
-    .home:has(.homedraft)
+    .home:has(.homedraft, .homepending)
     .homerecent__item:nth-child(n + 2) {
+    display: none;
+  }
+
+  /* 書きかけの行と振り返り待ちの行が両方あるときは、今月の規律の小さな曲線も隠す（数字は残す。360×780 で 1 画面に収める。#370） */
+  :root:not([data-form="landscape"], [data-form="wide"])
+    .home:has(.homedraft):has(.homepending)
+    .minicurve {
     display: none;
   }
 }

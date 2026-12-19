@@ -549,11 +549,15 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     if (gate) await gate;
     // 取引の一覧はパラメータつきでも同じ鍵で失敗させる（#87）
     const isRange = method === 'GET' && /^\/api\/trades\?(.*&)?exit(From|To)=/.test(path);
-    const failKey = isRange
-      ? 'GET /api/trades?range'
-      : method === 'GET' && path.startsWith('/api/trades?')
-        ? 'GET /api/trades'
-        : key;
+    // 振り返り待ちの列（#370）は別の鍵 'GET /api/trades?pending' で失敗させる
+    const isPendingQueue = method === 'GET' && path === '/api/trades?pending=true';
+    const failKey = isPendingQueue
+      ? 'GET /api/trades?pending'
+      : isRange
+        ? 'GET /api/trades?range'
+        : method === 'GET' && path.startsWith('/api/trades?')
+          ? 'GET /api/trades'
+          : key;
     const f = opts.fail?.[failKey] ?? once.get(failKey);
     once.delete(failKey);
     if (f === 'throw')
@@ -760,6 +764,30 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     if (key === 'GET /api/trades') {
       return json(200, { items: [...trades].sort(byExit) });
     }
+    // 振り返り待ちの列（#370・C106。本物の pending_queue と同じ形: ID・決済の時刻・最も早いエントリーの時刻・エントリーの数。
+    // 決済の古い順 → エントリーの早い順（無ければ最後）→ ID の昇順。500 件まで）
+    if (isPendingQueue) {
+      const items = trades
+        .filter((t) => (t.record as { pendingReview?: unknown }).pendingReview === true)
+        .map((t) => {
+          const times = t.record.entries
+            .map((e) => (e as { time?: number }).time)
+            .filter((x): x is number => typeof x === 'number');
+          return {
+            id: t.id,
+            exitTime: t.record.exit.time,
+            entryTime: times.length > 0 ? Math.min(...times) : null,
+            entries: t.record.entries.length,
+          };
+        })
+        .sort(
+          (a, b) =>
+            a.exitTime - b.exitTime ||
+            (a.entryTime ?? Number.POSITIVE_INFINITY) - (b.entryTime ?? Number.POSITIVE_INFINITY) ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        );
+      return json(200, { items: items.slice(0, 500), truncated: items.length > 500 });
+    }
     if (method === 'GET' && path.startsWith('/api/trades?')) {
       const q = new URLSearchParams(path.slice('/api/trades?'.length));
       const ranged = tradesInRange(trades, q);
@@ -781,9 +809,11 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       });
     }
     // ?snapshot=current（#31）: PUT で銘柄・口座の今の値で写し直す（本物の update_trade と同じ）
-    const tradePath = /^\/api\/trades\/([^/?]+)(\?snapshot=current)?$/.exec(path);
+    // ?expect=pending（#370）: 保存済みが振り返り待ちでなければ何も書かずに 409 notPending（本物の update_trade と同じ）
+    const tradePath = /^\/api\/trades\/([^/?]+)(\?snapshot=current|\?expect=pending)?$/.exec(path);
     if (tradePath) {
-      const resnap = tradePath[2] !== undefined;
+      const resnap = tradePath[2] === '?snapshot=current';
+      const expectPending = tradePath[2] === '?expect=pending';
       const id = decodeURIComponent(tradePath[1] ?? '');
       const idx = trades.findIndex((x) => x.id === id);
       if (idx < 0) return json(404, { error: 'not_found' });
@@ -795,7 +825,14 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
         return new Response(null, { status: 204 });
       }
       if (method === 'PUT') {
-        const record = body as TradeRecord;
+        if (expectPending && (prev.record as { pendingReview?: unknown }).pendingReview !== true) {
+          return json(409, { error: 'conflict', reason: 'notPending' });
+        }
+        // 埋める本文の pendingReview: false は保存しない（本物と同じ。鍵の無い記録 = 答えのある取引）
+        const { pendingReview: filled, ...rest } = body as TradeRecord & {
+          pendingReview?: boolean;
+        };
+        const record = (filled === false ? rest : body) as TradeRecord;
         // 両建てのまとまりのメンバーの向きを変える PUT は 409（#266）
         if (
           prev.positionGroupId !== undefined &&

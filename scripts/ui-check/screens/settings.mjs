@@ -154,7 +154,10 @@ export async function flows(kit) {
         lc: '99.50',
         move: 'そのまま',
       });
-      await p.locator('.vline .num', { hasText: '0.5%' }).waitFor({ timeout: 5000 });
+      // 幅 390 の帯ではリスクを見せない（判定の札・R を 1 行に。#370）。値は帯の中にある
+      await p
+        .locator('.vline .num', { hasText: '0.5%' })
+        .waitFor({ state: 'attached', timeout: 5000 });
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();

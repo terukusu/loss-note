@@ -8,13 +8,17 @@
 // 高さでは 3 件目の行から CSS で隠し、文字の拡大では縦に伸びる（切らない。9.4）
 // 両建て（#268・6.5）: 直近の流れの 10 行に両建てのまとまりのメンバー（逆参照 positionGroupId）があるときだけ、その行の決済の時刻の
 // 範囲を範囲の入口で読み、まとまりと範囲の外のメンバーで 1 点にまとめる（無ければ要求を増やさない。読めなければ今の並び）
+// 振り返り待ち（#370・C106）: 振り返り待ちの列（`GET /api/trades?pending=true`。全件の ID と時刻だけ）を別に 1 回読み、1 件以上なら
+// 書きかけの行の下に「振り返り待ち N 件 ›」（押すと古い順の 1 件目の画面）。読めなければ行を出さない（ほかを巻き込まない）
 import type { JSX } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { InstrumentRecord, StoredTrade } from '../../../core/record';
 import { api, signOutActive } from '../auth/session';
 import { EmptyState } from '../components/EmptyState';
-import { DraftRow, HomeHead, HomeRecent, MonthCard } from '../components/HomeCards';
+import { DraftRow, HomeHead, HomeRecent, MonthCard, PendingRow } from '../components/HomeCards';
 import { StreakSection } from '../components/StreakStrip';
+import { answerHref, firstOf, pendingCount, pendingRowText } from '../lib/answer-queue';
+import { createQueueController, type QueueState } from '../lib/answer-queue-controller';
 import { recordKey } from '../lib/drafts';
 import { DraftsKeptContext } from '../lib/drafts-context';
 import { FormContext } from '../lib/form-context';
@@ -157,6 +161,46 @@ function useStreakFill(
   }, [controller, ready]);
 }
 
+/** 振り返り待ちの列（開いたとき・タブの押し直しで 1 回読む。#370） */
+function usePendingQueue(): QueueState {
+  const nav = useContext(NavigatorContext);
+  const controller = useMemo(() => createQueueController({ api }), []);
+  const [state, setState] = useState<QueueState>(controller.getState());
+  useEffect(() => {
+    const off = controller.subscribe(setState);
+    void controller.load();
+    return () => {
+      off();
+      controller.dispose();
+    };
+  }, [controller]);
+  useEffect(
+    () =>
+      nav?.subscribe(() => {
+        if (nav.current.via === 'retap') void controller.load();
+      }),
+    [nav, controller],
+  );
+  return state;
+}
+
+/** ホームの振り返り待ちの行の形（行を出さないなら null） */
+export function pendingRowOf(q: QueueState, hidden: ReadonlySet<string>): PendingRowModel | null {
+  if (q.phase !== 'ready') return null;
+  const count = pendingCount(q.items, hidden, q.truncated);
+  const first = firstOf(q.items, hidden);
+  if (count.n === 0 || first === null) return null;
+  return { text: pendingRowText(count), n: count.n, more: count.more, href: answerHref(first) };
+}
+
+/** ホームの振り返り待ちの行の形（text = 読み上げ・検査の文字「振り返り待ち N 件」） */
+export interface PendingRowModel {
+  readonly text: string;
+  readonly n: number;
+  readonly more: boolean;
+  readonly href: string;
+}
+
 function HomeScreen({ empty }: { readonly empty: JSX.Element }) {
   const { state, controller, hidden } = useTrades({ pageSize: HOME_LIMIT });
   useStreakFill(state, controller, hidden);
@@ -164,6 +208,8 @@ function HomeScreen({ empty }: { readonly empty: JSX.Element }) {
   const streakGroups = useStreakGroups(state, hidden);
   const kept = useContext(DraftsKeptContext);
   const form = useContext(FormContext);
+  const queue = usePendingQueue();
+  const pending = pendingRowOf(queue, hidden);
   return (
     <HomeView
       state={state}
@@ -176,6 +222,7 @@ function HomeScreen({ empty }: { readonly empty: JSX.Element }) {
       monthHref={month.href}
       monthHrefAtClick={month.hrefAtClick}
       draft={kept.has(recordKey())}
+      {...(pending ? { pending } : {})}
       {...(streakGroups === undefined ? {} : { streakGroups })}
       onReload={() => {
         void controller.load();
@@ -205,6 +252,8 @@ export interface HomeViewProps {
   readonly monthHrefAtClick?: () => string;
   /** 記録する画面の書きかけを残している（「記録の書きかけがあります ›」） */
   readonly draft?: boolean;
+  /** 振り返り待ちの行（#370。無ければ出さない） */
+  readonly pending?: PendingRowModel;
   /** 直近の流れのまとまり（#268。無ければまとまりを組まない） */
   readonly streakGroups?: GroupSource;
   /** 画面の形（#353。横・広いは 2 列。無ければ縦） */
@@ -215,7 +264,15 @@ export interface HomeViewProps {
 export function HomeView(p: HomeViewProps) {
   const { state } = p;
   const head = <HomeHead today={p.today ?? ''} />;
-  const draft = p.draft ? <DraftRow /> : null;
+  const pendingRow = p.pending ? (
+    <PendingRow n={p.pending.n} more={p.pending.more} href={p.pending.href} />
+  ) : null;
+  const draft = (
+    <>
+      {p.draft ? <DraftRow /> : null}
+      {pendingRow}
+    </>
+  );
   if (state.phase !== 'ready') {
     return (
       <div class="home">
@@ -245,9 +302,12 @@ export function HomeView(p: HomeViewProps) {
   return (
     <div class={layout.cols ? 'home home--cols' : 'home'}>
       {head}
-      {draft}
+      {p.draft ? <DraftRow /> : null}
       <div class="home__cols">
         <div class="home__main">
+          {/* 振り返り待ちの行: 縦は書きかけの行の直下（列の箱は display: contents）、横・広いは左の列の先頭（全幅にしない。#370 の
+              デザインレビュー 3） */}
+          {pendingRow}
           {streak ? <StreakSection model={streak} id="home-streak" /> : null}
           {p.month ? (
             <MonthCard

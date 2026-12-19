@@ -1,9 +1,9 @@
 // テストの道具: 計算の入力（TradeInput）を保存の形（API に送る record・銘柄・設定と、API が作る snapshot）に写す。
 // toTradeInput の逆向き。決済の時刻など保存に要る欄が無ければ、決まった架空の値で埋める
 import type {
+  AnsweredTrade,
   InstrumentBody,
   SettingsBody,
-  StoredTrade,
   TradeRecord,
   TradeSnapshot,
 } from '../../../core/record';
@@ -83,7 +83,7 @@ export function fromTradeInput(t: TradeInput, name = 'TEST'): StoredScene {
 }
 
 /** API の応答の形（id・時刻は架空） */
-export function stored(scene: Pick<StoredScene, 'record' | 'snapshot'>): StoredTrade {
+export function stored(scene: Pick<StoredScene, 'record' | 'snapshot'>): AnsweredTrade {
   return {
     id: 'T1',
     schemaVersion: 1,

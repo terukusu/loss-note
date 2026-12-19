@@ -4,12 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateTrade } from '../../core/evaluate';
 import {
+  type AnsweredTrade,
   accountCurrencyOf,
   DEFAULT_CURRENCY,
   feesTotalYen,
   type InstrumentBody,
   type SettingsBody,
-  type StoredTrade,
   type TradeRecord,
   toTradeInput,
 } from '../../core/record';
@@ -272,7 +272,7 @@ describe('全項目の取引（full-record.json）', () => {
   const full = JSON.parse(fs.readFileSync(FULL_FIXTURE, 'utf8')) as { trades: FullItem[] };
   const byName = new Map(full.trades.map((t) => [t.name, t]));
 
-  function asStored(item: FullItem): Pick<StoredTrade, 'record' | 'snapshot'> {
+  function asStored(item: FullItem): Pick<AnsweredTrade, 'record' | 'snapshot'> {
     const i = item.instrument;
     return {
       record: item.record,

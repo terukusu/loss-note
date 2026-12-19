@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateTrade } from '../../core/evaluate';
 import { statementFxRate } from '../../core/pnl';
-import { type StoredTrade, type TradeRecord, toTradeInput } from '../../core/record';
+import { type AnsweredTrade, type TradeRecord, toTradeInput } from '../../core/record';
 import { reviewSizing } from '../../core/sizing';
 import type { Side } from '../../core/trade';
 
@@ -23,7 +23,7 @@ interface Scene {
   readonly fee?: number;
 }
 
-function stored(s: Scene): Pick<StoredTrade, 'record' | 'snapshot'> {
+function stored(s: Scene): Pick<AnsweredTrade, 'record' | 'snapshot'> {
   const record: TradeRecord = {
     status: 'closed',
     source: 'manual',

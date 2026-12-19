@@ -1,6 +1,6 @@
 // 取引の一覧・ホーム・詳細の表示の形（Issue #9 契約 P-1・AC-1・AC-7）。値はすべて架空
 import { describe, expect, it } from 'vitest';
-import type { AccountRecord, StoredTrade } from '../../core/record';
+import type { AccountRecord, AnsweredTrade } from '../../core/record';
 import { formatDate, formatDateTime } from '../../ui/src/lib/datetime';
 import { RISK_NOTE, summarize } from '../../ui/src/lib/record-form';
 import {
@@ -201,14 +201,14 @@ describe('AC-7: ホームの直近 5 件（例 H1）', () => {
 });
 
 describe('sortTrades の性質（API の trade_sort_key と同じ並び）', () => {
-  const make = (r: () => number, i: number): StoredTrade =>
+  const make = (r: () => number, i: number): AnsweredTrade =>
     stored(
       `id-${Math.floor(r() * 5)}-${i}`,
       { exit: { ...L1.record.exit, time: 1_700_000_000_000 + Math.floor(r() * 4) * 1000 } },
       { createdAt: 1_600_000_000_000 + Math.floor(r() * 3) },
     );
-  const key = (t: StoredTrade) => [-t.record.exit.time, -t.createdAt, t.id] as const;
-  const cmp = (a: StoredTrade, b: StoredTrade) => {
+  const key = (t: AnsweredTrade) => [-t.record.exit.time, -t.createdAt, t.id] as const;
+  const cmp = (a: AnsweredTrade, b: AnsweredTrade) => {
     const [x, y] = [key(a), key(b)];
     for (let k = 0; k < 3; k++) {
       if ((x[k] as number | string) < (y[k] as number | string)) return -1;
@@ -228,7 +228,7 @@ describe('sortTrades の性質（API の trade_sort_key と同じ並び）', () 
       expect(a).toHaveLength(ts.length);
       expect(sortTrades(a).map((t) => t.id)).toEqual(a.map((t) => t.id));
       for (let i = 1; i < a.length; i++) {
-        expect(cmp(a[i - 1] as StoredTrade, a[i] as StoredTrade)).toBeLessThanOrEqual(0);
+        expect(cmp(a[i - 1] as AnsweredTrade, a[i] as AnsweredTrade)).toBeLessThanOrEqual(0);
       }
     }
   });
@@ -546,7 +546,7 @@ describe('recordFields の通貨と為替（#47 PR-2・U32・D2・D3・AC-20）'
     capitalYen,
     ...(accountCurrency === undefined ? {} : { accountCurrency }),
   });
-  const fields = (t: StoredTrade, accounts: readonly AccountRecord[] = []) =>
+  const fields = (t: AnsweredTrade, accounts: readonly AccountRecord[] = []) =>
     Object.fromEntries(
       recordFields(t, '架空指数U', undefined, accounts).map((r) => [r.label, r.value]),
     );
@@ -555,7 +555,7 @@ describe('recordFields の通貨と為替（#47 PR-2・U32・D2・D3・AC-20）'
 
   it('D2: F1（口座 A・JPY・USD 建て・為替 150）→ 価格の通貨「USD」・為替「1 USD = 150円」・1R「7,500円」', () => {
     const { statementPnlYen: _s, ...rec } = L1.record;
-    const t: StoredTrade = {
+    const t: AnsweredTrade = {
       ...L1,
       snapshot: snap('JPY', 1_000_000, 'USD'),
       record: { ...rec, ...P, accountId: 'accA', exit: { ...rec.exit, fxRate: 150 } },
@@ -572,7 +572,7 @@ describe('recordFields の通貨と為替（#47 PR-2・U32・D2・D3・AC-20）'
   });
 
   it('D3: F9（口座 D・USD・USD 建て）→ 価格の通貨・為替の行なし・1R「50.00 USD」・金額は USD', () => {
-    const t: StoredTrade = {
+    const t: AnsweredTrade = {
       ...L1,
       snapshot: snap('USD', 10_000, 'USD'),
       record: {
@@ -595,7 +595,7 @@ describe('recordFields の通貨と為替（#47 PR-2・U32・D2・D3・AC-20）'
   });
 
   it('為替なし・明細あり → 「1 USD = 150.00円（明細から）」。どちらも無ければ行なし。未設定は外貨の口座だけ「未設定」', () => {
-    const base: StoredTrade = {
+    const base: AnsweredTrade = {
       ...L1,
       snapshot: snap('JPY', 1_000_000, 'USD'),
       record: {

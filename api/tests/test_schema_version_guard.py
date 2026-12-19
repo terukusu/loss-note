@@ -1,6 +1,6 @@
 """知らない版の取引の文書を直させない守り（Issue #115。ADR-0020 の決定 7 の (a)・設計書 4.7）。
 
-保存済みの ``schemaVersion`` がこの版の知る値（``trade_version.SCHEMA_VERSION``。#116 から 2）より大きい
+保存済みの ``schemaVersion`` がこの版の知る値（``trade_version.SCHEMA_VERSION``。#116 から 2、#363 から 3）より大きい
 取引への書き込み = 取引の PUT（口座の付け替え・
 ``?snapshot=current``・multipart のチャートの変更を含む同じ入口）・チャートの PUT・DELETE を 409 で拒む。
 版の確かめは保存先のトランザクションの中で、読んだ文書に対して行う（銘柄・口座を読む前・mutate の前）。
@@ -88,14 +88,14 @@ def put_multipart(api, tid: str, parts, query: str = ""):
 # ── 純関数（AC-6） ──
 
 
-@pytest.mark.parametrize("version", [2, 1, 0])
+@pytest.mark.parametrize("version", [3, 2, 1, 0])
 def test_known_versions(version):
     assert trade_version.is_known({"schemaVersion": version})
 
 
-@pytest.mark.parametrize("version", [3, 99, "1", "2", 1.0, 2.0, True, None])
+@pytest.mark.parametrize("version", [4, 99, "1", "2", "3", 1.0, 2.0, 3.0, True, None])
 def test_unknown_versions(version):
-    """int（bool を除く）で 2 以下のときだけ知る版。形の崩れた値も知らない版として上書きしない"""
+    """int（bool を除く）で 3 以下のときだけ知る版（#363 から 3）。形の崩れた値も知らない版として上書きしない"""
     assert not trade_version.is_known({"schemaVersion": version})
 
 
@@ -104,8 +104,19 @@ def test_missing_version_is_unknown():
 
 
 def test_schema_version_value():
-    """この版の知る値は 2（#116。足を持つ取引の版。足の無い取引には今どおり 1 を書く = test_v1_unchanged）"""
-    assert trade_version.SCHEMA_VERSION == 2
+    """この版の知る値は 3（#363。振り返り待ちの文書の版。足を持つ取引は 2・足の無い取引には今どおり 1 を書く =
+    test_v1_unchanged）"""
+    assert trade_version.SCHEMA_VERSION == 3
+
+
+def test_version_of_pending():
+    """振り返り待ち（#363）の文書は 3（足があっても 3）。印が true でなければ本文の形のまま"""
+    assert trade_version.version_of({"pendingReview": True}) == 3
+    assert trade_version.version_of({"pendingReview": True, "legs": [{}]}) == 3
+    assert trade_version.version_of({"pendingReview": False}) == 1
+    assert trade_version.version_of({"pendingReview": False, "legs": [{}]}) == 2
+    assert trade_version.is_known({"schemaVersion": 3})
+    assert not trade_version.is_known({"schemaVersion": 4})
 
 
 # ── 取引の PUT（AC-1・AC-2） ──

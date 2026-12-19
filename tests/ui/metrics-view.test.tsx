@@ -4,7 +4,7 @@ import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import type { Grade } from '../../core/judge';
 import type { GroupMember } from '../../core/position-group';
-import type { StoredTrade } from '../../core/record';
+import type { AnsweredTrade } from '../../core/record';
 import type { StoredPositionGroup } from '../../core/review-group';
 import type { MetricItem } from '../../core/review-metrics';
 import { MetricsCard } from '../../ui/src/components/MetricsCard';
@@ -18,7 +18,7 @@ import { INSTRUMENTS, SNAP_1M, SNAP_NO_CAPITAL, stored } from './helpers/trade-e
 const NONE: ReadonlySet<string> = new Set();
 const OFF = { includeImports: false } as const;
 const model = (
-  trades: readonly StoredTrade[],
+  trades: readonly AnsweredTrade[],
   over: Partial<Parameters<typeof reviewModel>[1]> = {},
 ) =>
   reviewModel(trades, {
@@ -30,7 +30,7 @@ const model = (
   });
 
 /** 保存した取引の記録の一部を差し替える（既定の記録を混ぜない） */
-const withRecord = (t: StoredTrade, rec: Partial<StoredTrade['record']>): StoredTrade => ({
+const withRecord = (t: AnsweredTrade, rec: Partial<AnsweredTrade['record']>): AnsweredTrade => ({
   ...t,
   record: { ...t.record, ...rec },
 });
@@ -202,8 +202,8 @@ describe('保存した取引からの指標（S1: 資金 1,000,000 円・許容 
 });
 
 describe('E9 両建てのまとまりは 1 件', () => {
-  const asStored = (m: GroupMember): StoredTrade =>
-    ({ schemaVersion: 1, updatedAt: 0, ...m.trade }) as StoredTrade;
+  const asStored = (m: GroupMember): AnsweredTrade =>
+    ({ schemaVersion: 1, updatedAt: 0, ...m.trade }) as AnsweredTrade;
   const F1 = main({ exitPrice: 38_600 }, 'f1');
   const C1 = hedge({ price: 38_450, exitPrice: 38_620 }, 'c1');
   const H1: StoredPositionGroup = {

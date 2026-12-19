@@ -27,8 +27,10 @@
 //   入れたかをその足の値にする（決済の理由は保存した値のまま）。読み取り中は保存しない・チャートの時間足の読み取りは後
 import {
   type AccountRecord,
+  type AnsweredTrade,
   accountCurrencyOf,
   type InstrumentRecord,
+  isAnswered,
   type StoredTrade,
   type TradeRecord,
 } from '../../../core/record';
@@ -73,6 +75,7 @@ import {
 import { accountCurrencyIn } from './currency';
 import {
   draftFromStored,
+  EDIT_PENDING,
   editBlock,
   editContext,
   editFxOpts,
@@ -273,6 +276,14 @@ export interface EditController {
 
 const EMPTY_CTX: DraftContext = { instruments: [], accounts: [] };
 
+/**
+ * 編集の間の取引（振り返り待ちは読み込みで blocked にして下書きを作らないので、編集の間は答えのある取引だけ。#363）
+ */
+function answeredTrade(t: StoredTrade): AnsweredTrade {
+  if (!isAnswered(t)) throw new Error(EDIT_PENDING);
+  return t;
+}
+
 /** 2 つの組が同じか（価格の通貨と口座の通貨） */
 const samePair = (a: FxPair, b: FxPair) => a.price === b.price && a.account === b.account;
 
@@ -412,7 +423,7 @@ export function createEditController(deps: {
       read = readDraft(draft, ctx);
     }
     const id = read.instrument.matchedId ?? trade.record.instrumentId;
-    const merged = mergedOf(trade, initial, draft, read, id, ctx);
+    const merged = mergedOf(answeredTrade(trade), initial, draft, read, id, ctx);
     const stored = editSnapshot(read, ctx, draft);
     const offer = resnapshotOffer(stored, currentSnapshot(read, ctx, draft), merged);
     const snapshot = refresh && offer !== null ? offer.snapshot : stored;
@@ -539,9 +550,17 @@ export function createEditController(deps: {
       }
       if (my !== gen || disposed) return;
       const accounts = sortAccounts(acc.items);
+      // 直せない取引・振り返り待ち（#363）は下書きを作らず、保存を送らない
       const block = editBlock(trade);
-      if (block !== null) {
-        set({ phase: 'blocked', trade, instruments: inst.items, accounts, block, error: null });
+      if (block !== null || !isAnswered(trade)) {
+        set({
+          phase: 'blocked',
+          trade,
+          instruments: inst.items,
+          accounts,
+          block: block ?? EDIT_PENDING,
+          error: null,
+        });
         return;
       }
       const initial = draftFromStored(trade, inst.items);
@@ -672,7 +691,7 @@ export function createEditController(deps: {
       if (inst.instruments !== state.instruments) set({ instruments: inst.instruments });
       const ctx = editContext(trade, state.instruments, state.accounts);
       const record0 = mergeEdit(
-        trade.record,
+        answeredTrade(trade).record,
         initial,
         draft,
         body,

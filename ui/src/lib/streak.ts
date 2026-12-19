@@ -7,8 +7,9 @@
 // 両建てのまとまり（#268・6.5）: まとまりとメンバーの取引（groups・groupMembers）を渡すと、先頭の 10 行のうちまとまりのメンバーを
 // 1 点（最初の本玉の行の位置。まとまりの判定の段・決済の時刻。取り込んだメンバーがあれば取り込み）にまとめ、ほかのメンバーの行は
 // 点にしない。最初の本玉の行が 10 行の外なら点にしない。渡さなければ今と同じ
+// 振り返り待ち（#363・C104）は判定しないので、10 件の窓を取る前に外す（取り込みは窓の後で外す = 今と同じ）
 import type { Grade } from '../../../core/judge';
-import type { StoredTrade } from '../../../core/record';
+import { isPendingReview, type StoredTrade } from '../../../core/record';
 import { type RecentRun, recentRun } from '../../../core/review';
 import { type GroupUnit, groupTrades } from '../../../core/review-group';
 import { badgeModel, type Tier, type TierSymbol } from './badge';
@@ -60,6 +61,19 @@ function headlinePartsOf(run: RecentRun, latestLabel: string): string[] {
   if (run.kind === 'plan') return [`計画どおりが ${run.count} 件`, '続いています'];
   if (run.kind === 'off') return [`崩れが ${run.count} 件`, '続いています'];
   return [`直近の ${run.count} 件は`, '判定なし'];
+}
+
+/** 並べ済みの取引 → 直近の流れの窓（振り返り待ちを外した先頭の 10 件。#363） */
+export function streakWindowOfSorted(sorted: readonly StoredTrade[]): StoredTrade[] {
+  return sorted.filter((t) => !isPendingReview(t.record)).slice(0, STREAK_WINDOW);
+}
+
+/** 取引 → 直近の流れの窓（消した印と振り返り待ちを外し、sortTrades の順の先頭の 10 件。ホームのまとまりの範囲も同じ窓） */
+export function streakWindow(
+  trades: readonly StoredTrade[],
+  hidden: ReadonlySet<string>,
+): StoredTrade[] {
+  return streakWindowOfSorted(sortTrades(visibleTrades(trades, hidden)));
 }
 
 /** 取引（読み込み済みの分）→ 直近の流れ。並べる取引が無ければ null（段を出さない）。groups があればまとまりを 1 点に（#268） */
@@ -117,7 +131,7 @@ export function streakModelOfSorted(
   groups?: GroupSource,
   hidden: ReadonlySet<string> = new Set(),
 ): StreakModel | null {
-  const window = sorted.slice(0, STREAK_WINDOW);
+  const window = streakWindowOfSorted(sorted);
   const points = pointsOf(window, groups, hidden);
   const shown = points.filter((p) => !p.imported);
   const excluded = points.length - shown.length;

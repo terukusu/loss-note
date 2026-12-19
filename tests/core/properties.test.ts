@@ -10,7 +10,7 @@ import {
   rMultiple,
   statementFxRate,
 } from '../../core/pnl';
-import { type StoredTrade, toTradeInput } from '../../core/record';
+import { type AnsweredTrade, toTradeInput } from '../../core/record';
 import { reviewSizing, suggestQuantity } from '../../core/sizing';
 import {
   type Entry,
@@ -680,7 +680,7 @@ describe('性質: 通貨と為替', () => {
         st: r.bool() ? r.int(-10_000, 10_000) : undefined,
       }),
       ({ price, cap, fx, st }) => {
-        const t: Pick<StoredTrade, 'record' | 'snapshot'> = {
+        const t: Pick<AnsweredTrade, 'record' | 'snapshot'> = {
           record: {
             status: 'closed',
             source: 'manual',

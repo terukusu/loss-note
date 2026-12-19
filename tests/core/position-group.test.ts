@@ -11,6 +11,7 @@ import {
   type PositionGroupInput,
   UNFIX_GAP_MS,
 } from '../../core/position-group';
+import { ANSWER_KEYS, type PendingTradeRecord } from '../../core/record';
 import { ENTRY, FIX, hedge, MIN, MON, main, member, tradeOf } from './helpers/group-builder';
 import { forAll } from './helpers/prng';
 
@@ -529,6 +530,25 @@ describe('崩れたまとまり（4.8）', () => {
 
   it('組が揃っていれば理由は空', () => {
     expect(groupProblems([m, h])).toEqual([]);
+  });
+
+  it('メンバーに振り返り待ち（#363）→ pendingMember で崩れたまとまり（判定・振り返りの 1 件を出さない）', () => {
+    const trade = m.trade;
+    if (trade === undefined) throw new Error('本玉の取引が無い');
+    // 答えの欄とエントリーの LC を外した振り返り待ち（事実は同じ）
+    const facts: Record<string, unknown> = { ...trade.record };
+    for (const k of ANSWER_KEYS) delete facts[k];
+    const record = {
+      ...facts,
+      entries: [{ price: trade.record.entries[0].price, quantity: 1 }],
+      pendingReview: true,
+    } as unknown as PendingTradeRecord;
+    const pending: GroupMember = { ...m, trade: { ...trade, record } };
+    expect(groupProblems([pending, h])).toEqual(['pendingMember']);
+    const ev = evaluatePositionGroup({ members: [pending, h] });
+    expect(ev.ok).toBe(false);
+    if (!ev.ok) expect(ev.problems).toEqual(['pendingMember']);
+    expect(groupReviewItem('g1', { members: [pending, h] })).toBeUndefined();
   });
 });
 

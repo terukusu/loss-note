@@ -18,7 +18,7 @@ import '../styles/record.css';
 import '../styles/detail.css';
 import type { JSX } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { accountIdOf, DEFAULT_ACCOUNT_ID } from '../../../core/record';
+import { accountIdOf, DEFAULT_ACCOUNT_ID, isAnswered } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
@@ -645,7 +645,9 @@ function TradeEditBody(p: TradeEditViewProps) {
     // LC での損失の見込みは計画のカードの LC の後（「ほかの欄」の段が無い。#282）
     lossPlanInPlan: true,
     // 前からの「価格あり・決めていなかった」の取引だけ、LC を入る前に決めていたかを聞く（C57・#202）
-    ...(state.trade && asksLcDecided(state.trade.record) ? { askLcDecided: true } : {}),
+    ...(state.trade && isAnswered(state.trade) && asksLcDecided(state.trade.record)
+      ? { askLcDecided: true }
+      : {}),
     ...(currency ? { currency } : {}),
     ...(read.option
       ? {

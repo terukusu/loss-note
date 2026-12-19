@@ -2,12 +2,12 @@
 // 呼んで要素の木に展開して見る（View と部品は hook を持たない。アプリの中のリンク Link は a として止める）。値はすべて架空
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
-import type { AccountRecord, StoredTrade } from '../../core/record';
+import type { AccountRecord, AnsweredTrade, StoredTrade } from '../../core/record';
 import { Toast } from '../../ui/src/components/Toast';
 import { toLocalInput } from '../../ui/src/lib/datetime';
 import { createDeletions, type ToastState } from '../../ui/src/lib/deletions';
 import { createEditController } from '../../ui/src/lib/edit-controller';
-import { EDIT_BLOCKED } from '../../ui/src/lib/edit-form';
+import { EDIT_BLOCKED, EDIT_PENDING } from '../../ui/src/lib/edit-form';
 import { summarize } from '../../ui/src/lib/record-form';
 import { timeText } from '../../ui/src/lib/record-screen';
 import { Link } from '../../ui/src/lib/router';
@@ -35,6 +35,7 @@ import {
   L1,
   L2,
   L3,
+  pendingOf,
   stored,
   US30,
 } from './helpers/trade-examples';
@@ -217,7 +218,7 @@ describe('AC-1: 一覧（例 L1〜L4）', () => {
   });
 
   it('月の区切り: 決済の月ごとの見出し（h2）と「N 件 · 計画どおり M」、月ごとのまとめた一覧', () => {
-    const oct = (t: StoredTrade, id: string): StoredTrade => ({
+    const oct = (t: AnsweredTrade, id: string): AnsweredTrade => ({
       ...t,
       id,
       record: {
@@ -392,7 +393,7 @@ function detailTree(t: StoredTrade, over: Partial<Parameters<typeof TradeDetailV
 }
 
 /** 詳細の次の画面「すべての欄」（#131。詳細と同じ状態で描く） */
-function fieldsTree(t: StoredTrade, over: Partial<Parameters<typeof TradeDetailView>[0]> = {}) {
+function fieldsTree(t: AnsweredTrade, over: Partial<Parameters<typeof TradeDetailView>[0]> = {}) {
   return expand(
     <TradeNotesView
       id={t.id}
@@ -407,7 +408,7 @@ function fieldsTree(t: StoredTrade, over: Partial<Parameters<typeof TradeDetailV
 }
 
 /** 詳細と「すべての欄」の 2 画面の木（判定の枠の 1 行と「すべての欄」の行を並べて見るテスト） */
-const fullTree = (t: StoredTrade, over: Partial<Parameters<typeof TradeDetailView>[0]> = {}) => [
+const fullTree = (t: AnsweredTrade, over: Partial<Parameters<typeof TradeDetailView>[0]> = {}) => [
   ...detailTree(t, over),
   ...fieldsTree(t, over),
 ];
@@ -528,7 +529,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
     expect(links.map((a) => [a.props.href, text(a)])).toEqual([
       ['/trades/d1/fields', 'すべての欄'],
     ]);
-    const withComment: StoredTrade = {
+    const withComment: AnsweredTrade = {
       ...D1,
       record: { ...D1.record, exit: { ...D1.record.exit, review: '【取り込み】元の判定 B' } },
     };
@@ -563,7 +564,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       expect(cards).toHaveLength(1);
       return cards[0] as El;
     };
-    const W1: StoredTrade = {
+    const W1: AnsweredTrade = {
       ...D1,
       emotionTags: ['recoup'],
       reflection: {
@@ -610,7 +611,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
     });
 
     it('AC-2・AC-3（W2）: A は題「なぜ守れたか」・Good → More・心理が無ければ「＋ 心理を付ける」', () => {
-      const W2: StoredTrade = {
+      const W2: AnsweredTrade = {
         ...L1,
         reflection: {
           good: { topics: ['cutEarly'], notes: [] },
@@ -681,7 +682,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
     });
 
     it('AC-2・AC-3（W3）: 危ない勝ちは題「なぜ崩れたか」で、More が無ければ Good だけ', () => {
-      const W3: StoredTrade = {
+      const W3: AnsweredTrade = {
         ...L3,
         emotionTags: ['overconfident'],
         reflection: {
@@ -700,7 +701,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
     });
 
     it('AC-2（W6）: 判定なしは題「心理と振り返り」で Good、案内なし', () => {
-      const W6: StoredTrade = {
+      const W6: AnsweredTrade = {
         ...L1,
         reflection: {
           good: { topics: [], notes: ['架空の一言 A'] },
@@ -729,7 +730,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
   });
 
   it('建てが複数の取引は [直す] を出さず、直せない旨', () => {
-    const multi: StoredTrade = {
+    const multi: AnsweredTrade = {
       ...L1,
       record: { ...L1.record, entries: [L1.record.entries[0], L1.record.entries[0]] },
     };
@@ -1265,8 +1266,25 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     expect(all(tree, (e) => e.props.id === 'edit-orphans')).toEqual([]);
   });
 
+  it('AC-8（#363 例 E16）: 振り返り待ちの編集の画面は欄が 0 個・理由の 1 行・「詳細へ戻る」', async () => {
+    const pending = pendingOf(L1, 'p1');
+    const tree = await editTree(pending);
+    expect(
+      all(tree, (e) => e.type === 'input' || e.type === 'select' || e.type === 'textarea'),
+    ).toEqual([]);
+    expect(all(tree, hasClass('section__note')).map(text)).toEqual([EDIT_PENDING]);
+    const back = all(tree, (e) => e.type === 'a' && e.props.href === '/trades/p1');
+    expect(back.map(text)).toContain('詳細へ戻る');
+    // 詳細も ［編集］ を出さず、直せない旨（今の直せない取引と同じ振る舞い）
+    const detail = detailTree(pending);
+    expect(all(detail, (e) => e.type === 'a' && String(e.props.href).includes('/edit'))).toEqual(
+      [],
+    );
+    expect(text(detail)).toContain(EDIT_PENDING);
+  });
+
   it('直せない・見つからない・消した印', async () => {
-    const multi: StoredTrade = {
+    const multi: AnsweredTrade = {
       ...L1,
       id: 'm1',
       record: { ...L1.record, entries: [L1.record.entries[0], L1.record.entries[0]] },
@@ -1461,7 +1479,7 @@ describe('レビュー後: 詳細の見出し・時間足の行・直す前 → 
 // ---- 口座（Issue #47 PR-1。D1・U16〜U19・AC-10）。値・名前はすべて架空 ----
 
 const readyWith = (
-  trades: readonly StoredTrade[],
+  trades: readonly AnsweredTrade[],
   accounts: readonly AccountRecord[],
 ): TradesState => ({
   phase: 'ready',
@@ -1470,7 +1488,7 @@ const readyWith = (
   accounts,
   more: 'done',
 });
-const detailWith = (t: StoredTrade, accounts: readonly AccountRecord[]): DetailState => ({
+const detailWith = (t: AnsweredTrade, accounts: readonly AccountRecord[]): DetailState => ({
   ...(detailState(t) as Extract<DetailState, { phase: 'ready' }>),
   accounts,
 });
@@ -1484,7 +1502,7 @@ function group0Described(t: Parameters<typeof all>[0]): unknown {
 
 describe('口座（#47 D1・U16〜U19）', () => {
   const TWO = [defaultAccount(1_000_000), account('accB', '口座 B', 200_000)];
-  const inB = (t: StoredTrade): StoredTrade => ({
+  const inB = (t: AnsweredTrade): AnsweredTrade => ({
     ...t,
     record: { ...t.record, accountId: 'accB' },
   });
@@ -1644,7 +1662,7 @@ describe('通貨と為替の画面（#47 PR-2・U32・U33・D2）', () => {
       ...L1,
       snapshot: { ...L1.snapshot, accountCurrency: 'JPY' },
       record: { ...L1.record, fees: [{ amountYen: 100 }] },
-    } as StoredTrade;
+    } as AnsweredTrade;
     const fake = createFakeApi({
       trades: [t],
       instruments: [US30],
@@ -1704,7 +1722,7 @@ describe('通貨と為替の画面（#47 PR-2・U32・U33・D2）', () => {
         entries: [{ price: 100, quantity: 100 }],
         exit: { ...rec.exit, fxRate: 150 },
       },
-    } as StoredTrade;
+    } as AnsweredTrade;
     const rows = all(fieldsTree(f1), hasClass('fields__row')).map(text);
     expect(rows).toContain('価格の通貨USD');
     expect(rows).toContain('為替1 USD = 150円');
@@ -1730,7 +1748,7 @@ describe('一覧の末尾の段（Issue #87）', () => {
   const withMore = (
     more: 'idle' | 'loading' | 'failed',
     extra = {},
-    trades: readonly StoredTrade[] = [L1, L2, L3],
+    trades: readonly AnsweredTrade[] = [L1, L2, L3],
   ): TradesState => ({
     ...(ready(trades) as Extract<TradesState, { phase: 'ready' }>),
     more,

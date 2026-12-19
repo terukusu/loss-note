@@ -32,8 +32,11 @@ export type PerformanceUnit = 'R' | 'yen';
 /** オプションのポジションの 1R の決め方（4.7・C50）: maxLoss = 「最大損失まで」（LC と見込みを持たない） */
 export type RiskPlan = NonNullable<OptionPosition['riskPlan']>;
 
-/** 取引の文書の版: 足の無い取引は 1、足を持つ取引は 2（4.7・C46・ADR-0020 の決定 7） */
-export type SchemaVersion = 1 | 2;
+/**
+ * 取引の文書の版: 足の無い取引は 1、足を持つ取引は 2（4.7・C46・ADR-0020 の決定 7）、振り返り待ちの取引は 3
+ * （#363・C104・ADR-0032。埋めたら本文の形で 1 / 2 に戻る）
+ */
+export type SchemaVersion = 1 | 2 | 3;
 
 /** 明細の手数料の欄（口座の通貨。費用を正の数。7.5） */
 export interface Fee {
@@ -97,6 +100,54 @@ export interface TradeRecord {
   readonly riskPlan?: RiskPlan;
   /** LC での損失の見込み（口座の通貨・正の数。足を持つ取引だけ。C49 の (1)・K15） */
   readonly lcLossPlanYen?: number;
+  /**
+   * 振り返り待ちを埋める本文の印（#363・ADR-0032。PUT の本文だけ。API は保存しない = 読み戻しに鍵は無い）。
+   * 答えのある取引は false か鍵なし
+   */
+  readonly pendingReview?: false;
+}
+
+/**
+ * 振り返り待ち（#363・C104）が持たない答えの欄（入る前に決めた LC・「最大損失まで」・LC を入る前に決めていたか・
+ * LC を動かしたか・時間足を変えたか と、LC に結び付く崩れの条件・LC での損失の見込み）。エントリーごとの LC も答え。
+ * API の schema.PENDING_ANSWER_FIELDS と同じ
+ */
+export const ANSWER_KEYS = [
+  'lc',
+  'riskPlan',
+  'lcDecidedBeforeEntry',
+  'lcMove',
+  'timeframeChange',
+  'brokenCondition',
+  'lcLossPlanYen',
+] as const;
+export type AnswerKey = (typeof ANSWER_KEYS)[number];
+
+/** 振り返り待ちのエントリー（LC を持たない） */
+export type PendingEntry = Omit<Entry, 'lc'> & { readonly lc?: never };
+
+/**
+ * 振り返り待ちの取引の記録（#363・C104・ADR-0032）: 決済済みの取引の事実（銘柄・向き・エントリー・決済・為替・明細の損益・
+ * 手数料・注文の種類・TP・根拠・チャート・足・口座）だけを持ち、答えの欄を持たない（未回答）。判定・集計に入れない
+ */
+export type PendingTradeRecord = Omit<TradeRecord, AnswerKey | 'entries' | 'pendingReview'> & {
+  readonly pendingReview: true;
+  readonly entries: readonly [PendingEntry, ...PendingEntry[]];
+} & { readonly [K in AnswerKey]?: never };
+
+/** 保存した取引の記録（答えのある取引か振り返り待ち） */
+export type StoredRecord = TradeRecord | PendingTradeRecord;
+
+/** 振り返り待ちの取引か（record.pendingReview が true のときだけ） */
+export function isPendingReview(record: StoredRecord): record is PendingTradeRecord {
+  return record.pendingReview === true;
+}
+
+/** 答えのある取引か（振り返り待ちでない。型の絞り込み） */
+export function isAnswered<T extends { readonly record: StoredRecord }>(
+  trade: T,
+): trade is T & { readonly record: TradeRecord } {
+  return !isPendingReview(trade.record);
 }
 
 /** 記録したときの銘柄の値 */
@@ -144,14 +195,15 @@ export interface ChartMeta {
   readonly size: number;
 }
 
-export interface StoredTrade {
+export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly id: string;
-  /** 足を持つ取引だけ 2（API が本文の形で決める） */
+  /** 足を持つ取引だけ 2・振り返り待ちは 3（API が本文の形で決める） */
   readonly schemaVersion: SchemaVersion;
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly snapshot: TradeSnapshot;
-  readonly record: TradeRecord;
+  /** 答えのある取引の記録か、振り返り待ちの記録（#363。isPendingReview で見分ける） */
+  readonly record: R;
   /** 根拠の足のチャート（エントリー時・決済時・付属 x1〜x5。ある枠だけ。チャートの無い取引には鍵が無い） */
   readonly charts?: { readonly [K in 'entry' | 'exit' | ExtraChartSlot]?: ChartMeta };
   /**
@@ -170,6 +222,9 @@ export interface StoredTrade {
    */
   readonly positionGroupId?: string;
 }
+
+/** 答えのある取引（振り返り待ちでない。#363）。計算の入力に写せるのはこの形だけ */
+export type AnsweredTrade = StoredTrade<TradeRecord>;
 
 /** 両建てのまとまりのメンバーの役割（main = 本玉 / hedge = 決済の代わり。C76） */
 export type GroupRole = 'main' | 'hedge';
@@ -302,9 +357,12 @@ export function feesTotalYen(fees: readonly Fee[]): number {
  * 保存した取引を計算の入力に写す。銘柄の値・資金・許容リスクは snapshot だけから取る（今の銘柄・設定を引かない）。
  * 判定に使わない欄（崩れの条件・根拠・感情・総評・TP・限月・P / C・行使価格・逆指値を入れた・銘柄の ID）は写さない。
  * 足を持つ取引（#116）は option に足・LC での損失の見込み・1R の決め方（「最大損失まで」riskPlan。#114）を写す
- * （足の無い取引には option を足さない）
+ * （足の無い取引には option を足さない）。振り返り待ち（#363）は答えが無いので写さない（呼ぶ前に isPendingReview で分ける）
  */
-export function toTradeInput(stored: Pick<StoredTrade, 'record' | 'snapshot'>): TradeInput {
+export function toTradeInput(stored: {
+  readonly record: TradeRecord;
+  readonly snapshot: TradeSnapshot;
+}): TradeInput {
   const { record: r, snapshot: s } = stored;
   const x = r.exit;
   return {

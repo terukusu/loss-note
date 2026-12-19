@@ -9,10 +9,10 @@ import { describe, expect, it } from 'vitest';
 import { evaluateTrade } from '../../core/evaluate';
 import { positionExitOrderType } from '../../core/option';
 import type {
+  AnsweredTrade,
   InstrumentBody,
   InstrumentRecord,
   SettingsBody,
-  StoredTrade,
   TradeRecord,
   TradeSnapshot,
 } from '../../core/record';
@@ -345,7 +345,7 @@ function screenEdit(of: Item): { readonly of: string; readonly body: TradeRecord
     createdAt: 1,
     updatedAt: 1,
   };
-  const trade: StoredTrade = {
+  const trade: AnsweredTrade = {
     id: 'T1',
     schemaVersion: 2,
     createdAt: 1,

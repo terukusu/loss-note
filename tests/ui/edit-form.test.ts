@@ -4,10 +4,10 @@
 
 import { describe, expect, it } from 'vitest';
 import type {
+  AnsweredTrade,
   InstrumentBody,
   InstrumentRecord,
   SettingsBody,
-  StoredTrade,
   TradeRecord,
   TradeSnapshot,
 } from '../../core/record';
@@ -71,7 +71,7 @@ interface FixtureItem {
   readonly charts?: readonly ('entry' | 'exit')[];
 }
 
-function asStored(item: FixtureItem): { trade: StoredTrade; instruments: InstrumentRecord[] } {
+function asStored(item: FixtureItem): { trade: AnsweredTrade; instruments: InstrumentRecord[] } {
   const inst = instrumentOf(item.instrument);
   const snapshot: TradeSnapshot = item.snapshot ?? {
     instrument: {
@@ -106,7 +106,7 @@ function asStored(item: FixtureItem): { trade: StoredTrade; instruments: Instrum
 }
 
 /** 開いて何も変えずに保存した記録 */
-function saveUnchanged(t: StoredTrade, instruments: readonly InstrumentRecord[]) {
+function saveUnchanged(t: AnsweredTrade, instruments: readonly InstrumentRecord[]) {
   const initial = draftFromStored(t, instruments);
   const ctx = editContext(t, instruments);
   const read = readDraft(initial, ctx);
@@ -127,7 +127,7 @@ function saveUnchanged(t: StoredTrade, instruments: readonly InstrumentRecord[])
  * 決まった正規化（記録する画面が作れない形だけに起きる）: チャートの無い枠の時間足は外す（#12 の API の約束。E2）。
  * 利用者が触っていない答え（聞かない場面の「窓・滑りでしたか」、LC なしの「決めていたか」「動かしたか」）は書き換えない
  */
-function normalized(t: StoredTrade, _showGapSlip?: boolean): TradeRecord {
+function normalized(t: AnsweredTrade, _showGapSlip?: boolean): TradeRecord {
   const out: Record<string, unknown> = { ...t.record };
   for (const o of orphanTimeframes(t)) delete out[`${o.slot}ChartTimeframe`];
   // 取消（置いた逆指値の注文を取り消した）の取引の逆指値は「置いた」に正規化する（C56・#165。未回答で保存された文書だけ変わる）
@@ -142,11 +142,11 @@ describe('editBlock（直せない取引。D6）', () => {
   });
   it('建てが複数 → 直せない', () => {
     const t = { record: { ...L1.record, entries: [L1.record.entries[0], L1.record.entries[0]] } };
-    expect(editBlock(t as unknown as Pick<StoredTrade, 'record'>)).toBe(EDIT_BLOCKED);
+    expect(editBlock(t as unknown as Pick<AnsweredTrade, 'record'>)).toBe(EDIT_BLOCKED);
   });
   it('建てごとの LC がある → 直せない', () => {
     const t = { record: { ...L1.record, entries: [{ price: 100, quantity: 1, lc: 99 }] } };
-    expect(editBlock(t as unknown as Pick<StoredTrade, 'record'>)).toBe(EDIT_BLOCKED);
+    expect(editBlock(t as unknown as Pick<AnsweredTrade, 'record'>)).toBe(EDIT_BLOCKED);
   });
 });
 
@@ -248,7 +248,7 @@ describe('AC-4: 例 E1・E2', () => {
 });
 
 describe('mergeEdit（D5）', () => {
-  const base: StoredTrade = {
+  const base: AnsweredTrade = {
     ...L1,
     record: {
       ...L1.record,
@@ -411,7 +411,7 @@ describe('往復の性質: 何も変えずに保存した記録 = 元の記録�
     const { trade, instruments } = asStored(full as FixtureItem);
     expect(editBlock(trade)).toBe(EDIT_BLOCKED);
     const { lc: _lc, ...entry } = trade.record.entries[0];
-    const t2: StoredTrade = { ...trade, record: { ...trade.record, entries: [entry] } };
+    const t2: AnsweredTrade = { ...trade, record: { ...trade.record, entries: [entry] } };
     expect(editBlock(t2)).toBeNull();
     const { merged, read } = saveUnchanged(t2, instruments);
     expect(merged).toEqual(normalized(t2, read.preview.showGapSlip));
@@ -458,7 +458,7 @@ describe('前からの「価格あり・決めていなかった」の取引（#
     statementPnlYen: 7_500,
   });
 
-  const save = (t: StoredTrade, d: Draft) => {
+  const save = (t: AnsweredTrade, d: Draft) => {
     const initial = draftFromStored(t, [US30]);
     const read = readDraft(d, editContext(t, [US30]));
     expect(read.missing).toEqual([]);

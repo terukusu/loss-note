@@ -1,7 +1,7 @@
 // 編集の画面のチャートの枠で複数枚を選ぶ（#301・設計書 C87）: Issue の例 #9・#10 と ［キャンセル］。偽の記録の API と偽の描き直し。
 // 画像・値はすべて架空
 import { describe, expect, it } from 'vitest';
-import type { StoredTrade } from '../../core/record';
+import type { AnsweredTrade } from '../../core/record';
 import { BATCH_SAVE_NOTICE } from '../../ui/src/lib/batch-read';
 import { keptTimeframeText } from '../../ui/src/lib/chart-slots';
 import { createEditController } from '../../ui/src/lib/edit-controller';
@@ -11,13 +11,13 @@ import { L1, pngHead, stored, US30 } from './helpers/trade-examples';
 
 const PNG = { contentType: 'image/png' as const, size: 120 };
 /** H1: L1 にエントリー時だけ 4 時間足のチャート */
-const H1: StoredTrade = stored(
+const H1: AnsweredTrade = stored(
   'h1',
   { ...L1.record, entryChartTimeframe: '4h' },
   { charts: { entry: PNG } },
 );
 /** H2: L1 に決済時だけ 4 時間足のチャート */
-const H2: StoredTrade = stored(
+const H2: AnsweredTrade = stored(
   'h2',
   { ...L1.record, exitChartTimeframe: '4h' },
   { charts: { exit: PNG } },
@@ -36,7 +36,7 @@ const tick = async (n = 50) => {
 };
 
 async function opened(
-  t: StoredTrade,
+  t: AnsweredTrade,
   chartReads: readonly ReadScript[],
   bySize?: Readonly<Record<number, string | null>>,
 ) {

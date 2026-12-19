@@ -157,6 +157,20 @@ uv run --locked python -m statement_eval eval-charts --credential api_key --pres
 
 出力は分類ごとの件数（一致・空・読み違い・作り話・チャートか / でないかの違い・失敗）と 1 枚の秒数だけです。`--preset app` はアプリと同じ最大出力（2,000 トークン）で読みます。失敗の種類（`no_tool_call` など。最大出力で切れてツールを呼べなかった回を含む）の件数も記録し、出ていれば最大出力を上げて予約額を作り直します（ADR-0015）。実物のチャートで測るときは、画像と `answers.json`（`images` の各行に `file`・`kind`（`chart` / `not_chart`）・`timeframe`（`1m`・`5m`・`15m`・`30m`・`1h`・`4h`・`1d`・`1w`・`1M` か `null`）・`label_shown`（時間足の表示が写っているか））を `data/local/` の下に置き、`--set real --dir data/local/<置き場所>` を足します。
 
+## 約定の履歴の読み取りを測る（#364）
+
+記録する画面の「約定の履歴から取り込む」は、新規と決済が別の行の約定の履歴（約定一覧）のスクショを AI で 1 行ずつ読み、画面が先入れ先出し（FIFO）で取引に組みます（API と同じ指示・同じ送り口。共有の `statement_read.fill_history`）。新規 / 決済・向き・日時・価格・数量を読み違えると別の取引ができるので、合否は **種類（約定の履歴か / でないか）の違い 0・行の数の違い 0・その 5 つの欄の読み違い 0・作り話 0** です（読めずに空は許す。損益・注文の種類などの欄は件数だけ出します）。
+
+合成の約定の履歴（架空の銘柄名・架空の会社の名前）は `synthetic-fills/` にあります。年 / 月 / 日（日本時間）と日 / 月 / 年（GMT）の書き方、「新規買」「決済売」と「建」「返済」の言葉、部分の決済、注文の種類の欄と桁区切り、オプションの行、1 行に建値と決済値がある行、31 行以上（上から 30 行と truncated）、約定の履歴でない画像の 8 枚です。
+
+```
+uv run --locked python -m statement_eval generate-fills            # 作り直す（正解と manifest は --check で一致を見る）
+uv sync --locked --group ai
+uv run --locked python -m statement_eval eval-fills --credential api_key --preset app
+```
+
+出力は画像の分類（一致・種類の違い・30 行で切ったかの違い・行の数の違い・失敗）と欄ごとの件数（一致・空・読み違い・作り話）と 1 枚の秒数だけです。`--preset app` はアプリと同じ最大出力（14,000 トークン）で読みます。実物で測るときは、画像と `answers.json`（`images` の各行に `file`・`kind`（`fills` / `not_fills`）・`truncated`・`rows`（各行に `symbol`・`action`・`side_written`・`time`・`time_zone`・`price`・`qty`・`pnl`・`order_type`・`form`。書かれたままの値））を `data/local/` の下に置き、`--set real --dir data/local/<置き場所>` を足します。
+
 ## 会話（AI チャット）の答えを測る（#304）
 
 アプリの「AI に聞く」が、使い方・言葉・判定の決まりの質問に、アプリの文書（`docs/user-guide/`）を根拠に答えるかを、合成の質問 30 問（使い方 10・言葉 7・判定の決まり 7・文書に書いていないこと 3・売買の推奨と相場の予想 3。`src/statement_eval/chat_cases.py`）で測ります。API と同じ指示・文書・文書の道具・送り口・モデル（共有の `statement_read.chat_prompt`・`chat_docs`・`chat` と `app_settings` の会話の値）で、1 問ずつ新しい会話として送ります。
@@ -207,8 +221,9 @@ STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m state
 | `src/statement_eval/report.py` | 要約（件数・割合・秒数・費用・モデル名だけ）→ Markdown / JSON |
 | `src/statement_eval/chart_synthetic.py`・`chart_render.py` | 合成のチャートの場面と正解（純関数）・PNG に描く（#27） |
 | `src/statement_eval/chart_score.py` | チャートの時間足の読み取りの採点（一致・空・読み違い・作り話）と要約（#27） |
+| `src/statement_eval/fill_synthetic.py`・`fill_score.py` | 合成の約定の履歴の場面と正解（純関数。描くのは `render.py`）・約定の履歴の読み取りの採点と要約（#364） |
 | `src/statement_eval/chat_cases.py`・`chat_score.py`・`chat_eval.py` | 会話の評価の場面（合成の質問 30 問）・合否の規則（純関数）・実行と要約（#304） |
 | `src/statement_eval/chat_synthetic.py` | 会話の評価の合成の道具（見本 `chat-tools.json` の結果を絞って返す。#305。入力の案の道具の結果 `suggest`。#306） |
-| `src/statement_eval/cli.py` | `generate` / `eval` / `generate-charts` / `eval-charts` / `eval-chat` の入口 |
+| `src/statement_eval/cli.py` | `generate` / `eval` / `generate-charts` / `eval-charts` / `generate-fills` / `eval-fills` / `eval-chat` の入口 |
 
 依存: 共有のパッケージ `statement-read`（path 依存。anyio 4.16）、Pillow 13.0（描画・画像の確認）、claude-agent-sdk 0.2.176（依存グループ `ai`。MIT。同梱の Claude Code CLI 2.1.316 は Anthropic の利用規約に従います）。

@@ -1182,6 +1182,15 @@ export async function installFakeApi(context, opts = {}) {
     chartTimeframes: [],
     chartRead: { status: 200, kind: 'chart', holdMs: 0 },
     chartReads: 0,
+    /**
+     * 約定の履歴の読み取り（#364。POST /api/fill-reads）: 届いた順に先頭から答える（{ status, body, holdMs }。空なら 0 行の fills）。
+     * fillReadCount は届いた数
+     */
+    fillReads: [],
+    fillReadCount: 0,
+    /** 取引の作成の n 回目（1 から）を失敗させる状態（#364 の一部の保存の失敗。null = 普通に保存） */
+    tradePostFail: null,
+    tradePostCount: 0,
     settings: {
       capitalYen: opts.capitalYen ?? null,
       riskTolerancePct: 1,
@@ -1345,6 +1354,24 @@ export async function installFakeApi(context, opts = {}) {
       try {
         if (r.status !== 200) return await json(route, r.status, { error: 'read_unavailable' });
         return await json(route, 200, { kind: r.kind, timeframe });
+      } catch {
+        return undefined; // 待たせている間に画面を離れた
+      }
+    }
+    if (key === 'POST /api/fill-reads') {
+      api.fillReadCount++;
+      const r = api.fillReads.shift() ?? {
+        status: 200,
+        body: { kind: 'fills', truncated: false, rows: [] },
+      };
+      if (r.holdMs) {
+        await new Promise((ok) => {
+          const t = setTimeout(ok, r.holdMs);
+          t.unref?.();
+        });
+      }
+      try {
+        return await json(route, r.status, r.body ?? { error: 'read_unavailable' });
       } catch {
         return undefined; // 待たせている間に画面を離れた
       }
@@ -1833,6 +1860,9 @@ export async function installFakeApi(context, opts = {}) {
       api.posts.push(body);
       if (opts.delayMs) await new Promise((ok) => setTimeout(ok, opts.delayMs));
       if (opts.failTrades) return json(route, opts.failTrades, { error: 'unavailable' });
+      api.tradePostCount++;
+      const failAt = api.tradePostFail?.(api.tradePostCount) ?? null;
+      if (failAt) return json(route, failAt, { error: 'unavailable' });
       const inst = api.instruments.find((i) => i.id === body.instrumentId);
       if (!inst) return json(route, 400, { error: 'invalid' });
       // 資金・許容リスクは取引の口座（無ければ既定の口座）から写す（#47）

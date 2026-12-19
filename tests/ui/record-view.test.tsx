@@ -3729,3 +3729,35 @@ describe('横・広いの 2 列（#135・#38）', () => {
     expect(ids(two)).toEqual(ids(one));
   });
 });
+
+describe('KEEP-2（#364）: 記録する画面の 2 段目の打つ欄・選ぶ欄の数は変わらない', () => {
+  it('入力の欄・選ぶ欄・押す選択肢の数（main と同じ）', () => {
+    const tree = view(stateFor(draft({}), NO_CAPITAL, { stage: 'review' }));
+    const inputs = all(tree, (e) => e.type === 'input' && e.props.type !== 'file');
+    const selects = all(tree, (e) => e.type === 'select');
+    const areas = all(tree, (e) => e.type === 'textarea');
+    const pressed = all(
+      tree,
+      (e) => e.props['aria-pressed'] !== undefined || e.props.role === 'radio',
+    );
+    // 数は #364 の変更の前（main）に数えた値。1 段目に足したのは入口のボタン 1 つで、欄ではない
+    expect([inputs.length, selects.length, areas.length, pressed.length]).toEqual([17, 0, 0, 2]);
+  });
+});
+
+describe('#364 1 段目の ［約定の履歴から取り込む］', () => {
+  it('［明細なしで手入力］ の横に入口（押すと onImport）', () => {
+    let opened = 0;
+    const tree = view(stateFor(draft({}), NO_CAPITAL, { stage: 'input' }), {
+      onImport: () => {
+        opened++;
+      },
+    });
+    const entry = all(tree, (e) => e.props.id === 'record-import-entry')[0];
+    ((entry as El).props.onClick as () => void)();
+    expect(opened).toBe(1);
+    expect(text(entry as El)).toBe('約定の履歴から');
+    expect((entry as El).props['aria-label']).toBe('約定の履歴から取り込む');
+    expect(text(tree)).toContain('溜めた取引は');
+  });
+});

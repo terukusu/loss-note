@@ -1,0 +1,443 @@
+/* 約定の履歴から取り込む画面（/record/import。#364・設計書 9.2）。並びは記録する画面の 1 段目・下の帯と同じ形（record.css）。
+   取り込む取引の行は押せる行全体がチェックボックス（当たり = 行。見た目は .fimport__box）。360px で横に溢れない（名前は折り返す） */
+.fimport__body {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.fimport__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-1);
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-heavy);
+  line-height: var(--lh-tight);
+}
+
+/* 移したフォーカスの輪を見出しに出さない（base.css の h1[tabindex="-1"] と同じ扱い） */
+.fimport :is(h2, h3)[tabindex="-1"]:focus {
+  outline: none;
+}
+
+/* 選ぶ枠を上の帯から離す */
+.fimport > .rin {
+  padding-top: var(--sp-3);
+}
+
+/* 広い形は列の幅 720px を中央に置く（行の銘柄と損益を離しすぎない。下の帯も同じ幅） */
+:root[data-form="wide"] .fimport {
+  width: 100%;
+  max-width: 720px;
+  /* 左の端を上の帯の題にそろえる（中央に寄せると題と本文の左の端がずれる） */
+  margin-inline: 0;
+}
+
+/* 上の段: 要約のカードと設定のカード（列が広ければ横に 2 つ並べる = 横 844×390 の最初の画面に一覧が入る） */
+.fimport__top {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--sp-2);
+  /* 2 つ並びのときは左右のカードの高さをそろえる（要約は上下の中央） */
+  align-items: stretch;
+}
+
+.fimport__summary {
+  align-content: center;
+}
+
+.fimport__summary,
+.fimport__settings {
+  /* 長い口座の名前の Segment が列の幅を押し広げない（中で省略する） */
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-card);
+}
+
+.fimport__skiprow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: var(--tap);
+  margin: calc(var(--sp-1) * -1) calc(var(--sp-2) * -1) calc(var(--sp-2) * -1);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.fimport__skiprow:hover {
+  background: var(--s2);
+}
+
+.fimport__skiprow:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.fimport__skiprow .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.fimport__setrow + .fimport__setrow {
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+
+/* タイムゾーン: ラベル左・選択右（幅が足りなければ折り返す） */
+.fimport__setrow--inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-2);
+}
+
+.fimport__setrow--inline .select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fimport__listhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.fimport__all {
+  flex: none;
+}
+
+/* 保存の後・0 件: 空の状態の形（絵・見出し・説明・操作）を画面の上 1/3 に */
+.fimport__done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-8) var(--sp-3) var(--sp-4);
+  text-align: center;
+}
+
+.fimport__done .empty__art {
+  margin-bottom: var(--sp-1);
+}
+
+.fimport__donetitle {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-heavy);
+  line-height: var(--lh-tight);
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+/* 0 件の見出しは <wbr> の所だけで折る（「取り込める取引は / ありません」） */
+.fimport__donetitle--keep {
+  word-break: keep-all;
+}
+
+.fimport__donedesc {
+  max-width: 40ch;
+  margin: 0;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.fimport__done .fimport__skiprow {
+  margin: 0;
+}
+
+.fimport__warn {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: var(--sp-1);
+  border: 2px solid var(--warn-line);
+  border-radius: var(--radius-pill);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-heavy);
+}
+
+.fimport__retry {
+  margin-top: var(--sp-2);
+}
+
+.fimport__subtitle {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.fimport__status,
+.fimport__empty,
+.fimport__blocked {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.fimport__blocked {
+  text-align: center;
+}
+
+.fimport__note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.fimport__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-sm);
+}
+
+.fimport__reasons,
+.fimport__rows {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fimport__reason {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+
+.fimport__reasonname {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fimport__reasondetail {
+  color: var(--ink-2);
+}
+
+.fimport__reasoncount {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.fimport__rows {
+  gap: 0;
+  border-radius: var(--radius-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.fimport__rows > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.fimport__row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 var(--sp-3);
+  min-height: var(--tap);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+}
+
+/* checkbox は行の全面に透明で重ねる（当たり = 行） */
+.fimport__check {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fimport__row:has(.fimport__check:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.fimport__box {
+  width: 20px;
+  height: 20px;
+}
+
+.fimport__box-frame {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+}
+
+/* 選んだ行: アクセントの塗りの角丸の四角と、上に乗る文字の色のチェック */
+.fimport__row:has(.fimport__check:checked) .fimport__box-frame {
+  fill: var(--accent);
+  stroke: none;
+}
+
+.fimport__box-check {
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fimport__rowtext {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.fimport__rowhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-2);
+}
+
+.fimport__name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.fimport__tag {
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.fimport__rowsub {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.fimport__pnl {
+  justify-self: end;
+  font-weight: 600;
+}
+
+.fimport__result {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.fimport__savedbar {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+/* 取り込まないに切り替えた行（行の中身ごと薄く。チェックの枠は見えるまま） */
+.fimport__row--off .fimport__rowtext,
+.fimport__row--off .fimport__pnl {
+  opacity: 0.5;
+}
+
+/* 横の形（高さ 500 未満）: 設定のカードを詰める（口座の見出しを左・Segment を右、タイムゾーンの選択を名前の右に置き、カードの余白を
+   8px に）。横 844×390 の最初の画面に取り込む取引の 1 行目を入れる（デザインレビュー 3） */
+:root[data-form="landscape"] .fimport__settings {
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+}
+
+:root[data-form="landscape"] .fimport__settings .accountfield > .field {
+  flex-direction: row;
+  align-items: center;
+}
+
+:root[data-form="landscape"] .fimport__settings .accountfield .field__head {
+  flex: none;
+  white-space: nowrap;
+}
+
+:root[data-form="landscape"] .fimport__settings .accountfield .seg {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[data-form="landscape"] .fimport__setrow + .fimport__setrow {
+  padding-top: var(--sp-1);
+}
+
+:root[data-form="landscape"] .fimport__setrow--inline {
+  flex-wrap: nowrap;
+}
+
+:root[data-form="landscape"] .fimport__setrow--inline .field__label {
+  flex: none;
+  white-space: nowrap;
+}
+
+:root[data-form="landscape"] .fimport__listhead {
+  margin-bottom: var(--sp-1);
+}
+
+:root[data-form="landscape"] .fimport__setrow--inline .select {
+  /* 口座の Segment と同じ 44px の高さ（当たりは 44px のまま） */
+  min-height: var(--tap);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[data-form="landscape"] .fimport__body {
+  gap: var(--sp-2);
+}
+
+/* 口座の欄が select のとき（長い名前の口座がある。2 回目の 1）も横の形は見出しを左・選択を右の 1 行に（44px） */
+:root[data-form="landscape"] .fimport__settings .accountfield.field {
+  flex-direction: row;
+  align-items: center;
+}
+
+:root[data-form="landscape"] .fimport__settings .accountfield.field > .select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--tap);
+}
+
+/* 確認・保存の後の本文を上の帯から離す（選ぶ枠と同じ。横の形は 1 行目を最初の画面に入れるため詰めたまま） */
+:root:not([data-form="landscape"]) .fimport > .fimport__body {
+  padding-top: var(--sp-3);
+}
+
+/* 広い形の保存の後・0 件: 帯を面のないボタンの並びにし、添えの下の中央に縦に置く（途中に浮くカードにしない） */
+:root[data-form="wide"] .fimport .fimport__savedbar {
+  position: static;
+  width: 100%;
+  max-width: 320px;
+  margin: var(--sp-6) auto 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}

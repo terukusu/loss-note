@@ -19,6 +19,8 @@ export const PAGES = [
   // ホームの直近の取引は詰めた行（#128）。h1 は印と「損失ノート」、読み上げで「ホーム」
   { path: '/', h1: 'ホーム', wait: '.homerow' },
   { path: '/record', h1: '記録する' },
+  // 約定の履歴から取り込む（#364。記録する画面の 1 段目から。全画面のシート）
+  { path: '/record/import', h1: '約定の履歴から取り込む', wait: '.fimport .rin__card' },
   // 入る前の計算（#6。ホームの次の画面）
   { path: '/plan', h1: '入る前の計算', wait: '#plan-entry' },
   // 保有中の確認（#7）。直接開くとタブの記憶が空なので案内だけ（ガードの状態は手順 PL2）
@@ -126,7 +128,8 @@ export const ZOOM_KNOWN = {};
 /** 下のタブ 4 つと真ん中の ［＋ 記録］（V6。ui-guidelines 9.2・#127） */
 export const NAV_HREFS = ['/', '/trades', '/record', '/review', '/settings'];
 /** 全画面のシートの画面（下のタブを隠す。9.2・A2） */
-export const SHEET_PATHS = (path) => path === '/record' || path.endsWith('/edit');
+export const SHEET_PATHS = (path) =>
+  path === '/record' || path === '/record/import' || path.endsWith('/edit');
 export const AUTH_EMULATOR = 'http://127.0.0.1:9099';
 
 /** エミュレーターのログインの画面（ポップアップ）で、架空のアカウントを自動生成してログインする */

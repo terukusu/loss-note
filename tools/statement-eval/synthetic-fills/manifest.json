@@ -1,0 +1,53 @@
+{
+  "note": "合成の約定の履歴（架空の値）。python -m statement_eval generate-fills で作り直す",
+  "images": [
+    {
+      "file": "f01.png",
+      "style": "ymd",
+      "rows": 4,
+      "order_type_column": false
+    },
+    {
+      "file": "f02.png",
+      "style": "dmy",
+      "rows": 4,
+      "order_type_column": false
+    },
+    {
+      "file": "f03.png",
+      "style": "ymd",
+      "rows": 6,
+      "order_type_column": false
+    },
+    {
+      "file": "f04.png",
+      "style": "ymd",
+      "rows": 4,
+      "order_type_column": true
+    },
+    {
+      "file": "f05.png",
+      "style": "ymd",
+      "rows": 4,
+      "order_type_column": false
+    },
+    {
+      "file": "f06.png",
+      "style": "ymd",
+      "rows": 3,
+      "order_type_column": false
+    },
+    {
+      "file": "f07.png",
+      "style": "ymd",
+      "rows": 32,
+      "order_type_column": false
+    },
+    {
+      "file": "f08.png",
+      "style": "not_fills",
+      "rows": 0,
+      "order_type_column": false
+    }
+  ]
+}

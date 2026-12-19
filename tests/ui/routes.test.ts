@@ -1628,3 +1628,15 @@ describe('振り返り待ちに答えを入れる画面の経路（#370・設計
     ]);
   });
 });
+
+describe('#364 約定の履歴から取り込む', () => {
+  it('/record/import は recordImport・全画面のシート・ホームのタブ・題「約定の履歴から取り込む」・戻ると前の画面', () => {
+    const r = parseRoute('/record/import', PROD);
+    expect(r).toEqual({ name: 'recordImport' });
+    expect(hrefOf({ name: 'recordImport' })).toBe('/record/import');
+    expect(isSheetRoute({ name: 'recordImport' })).toBe(true);
+    expect(tabOfRoute({ name: 'recordImport' })).toBe('home');
+    expect(titleOf({ name: 'recordImport' })).toContain('約定の履歴から取り込む');
+    expect(bootStack('/record/import', PROD)).toEqual(['/', '/record/import']);
+  });
+});

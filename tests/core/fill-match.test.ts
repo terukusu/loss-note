@@ -1,0 +1,306 @@
+// 約定の突き合わせ（core/fill-match.ts。Issue #364 の AC-1・AC-2・AC-3・AC-5 の組み方の部分）。値はすべて架空。
+// 時刻は 12/01 の日本時間を分で数える（M(10, 0) = 10:00）。手数料・損益は行の通貨のまま
+import { describe, expect, it } from 'vitest';
+import { dedupeFills, type Fill, matchFills } from '../../core/fill-match';
+import type { Side } from '../../core/trade';
+import { forAll, type Rng } from './helpers/prng';
+
+/** 12/01 HH:MM の分（2026-12-01T00:00 JST = 2026-11-30T15:00Z） */
+const DAY0 = Date.UTC(2026, 10, 30, 15, 0) / 60_000;
+const M = (h: number, m: number) => DAY0 + h * 60 + m;
+
+let seq = 0;
+function f(
+  action: 'open' | 'close',
+  side: Side,
+  quantity: number,
+  price: number,
+  minute: number,
+  o: Partial<Fill> = {},
+): Fill {
+  const ref = seq++;
+  return {
+    ref,
+    key: '先物A',
+    action,
+    side,
+    minute,
+    price,
+    quantity,
+    fee: null,
+    pnl: null,
+    orderType: 'unknown',
+    order: [0, ref],
+    ...o,
+  };
+}
+const open = (side: Side, q: number, p: number, m: number, o: Partial<Fill> = {}) =>
+  f('open', side, q, p, m, o);
+const close = (side: Side, q: number, p: number, m: number, o: Partial<Fill> = {}) =>
+  f('close', side, q, p, m, o);
+
+describe('例（AC-1・AC-2・AC-3・AC-5）', () => {
+  it('E1: 新規買 100 @100 10:00・決済売 100 @99.5 11:00 → L 1 件', () => {
+    const a = open('L', 100, 100, M(10, 0));
+    const b = close('L', 100, 99.5, M(11, 0), { pnl: -50 });
+    const r = matchFills([a, b]);
+    expect(r.trades).toEqual([
+      {
+        key: '先物A',
+        side: 'L',
+        close: b.ref,
+        entries: [{ ref: a.ref, quantity: 100, fee: null }],
+        quantity: 100,
+        fee: null,
+      },
+    ]);
+    expect(r.held).toEqual([]);
+    expect(r.orphans).toEqual([]);
+  });
+
+  it('E2: 新規売 10 @200 09:00・決済買 10 @197 09:40 → S 1 件', () => {
+    const a = open('S', 10, 200, M(9, 0));
+    const b = close('S', 10, 197, M(9, 40));
+    const r = matchFills([a, b]);
+    expect(r.trades.map((t) => [t.side, t.close, t.entries])).toEqual([
+      ['S', b.ref, [{ ref: a.ref, quantity: 10, fee: null }]],
+    ]);
+  });
+
+  it('E3: 一部の決済 = 決済の行ごとに 1 取引（エントリーはどちらも 09:00 の新規）', () => {
+    const a = open('L', 3, 100, M(9, 0));
+    const b = close('L', 1, 102, M(10, 0));
+    const c = close('L', 2, 99, M(11, 0));
+    const r = matchFills([a, b, c]);
+    expect(
+      r.trades.map((t) => [t.close, t.quantity, t.entries.map((e) => [e.ref, e.quantity])]),
+    ).toEqual([
+      [b.ref, 1, [[a.ref, 1]]],
+      [c.ref, 2, [[a.ref, 2]]],
+    ]);
+    expect(r.held).toEqual([]);
+  });
+
+  it('E4: 買い増し → 取引 1 件・エントリー 2 つ（100 × 1・98 × 1）', () => {
+    const a = open('L', 1, 100, M(9, 0));
+    const b = open('L', 1, 98, M(9, 30));
+    const c = close('L', 2, 101, M(10, 0));
+    const r = matchFills([a, b, c]);
+    expect(r.trades).toHaveLength(1);
+    expect(r.trades[0]?.entries.map((e) => [e.ref, e.quantity])).toEqual([
+      [a.ref, 1],
+      [b.ref, 1],
+    ]);
+  });
+
+  it('E5: 古い新規から当てる → 100 → 101、98 → 97', () => {
+    const a = open('L', 1, 100, M(9, 0));
+    const b = open('L', 1, 98, M(9, 30));
+    const c = close('L', 1, 101, M(10, 0));
+    const d = close('L', 1, 97, M(11, 0));
+    const r = matchFills([a, b, c, d]);
+    expect(r.trades.map((t) => [t.close, t.entries.map((e) => e.ref)])).toEqual([
+      [c.ref, [a.ref]],
+      [d.ref, [b.ref]],
+    ]);
+  });
+
+  it('E6: 両建て → L と S を別々に組む', () => {
+    const a = open('L', 1, 100, M(9, 0));
+    const b = open('S', 1, 101, M(9, 10));
+    const c = close('L', 1, 102, M(10, 0));
+    const d = close('S', 1, 100, M(10, 30));
+    const r = matchFills([a, b, c, d]);
+    expect(r.trades.map((t) => [t.side, t.entries[0]?.ref, t.close])).toEqual([
+      ['L', a.ref, c.ref],
+      ['S', b.ref, d.ref],
+    ]);
+  });
+
+  it('E7: 新規買 2・決済売 1 → 取引 1 件（数量 1）・保有中 1', () => {
+    const a = open('L', 2, 100, M(9, 0));
+    const b = close('L', 1, 101, M(10, 0));
+    const r = matchFills([a, b]);
+    expect(r.trades.map((t) => t.quantity)).toEqual([1]);
+    expect(r.held).toEqual([{ ref: a.ref, remaining: 1 }]);
+  });
+
+  it('E8: 決済だけ → 建てた約定が見つからない決済', () => {
+    const b = close('L', 1, 101, M(10, 0));
+    expect(matchFills([b])).toEqual({ trades: [], held: [], orphans: [b.ref] });
+  });
+
+  it('E9: 新規だけ → 保有中', () => {
+    const a = open('L', 1, 100, M(9, 0));
+    expect(matchFills([a])).toEqual({
+      trades: [],
+      held: [{ ref: a.ref, remaining: 1 }],
+      orphans: [],
+    });
+  });
+
+  it('E21: 手数料 = 決済の 10 + 新規の 20 × 1 / 2 → どちらも 20', () => {
+    // 1 件目: 10 + 20 × 1/2 = 20、2 件目: 10 + (20 − 10) = 20（最後の当ては残りの額）
+    const a = open('L', 2, 100, M(9, 0), { fee: 20 });
+    const b = close('L', 1, 101, M(10, 0), { fee: 10 });
+    const c = close('L', 1, 102, M(11, 0), { fee: 10 });
+    const r = matchFills([a, b, c]);
+    expect(r.trades.map((t) => t.fee)).toEqual([20, 20]);
+  });
+
+  it('数量の足りない決済は行ごと orphans（新規は減らさない）', () => {
+    const a = open('L', 1, 100, M(9, 0));
+    const b = close('L', 2, 101, M(10, 0));
+    const c = close('L', 1, 102, M(11, 0));
+    const r = matchFills([a, b, c]);
+    expect(r.orphans).toEqual([b.ref]);
+    expect(r.trades.map((t) => t.close)).toEqual([c.ref]);
+  });
+
+  it('同じ分の新規と決済は新規を先に数える（新しい順に並ぶ画面）', () => {
+    // 画像の上から: 決済売 10:00・新規買 10:00（同じ分）
+    const b = close('L', 1, 101, M(10, 0), { order: [0, 0] });
+    const a = open('L', 1, 100, M(10, 0), { order: [0, 1] });
+    const r = matchFills([b, a]);
+    expect(r.trades.map((t) => [t.close, t.entries[0]?.ref])).toEqual([[b.ref, a.ref]]);
+    expect(r.orphans).toEqual([]);
+  });
+
+  it('鍵が違う行は混ざらない', () => {
+    const a = open('L', 1, 100, M(9, 0), { key: '先物B' });
+    const b = close('L', 1, 101, M(10, 0));
+    const r = matchFills([a, b]);
+    expect(r.trades).toEqual([]);
+    expect(r.orphans).toEqual([b.ref]);
+    expect(r.held).toEqual([{ ref: a.ref, remaining: 1 }]);
+  });
+
+  it('0.1 ロットの引き算に誤差を残さない', () => {
+    const a = open('L', 0.3, 100, M(9, 0));
+    const b = close('L', 0.1, 101, M(10, 0));
+    const c = close('L', 0.2, 102, M(11, 0));
+    const r = matchFills([a, b, c]);
+    expect(r.trades.map((t) => t.entries[0]?.quantity)).toEqual([0.1, 0.2]);
+    expect(r.held).toEqual([]);
+  });
+});
+
+describe('dedupeFills（重なりの除き方）', () => {
+  const k = (s: string) => s;
+  it('E10: 違う画像の同じ行は 1 行に数える', () => {
+    const out = dedupeFills([['新規', '決済'], ['決済']], k);
+    expect(out.map((x) => [x.image, x.index])).toEqual([
+      [0, 0],
+      [0, 1],
+    ]);
+  });
+  it('E11: 同じ画像の同じ 2 行は 2 行', () => {
+    expect(dedupeFills([['新規', '新規', '決済']], k)).toHaveLength(3);
+  });
+  it('同じ 2 行が 2 枚に写っても 2 行（画像ごとの数の最大）', () => {
+    const out = dedupeFills(
+      [
+        ['新規', '新規'],
+        ['新規', '新規', '新規'],
+      ],
+      k,
+    );
+    expect(out.map((x) => [x.image, x.index])).toEqual([
+      [0, 0],
+      [0, 1],
+      [1, 0],
+    ]);
+  });
+});
+
+// ── 性質テスト ──
+
+interface Gen {
+  readonly fills: Fill[];
+}
+
+function gen(r: Rng): Gen {
+  const fills: Fill[] = [];
+  let ref = 0;
+  const n = r.int(0, 14);
+  for (let i = 0; i < n; i++) {
+    const action = r.bool(0.5) ? 'open' : 'close';
+    fills.push({
+      ref: ref++,
+      key: r.pick(['先物A', '先物B']),
+      action,
+      side: r.pick(['L', 'S'] as const),
+      minute: M(9, 0) + r.int(0, 6) * 10,
+      price: r.int(90, 110),
+      quantity: r.pick([0.1, 0.2, 0.3, 1, 2, 3, 5]),
+      fee: r.bool(0.7) ? r.int(0, 30) : null,
+      pnl: null,
+      orderType: 'unknown',
+      order: [r.int(0, 2), i],
+    });
+  }
+  return { fills };
+}
+
+const r15 = (x: number) => Number(x.toPrecision(12));
+
+describe('性質', () => {
+  it('(1)(2)(3)(4) 数量と手数料の和を保ち、エントリーは決済より後にならない', () => {
+    forAll(36401, 500, gen, ({ fills }) => {
+      const res = matchFills(fills);
+      const byRef = new Map(fills.map((x) => [x.ref, x]));
+      const used = new Map<number, number>();
+      const fees = new Map<number, number>();
+      for (const t of res.trades) {
+        const c = byRef.get(t.close) as Fill;
+        expect(c.action).toBe('close');
+        expect(r15(t.entries.reduce((s, e) => s + e.quantity, 0))).toBe(r15(c.quantity));
+        for (const e of t.entries) {
+          const o = byRef.get(e.ref) as Fill;
+          expect(o.action).toBe('open');
+          expect(o.minute).toBeLessThanOrEqual(c.minute);
+          expect(o.side).toBe(c.side);
+          expect(o.key).toBe(c.key);
+          used.set(e.ref, (used.get(e.ref) ?? 0) + e.quantity);
+          if (e.fee !== null) fees.set(e.ref, (fees.get(e.ref) ?? 0) + e.fee);
+        }
+        expect(Number.isFinite(t.fee ?? 0)).toBe(true);
+        // 取引の手数料: どれか 1 つでも読めなければ null、ほかは決済とエントリーの和（#364 のレビュー N4）
+        const parts = [c.fee, ...t.entries.map((e) => e.fee)];
+        if (parts.some((x) => x === null)) expect(t.fee).toBeNull();
+        else expect(r15(t.fee as number)).toBe(r15((parts as number[]).reduce((s, x) => s + x, 0)));
+      }
+      const held = new Map(res.held.map((h) => [h.ref, h.remaining]));
+      for (const o of fills.filter((x) => x.action === 'open')) {
+        expect(r15((used.get(o.ref) ?? 0) + (held.get(o.ref) ?? 0))).toBe(r15(o.quantity));
+        if (o.fee !== null && !held.has(o.ref) && used.has(o.ref)) {
+          expect(r15(fees.get(o.ref) ?? 0)).toBe(r15(o.fee));
+        }
+      }
+      // 決済の行はちょうど 1 回だけ trades か orphans に出る
+      const closes = fills.filter((x) => x.action === 'close').map((x) => x.ref);
+      expect([...res.trades.map((t) => t.close), ...res.orphans].sort((a, b) => a - b)).toEqual(
+        closes.sort((a, b) => a - b),
+      );
+    });
+  });
+
+  it('(5) 入力の並びを入れ替えても結果が同じ', () => {
+    forAll(36402, 300, gen, ({ fills }) => {
+      const a = matchFills(fills);
+      const b = matchFills([...fills].reverse());
+      expect(b).toEqual(a);
+    });
+  });
+
+  it('(6) L と S を入れ替えると向きだけが入れ替わる', () => {
+    forAll(36403, 300, gen, ({ fills }) => {
+      const flip = (s: Side): Side => (s === 'L' ? 'S' : 'L');
+      const a = matchFills(fills);
+      const b = matchFills(fills.map((x) => ({ ...x, side: flip(x.side) })));
+      expect(b.trades.map((t) => ({ ...t, side: flip(t.side) }))).toEqual(a.trades);
+      expect(b.held).toEqual(a.held);
+      expect(b.orphans).toEqual(a.orphans);
+    });
+  });
+});

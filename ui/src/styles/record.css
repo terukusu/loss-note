@@ -1013,6 +1013,25 @@
   color: var(--ink-3);
 }
 
+/* 入口が 2 つ（明細なしで手入力・約定の履歴から取り込む。#364）: 横に並べて高さを増やさない（R12）。それぞれ添えの 1 行の
+   下にボタン。幅 360 でもどちらのボタンの文字も 1 行に入る（8 文字・7 文字）。文字の拡大では折り返してよい */
+.rin__alts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--sp-2);
+  align-items: end;
+}
+
+.rin__alt {
+  display: grid;
+  gap: 6px;
+}
+
+.rin__alts .btn {
+  min-width: 0;
+  padding-inline: var(--sp-2);
+}
+
 /* ── 2 段目の入れたもののカード（明細の行・口座を 1 枚の面に。チャートの 2 枠はカードの外。#261） */
 .rinput {
   display: grid;

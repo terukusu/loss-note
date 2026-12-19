@@ -165,7 +165,10 @@ export function Shell({
     if (slot === 'record') {
       return (
         <li key="record" class="appnav__item appnav__item--record">
-          <RecordEntry current={route.name === 'record'} draft={recordDraft ?? false} />
+          <RecordEntry
+            current={route.name === 'record' || route.name === 'recordImport'}
+            draft={recordDraft ?? false}
+          />
         </li>
       );
     }

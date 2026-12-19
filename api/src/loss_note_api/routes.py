@@ -1,6 +1,6 @@
 """記録の API（取引・銘柄・口座・設定。Issue #4・#47・設計書 4 章・ADR-0004・ADR-0012）と、
 決済明細の読み取りの入口（#11・ADR-0005。``statement_read.py``）、チャートの時間足の読み取りの入口（#27。
-``chart_read.py``）。同じ認証を通す。
+``chart_read.py``）、約定の履歴の読み取りの入口（#364・ADR-0033。``fill_read.py``）。同じ認証を通す。
 
 入口で ID トークンを検証してから処理する（認証の前に ID の形も存在も見ない → 未認証は常に 401）。
 検証の後に使える利用者の許可リスト（Issue #43・``allowlist.py``）を見て、外れたら 403
@@ -72,6 +72,7 @@ from loss_note_api import (
     chat,
     emotion_tags,
     export,
+    fill_read,
     notes,
     pending_queue,
     position_groups,
@@ -1129,6 +1130,8 @@ def make_blueprint(
     statement_read.register(bp, read_config or statement_read.ReadConfig(None), store, clock, limits)
     # ── チャートの時間足の読み取り（#27。明細と同じ設定・同じ上限 = 同じ財布）──
     chart_read.register(bp, read_config or statement_read.ReadConfig(None), store, clock, limits)
+    # ── 約定の履歴の読み取り（#364。明細と同じ設定・同じ上限・同じ予約額 = 同じ財布）──
+    fill_read.register(bp, read_config or statement_read.ReadConfig(None), store, clock, limits)
     # ── AI の利用状況（#62。同じ計上を読むだけ）──
     ai_usage.register(bp, store, clock, limits)
     # ── 会話（AI チャット。#302・ADR-0029。明細と同じ資格情報の設定・同じ上限 = 同じ財布）──
@@ -1162,6 +1165,7 @@ def make_unconfigured_blueprint() -> Blueprint:
     @bp.route(f"{STATEMENT_PROFILES_PATH}/<path:_id>", methods=["PUT"])
     @bp.route(statement_read.PATH, methods=["POST"])
     @bp.route(chart_read.PATH, methods=["POST"])
+    @bp.route(fill_read.PATH, methods=["POST"])
     @bp.route(ai_usage.PATH, methods=["GET"])
     @bp.route(chat.PATH, methods=["POST"])
     @bp.route(chat.CONSENT_PATH, methods=["GET", "PUT"])

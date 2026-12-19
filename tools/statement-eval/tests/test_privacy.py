@@ -24,5 +24,6 @@ def test_data_local_is_ignored():
 def test_synthetic_files_are_not_ignored():
     git = shutil.which("git")
     assert git is not None
-    r = subprocess.run([git, "check-ignore", "-q", "tools/statement-eval/synthetic/s01.png"], cwd=REPO, check=False)
-    assert r.returncode == 1
+    for p in ("tools/statement-eval/synthetic/s01.png", "tools/statement-eval/synthetic-fills/f01.png"):
+        r = subprocess.run([git, "check-ignore", "-q", p], cwd=REPO, check=False)
+        assert r.returncode == 1, p

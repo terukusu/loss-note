@@ -10,6 +10,10 @@
 - eval-charts: チャートの時間足の表示を AI で読み（共有の送り口に chart_timeframe.CHART_TASK を差し込む。API と同じ
   指示）、読み違い・作り話の件数と秒数だけを出す（#27 の AC-7）。--preset app はアプリの設定。--set real は
   data/local/ の下だけ
+- generate-fills: 合成の約定の履歴（synthetic-fills/ の manifest.json・answers.json・fNN.png。#364）を作る。
+  --check は generate と同じ
+- eval-fills: 約定の履歴を AI で読み（共有の送り口に fill_history.FILL_TASK を差し込む。API と同じ指示）、画像と欄ごとの
+  件数・秒数だけを出す（#364・設計書 C107）。--preset app はアプリの設定。--set real は data/local/ の下だけ
 - eval-chat: 会話（AI チャット）の合成の質問（使い方の 30 問と振り返りの場面（#305）と入力の場面（#306））を、アプリの
   会話の設定（指示・文書・道具・送り口・モデル）で AI に送り、
   合否の件数だけを出す（#304。答えの全文は --answers-out の data/local/ の下だけ）
@@ -29,12 +33,13 @@ from pathlib import Path
 from statement_read import app_settings
 from statement_read import image as shared_image
 
-from . import chart_score, chart_synthetic, images, report, schema, score, synthetic
+from . import chart_score, chart_synthetic, fill_score, fill_synthetic, images, report, schema, score, synthetic
 
 TOOL_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = TOOL_DIR.parents[1]
 SYNTHETIC_DIR = TOOL_DIR / "synthetic"
 SYNTHETIC_CHARTS_DIR = TOOL_DIR / "synthetic-charts"
+SYNTHETIC_FILLS_DIR = TOOL_DIR / "synthetic-fills"
 DATA_LOCAL = REPO_ROOT / "data" / "local"
 REAL_TMP = DATA_LOCAL / "statement-eval" / "tmp"
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -217,6 +222,136 @@ def run_eval_charts(args, env: dict[str, str], reader_factory: Callable, out, er
     out.write(chart_score.to_markdown(summary))
     if args.json_out:
         Path(args.json_out).write_text(chart_score.to_json(summary), encoding="utf-8")
+    return 0
+
+
+# ---- generate-fills（#364） ----
+
+
+def cmd_generate_fills(args, out) -> int:
+    from . import render
+
+    target = Path(args.out) if args.out else SYNTHETIC_FILLS_DIR
+    manifest_text = _dump(fill_synthetic.manifest())
+    answers_text = _dump(fill_synthetic.answers())
+    if args.check:
+        ok = True
+        for name, text in (("manifest.json", manifest_text), ("answers.json", answers_text)):
+            p = target / name
+            if not p.is_file() or p.read_text(encoding="utf-8") != text:
+                print(f"{name} がコミット済みと違います"
+                      "（python -m statement_eval generate-fills で作り直してください）", file=out)
+                ok = False
+        if ok:
+            print("manifest.json・answers.json はコミット済みと同じです", file=out)
+        return 0 if ok else 1
+    try:
+        font = render.find_font(args.font)
+    except render.FontNotFound as e:
+        print(str(e), file=out)
+        return 2
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "manifest.json").write_text(manifest_text, encoding="utf-8")
+    (target / "answers.json").write_text(answers_text, encoding="utf-8")
+    for c in fill_synthetic.CASES:
+        (target / c.file).write_bytes(render.render_png(fill_synthetic.layout(c), font))
+    print(f"合成の約定の履歴 {len(fill_synthetic.CASES)} 枚と正解を書きました", file=out)
+    return 0
+
+
+# ---- eval-fills（#364） ----
+
+
+def _default_fill_reader_factory(credential, secret, model, effort, tmp_parent, timeout=None,
+                                 max_output_tokens=None):
+    from statement_read.fill_history import FILL_TASK
+
+    from .reader import Reader
+
+    return Reader(credential, secret, model, effort, tmp_parent=tmp_parent, timeout=timeout, task=FILL_TASK,
+                  max_output_tokens=max_output_tokens)
+
+
+def run_eval_fills(args, env: dict[str, str], reader_factory: Callable, out, err) -> int:
+    from .reader import NoCredential, credential_secret
+
+    timeout = max_output = None
+    if args.preset == "app":
+        if args.model is not None or args.effort is not None:
+            print("--preset app は --model・--effort と一緒に指定できません", file=out)
+            return 2
+        args.model, args.effort = app_settings.APP_MODEL, app_settings.APP_EFFORT
+        # アプリと同じ締め切り・最大出力（約定の履歴の最大出力。#364）
+        timeout, max_output = app_settings.APP_TIMEOUT_SECONDS, app_settings.APP_FILLS_MAX_OUTPUT_TOKENS
+    else:
+        args.model = DEFAULT_MODEL if args.model is None else args.model
+        args.effort = DEFAULT_EFFORT if args.effort is None else args.effort
+    try:
+        secret = credential_secret(args.credential, env)
+    except NoCredential:
+        print("資格情報がありません（--credential oauth_token なら CLAUDE_CODE_OAUTH_TOKEN、api_key なら "
+              "ANTHROPIC_API_KEY）。AI は呼んでいません", file=out)
+        return 2
+    if not _MODEL_RE.match(args.model or ""):
+        print("--model の形が不正です", file=out)
+        return 2
+    if args.set == "real":
+        if not args.dir or not _within(Path(args.dir), DATA_LOCAL):
+            print("--set real には data/local/ の下の --dir が要ります", file=out)
+            return 2
+        base, tmp_parent, repeat = Path(args.dir), str(REAL_TMP), args.repeat or 3
+    else:
+        base, tmp_parent, repeat = SYNTHETIC_FILLS_DIR, None, args.repeat or 1
+    if args.json_out and not (_within(Path(args.json_out).parent, DATA_LOCAL)
+                              or _within(Path(args.json_out).parent, Path(tempfile.gettempdir()))):
+        print("--json-out は data/local/ の下か一時ディレクトリだけを受け付けます", file=out)
+        return 2
+    try:
+        answers = fill_score.check_answers(json.loads((base / "answers.json").read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        print("answers.json がありません", file=out)
+        return 2
+    except ValueError:  # JSONDecodeError を含む
+        print("answers.json が不正です", file=out)
+        return 2
+    prepared = []
+    for i, im in enumerate(answers, start=1):
+        try:
+            raw = (base / im["file"]).read_bytes()
+        except OSError:
+            print(f"画像 {i} を読めません", file=out)
+            return 2
+        media_type = shared_image.media_type_of(raw)
+        if shared_image.check_limits(raw, media_type) is not None:
+            print(f"画像 {i} がアプリの上限の外です（PNG / JPEG・500,000 B 以下・長辺 2,000 px 以下）", file=out)
+            return 2
+        prepared.append((raw, media_type))
+
+    reader = reader_factory(args.credential, secret, args.model, args.effort, tmp_parent, timeout, max_output)
+    scores: list[fill_score.ImageScore] = []
+    failures: Counter = Counter()
+    seconds: list[float] = []
+    total = len(prepared) * repeat
+    n = 0
+    for im, (data, media_type) in zip(answers, prepared, strict=True):
+        for _ in range(repeat):
+            n += 1
+            print(f"読み取り {n} / {total}", file=err)
+            o = reader.read(data, media_type)
+            scores.append(fill_score.score_image(im, o.result))
+            if o.result is None:
+                failures[o.error or "unknown"] += 1
+            elif o.seconds is not None:
+                seconds.append(o.seconds)
+    smed, smax = _median_max(seconds)
+    images_count, fields = fill_score.summarize(scores)
+    summary = fill_score.FillSummary(
+        model=args.model, effort=args.effort, n_images=len(prepared), repeat=repeat, n_reads=total,
+        images=images_count, fields=fields, seconds_median=smed, seconds_max=smax, failures=dict(failures),
+    )
+    out.write(fill_score.to_markdown(summary))
+    if args.json_out:
+        Path(args.json_out).write_text(fill_score.to_json(summary), encoding="utf-8")
     return 0
 
 
@@ -483,6 +618,20 @@ def build_parser() -> argparse.ArgumentParser:
     ec.add_argument("--effort", choices=EFFORTS, help=f"effort（既定は {DEFAULT_EFFORT}）")
     ec.add_argument("--repeat", type=int, choices=range(1, 11), metavar="1-10")
     ec.add_argument("--json-out", help="要約の JSON の書き出し先（data/local/ の下か一時ディレクトリだけ）")
+    gf = sub.add_parser("generate-fills", help="合成の約定の履歴と正解を作る（#364）")
+    gf.add_argument("--check", action="store_true", help="manifest と answers をコミット済みと比べるだけ")
+    gf.add_argument("--font", help="日本語のフォントのパス（無ければ代表的な置き場所を探す）")
+    gf.add_argument("--out", help="書き出す先（既定は tools/statement-eval/synthetic-fills）")
+    ef = sub.add_parser("eval-fills", help="約定の履歴を AI で読んで採点する（画像と欄ごとの件数と秒数だけ。#364）")
+    ef.add_argument("--set", choices=("synthetic", "real"), default="synthetic")
+    ef.add_argument("--dir", help="実物の約定の履歴と answers.json の置き場所（data/local/ の下だけ）")
+    ef.add_argument("--credential", choices=("oauth_token", "api_key"))
+    ef.add_argument("--preset", choices=("app",),
+                    help="アプリ（API）の読み取りの設定で読む（モデル・effort・締め切り・最大出力）")
+    ef.add_argument("--model", help=f"モデル（既定は {DEFAULT_MODEL}）")
+    ef.add_argument("--effort", choices=EFFORTS, help=f"effort（既定は {DEFAULT_EFFORT}）")
+    ef.add_argument("--repeat", type=int, choices=range(1, 11), metavar="1-10")
+    ef.add_argument("--json-out", help="要約の JSON の書き出し先（data/local/ の下か一時ディレクトリだけ）")
     ch = sub.add_parser("eval-chat",
                         help="会話の合成の質問を、アプリの会話の設定で AI に送って採点する（件数と合否だけ。#304）")
     ch.add_argument("--credential", choices=("oauth_token", "api_key"),
@@ -508,6 +657,8 @@ def main(argv: list[str] | None = None, *, env: dict[str, str] | None = None,
         return cmd_generate(args, out)
     if args.cmd == "generate-charts":
         return cmd_generate_charts(args, out)
+    if args.cmd == "generate-fills":
+        return cmd_generate_fills(args, out)
     if env is None:
         # 資格情報を写したら、この process の環境から資格情報・送り先の系統の名前を外す（入口の 1 回だけ。送り口は
         # 名前が残っていると送らない。#55・ADR-0011）
@@ -517,6 +668,8 @@ def main(argv: list[str] | None = None, *, env: dict[str, str] | None = None,
         scrub_process_env()
     if args.cmd == "eval-charts":
         return run_eval_charts(args, env, reader_factory or _default_chart_reader_factory, out, err)
+    if args.cmd == "eval-fills":
+        return run_eval_fills(args, env, reader_factory or _default_fill_reader_factory, out, err)
     if args.cmd == "eval-chat":
         from . import chat_eval
 

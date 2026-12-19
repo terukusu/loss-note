@@ -317,6 +317,37 @@ const E23 = { trades: E14_TRADES, truncated: false, groups: [], groupMembers: []
 const PI1 = pendingOf(tagged('pi1', 3, 'A', -1, [], { source: 'import' }), 'pi1');
 const XI1 = tagged('xi1', 2, 'A', -1, [], { source: 'import' });
 const IMPORTED = { trades: [P1, PI1, XI1], truncated: false, groups: [], groupMembers: [] };
+/**
+ * 向き・原資産の価格の無い足つきの振り返り待ち（#377・C108。約定の履歴の取り込みが作る形）。結果の side は空の文字（形は変えない。
+ * KEEP-7）
+ */
+const PN1: StoredTrade = (() => {
+  const base = pendingOf(tagged('pn1', 3, 'A', -1, []), 'pn1');
+  const { side: _side, ...rest } = base.record;
+  const { price: _price, ...exit } = base.record.exit;
+  const at = base.record.exit.time;
+  return {
+    ...base,
+    record: {
+      ...rest,
+      entries: [{ quantity: 1, time: at - 3_600_000 }],
+      exit,
+      legs: [
+        {
+          id: 'l1',
+          optionType: 'P',
+          contractMonth: '2027-01',
+          strike: 36_000,
+          side: 'sell',
+          quantity: 2,
+          entry: { price: 120 },
+          exit: { price: 50, kind: 'closed' },
+        },
+      ],
+    } as StoredTrade['record'],
+  };
+})();
+const NO_UNDERLYING = { trades: [PN1, X1], truncated: false, groups: [], groupMembers: [] };
 
 /** 見本の pendingCases（API の test_chat_tools.py が結果の許可リストに通す） */
 function pendingCases() {
@@ -336,8 +367,34 @@ function pendingCases() {
       result: findTradesResult({ ...WEEK, grade: 'pending' }, RANGE, IMPORTED, ENV),
     },
     { name: 'review_period', input: WEEK, result: reviewPeriodResult(WEEK, RANGE, IMPORTED, ENV) },
+    // #377: 向き・原資産の価格の無い振り返り待ち（入力は上の組と重ならない形 = 取り込みを含める）
+    {
+      name: 'find_trades',
+      input: { ...WEEK, grade: 'pending', include_imports: true },
+      result: findTradesResult(
+        { ...WEEK, grade: 'pending', include_imports: true },
+        RANGE,
+        NO_UNDERLYING,
+        ENV,
+      ),
+    },
+    {
+      name: 'trade_detail',
+      input: { trade_id: 'pn1' },
+      result: tradeDetailResult(PN1, INSTRUMENTS),
+    },
   ].map(({ name, input, result }) => ({ name, input, content: resultText(result) }));
 }
+
+describe('#377 KEEP-7: 向き・原資産の価格の無い振り返り待ちの道具の結果', () => {
+  it('find_trades・trade_detail の side は空の文字・振り返り待ちの印つき', () => {
+    if (!RANGE) throw new Error('range');
+    const found = findTradesResult({ ...WEEK, grade: 'pending' }, RANGE, NO_UNDERLYING, ENV);
+    expect(found.trades.map((t) => [t.id, t.side, t.review_pending])).toEqual([['pn1', '', true]]);
+    const d = tradeDetailResult(PN1, INSTRUMENTS);
+    expect([d.side, d.review_pending]).toEqual(['', true]);
+  });
+});
 
 describe('AC-10: 振り返り待ちは結果だけで判定なしと区別できる（#369・例 E21〜E23）', () => {
   if (!RANGE) throw new Error('range');

@@ -32,6 +32,7 @@ import {
   type NotesState,
 } from '../lib/notes-controller';
 import { NavigatorContext } from '../lib/router';
+import { withSide } from '../lib/trade-view';
 import type { TradesState } from '../lib/trades-controller';
 import '../styles/review.css';
 import '../styles/review-tab.css';
@@ -404,7 +405,7 @@ function NoteForm(
                     </svg>
                     <span class="notesheet__pick-text" aria-hidden="true">
                       <span class="notesheet__pick-main">
-                        {r.row.instrumentName} · {r.row.sideText}
+                        {withSide(r.row.instrumentName, r.row.sideText, ' · ')}
                       </span>
                       <span class="notesheet__pick-sub">
                         {r.row.dateText} · {r.row.groupMark ?? r.row.badge.label}

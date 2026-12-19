@@ -101,7 +101,8 @@ export const GRADE_PICTO_SHAPES: Readonly<Record<GradePictoName, GradePictoShape
 /** 絵の決め方の入力（判定のカードの要約と同じもの） */
 export interface GradePictoInput {
   readonly judgment: Pick<Judgment, 'grade' | 'reasons'> | null | undefined;
-  readonly side: Side;
+  /** 向き（判定の出る取引はいつも持つ。無い = 判定なしの振り返り待ち。#377） */
+  readonly side: Side | undefined;
   /** LC の物差し（同じ判定のカードの物差しと同じ事実。無ければ理由から決める） */
   readonly ruler?: Ruler | NoLcRuler | undefined;
   /** LC の価格が無い取引（「最大損失まで」は false。Summary.noLc） */

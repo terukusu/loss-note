@@ -5,6 +5,8 @@
 //   明細の損益 + 満期で消えた足）。答えのある取引では summarize の損益と同じ値（埋めた後も同じ値）
 // - 足を持つ取引の向き（option.ts の positionDirection = エントリー時の Δ・ベガ、出なければ満期の損益の目線 → 保存した L / S。
 //   答えの LC の目線は使わない）
+// 振り返り待ちの足を持つ取引は向き・建てたとき / 決済したときの原資産の価格を持たないことがある（#377・C108）。損益（足を持つ取引の
+// 式は原資産の価格を使わない）はそのまま出し、向きは無しにする
 import { type PositionDirection, positionDirection } from './option';
 import { pnlYen } from './pnl';
 import {
@@ -62,8 +64,14 @@ export function factPnlYen(stored: Stored): number | undefined {
   return pnlYen(factInputOf(stored));
 }
 
-/** 足を持つ取引の向き（足が無ければ無し）。答えの LC の目線を使わない */
+/**
+ * 足を持つ取引の向き（足が無ければ無し）。答えの LC の目線を使わない。建てたときの原資産の価格が無い振り返り待ち（#377・C108）は
+ * Δ・ベガも満期の損益の比べ方も出せないので無し。保存した向きに戻る取引で向きが無ければ無し
+ */
 export function factDirection(stored: Stored): PositionDirection | undefined {
-  if (stored.record.legs === undefined) return undefined;
-  return positionDirection(factInputOf(stored));
+  const r = stored.record;
+  if (r.legs === undefined || r.entries[0].price === undefined) return undefined;
+  const d = positionDirection(factInputOf(stored));
+  if (d?.kind === 'view' && d.source === 'chosen' && r.side === undefined) return undefined;
+  return d;
 }

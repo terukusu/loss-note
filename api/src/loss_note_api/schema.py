@@ -251,6 +251,9 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
     pending = c.field(src, "pendingReview", "", c.boolean) is True
     if pending:
         out["pendingReview"] = True
+    # 振り返り待ちの足を持つ取引（#377・設計書 C108）は向き・建てたとき / 決済したときの原資産を
+    # 持たなくてよい（3 つは別々に省ける）。ほかの取引は今どおり必須
+    facts_required = not (pending and "legs" in src)
 
     def answer(key: str, check: Callable[[Any, str], Any], *, required=False) -> Any:
         # 振り返り待ちの本文は答えの欄を持たない（あれば 400 pendingAnswer。必須もしない）
@@ -279,7 +282,7 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
     _put(out, "instrumentId", c.field(src, "instrumentId", "", instrument_id, required=True))
     # 口座（#47。任意。無い = 既定の口座）。形は銘柄の ID と同じ検査
     _put(out, "accountId", c.field(src, "accountId", "", instrument_id))
-    _put(out, "side", c.field(src, "side", "", c.enum(SIDES), required=True))
+    _put(out, "side", c.field(src, "side", "", c.enum(SIDES), required=facts_required))
     _put(out, "contractMonth", c.field(src, "contractMonth", "", c.text(16)))
     _put(out, "optionType", c.field(src, "optionType", "", c.enum(OPTION_TYPES)))
     _put(out, "strike", c.field(src, "strike", "", c.positive))
@@ -329,7 +332,7 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
                 continue
             row: dict = {}
             _put(row, "time", c.field(e, "time", p, c.time))
-            _put(row, "price", c.field(e, "price", p, c.number, required=True))
+            _put(row, "price", c.field(e, "price", p, c.number, required=facts_required))
             _put(row, "quantity", c.field(e, "quantity", p, c.positive, required=True))
             if pending and "lc" in e:
                 c.add(f"{p}.lc", "pendingAnswer")
@@ -346,7 +349,7 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
             return INVALID
         res: dict = {}
         _put(res, "time", c.field(x, "time", path, c.time, required=True))
-        _put(res, "price", c.field(x, "price", path, c.number, required=True))
+        _put(res, "price", c.field(x, "price", path, c.number, required=facts_required))
         _put(res, "fxRate", c.field(x, "fxRate", path, c.positive))
         _put(res, "orderType", c.field(x, "orderType", path, c.enum(ORDER_TYPES)), "unknown")
         _put(res, "reason", c.field(x, "reason", path, c.enum(EXIT_REASONS)), "other")
@@ -543,19 +546,21 @@ def _check_legs(t: dict, c: _Checker) -> None:
 
 def _check_lc_direction(t: dict, c: _Checker) -> None:
     """C11（core/validate.ts と同じ規則）: L は LC < イン、S は LC > イン（等しいのも不可）。
-    下げた後の LC は入る前の LC より不利な側"""
-    is_long = t["side"] == "L"
+    下げた後の LC は入る前の LC より不利な側。向きか価格の無い取引（振り返り待ちの足を持つ取引。
+    C108。LC を持たない）は向きを比べない"""
+    side = t.get("side")
+    is_long = side == "L"
     trade_lc = t.get("lc")
     for i, e in enumerate(t["entries"]):
         lc = e.get("lc", trade_lc)
-        if lc is None:
+        if lc is None or side is None or "price" not in e:
             continue
         ok = lc < e["price"] if is_long else lc > e["price"]
         if not ok:
             c.add(f"entries[{i}].lc", "lcDirection")
     # 振り返り待ち（#363）は LC を動かしたかを持たない
     move = t.get("lcMove") or {"kind": "none"}
-    if move["kind"] == "widened" and "after" in move and trade_lc is not None:
+    if move["kind"] == "widened" and "after" in move and trade_lc is not None and side is not None:
         after = move["after"]
         ok = after < trade_lc if is_long else after > trade_lc
         if not ok:

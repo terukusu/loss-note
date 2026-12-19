@@ -185,7 +185,9 @@
   gap: var(--sp-2);
 }
 
-.lcmaxloss__toggle {
+/* 「LC なし」と同じ形のボタンだが、名前の行が無いので上の余白（.lcnone の margin-top）を持たない。CSS の読み込みの順によらず
+   効くよう 1 段強く（#377 のデザインレビュー 5: 「最大損失まで」の上の空き） */
+.lcmaxloss .lcmaxloss__toggle {
   margin-top: 0;
 }
 

@@ -70,7 +70,14 @@ import {
   unitTrade,
 } from './review-units';
 import { GROUP_SUFFIX, TRUNCATED } from './review-view';
-import { MISSING, SIDE_TEXT, type TradeRow, tradeRow, UNKNOWN_INSTRUMENT } from './trade-view';
+import {
+  MISSING,
+  sideTextOf,
+  type TradeRow,
+  tradeRow,
+  UNKNOWN_INSTRUMENT,
+  withSide,
+} from './trade-view';
 
 /** 経路の名前（上の帯の「‹ 期間の取引」・知らない絞り方の題） */
 export const REVIEW_TRADES_NAME = '期間の取引';
@@ -461,7 +468,7 @@ function groupRow(
     dateText,
     dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
     exitTime,
-    label: `${dateText} ${instrumentName} ${SIDE_TEXT[g.lead.record.side]}${base.accountName === undefined ? '' : ` ${base.accountName}`} ${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
+    label: `${dateText} ${withSide(instrumentName, sideTextOf(g.lead, 'full'))}${base.accountName === undefined ? '' : ` ${base.accountName}`} ${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
   };
 }
 

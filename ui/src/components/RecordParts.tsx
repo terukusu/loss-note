@@ -151,7 +151,8 @@ export function SummaryCard(p: SummaryCardProps) {
                 aria-label={namedLabel(n)}
                 onClick={() => p.onFields(n.field)}
               >
-                <span class="rsum__chiplead">{NAMED_LEAD[n.kind]}</span>
+                {/* 「未入力 · イン」: 状態と欄の名前の間に区切り（2 色の連結だけでは「未入力イン」と読める。#377 のデザインレビュー 2） */}
+                <span class="rsum__chiplead">{`${NAMED_LEAD[n.kind]} ·`}</span>{' '}
                 <span>{n.label}</span>
               </button>
             </li>
@@ -411,16 +412,18 @@ export function RecordAside(p: {
   /** 判定が出ている（状態の文は読み上げだけ。見た目は判定のカードが持つ。下の帯の 1 行と同じ） */
   readonly judged: boolean;
 }) {
+  // 状態の 1 行はスクロールする判定のカードの列の外（［記録する］ / ［保存］ の直前）に置く。判定のヒントが長くても、いま何が
+  // 足りないかの 1 行が列のスクロールの下に落ちない（#377 のデザインレビュー 1）
   return (
-    <div class="record__aside">
-      {p.verdict}
+    <>
+      <div class="record__aside">{p.verdict}</div>
       <p
         class={p.judged ? 'record__asidestatus sr-only' : 'record__asidestatus'}
         aria-live="polite"
       >
         {p.status}
       </p>
-    </div>
+    </>
   );
 }
 

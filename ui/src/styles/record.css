@@ -557,6 +557,19 @@
   margin-top: 0;
 }
 
+/* オプションの LC の名前「入る前に決めた LC（原資産）」は、列が 400px 未満では右の添え書きを出さずに名前を 1 行に（名前が 2 行・
+   「i」が 3 行目に落ちない。添え書きは読み上げの説明 aria-describedby に残る。#377 のデザインレビュー 4） */
+@container col (max-width: 399px) {
+  .record__lc .lcrow--option > .field > .field__hint {
+    display: none;
+  }
+
+  /* 名前は行の幅いっぱいを使う（折らずに入る。文字を大きくした端末では折れてよい = nowrap にしない） */
+  .record__lc .lcrow--option > .field > .field__head {
+    grid-column: 1 / -1;
+  }
+}
+
 /* 「LC なし」は文字が増えた分、左右の余白を詰めて LC の価格の欄の幅を保つ（#165） */
 .record__lc .lcrow > .lcnone {
   padding: 0 var(--sp-2);
@@ -1272,6 +1285,11 @@
 }
 
 .record__asidestatus:empty {
+  display: none;
+}
+
+/* 状態の 1 行は 2 列の間だけ（縦の形は下の帯の 1 行が持つ。形が替わって描き直すまでの間も出さない） */
+:root:not([data-form="landscape"]):not([data-form="wide"]) .record__asidestatus {
   display: none;
 }
 

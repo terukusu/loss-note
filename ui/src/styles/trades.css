@@ -220,7 +220,9 @@
 .traderow__head {
   display: flex;
   flex: 0 1 auto;
-  gap: var(--sp-1);
+  /* 名前と添え（「· L」「· 足 2」）の間の空きは区切りの文字が持つ（省略した名前の「…」の後に gap と空白が重なって「·」が浮かない。
+     #377 のデザインレビュー 7） */
+  gap: 0;
   min-width: 0;
 }
 
@@ -239,6 +241,11 @@
 .traderow__side::before,
 .traderow__account::before {
   content: "· ";
+}
+
+/* 名前の後ろの添えは区切りの前の空きも文字で持つ（折り返しで消えない空白） */
+.traderow__head .traderow__side::before {
+  content: "\a0· ";
 }
 
 /* 口座の名前: 銘柄より 1 段小さく薄い。区切りの「· 」（約 1 字）+ 4 字ぶん（5em）以上あるときだけ同じ行に入る */

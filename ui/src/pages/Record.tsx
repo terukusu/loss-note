@@ -18,6 +18,7 @@ import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import '../styles/record.css';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { EmotionTagId } from '../../../core/emotion-tags';
+import { isAnswered } from '../../../core/record';
 import type { Side, Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
 import {
@@ -1286,7 +1287,8 @@ export function RecordView(p: RecordViewProps) {
 
 function SavedPanel(p: RecordViewProps) {
   const saved = p.state.saved;
-  if (!saved) return null;
+  // 記録する画面が保存するのは答えのある取引だけ（振り返り待ちは作らない）
+  if (!saved || !isAnswered(saved.trade)) return null;
   const r = saved.trade.record;
   const entry = r.entries[0];
   const charts = Object.keys(saved.trade.charts ?? {}).length;
@@ -1347,9 +1349,11 @@ function savedVerdicts(saved: NonNullable<RecordState['saved']>): SavedVerdict[]
     const s = t.id === saved.trade.id ? saved.summary : summarize(t);
     // 判定の理由の先頭の 1 つ（1 件のときシートに出す。心理を選ぶ手がかり = 何が崩れたか）
     const first = s.judgment?.reasons[0];
-    const reason = first
-      ? reasonText(first, t.record.side, s.option?.maxLossPlan ? { maxLossPlan: true } : {})
-      : undefined;
+    const side = t.record.side;
+    const reason =
+      first && side
+        ? reasonText(first, side, s.option?.maxLossPlan ? { maxLossPlan: true } : {})
+        : undefined;
     return {
       grade: s.judgment?.grade ?? null,
       ...(s.r === undefined ? {} : { r: s.r }),

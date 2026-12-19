@@ -34,7 +34,7 @@ import { GROUP_MARK, ROLE_TEXT } from './group-text';
 import { nameKey } from './instrument-name';
 import { RISK_NOTE, type Summary } from './record-form';
 import { breachView, cautionText } from './risky-win';
-import { instrumentNameOf, SIDE_SHORT } from './trade-view';
+import { instrumentNameOf, sideTextOf, withSide } from './trade-view';
 
 /** まとまりの画面の URL（#267。設計書 9.2） */
 export const groupHref = (id: string) => `/trades/groups/${id}`;
@@ -274,7 +274,7 @@ export function groupTitle(
 ): string {
   const first = mains[0];
   if (!first) return '両建て';
-  return `${GROUP_MARK} · ${instrumentNameOf(first, instruments)} ${SIDE_SHORT[first.record.side]}`;
+  return `${GROUP_MARK} · ${withSide(instrumentNameOf(first, instruments), sideTextOf(first, 'short'))}`;
 }
 
 /** 解いたトーストのまとまりの名前（「XYZ 先物 L」。題の頭の「両建て · 」を重ねない = 「XYZ 先物 L の両建てを解きました」） */
@@ -283,13 +283,13 @@ export function unlinkLabel(
   instruments: readonly InstrumentRecord[],
 ): string {
   const first = mains[0];
-  return first ? `${instrumentNameOf(first, instruments)} ${SIDE_SHORT[first.record.side]}` : '';
+  return first ? withSide(instrumentNameOf(first, instruments), sideTextOf(first, 'short')) : '';
 }
 
 /** 取引の短い名前（「XYZ CFD S 100」） */
 export function tradeShortText(t: StoredTrade, instruments: readonly InstrumentRecord[]): string {
   const q = t.record.entries.reduce((s, e) => s + e.quantity, 0);
-  return `${instrumentNameOf(t, instruments)} ${SIDE_SHORT[t.record.side]} ${formatQuantity(Number(q.toPrecision(15)))}`;
+  return `${withSide(instrumentNameOf(t, instruments), sideTextOf(t, 'short'))} ${formatQuantity(Number(q.toPrecision(15)))}`;
 }
 
 /**
@@ -389,6 +389,9 @@ export function memberRows(
 /** メンバーの損益（明細の損益。無ければ価格から。5.1） */
 function memberPnl(t: StoredTrade): number | undefined {
   if (t.record.statementPnlYen !== undefined) return t.record.statementPnlYen;
+  // 振り返り待ち（原資産の価格・向きが無いことがある。#377）はまとまりに入らないが、無ければ価格から出さない
+  const xp = t.record.exit.price;
+  if (xp === undefined || t.record.side === undefined) return undefined;
   const s = t.record.side === 'L' ? 1 : -1;
   const fx =
     t.snapshot.instrument.priceCurrency === accountCurrencyOf(t.snapshot)
@@ -397,8 +400,7 @@ function memberPnl(t: StoredTrade): number | undefined {
   if (fx === undefined) return undefined;
   const v = t.record.entries.reduce(
     (sum, e) =>
-      sum +
-      s * (t.record.exit.price - e.price) * e.quantity * t.snapshot.instrument.multiplier * fx,
+      sum + s * (xp - (e.price ?? Number.NaN)) * e.quantity * t.snapshot.instrument.multiplier * fx,
     0,
   );
   return Number.isFinite(v) ? v : undefined;
@@ -499,7 +501,8 @@ export const MAX_RANGE_MS = 367 * 24 * 60 * 60 * 1000;
 export function defaultMainSide(base: StoredTrade, picked: readonly StoredTrade[]): Side {
   let first = base;
   for (const t of picked) if (entryStartOf(t) < entryStartOf(first)) first = t;
-  return first.record.side;
+  // 振り返り待ち（向きが無いことがある。#377）は相手の候補に入らない（pickerSections）。無ければ L
+  return first.record.side ?? 'L';
 }
 
 /** 選んだ取引の役割（本玉の向きと同じ = 本玉、逆 = 決済の代わり） */

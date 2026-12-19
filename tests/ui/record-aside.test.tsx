@@ -7,21 +7,22 @@ import { readForm, watchForm } from '../../ui/src/lib/form-factor-watch';
 import { overlapsX } from '../../ui/src/lib/keyboard';
 
 describe('RecordAside', () => {
-  it('判定のカードを包み、状態の 1 行は読み上げの live region（判定が出ていれば読み上げだけ）', () => {
+  it('判定のカードを包み、状態の 1 行はカードの包みの外（スクロールの外）の読み上げの live region（判定が出ていれば読み上げだけ）', () => {
+    // #377 のデザインレビュー 1: 状態の 1 行は判定のカードのスクロールの外（［保存］ の直前）。包み → 状態の 1 行の 2 つを並べる
+    type Kids = { children: VNode<{ class: string; children: unknown; 'aria-live'?: string }>[] };
     const verdict = <section class="verdict" />;
-    const a = RecordAside({ verdict, status: '未入力: LC ほか 1', judged: false }) as VNode<{
-      class: string;
-      children: VNode<Record<string, unknown>>[];
-    }>;
-    expect(a.props.class).toBe('record__aside');
-    const [card, status] = a.props.children;
-    expect(card).toBe(verdict);
+    const a = RecordAside({ verdict, status: '未入力: LC ほか 1', judged: false }) as VNode<Kids>;
+    const [box, status] = a.props.children;
+    expect(box?.props.class).toBe('record__aside');
+    expect(box?.props.children).toBe(verdict);
     expect(status?.props.class).toBe('record__asidestatus');
     expect(status?.props['aria-live']).toBe('polite');
     expect(status?.props.children).toBe('未入力: LC ほか 1');
-    const judged = RecordAside({ verdict, status: 'B 悪い損失 · −1.6R', judged: true }) as VNode<{
-      children: VNode<Record<string, unknown>>[];
-    }>;
+    const judged = RecordAside({
+      verdict,
+      status: 'B 悪い損失 · −1.6R',
+      judged: true,
+    }) as VNode<Kids>;
     expect(judged.props.children[1]?.props.class).toBe('record__asidestatus sr-only');
     expect(judged.props.children[1]?.props.children).toBe('B 悪い損失 · −1.6R');
   });

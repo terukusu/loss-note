@@ -123,16 +123,32 @@ export const ANSWER_KEYS = [
 ] as const;
 export type AnswerKey = (typeof ANSWER_KEYS)[number];
 
-/** 振り返り待ちのエントリー（LC を持たない） */
-export type PendingEntry = Omit<Entry, 'lc'> & { readonly lc?: never };
+/**
+ * 振り返り待ちのエントリー（LC を持たない）。足を持つ取引は建てたときの原資産（price）を持たないことがある
+ * （#377・C108。足の無い振り返り待ちは API が必須にする）
+ */
+export type PendingEntry = Omit<Entry, 'lc' | 'price'> & {
+  readonly price?: number;
+  readonly lc?: never;
+};
+
+/** 振り返り待ちの決済。足を持つ取引は決済したときの原資産（price）を持たないことがある（#377・C108） */
+export type PendingExit = Omit<RecordExit, 'price'> & { readonly price?: number };
 
 /**
  * 振り返り待ちの取引の記録（#363・C104・ADR-0032）: 決済済みの取引の事実（銘柄・向き・エントリー・決済・為替・明細の損益・
- * 手数料・注文の種類・TP・根拠・チャート・足・口座）だけを持ち、答えの欄を持たない（未回答）。判定・集計に入れない
+ * 手数料・注文の種類・TP・根拠・チャート・足・口座）だけを持ち、答えの欄を持たない（未回答）。判定・集計に入れない。
+ * 足を持つ取引は向き・建てたとき / 決済したときの原資産を持たないことがある（#377・C108。3 つは別々に省ける）
  */
-export type PendingTradeRecord = Omit<TradeRecord, AnswerKey | 'entries' | 'pendingReview'> & {
+export type PendingTradeRecord = Omit<
+  TradeRecord,
+  AnswerKey | 'entries' | 'pendingReview' | 'side' | 'exit'
+> & {
   readonly pendingReview: true;
+  /** 足を持つ取引は向きを持たないことがある（#377・C108。答えの画面・事実の直しで入る） */
+  readonly side?: Side;
   readonly entries: readonly [PendingEntry, ...PendingEntry[]];
+  readonly exit: PendingExit;
 } & { readonly [K in AnswerKey]?: never };
 
 /** 保存した取引の記録（答えのある取引か振り返り待ち） */
@@ -141,6 +157,18 @@ export type StoredRecord = TradeRecord | PendingTradeRecord;
 /** 振り返り待ちの取引か（record.pendingReview が true のときだけ） */
 export function isPendingReview(record: StoredRecord): record is PendingTradeRecord {
   return record.pendingReview === true;
+}
+
+/**
+ * 振り返り待ちの足を持つ取引で、建てたとき・決済したときの原資産の価格のどちらかがまだ無いか（#377・C108）。
+ * 詳細のカードの文・答えの画面の原資産の 2 欄を出すかに使う
+ */
+export function lacksUnderlyingPrice(record: StoredRecord): boolean {
+  return (
+    isPendingReview(record) &&
+    record.legs !== undefined &&
+    (record.entries[0].price === undefined || record.exit.price === undefined)
+  );
 }
 
 /** 答えのある取引か（振り返り待ちでない。型の絞り込み） */

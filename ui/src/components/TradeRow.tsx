@@ -52,7 +52,7 @@ export function TradeRow({
         <span class="traderow__title">
           <span class="traderow__head">
             <span class="traderow__name">{row.instrumentName}</span>
-            <span class="traderow__side">{row.sideText}</span>
+            {row.sideText !== '' ? <span class="traderow__side">{row.sideText}</span> : null}
             {row.legsText !== undefined ? <span class="traderow__side">{row.legsText}</span> : null}
             {row.groupMark !== undefined ? (
               <span class="traderow__side">{row.groupMark}</span>

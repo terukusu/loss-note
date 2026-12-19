@@ -255,6 +255,8 @@ describe('下の帯の文（R5・AC-7）', () => {
       ...Object.values(MISSING_LABEL),
       'エントリー時の原資産',
       '決済時の原資産',
+      'イン（原資産）',
+      '決済（原資産）',
       '足 1',
       '足 10',
       '乗数',
@@ -283,6 +285,20 @@ describe('下の帯の文（R5・AC-7）', () => {
   it('帯の名前は括弧の添えを外す', () => {
     expect(bandName('LC（原資産・「なし」・「最大損失まで」）')).toBe('LC');
     expect(bandName('時間足を変えたか')).toBe('時間足を変えたか');
+  });
+});
+
+describe('#377 答えの画面の原資産の 2 欄（pricesOnPage・C108）', () => {
+  it('L / S・建てたとき / 決済したときの原資産は画面（page）。ほかの取引の欄は今のまま', () => {
+    const o = { splitMore: true, pricesOnPage: true };
+    for (const f of ['side', 'entryPrice', 'exitPrice'] as const)
+      expect(placeOf(f, o), f).toBe('page');
+    expect(placeOf('instrumentName', o)).toBe('main');
+    expect(placeOf('exitTime', o)).toBe('main');
+    expect(placeOf('lc', o)).toBe('page');
+    // 省けば今のまま（取引の欄のシート）
+    for (const f of ['side', 'entryPrice', 'exitPrice'] as const)
+      expect(placeOf(f), f).toBe('main');
   });
 });
 

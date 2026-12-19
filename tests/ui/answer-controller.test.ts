@@ -24,7 +24,9 @@ import {
   readDraft,
   summarize,
 } from '../../ui/src/lib/record-form';
-import { bandText, pressOf } from '../../ui/src/lib/submit-check';
+import { tradeSummary } from '../../ui/src/lib/record-screen';
+import { bandText, pressOf, shownErrors } from '../../ui/src/lib/submit-check';
+import { blockReason } from '../../ui/src/lib/verdict-notes';
 import { defaultAccount } from './helpers/accounts';
 import { createFakeApi } from './helpers/fake-api';
 import { pendingOf, stored, T_1110, US30 } from './helpers/trade-examples';
@@ -506,5 +508,174 @@ describe('操作の数（AC-15 の自動の部分）', () => {
     expect(c.getState().read.canSave).toBe(true);
     await c.save();
     expect(c.getState().phase).toBe('saved');
+  });
+});
+
+// ── 原資産の価格の無い振り返り待ち（#377・設計書 C108。例 E22・E23）。共有の fixture の noUnderlying（乗数 1,000・足 2 本） ──
+
+const NU = (
+  JSON.parse(
+    (
+      globalThis as unknown as {
+        process: {
+          getBuiltinModule(id: 'node:fs'): { readFileSync(p: URL, enc: 'utf8'): string };
+        };
+      }
+    ).process
+      .getBuiltinModule('node:fs')
+      .readFileSync(new URL('../fixtures/records/pending-review.json', import.meta.url), 'utf8'),
+  ) as {
+    noUnderlying: { body: PendingTradeRecord; snapshot: StoredTrade['snapshot'] };
+  }
+).noUnderlying;
+const OPT_K: InstrumentRecord = {
+  ...US30,
+  id: 'inst-qrv',
+  name: '架空指数QRVオプション',
+  underlying: 'QRV',
+  productForm: 'option',
+  priceCurrency: 'JPY',
+  multiplier: 1000,
+};
+/** 例 E22・E23 の取引（向き・原資産の価格なし） */
+const P_NU: StoredTrade = {
+  id: 'nu',
+  schemaVersion: 3,
+  createdAt: 1,
+  updatedAt: 1,
+  snapshot: NU.snapshot,
+  record: { ...NU.body, instrumentId: OPT_K.id },
+};
+const E22_ANSWERS: Partial<Draft> = {
+  entryPrice: '37000',
+  exitPrice: '36800',
+  lc: '36400',
+  lcMove: 'none',
+  timeframeChange: 'none',
+};
+
+function setupNu() {
+  const fake = createFakeApi({ trades: [P_NU], instruments: [OPT_K], accounts: ACCOUNTS });
+  const c = createEditController({
+    api: fake.api,
+    id: P_NU.id,
+    mode: 'answer',
+    prepare: async () => ({ ok: false, reason: 'decode' }) as never,
+    preview: async () => {
+      throw new Error('使わない');
+    },
+  });
+  return { fake, c };
+}
+
+describe('#377 原資産の価格の無い振り返り待ちに答えを入れる', () => {
+  it('開いた時点: 原資産の 2 欄と向きは空（「undefined」を入れない）・足と明細の損益は保存した値', async () => {
+    const { c } = setupNu();
+    await c.load();
+    const d = c.getState().draft;
+    expect([d.entryPrice, d.exitPrice, d.side]).toEqual(['', '', null]);
+    expect(d.legs).toHaveLength(2);
+    expect(d.pnlYen).toBe('58000');
+  });
+
+  it('AC-11 例 E22: 原資産 37,000 / 36,800・LC 36,400・2 つのタップで保存 → 向き L・判定・R が記録する画面と一致', async () => {
+    const { fake, c } = setupNu();
+    await c.load();
+    c.update(fill(E22_ANSWERS));
+    expect(c.getState().read.canSave).toBe(true);
+    await c.save();
+    expect(c.getState().phase).toBe('saved');
+    const put = fake.calls.filter((x) => x.method === 'PUT');
+    expect(put.map((x) => x.path)).toEqual([`/api/trades/${P_NU.id}?expect=pending`]);
+    const body = put[0]?.body as TradeRecord & { pendingReview?: boolean };
+    expect(body.pendingReview).toBe(false);
+    // 向きは記録する画面と同じ自動（C47。LC が建てたときの原資産より下 = L）
+    expect(body.side).toBe('L');
+    expect(body.entries[0].price).toBe(37_000);
+    expect(body.exit.price).toBe(36_800);
+    const saved = fake.trades.find((x) => x.id === P_NU.id) as StoredTrade;
+    expect(isPendingReview(saved.record)).toBe(false);
+    // 記録する画面で同じ足・値を入れたとき（readDraft・base なし）
+    const facts = draftFromPending(P_NU as StoredTrade<PendingTradeRecord>, [OPT_K]);
+    const read = readDraft(applyDraft(facts, fill(E22_ANSWERS)), {
+      instruments: [OPT_K],
+      accounts: ACCOUNTS,
+    });
+    if (!read.body) throw new Error('記録する画面で保存できない');
+    const want = summarize({
+      ...P_NU,
+      record: { ...read.body, instrumentId: OPT_K.id },
+    } as StoredTrade);
+    const got = summarize(saved);
+    expect(read.body.side).toBe('L');
+    expect(got.judgment?.grade).toBeDefined();
+    expect(got.judgment?.grade).toEqual(want.judgment?.grade);
+    expect(got.judgment?.reasons).toEqual(want.judgment?.reasons);
+    expect(got.r).toEqual(want.r);
+    expect(got.riskPct).toEqual(want.riskPct);
+    // 損益は明細の損益のまま
+    expect(got.pnlYen).toBe(58_000);
+  });
+
+  it('判定のヒントは短く（原資産の 2 欄は「原資産の価格 2 つ」・LC の選択肢を並べない）・帯は詳細と同じ欄の名前（デザインレビュー 3・6）', async () => {
+    const { c } = setupNu();
+    await c.load();
+    const r = c.getState().read;
+    expect(blockReason(r, [])).toBe(
+      'あと 5 欄で判定が表示されます（原資産の価格 2 つ・LC・決済までの行動の 2 つ）。',
+    );
+    // 帯は欄の名前の括弧を落とす今の約束（bandName）のまま、詳細と同じ語の「イン」「決済」
+    expect(bandText([], r.missing)).toBe('未入力: イン・決済・LC ほか 2');
+  });
+
+  it('要約: 画面に置いた欄（L / S・原資産の 2 欄）は 2 行目と名指しから外す（デザインレビュー 2・コードレビュー 3）', async () => {
+    const { c } = setupNu();
+    await c.load();
+    const s = c.getState();
+    const onPage = new Set(['side', 'entryPrice', 'exitPrice'] as const);
+    const sum = tradeSummary(
+      s.draft,
+      s.read.errors,
+      {},
+      s.read.option,
+      'JPY',
+      'record',
+      58_000,
+      onPage,
+    );
+    expect(sum.line2).toBe('足 2');
+    expect(sum.named.map((n) => n.field)).toEqual([]);
+    expect(sum.spoken).not.toContain('イン');
+    // 渡さなければ今の形（名指しに 2 つの原資産）
+    const before = tradeSummary(s.draft, s.read.errors, {}, s.read.option, 'JPY', 'record', 58_000);
+    expect(before.named.map((n) => n.field)).toEqual(['entryPrice', 'exitPrice']);
+    expect(before.line2).toContain('原資産 イン 未入力');
+  });
+
+  it('AC-12 例 E23: 原資産が空のまま保存 → 要求 0 件・最初に直す欄はイン（原資産）（画面）・2 欄に「入力してください」', async () => {
+    const { fake, c } = setupNu();
+    await c.load();
+    c.update(fill({ lc: '36400', lcMove: 'none', timeframeChange: 'none' }));
+    const s = c.getState();
+    expect(s.read.canSave).toBe(false);
+    expect(s.read.missing).toEqual(
+      // 欄の名前は詳細の表と同じ（#377 のデザインレビュー 3）
+      expect.arrayContaining(['イン（原資産）', '決済（原資産）']),
+    );
+    const press = pressOf(s.read, {
+      editing: true,
+      reading: false,
+      splitMore: true,
+      pricesOnPage: true,
+    });
+    expect(press).toEqual({
+      kind: 'fix',
+      target: { field: 'entryPrice', place: 'page', elementId: 'record-entry' },
+    });
+    const shown = shownErrors(s.read, true, { option: true });
+    expect([shown.entryPrice, shown.exitPrice]).toEqual(['入力してください', '入力してください']);
+    await c.save();
+    expect(fake.calls.filter((x) => x.method === 'PUT')).toEqual([]);
+    expect(isPendingReview((fake.trades[0] as StoredTrade).record)).toBe(true);
   });
 });

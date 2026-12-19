@@ -379,3 +379,135 @@ def test_export_roundtrip(api, name):
     got = read(api, again["id"])
     assert got["record"] == record
     assert got["schemaVersion"] == 3
+
+
+# ── 原資産の価格の無い足つきの振り返り待ち（Issue #377・設計書 C108。例 E20・E21） ──
+
+NO_UNDERLYING = FIXTURE["noUnderlying"]
+
+
+def create_no_underlying(api, uid: str = A) -> tuple[str, str]:
+    """向き・原資産の価格の無い振り返り待ちを作る。(取引の ID, 銘柄の ID)"""
+    put_default_account(api, uid, FIXTURE["settings"])
+    iid = add_instrument(api, uid, NO_UNDERLYING["instrument"])
+    return post(api, with_iid(NO_UNDERLYING["body"], iid), uid)["id"], iid
+
+
+def test_validate_no_underlying_accepts_missing_facts():
+    """振り返り待ち・足ありは向き・建てたとき / 決済したときの原資産を省ける（保存の本文にも鍵が無い）"""
+    out, issues = schema.validate_trade(with_iid(NO_UNDERLYING["body"], "inst1"))
+    assert issues == []
+    assert "side" not in out
+    assert "price" not in out["entries"][0]
+    assert "price" not in out["exit"]
+    assert trade_version.version_of(out) == trade_version.PENDING_VERSION
+
+
+@pytest.mark.parametrize("key", ["side", "entry", "exit"])
+def test_validate_no_underlying_each_alone(key):
+    """3 つは別々に省ける（ほかの 2 つがあってもよい）"""
+    body = with_iid(NO_UNDERLYING["body"], "inst1")
+    body["side"] = "L"
+    body["entries"][0]["price"] = 37000
+    body["exit"]["price"] = 36800
+    if key == "side":
+        del body["side"]
+    else:
+        target = body["entries"][0] if key == "entry" else body["exit"]
+        del target["price"]
+    out, issues = schema.validate_trade(body)
+    assert issues == []
+
+
+@pytest.mark.parametrize("item", NO_UNDERLYING["invalid"], ids=lambda x: x["name"])
+def test_validate_no_underlying_rejected(item):
+    """振り返り待ちでない・足の無い振り返り待ちは今どおり 3 つが必須（KEEP-6）"""
+    out, issues = schema.validate_trade(with_iid(item["body"], "inst1"))
+    assert out is None
+    # 振り返り待ちでない本文は答えの欄も必須（今どおり）。3 つの required が必ず入る
+    for issue in item["issues"]:
+        assert issue in issues
+
+
+def test_create_no_underlying(api):
+    """例 E20: 201・読み戻しも向き・2 つの価格の鍵が無い・版 3。同じ本文で振り返り待ちでない → 400・足なし → 400"""
+    tid, iid = create_no_underlying(api)
+    got = read(api, tid)
+    assert got["schemaVersion"] == 3
+    assert got["record"] == with_iid(NO_UNDERLYING["body"], iid)
+    assert got["snapshot"] == NO_UNDERLYING["snapshot"]
+    raw = raw_trade(api, A, tid)
+    assert "side" not in raw["record"]
+    assert "price" not in raw["record"]["entries"][0]
+    assert "price" not in raw["record"]["exit"]
+    before = len(api.trades(A))
+    for item in NO_UNDERLYING["invalid"]:
+        res = api.post("/api/trades", A, with_iid(item["body"], iid))
+        got = issues_of(res)
+        for issue in item["issues"]:
+            assert issue in got, item["name"]
+    assert len(api.trades(A)) == before
+
+
+def test_fact_edit_no_underlying(api):
+    """例 E21: 振り返り待ちのまま原資産の 2 つの価格を足す PUT → 200・振り返り待ちのまま・判定の欄なし"""
+    tid, iid = create_no_underlying(api)
+    res = api.put(f"/api/trades/{tid}", A, with_iid(NO_UNDERLYING["factEdit"], iid))
+    assert res.status_code == 200, res.get_json()
+    assert res.get_json()["record"]["pendingReview"] is True
+    got = read(api, tid)
+    assert got["record"] == with_iid(NO_UNDERLYING["factEdit"], iid)
+    assert got["record"]["entries"][0]["price"] == 37000
+    assert got["record"]["exit"]["price"] == 36800
+    assert "side" not in got["record"]
+    assert got["schemaVersion"] == 3
+    for k in ANSWER_KEYS:
+        assert k not in got["record"], k
+    # 向きも足せる（振り返り待ちのまま）
+    with_side = {**with_iid(NO_UNDERLYING["factEdit"], iid), "side": "L"}
+    res = api.put(f"/api/trades/{tid}", A, with_side)
+    assert res.status_code == 200, res.get_json()
+    assert read(api, tid)["record"]["side"] == "L"
+
+
+def test_answer_no_underlying_requires_facts(api):
+    """答えの PUT（pendingReview: false）は向き・2 つの価格が必須 → 400・保存済みの文書は変わらない"""
+    tid, iid = create_no_underlying(api)
+    before = raw_trade(api, A, tid)
+    body = {
+        **with_iid(NO_UNDERLYING["body"], iid),
+        "pendingReview": False,
+        "lc": 36400,
+        "lcDecidedBeforeEntry": True,
+        "lcMove": {"kind": "none"},
+        "timeframeChange": "none",
+    }
+    issues = issues_of(api.put(f"/api/trades/{tid}", A, body))
+    for field in ("side", "entries[0].price", "exit.price"):
+        assert {"field": field, "kind": "required"} in issues
+    assert raw_trade(api, A, tid) == before
+
+
+def test_group_no_underlying_rejected(api):
+    """KEEP-4: 原資産の価格の無い振り返り待ちも両建てに結べない（409 pendingReview・まとまりを作らない）"""
+    tid, _ = create_no_underlying(api)
+    iid = setup(api, "E1")
+    hedge = post(api, with_iid(DIRECT["E5"]["body"], iid))["id"]
+    mems = [{"tradeId": tid, "role": "main"}, {"tradeId": hedge, "role": "hedge"}]
+    res = api.post("/api/position-groups", A, {"members": mems})
+    assert res.status_code == 409
+    assert res.get_json() == {"error": "conflict", "reason": "pendingReview"}
+    assert api.get("/api/position-groups", A).get_json()["items"] == []
+
+
+def test_export_no_underlying(api):
+    """KEEP-7: 書き出しの JSON に鍵を省いた record がそのまま入り、そのまま作成の本文で送ると 201・同じ record"""
+    tid, _ = create_no_underlying(api)
+    res = api.get("/api/export", A)
+    assert res.status_code == 200, res.get_json()
+    record = next(t for t in res.get_json()["trades"] if t["id"] == tid)["record"]
+    assert "side" not in record
+    assert "price" not in record["entries"][0]
+    assert "price" not in record["exit"]
+    again = post(api, copy.deepcopy(record))
+    assert read(api, again["id"])["record"] == record

@@ -267,3 +267,45 @@ describe('AC-4: 例ごとの残り', () => {
     expect(all([body(detail(E10))], hasClass('legtable'))).toEqual([]);
   });
 });
+
+// ── 向き・原資産の価格の無い振り返り待ち（Issue #377 の AC-13・例 E24・設計書 C108）。共有の fixture の noUnderlying ──
+describe('#377 例 E24 の詳細', () => {
+  const NU = (
+    JSON.parse(
+      fs.readFileSync(new URL('../fixtures/records/pending-review.json', import.meta.url), 'utf8'),
+    ) as { noUnderlying: { body: PendingTradeRecord; snapshot: TradeSnapshot } }
+  ).noUnderlying;
+  const t: StoredTrade = {
+    id: 'nu1',
+    schemaVersion: 3,
+    createdAt: 1,
+    updatedAt: 1,
+    snapshot: NU.snapshot,
+    record: { ...NU.body, instrumentId: 'US30' },
+  };
+  const card = all([body(detail(t))], hasClass('pendingcard'))[0] as El;
+
+  it('事実の段は「未入力」× 2・足 2 本・損益 +58,000円', () => {
+    const facts = all([card], hasClass('pendingcard__facts'))[0] as El;
+    expect(all([facts], (e) => e.type === 'dd').map(text)).toEqual([
+      '未入力',
+      '未入力',
+      '2 本',
+      '+58,000円',
+    ]);
+  });
+
+  it('札の先頭に「原資産の価格」・1 行は原資産の価格も答えに要ると言う', () => {
+    const asks = all([card], (e) => e.type === 'ul')[0] as El;
+    expect(all([asks], (e) => e.type === 'li').map(text)).toEqual(
+      ['原資産の価格', ...PENDING_ASKS].map((q) => `${q} ${PENDING_ASK_VALUE}`),
+    );
+    expect(all([card], (e) => e.type === 'p').map(text)).toEqual([
+      '原資産の価格と LC と 2 つの質問の答えがそろうと、判定が表示されます。',
+    ]);
+  });
+
+  it('詳細に「undefined」の文字が出ない', () => {
+    expect(text(detail(t))).not.toContain('undefined');
+  });
+});

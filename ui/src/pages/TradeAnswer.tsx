@@ -13,7 +13,13 @@ import '../styles/detail.css';
 import type { JSX } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { EmotionTagId } from '../../../core/emotion-tags';
-import { accountIdOf, DEFAULT_ACCOUNT_ID } from '../../../core/record';
+import { factPnlYen } from '../../../core/pending-facts';
+import {
+  accountIdOf,
+  DEFAULT_ACCOUNT_ID,
+  isAnswered,
+  lacksUnderlyingPrice,
+} from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
@@ -44,6 +50,7 @@ import {
   TapFields,
   TradeCoreFields,
   type TradeFieldsProps,
+  UnderlyingFields,
 } from '../components/TradeFields';
 import { Verdict } from '../components/Verdict';
 import { accountChoiceKind, findAccount, selectedAccountId, switchHint } from '../lib/accounts';
@@ -204,10 +211,18 @@ export function answerFactPnl(
 ): number | undefined {
   const s = c.getState();
   if (s.phase !== 'editing' || s.draft.pnlYen.trim() !== '') return undefined;
-  return c.readAfter({
+  const v = c.readAfter({
     type: 'fill',
     values: { lcNone: true, lc: '', lcMaxLoss: false, lcMove: null, timeframeChange: 'none' },
   }).preview.pnlYen;
+  if (v !== undefined) return v;
+  // 原資産の価格の無い振り返り待ち（#377・C108）: 原資産の価格が空の間は下書きを読めないので、足を開いたときから直していなければ
+  // 保存済みの事実の値（足の合計。損益の式は原資産の価格を使わない = 4.7）
+  const t = s.trade;
+  const o = s.read.option;
+  if (t && lacksUnderlyingPrice(t.record) && o && !o.legsEdited && s.read.errors.legs === undefined)
+    return factPnlYen(t);
+  return undefined;
 }
 
 function TradeAnswerScreen({
@@ -445,6 +460,8 @@ function TradeAnswerScreen({
         const s = controller.getState();
         const press = pressOf(s.read, {
           editing: s.phase === 'editing',
+          // 原資産の価格の無い振り返り待ちは L / S・原資産の 2 欄が画面の LC の枠（#377）
+          pricesOnPage: s.trade !== null && lacksUnderlyingPrice(s.trade.record),
           reading: s.legAdd?.phase === 'reading',
           lossPlanUp: s.read.option?.lossPlanUp === true,
           // 損益・手数料は取引の欄のシート・LC での損失の見込みは LC の後（「ほかの欄」の段が無い = 編集の画面と同じ置き場）
@@ -695,6 +712,15 @@ export function AnswerCharts(p: {
   );
 }
 
+/** 画面に置いた原資産の 2 欄・L / S（要約の名指しから押したときシートを開かない欄。#377） */
+const PRICE_FOCUS: ReadonlySet<string> = new Set(['side', 'entryPrice', 'exitPrice']);
+/** 要約の 2 行目と名指しから外す欄（画面の LC の枠に置いた L / S・原資産の 2 欄。#377 のデザインレビュー 2） */
+const PRICES_ON_PAGE: ReadonlySet<'side' | 'entryPrice' | 'exitPrice'> = new Set([
+  'side',
+  'entryPrice',
+  'exitPrice',
+]);
+
 /** 記録する画面の 2 段目と同じ並びの 1 画面（hook を持たない） */
 function AnswerForm(p: TradeAnswerViewProps) {
   const { state } = p;
@@ -718,6 +744,9 @@ function AnswerForm(p: TradeAnswerViewProps) {
     <K extends keyof typeof d>(field: K) =>
     (value: (typeof d)[K]) =>
       p.onUpdate({ type: 'set', field, value } as DraftAction);
+  // 原資産の価格の無い振り返り待ち（#377・C108）: 開いた元の記録で決め、入力中は動かさない。L / S（自動の向きが出ないとき）と
+  // 原資産の 2 欄を LC の枠の LC の上に置き、取引の欄のシートからは外す
+  const pricesOnPage = state.trade !== null && lacksUnderlyingPrice(state.trade.record);
   const legAt = sheet?.kind === 'fields' && sheet.step === 'leg' ? (sheet.leg ?? 0) : null;
   const legIndex = legAt !== null && d.legs[legAt] !== undefined ? legAt : null;
   const openLeg = (i: number) => openSheet({ kind: 'fields', step: 'leg', leg: i });
@@ -728,6 +757,7 @@ function AnswerForm(p: TradeAnswerViewProps) {
       lossPlanUp: read.option?.lossPlanUp === true,
       option: read.option !== undefined,
     }),
+    ...(pricesOnPage ? { pricesOnPage: true } : {}),
     instruments: state.instruments,
     marks: p.aiMarks ?? {},
     onUpdate: p.onUpdate,
@@ -773,6 +803,14 @@ function AnswerForm(p: TradeAnswerViewProps) {
       hint={reasonHint}
     />
   );
+  const charts = (
+    <AnswerCharts
+      state={state}
+      onPick={(slot, f) => p.onPickChart?.(slot, f)}
+      onPickMany={p.onPickCharts}
+      onOpen={() => openSheet({ kind: 'chart' })}
+    />
+  );
   return (
     <form
       class="record record--one record--answer"
@@ -804,10 +842,18 @@ function AnswerForm(p: TradeAnswerViewProps) {
               read.currency?.account,
               'record',
               p.factPnl,
+              pricesOnPage ? PRICES_ON_PAGE : undefined,
             )}
             accountChip={choice === 'select' && account ? account.name : null}
             attempted={p.attempted === true}
-            onFields={(focus) => openSheet({ kind: 'fields', ...(focus ? { focus } : {}) })}
+            onFields={(focus) => {
+              // 画面に置いた原資産の 2 欄・L / S はシートを開かずにその欄へ（#377）
+              if (pricesOnPage && focus && PRICE_FOCUS.has(focus)) {
+                focusFixField(FIELD_INPUT_ID[focus as keyof typeof FIELD_INPUT_ID]);
+                return;
+              }
+              openSheet({ kind: 'fields', ...(focus ? { focus } : {}) });
+            }}
           >
             {choice === 'segment' ? (
               <div class="rsum__accounts">
@@ -824,16 +870,15 @@ function AnswerForm(p: TradeAnswerViewProps) {
           </SummaryCard>
         </div>
 
-        <AnswerCharts
-          state={state}
-          onPick={(slot, f) => p.onPickChart?.(slot, f)}
-          onPickMany={p.onPickCharts}
-          onOpen={() => openSheet({ kind: 'chart' })}
-        />
+        {pricesOnPage ? null : charts}
 
         <div class="record__lc">
+          {pricesOnPage ? <UnderlyingFields {...fields} /> : null}
           <LcFields {...fields} />
         </div>
+
+        {/* 原資産の価格の無い振り返り待ち（#377）は、原資産の 2 欄と LC を最初の画面に入れるため、チャートを LC の枠の後ろへ */}
+        {pricesOnPage ? charts : null}
 
         <div class="record__taps">
           <TapFields {...fields} moveHintInInfo />
@@ -995,7 +1040,8 @@ function AnswerForm(p: TradeAnswerViewProps) {
  */
 export function AnswerSaved(p: TradeAnswerViewProps) {
   const t = p.state.trade;
-  if (!t) return null;
+  // 保存の後の取引は答えのある取引（API の応答）
+  if (!t || !isAnswered(t)) return null;
   const summary = summarize(t);
   const r = t.record;
   const entry = r.entries[0];

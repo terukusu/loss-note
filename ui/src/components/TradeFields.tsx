@@ -26,6 +26,7 @@ import {
   lcUnlockAction,
   OPTION_LABEL,
   type ReadingOption,
+  UNDERLYING_LABEL,
 } from '../lib/record-form';
 import { MARK_LABEL, type Marks } from '../lib/statement-fill';
 import { AccountField } from './AccountField';
@@ -77,6 +78,11 @@ export interface TradeFieldsProps {
    * 省けば記録する画面の今の形（取引の欄のシートの中）
    */
   readonly legsOnPage?: boolean;
+  /**
+   * L / S（自動の向きが出ないとき）と建てたとき / 決済したときの原資産の 2 欄を TradeCoreFields の中（取引の欄のシート）に出さない。
+   * 答えの画面で原資産の価格の無い振り返り待ちを開いたとき、画面の LC の枠の UnderlyingFields に置く（#377・C108）
+   */
+  readonly pricesOnPage?: boolean;
   /**
    * LC での損失の見込みを、売りの裸で LC の枠に上げたときに限らず LC の後に置く（編集の画面の計画のカード。「ほかの欄」の段が
    * 無い。#282・設計書 C83）。「i」は上げたときだけ。省けば記録する画面の今の形（上げないときはほかの欄）
@@ -330,45 +336,7 @@ export function TradeCoreFields(p: TradeFieldsProps) {
           <option key={i.id} value={i.name} />
         ))}
       </datalist>
-      {p.option && !p.option.reading.askSide ? null : (
-        <Segment
-          label="L / S"
-          id="record-side"
-          groupId="record-side"
-          {...mark('side')}
-          error={e.side}
-          value={d.side}
-          onChange={set('side')}
-          options={[
-            { value: 'L', label: 'L' },
-            { value: 'S', label: 'S' },
-          ]}
-        />
-      )}
-      <div class="record__pair record__pair--prices">
-        <NumberField
-          id="record-entry"
-          label={p.option ? OPTION_LABEL.entryPrice : 'イン'}
-          size="lg"
-          value={d.entryPrice}
-          onInput={set('entryPrice')}
-          placeholder="0.00"
-          {...enter('record-entry')}
-          {...mark('entryPrice')}
-          {...(e.entryPrice ? { error: e.entryPrice } : {})}
-        />
-        <NumberField
-          id="record-exit"
-          label={p.option ? OPTION_LABEL.exitPrice : '決済'}
-          size="lg"
-          value={d.exitPrice}
-          onInput={set('exitPrice')}
-          placeholder="0.00"
-          {...enter('record-exit')}
-          {...mark('exitPrice')}
-          {...(e.exitPrice ? { error: e.exitPrice } : {})}
-        />
-      </div>
+      {p.pricesOnPage ? null : <SideAndPrices {...p} enter={enter} />}
       {fx ? (
         // 通貨が違うときだけ「為替 | 1 USD = ? 円」の段を足す（どの幅でも 2 列。右の 1 行は為替の欄の読み上げの説明）
         <div class="record__pair record__pair--prices">
@@ -391,6 +359,78 @@ export function TradeCoreFields(p: TradeFieldsProps) {
       {times}
     </>
   );
+}
+
+/** L / S（オプションは自動の向きが出ないときだけ）とイン | 決済（オプションは原資産）の 2 欄 */
+function SideAndPrices(
+  p: TradeFieldsProps & {
+    readonly enter: (id: string) => ReturnType<typeof enterPropsOf>;
+    /**
+     * 答えの画面の LC の枠（#377）: 欄の名前を詳細と同じ「イン（原資産）」「決済（原資産）」にし、L / S は 2 欄の後ろ（LC の前）に
+     * 置く（自動の向きが出ないと後から出るので、入力の途中で 2 欄を下へずらさない）
+     */
+    readonly onPage?: boolean;
+  },
+) {
+  const { d, e, set, mark } = fieldHelpers(p);
+  const enter = p.enter;
+  const labels = p.onPage ? UNDERLYING_LABEL : p.option ? OPTION_LABEL : null;
+  const side =
+    p.option && !p.option.reading.askSide ? null : (
+      <Segment
+        label="L / S"
+        id="record-side"
+        groupId="record-side"
+        {...mark('side')}
+        error={e.side}
+        value={d.side}
+        onChange={set('side')}
+        options={[
+          { value: 'L', label: 'L' },
+          { value: 'S', label: 'S' },
+        ]}
+      />
+    );
+  return (
+    <>
+      {p.onPage ? null : side}
+      <div class="record__pair record__pair--prices">
+        <NumberField
+          id="record-entry"
+          label={labels ? labels.entryPrice : 'イン'}
+          size="lg"
+          value={d.entryPrice}
+          onInput={set('entryPrice')}
+          placeholder="0.00"
+          {...enter('record-entry')}
+          {...mark('entryPrice')}
+          {...(e.entryPrice ? { error: e.entryPrice } : {})}
+        />
+        <NumberField
+          id="record-exit"
+          label={labels ? labels.exitPrice : '決済'}
+          size="lg"
+          value={d.exitPrice}
+          onInput={set('exitPrice')}
+          placeholder="0.00"
+          {...enter('record-exit')}
+          {...mark('exitPrice')}
+          {...(e.exitPrice ? { error: e.exitPrice } : {})}
+        />
+      </div>
+      {p.onPage ? side : null}
+    </>
+  );
+}
+
+/**
+ * 原資産の価格の無い振り返り待ち（#377・C108）の答えの画面で、LC の枠の LC の上に置く「イン（原資産）」「決済（原資産）」の 2 欄
+ * （自動の向きが出ないときは、その後ろに L / S）。取引の欄のシートからは外す（TradeCoreFields の pricesOnPage）。決定キーは
+ * イン（原資産）→ 決済（原資産）→ LC
+ */
+export function UnderlyingFields(p: TradeFieldsProps) {
+  const chain = enterChain(['record-entry', 'record-exit', 'record-lc']);
+  return <SideAndPrices {...p} onPage enter={(id) => enterPropsOf(chain, id)} />;
 }
 
 /**
@@ -441,7 +481,7 @@ export function LcFields(p: TradeFieldsProps) {
   const lateShown = !askDecided && !d.lcNone;
   return (
     <>
-      <div class="lcrow">
+      <div class={o ? 'lcrow lcrow--option' : 'lcrow'}>
         <NumberField
           id="record-lc"
           label={o ? '入る前に決めた LC（原資産）' : '入る前に決めた LC'}

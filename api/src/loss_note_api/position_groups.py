@@ -75,13 +75,13 @@ def shape_issues(members: list[dict], trades: dict[str, dict]) -> list[dict]:
     for i, m in enumerate(members):
         if "legs" in trades[m["tradeId"]]["record"]:
             issues.append({"field": f"members[{i}].tradeId", "kind": "legs"})
-    main_sides = {trades[m["tradeId"]]["record"]["side"] for m in members if m["role"] == MAIN}
+    main_sides = {trades[m["tradeId"]]["record"].get("side") for m in members if m["role"] == MAIN}
     if len(main_sides) > 1:
         issues.append({"field": "members", "kind": "mainSide"})
     elif main_sides:
         (side,) = main_sides
         for i, m in enumerate(members):
-            if m["role"] == HEDGE and trades[m["tradeId"]]["record"]["side"] == side:
+            if m["role"] == HEDGE and trades[m["tradeId"]]["record"].get("side") == side:
                 issues.append({"field": f"members[{i}].role", "kind": "side"})
     return issues
 
@@ -165,7 +165,7 @@ def after_trade_updated(group: dict, trade_id: str, old: dict, new: dict, now: i
     """
     if not is_known(group) or trade_id not in member_ids(group):
         return None
-    if new["record"]["side"] != old["record"]["side"]:
+    if new["record"].get("side") != old["record"].get("side"):
         raise MemberSideChanged()
     times = member_times(new["record"])
     members = [{**m, **times} if m["tradeId"] == trade_id else m for m in group["members"]]

@@ -259,6 +259,11 @@ export interface DraftContext {
    * 明細の損益の通貨（読めたときだけ。#118）。その場で足すオプションの銘柄の価格の通貨にする（無ければ口座の通貨）
    */
   readonly statementCurrency?: string;
+  /**
+   * 原資産の価格の無い振り返り待ちに答えを入れる（#377・C108。edit-form.ts の editContext が開いた記録から決める）。足りない欄の
+   * 名前を詳細の表と同じ UNDERLYING_LABEL にする（「イン（原資産）」「決済（原資産）」「LC」）。省けば今の名前
+   */
+  readonly underlyingAsk?: boolean;
 }
 
 /** 口座が見つからないときの資金・許容リスク・通貨（資金なし・1%・JPY。API の既定の口座の既定と同じ） */
@@ -504,6 +509,16 @@ export const OPTION_LABEL = {
   entryPrice: 'エントリー時の原資産',
   exitPrice: '決済時の原資産',
   lc: 'LC（原資産・「なし」・「最大損失まで」）',
+} as const;
+
+/**
+ * 原資産の価格の無い振り返り待ちの答えの画面の欄の名前（#377・C108。詳細の振り返り待ちのカードの事実の段と同じ言葉。判定の
+ * ヒントでは LC の選択肢を並べない。2 つの原資産は verdict-notes.ts の missingNames が「原資産の価格 2 つ」にまとめる）
+ */
+export const UNDERLYING_LABEL = {
+  entryPrice: 'イン（原資産）',
+  exitPrice: '決済（原資産）',
+  lc: 'LC',
 } as const;
 
 export const RISK_NOTE = {
@@ -808,19 +823,20 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       : snapshot.instrument.productForm === 'option';
 
   // 取引の欄（オプションの形では向きは自動・数量は聞かない（本文は 1）・イン / 決済は原資産。C47・4.7）
+  const optLabel = ctx.underlyingAsk === true ? UNDERLYING_LABEL : OPTION_LABEL;
   let sideChoice = draft.side;
   if (sideChoice === null && !optionMode) missing.push(MISSING_LABEL.side);
   const entry = num(
     'entryPrice',
     draft.entryPrice,
     'positive',
-    optionMode ? OPTION_LABEL.entryPrice : MISSING_LABEL.entryPrice,
+    optionMode ? optLabel.entryPrice : MISSING_LABEL.entryPrice,
   );
   const exit = num(
     'exitPrice',
     draft.exitPrice,
     'positive',
-    optionMode ? OPTION_LABEL.exitPrice : MISSING_LABEL.exitPrice,
+    optionMode ? optLabel.exitPrice : MISSING_LABEL.exitPrice,
   );
   const quantity = optionMode
     ? 1
@@ -838,7 +854,7 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   const maxLossChosen = optionMode && draft.lcMaxLoss && !lcNone;
   let lc: number | undefined;
   if (!lcNone && !maxLossChosen) {
-    lc = num('lc', draft.lc, 'positive', optionMode ? OPTION_LABEL.lc : MISSING_LABEL.lc);
+    lc = num('lc', draft.lc, 'positive', optionMode ? optLabel.lc : MISSING_LABEL.lc);
   }
 
   // 足（オプションの形だけ）と自動の向き（C47）
@@ -854,7 +870,7 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
     const maxLossSelectable = legs !== undefined && maxLossPrice(legs, mult).defined;
     // 「最大損失まで」は定まるときだけ効く。足を直して定まらなくなったら LC を選び直す（4.7）
     maxLossOn = maxLossChosen && (legs === undefined || maxLossSelectable);
-    if (maxLossChosen && !maxLossOn) missing.push(OPTION_LABEL.lc);
+    if (maxLossChosen && !maxLossOn) missing.push(optLabel.lc);
     const autoSide =
       legs === undefined || entry === undefined
         ? undefined

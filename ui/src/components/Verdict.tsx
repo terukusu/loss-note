@@ -29,7 +29,11 @@ export const GRADE_LEAD: Partial<Record<Grade, string>> = {
 
 export interface VerdictProps {
   readonly summary: Summary | Preview;
-  readonly side: Side;
+  /**
+   * 取引の向き。振り返り待ちの足を持つ取引は向きを持たないことがある（#377・C108）。判定の出る取引はいつも持つ
+   * （理由の文の向きは判定があるときだけ読む）
+   */
+  readonly side: Side | undefined;
   /** 保存の後の知らせ（「記録しました」。折らない塊を含めるときは要素） */
   readonly status?: ComponentChildren;
   readonly caption?: string;
@@ -155,6 +159,8 @@ export function Verdict(v: VerdictProps) {
   });
   const maxLossPlan = v.summary.option?.maxLossPlan === true;
   const risky = pending ? null : breachView(j, v.summary.r, v.side);
+  // 理由の文の向き（理由は判定のある取引 = 向きを持つ取引だけに出る）
+  const reasonSide: Side = v.side ?? 'L';
   // LC の物差し（#34。判定が出てから）。崩れの区間の色は判定の段（#231・C66）
   const ruler =
     !pending && v.summary.ruler ? (
@@ -321,7 +327,7 @@ export function Verdict(v: VerdictProps) {
         <ul class="reasons" aria-label="理由">
           {n.reasons.map((r, i) => (
             <li key={`${r.kind}-${i}`} class="reasons__item">
-              {reasonText(r, v.side, { maxLossPlan })}
+              {reasonText(r, reasonSide, { maxLossPlan })}
               {v.chartConflict && r.kind === 'timeframeLonger' && r.source === 'chart' ? (
                 <span class="reasons__sub">{v.chartConflict}</span>
               ) : null}
@@ -333,7 +339,7 @@ export function Verdict(v: VerdictProps) {
         <p key={`${r.kind}-${i}`} class="verdict__aside">
           {n.fxMissing && r.kind === 'riskNotChecked' && r.cause === 'noOneR'
             ? FX_NOT_CHECKED
-            : reasonText(r, v.side, { maxLossPlan })}
+            : reasonText(r, reasonSide, { maxLossPlan })}
         </p>
       ))}
       {v.asideAction && n.aside.length > 0 ? (

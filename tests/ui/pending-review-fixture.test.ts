@@ -7,6 +7,7 @@
 // `npx biome format --write tests/fixtures/records/pending-review.json` で整える
 import { describe, expect, it } from 'vitest';
 import { evaluateTrade } from '../../core/evaluate';
+import { factPnlYen } from '../../core/pending-facts';
 import {
   ANSWER_KEYS,
   type InstrumentBody,
@@ -139,6 +140,29 @@ interface Fixture {
   readonly factEdit: { readonly of: string; readonly body: PendingTradeRecord };
   /** 振り返り待ちを知らない画面の本文（E2 の本文から印の鍵を外したもの）。振り返り待ちへの PUT は 409 */
   readonly noKey: { readonly of: string; readonly body: TradeRecord };
+  /** 向き・原資産の価格を持たない足つきの振り返り待ち（#377・C108。例 E20・E21・E24） */
+  readonly noUnderlying: NoUnderlying;
+}
+
+/**
+ * 原資産の価格の無い振り返り待ち（#377・C108）。約定の履歴の取り込み（PR-2）が作る形を手で組む（記録する画面の readDraft は
+ * 向き・原資産の価格の無い本文を作らない）
+ */
+interface NoUnderlying {
+  readonly instrument: InstrumentBody;
+  /** E20: 振り返り待ち・足あり・向きと 2 つの原資産の価格なし → 201 */
+  readonly body: PendingTradeRecord;
+  readonly snapshot: TradeSnapshot;
+  /** E20 の 400 の 2 本（振り返り待ちでない・足なしの振り返り待ち）。issues は必ず入る 3 つの required */
+  readonly invalid: readonly {
+    readonly name: string;
+    readonly body: Record<string, unknown>;
+    readonly issues: readonly { readonly field: string; readonly kind: string }[];
+  }[];
+  /** E21: 振り返り待ちのまま原資産 37,000 / 36,800 を足す PUT（向きは足さない）→ 200 */
+  readonly factEdit: PendingTradeRecord;
+  /** E24 の事実の損益（明細の損益。足の合計 (120 − 50) × 2 − (60 − 20) × 2 = 60 × 乗数 1,000 から手数料を引いた明細の値） */
+  readonly pnlYen: number;
 }
 
 /** 記録する画面の下書き → 本文（決済の時刻は決まった時点に） */
@@ -212,6 +236,79 @@ const E12_FACTS: Partial<Draft> = {
   ],
 };
 
+/** 原資産の価格の無い振り返り待ちの銘柄（乗数 1,000） */
+const OPT_K: InstrumentBody = {
+  name: '架空指数QRVオプション',
+  underlying: 'QRV',
+  underlyingKind: 'index',
+  productForm: 'option',
+  priceCurrency: 'JPY',
+  multiplier: 1000,
+  quantityStep: 1,
+};
+/** 日本時間 2026-12-01 10:00（建てた）・2026-12-10 14:00（決済した） */
+const NU_OPEN = Date.UTC(2026, 11, 1, 1, 0);
+const NU_CLOSE = Date.UTC(2026, 11, 10, 5, 0);
+
+/** 例 E20・E21・E24（Issue #377 の E1 の足）: P 36,000 売り 2 枚 120 → 50・P 35,000 買い 2 枚 60 → 20 */
+function noUnderlyingOf(): NoUnderlying {
+  const body = {
+    status: 'closed',
+    source: 'statement',
+    pendingReview: true,
+    instrumentId: PLACEHOLDER,
+    lcBasis: 'chart',
+    stopOrderPlaced: 'unanswered',
+    entries: [{ quantity: 1, time: NU_OPEN }],
+    exit: { time: NU_CLOSE, orderType: 'limit', reason: 'other', gapSlip: 'unanswered' },
+    statementPnlYen: 58_000,
+    fees: [{ amountYen: 2_000 }],
+    legs: [
+      {
+        id: 'l1',
+        optionType: 'P',
+        contractMonth: '2027-01',
+        strike: 36_000,
+        side: 'sell',
+        quantity: 2,
+        entry: { price: 120, time: NU_OPEN },
+        exit: { price: 50, time: NU_CLOSE, kind: 'closed' },
+      },
+      {
+        id: 'l2',
+        optionType: 'P',
+        contractMonth: '2027-01',
+        strike: 35_000,
+        side: 'buy',
+        quantity: 2,
+        entry: { price: 60, time: NU_OPEN },
+        exit: { price: 20, time: NU_CLOSE, kind: 'closed' },
+      },
+    ],
+  } satisfies PendingTradeRecord;
+  const { pendingReview: _p, ...notPending } = body;
+  const { legs: _l, ...noLegs } = body;
+  const required = ['side', 'entries[0].price', 'exit.price'].map((field) => ({
+    field,
+    kind: 'required',
+  }));
+  return {
+    instrument: OPT_K,
+    body,
+    snapshot: snapshotOf(OPT_K),
+    invalid: [
+      { name: 'notPending', body: notPending, issues: required },
+      { name: 'noLegs', body: noLegs, issues: required },
+    ],
+    factEdit: {
+      ...body,
+      entries: [{ ...body.entries[0], price: 37_000 }],
+      exit: { ...body.exit, price: 36_800 },
+    },
+    pnlYen: 58_000,
+  };
+}
+
 function build(): Fixture {
   const e2 = bodyOf(SPOT, { ...E1_FACTS, ...PLANNED, lc: '99.50' });
   const e3 = bodyOf(SPOT, { ...E1_FACTS, ...PLANNED, lcNone: true });
@@ -284,6 +381,7 @@ function build(): Fixture {
     badFill,
     factEdit,
     noKey: { of: 'E1', body: e2 },
+    noUnderlying: noUnderlyingOf(),
   };
 }
 
@@ -396,5 +494,26 @@ describe('振り返り待ちの共有の fixture（pending-review.json。#363）
     expect(built.factEdit.body.exit.price).toBe(99.4);
     expect(built.factEdit.body.pendingReview).toBe(true);
     expect('pendingReview' in built.noKey.body).toBe(false);
+  });
+
+  it('#377 原資産の価格の無い振り返り待ち（E20・E21・E24）: 向き・2 つの価格の鍵が無く、事実の損益は明細の値・判定なし', () => {
+    const nu = built.noUnderlying;
+    const r = nu.body as unknown as Record<string, unknown>;
+    expect('side' in r).toBe(false);
+    expect('price' in nu.body.entries[0]).toBe(false);
+    expect('price' in nu.body.exit).toBe(false);
+    for (const k of ANSWER_KEYS) expect(k in r, k).toBe(false);
+    const t = stored(nu.body, nu.snapshot);
+    expect(summarize(t)).toEqual({ noLc: false, reviewPending: true, currency: 'JPY' });
+    expect(factPnlYen(t)).toBe(nu.pnlYen);
+    // E21: 価格を足しても振り返り待ちのまま（向きは足さない）
+    expect(nu.factEdit.pendingReview).toBe(true);
+    expect(nu.factEdit.entries[0].price).toBe(37_000);
+    expect(nu.factEdit.exit.price).toBe(36_800);
+    expect('side' in nu.factEdit).toBe(false);
+    expect(nu.invalid.map((x) => [x.name, 'pendingReview' in x.body, 'legs' in x.body])).toEqual([
+      ['notPending', false, true],
+      ['noLegs', true, false],
+    ]);
   });
 });

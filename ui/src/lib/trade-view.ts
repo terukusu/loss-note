@@ -80,7 +80,23 @@ export function sideTextOf(
     const d = isAnswered(t) ? (known ?? positionDirection(toTradeInput(t))) : factDirection(t);
     if (d !== undefined) return form === 'short' ? directionShort(d) : directionText(d);
   }
-  return (form === 'short' ? SIDE_SHORT : SIDE_TEXT)[t.record.side];
+  // 向きの無い取引（振り返り待ちの足を持つ取引で原資産の価格がまだ無い。#377・C108）は向きの文字を出さない
+  const side = t.record.side;
+  return side === undefined ? '' : (form === 'short' ? SIDE_SHORT : SIDE_TEXT)[side];
+}
+
+/**
+ * 名前と向きの文字のつなぎ（#377・C108）。向きの文字が空なら区切りごと落とす（「銘柄 · 」「銘柄  足 2」にしない）
+ */
+export function withSide(name: string, side: string, sep = ' '): string {
+  return side === '' ? name : `${name}${sep}${side}`;
+}
+
+/** 「すべての欄」の空の事実の値（振り返り待ちの原資産の価格。詳細のカードの PENDING_ASK_VALUE と同じ言葉。#377） */
+const UNFILLED = '未入力';
+
+function priceOrUnfilled(p: number | undefined): string {
+  return p === undefined ? UNFILLED : formatPrice(p);
 }
 
 /** 一覧で値が出ないときの印（理由は一覧の上に 1 回だけ出す。missingNotes） */
@@ -203,7 +219,7 @@ export function tradeRow(
     dateText,
     dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
     exitTime: t.record.exit.time,
-    label: `${dateText} ${instrumentName} ${sideTextOf(t, 'full', dir)}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
+    label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full', dir))}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
     ...(group ? { groupMark: GROUP_MARK } : {}),
   };
 }
@@ -234,11 +250,11 @@ function memberRow(
     riskNote: null,
     instrumentName,
     ...(accountName === undefined ? {} : { accountName }),
-    sideText: SIDE_SHORT[t.record.side],
+    sideText: sideTextOf(t, 'short'),
     dateText,
     dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
     exitTime: t.record.exit.time,
-    label: `${dateText} ${instrumentName} ${SIDE_TEXT[t.record.side]} ${GROUP_MARK}${accountName === undefined ? '' : ` ${accountName}`} ${role}`,
+    label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full'))} ${GROUP_MARK}${accountName === undefined ? '' : ` ${accountName}`} ${role}`,
     groupMark: GROUP_MARK,
     noNums: true,
   };
@@ -272,7 +288,7 @@ function pendingRow(
     dateText,
     dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
     exitTime: t.record.exit.time,
-    label: `${dateText} ${instrumentName} ${sideTextOf(t, 'full')}${legsText === null ? '' : ` ${legsText}`}${accountName === undefined ? '' : ` ${accountName}`} ${PENDING_LABEL}`,
+    label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full'))}${legsText === null ? '' : ` ${legsText}`}${accountName === undefined ? '' : ` ${accountName}`} ${PENDING_LABEL}`,
     noNums: true,
     reviewPending: true,
   };
@@ -535,10 +551,12 @@ export function recordFields(
   rows.push(
     // 足を持つ取引は「向き」= 建てたときの Δ・ベガの向き（出なければ目線。C86）
     legs
-      ? { label: '向き', value: sideTextOf(t, 'full', sum.option?.direction) }
-      : { label: 'L / S', value: SIDE_TEXT[r.side] },
-    { label: legs ? OPTION_LABEL.entryPrice : 'イン', value: formatPrice(e.price) },
-    { label: legs ? OPTION_LABEL.exitPrice : '決済', value: formatPrice(x.price) },
+      ? // 向きの無い振り返り待ち（#377・C108）は原資産の価格と同じく「未入力」（空の値の行を作らない。コードレビュー 1）
+        { label: '向き', value: sideTextOf(t, 'full', sum.option?.direction) || UNFILLED }
+      : { label: 'L / S', value: sideTextOf(t, 'full') },
+    // 原資産の価格の無い振り返り待ち（#377・C108）は「未入力」
+    { label: legs ? OPTION_LABEL.entryPrice : 'イン', value: priceOrUnfilled(e.price) },
+    { label: legs ? OPTION_LABEL.exitPrice : '決済', value: priceOrUnfilled(x.price) },
     legs
       ? { label: '足', value: `${legs.length} 本` }
       : { label: '数量', value: formatQuantity(e.quantity) },
@@ -696,7 +714,7 @@ export function chartSlots(t: StoredTrade): readonly ChartSlotView[] {
 /** どの取引かが分かる短い名前（トースト「US30 L 11/09 を消しました」・詳細の見出し。端末の時間帯） */
 export function shortLabel(t: StoredTrade, instrumentName: string): string {
   const d = new Date(t.record.exit.time);
-  return `${instrumentName} ${sideTextOf(t, 'short')} ${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
+  return `${withSide(instrumentName, sideTextOf(t, 'short'))} ${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
 }
 
 /** エントリーの時刻（時刻のあるエントリーのうち最も早いもの。事後の記録は entries[0] だけ。無ければ undefined。#58） */
@@ -716,7 +734,7 @@ export function detailHeading(
   const entryMs = firstEntryTime(t);
   const holding = entryMs === undefined ? null : formatHolding(entryMs, t.record.exit.time);
   return {
-    title: `${instrumentName} · ${sideTextOf(t, 'full')}`,
+    title: withSide(instrumentName, sideTextOf(t, 'full'), ' · '),
     sub: `決済 ${formatDateTime(t.record.exit.time)}${holding ? ` · ${holding}` : ''}${account}`,
     // 広い幅だけ添え書きの頭に出すエントリーの時刻（保有時間を出す取引だけ。#58 デザインレビュー 5）
     ...(holding && entryMs !== undefined ? { entry: `エントリー ${formatDateTime(entryMs)}` } : {}),

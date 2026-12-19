@@ -30,6 +30,7 @@ export const CHAT_TRADES: readonly StoredTrade[] = [
         ...tagged('c7', 6, 'B', -1.2, ['fear']).record.exit,
         review: '架空の総評の 1 行目\n2 行目',
       },
-    },
+      // 答えのある取引と振り返り待ち（#377 で向き・原資産を省ける）の和の型なので、広げた後を記録の型に戻す
+    } as StoredTrade['record'],
   },
 ];

@@ -14,6 +14,7 @@ import {
   type Preview,
   RISK_NOTE,
   type Summary,
+  UNDERLYING_LABEL,
 } from './record-form';
 import { breachReason, breachView, cautionText } from './risky-win';
 import { bandText } from './submit-check';
@@ -44,11 +45,25 @@ export function submitStatus(read: DraftReading, errorLabels: readonly string[])
  */
 const TAP_NAMES: readonly string[] = [MISSING_LABEL.lcMove, MISSING_LABEL.timeframeChange];
 
-/** 未入力の欄の名前の一覧。2 つの質問がどちらも未入力なら「決済までの行動の 2 つ」の 1 つにまとめる */
+/** 原資産の価格の無い振り返り待ちの 2 つの原資産（#377 のデザインレビュー 6。判定のヒントでは 1 つにまとめる） */
+const UNDERLYING_NAMES: readonly string[] = [
+  UNDERLYING_LABEL.entryPrice,
+  UNDERLYING_LABEL.exitPrice,
+];
+
+/**
+ * 未入力の欄の名前の一覧。2 つの質問がどちらも未入力なら「決済までの行動の 2 つ」の 1 つに、原資産の価格の無い振り返り待ちの
+ * 2 つの原資産がどちらも未入力なら「原資産の価格 2 つ」の 1 つにまとめる（#377）
+ */
 export function missingNames(missing: readonly string[]): readonly string[] {
-  if (!TAP_NAMES.every((t) => missing.includes(t))) return missing;
-  const out = missing.filter((m) => !TAP_NAMES.includes(m));
-  return [...out, '決済までの行動の 2 つ'];
+  let out: readonly string[] = missing;
+  if (UNDERLYING_NAMES.every((t) => out.includes(t))) {
+    const at = out.indexOf(UNDERLYING_NAMES[0] as string);
+    const rest = out.filter((m) => !UNDERLYING_NAMES.includes(m));
+    out = [...rest.slice(0, at), '原資産の価格 2 つ', ...rest.slice(at)];
+  }
+  if (!TAP_NAMES.every((t) => out.includes(t))) return out;
+  return [...out.filter((m) => !TAP_NAMES.includes(m)), '決済までの行動の 2 つ'];
 }
 
 /** [記録する] が押せない理由の文（判定の枠の案内。押せるときは null） */

@@ -7,7 +7,7 @@ import { type InstrumentRecord, isPendingReview, type StoredTrade } from '../../
 import { answerHref } from './answer-queue';
 import type { DraftField, DraftReading, Preview } from './record-form';
 import { type VerdictLine, verdictLine } from './record-screen';
-import { detailHeading, instrumentNameOf, sideTextOf } from './trade-view';
+import { detailHeading, instrumentNameOf, sideTextOf, withSide } from './trade-view';
 
 /** 開いているシート（TradeEditScreen が持つ。View は受けて描くだけ） */
 export type EditSheet =
@@ -99,7 +99,7 @@ export function editHeading(
   return {
     title: detailHeading(trade, name).title,
     sub: `決済 ${when} · 編集中`,
-    label: `${name} ${sideTextOf(trade, 'short')} の取引を編集`,
+    label: `${withSide(name, sideTextOf(trade, 'short'))} の取引を編集`,
   };
 }
 
@@ -121,8 +121,9 @@ export function answerHeading(
   if (trade.record.legs !== undefined) {
     return {
       title: name,
-      sub: progress ? `${progress} · ${side}` : side,
-      label: `${name} ${side} の振り返り待ちに答えを入れる`,
+      // 向きの無い取引（原資産の価格がまだ無い。#377・C108）は向きを出さない
+      sub: progress ? withSide(progress, side, ' · ') : side === '' ? null : side,
+      label: `${withSide(name, side)} の振り返り待ちに答えを入れる`,
     };
   }
   return {

@@ -9,6 +9,7 @@ import {
   FIELD_LABEL,
   MISSING_LABEL,
   OPTION_LABEL,
+  UNDERLYING_LABEL,
 } from './record-form';
 import type { NamedFieldId } from './record-screen';
 import { TZ_MISSING } from './statement-fill';
@@ -206,6 +207,9 @@ const MISSING_FIELD: ReadonlyMap<string, CheckField> = new Map<string, CheckFiel
   [OPTION_LABEL.entryPrice, 'entryPrice'],
   [OPTION_LABEL.exitPrice, 'exitPrice'],
   [OPTION_LABEL.lc, 'lc'],
+  [UNDERLYING_LABEL.entryPrice, 'entryPrice'],
+  [UNDERLYING_LABEL.exitPrice, 'exitPrice'],
+  [UNDERLYING_LABEL.lc, 'lc'],
   [FIELD_LABEL.instrumentMultiplier, 'instrumentMultiplier'],
   [TZ_MISSING.exitTime, 'tz'],
   [TZ_MISSING.entryTime, 'tz'],
@@ -233,7 +237,15 @@ export interface CheckOptions {
    * 見込みは画面の計画・実行のカード（page）。省けば記録する画面の今の形（ほかの欄 = more）
    */
   readonly splitMore?: boolean;
+  /**
+   * L / S と建てたとき / 決済したときの原資産が画面の LC の枠にある（答えの画面で原資産の価格の無い振り返り待ち。#377・C108）。
+   * 3 つの置き場は page（シートを開かずにその欄へ）
+   */
+  readonly pricesOnPage?: boolean;
 }
+
+/** pricesOnPage のとき画面に置く欄 */
+const PRICE_FIELDS: readonly CheckField[] = ['side', 'entryPrice', 'exitPrice'];
 
 const SPLIT_PLACE: Readonly<Partial<Record<CheckField, FixPlace>>> = {
   pnlYen: 'main',
@@ -246,6 +258,7 @@ const SPLIT_PLACE: Readonly<Partial<Record<CheckField, FixPlace>>> = {
 /** 欄の置き場 */
 export function placeOf(field: CheckField, opts: CheckOptions = {}): FixPlace | null {
   if (field === 'tz') return 'tz';
+  if (opts.pricesOnPage && PRICE_FIELDS.includes(field)) return 'page';
   const split = opts.splitMore ? SPLIT_PLACE[field] : undefined;
   if (split !== undefined) return split;
   if (field === 'lcLossPlan') return opts.lossPlanUp ? 'page' : 'more';

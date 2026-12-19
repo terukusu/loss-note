@@ -20,7 +20,7 @@ import {
   tradeShortText,
   volumeOf,
 } from '../lib/position-group';
-import { instrumentNameOf, SIDE_SHORT } from '../lib/trade-view';
+import { instrumentNameOf, sideTextOf } from '../lib/trade-view';
 import { Button, RowLink } from './Button';
 import { Icon } from './Icon';
 import { JudgeBadge } from './JudgeBadge';
@@ -94,7 +94,7 @@ function Candidate(p: {
       <span class="gpick__main">
         <span class="gpick__title">
           <span class="gpick__name">{instrumentNameOf(t, p.instruments)}</span>
-          <span class="gpick__side">{SIDE_SHORT[t.record.side]}</span>
+          <span class="gpick__side">{sideTextOf(t, 'short')}</span>
           {p.account !== undefined ? <span class="gpick__account">{p.account}</span> : null}
         </span>
         <span class="gpick__sub">

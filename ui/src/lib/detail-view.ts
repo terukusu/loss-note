@@ -5,7 +5,12 @@
 // - チャートの下に「なぜ」のカード 1 枚（心理 → Good / More → 総評。題と Good / More の並びは判定の段。#248・C69）
 import type { Grade, Judgment } from '../../../core/judge';
 import { factPnlYen } from '../../../core/pending-facts';
-import { accountCurrencyOf, isPendingReview, type StoredTrade } from '../../../core/record';
+import {
+  accountCurrencyOf,
+  isPendingReview,
+  lacksUnderlyingPrice,
+  type StoredTrade,
+} from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
 import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
@@ -89,6 +94,21 @@ export const PENDING_ASKS: readonly string[] = ['LC', 'LC を動かしたか', '
 export const PENDING_ASK_VALUE = '未入力';
 /** 札の一覧の読み上げの名前 */
 export const PENDING_ASKS_LABEL = 'まだ答えていない欄';
+/** 原資産の価格の無い振り返り待ち（#377・C108）のカードの 1 行 */
+export const PENDING_CARD_TEXT_UNDERLYING =
+  '原資産の価格と LC と 2 つの質問の答えがそろうと、判定が表示されます。';
+/** 原資産の価格の無い振り返り待ちの札の先頭（答えの画面の 2 欄をまとめた名前） */
+export const PENDING_ASK_UNDERLYING = '原資産の価格';
+
+/** 振り返り待ちのカードの 1 行（原資産の価格の無い足を持つ取引は、原資産の価格も答えに要ることを言う。#377・C108） */
+export function pendingCardText(t: Pick<StoredTrade, 'record'>): string {
+  return lacksUnderlyingPrice(t.record) ? PENDING_CARD_TEXT_UNDERLYING : PENDING_CARD_TEXT;
+}
+
+/** 振り返り待ちのカードの「まだ答えていない欄」の札（原資産の価格の無い取引は先頭に「原資産の価格」。#377・C108） */
+export function pendingAsksOf(t: Pick<StoredTrade, 'record'>): readonly string[] {
+  return lacksUnderlyingPrice(t.record) ? [PENDING_ASK_UNDERLYING, ...PENDING_ASKS] : PENDING_ASKS;
+}
 
 /** 事実の段の出ない値 */
 const DASH = '—';
@@ -103,8 +123,11 @@ export function pendingFacts(
   t: StoredTrade,
 ): readonly { label: string; value: string; pnl?: number }[] {
   const r = t.record;
-  const entry = r.entries.map((e) => formatPrice(e.price)).join(' / ');
-  const exit = formatPrice(r.exit.price);
+  // 原資産の価格の無い足を持つ振り返り待ち（#377・C108）は「未入力」（答えの画面で入れる）
+  const priceText = (p: number | undefined) =>
+    p === undefined ? PENDING_ASK_VALUE : formatPrice(p);
+  const entry = r.entries.map((e) => priceText(e.price)).join(' / ');
+  const exit = priceText(r.exit.price);
   const pnl = factPnlYen(t);
   const pnlRow =
     pnl === undefined

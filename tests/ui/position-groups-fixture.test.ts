@@ -81,7 +81,7 @@ function build() {
   );
   const c5 = cfd('C5', { price: 38_300, quantity: 150, exitPrice: 38_420 });
   const pick = (base: StoredTrade, picked: StoredTrade[], exitPrice: string): Scene => {
-    const members = rolesOf(base, picked, base.record.side);
+    const members = rolesOf(base, picked, base.record.side ?? 'L');
     const ids = members.map((m) => ({ tradeId: m.trade.id, role: m.role }));
     const line = previewLine(members);
     const read = readExitDraft({ price: exitPrice, orderType: 'market', reason: '' });

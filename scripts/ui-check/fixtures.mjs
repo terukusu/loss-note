@@ -419,6 +419,73 @@ export const PENDING_TRADES = [
     { snapshot: { ...SNAP, instrument: { ...SNAP.instrument, priceCurrency: 'JPY' } } },
   ),
 ];
+/** 架空のオプションの銘柄（#377。乗数 1,000・円建て） */
+export const FAKE_OPT_QRV = {
+  ...FAKE_US30,
+  id: 'inst-qrv-op',
+  name: '架空指数QRVオプション',
+  underlying: 'QRV',
+  productForm: 'option',
+  priceCurrency: 'JPY',
+  multiplier: 1000,
+};
+/**
+ * 向き・建てたとき / 決済したときの原資産の価格の無い足つきの振り返り待ち（#377・設計書 C108。約定の履歴の取り込みが作る形）。
+ * P 36,000 売り 2 枚 120 → 50・P 35,000 買い 2 枚 60 → 20、明細の損益 +58,000・手数料 2,000。決済は今日の 9:30（ホームの直近の 2 行目。値は架空）。
+ * 偽の API の銘柄に FAKE_OPT_QRV を足して使う
+ */
+export const PENDING_NO_UNDERLYING = (() => {
+  const exitAt = reviewExit(0) - 1800000;
+  const openAt = exitAt - 3 * DAY_MS;
+  const t = pendingTrade(
+    'px-nu',
+    1700000004004,
+    {
+      source: 'statement',
+      instrumentId: FAKE_OPT_QRV.id,
+      side: undefined,
+      entries: [{ quantity: 1, time: openAt }],
+      exit: { time: exitAt, orderType: 'limit', reason: 'other', gapSlip: 'unanswered' },
+      statementPnlYen: 58000,
+      fees: [{ amountYen: 2000 }],
+      legs: [
+        {
+          id: 'l1',
+          optionType: 'P',
+          contractMonth: '2027-01',
+          strike: 36000,
+          side: 'sell',
+          quantity: 2,
+          entry: { price: 120, time: openAt },
+          exit: { price: 50, time: exitAt, kind: 'closed' },
+        },
+        {
+          id: 'l2',
+          optionType: 'P',
+          contractMonth: '2027-01',
+          strike: 35000,
+          side: 'buy',
+          quantity: 2,
+          entry: { price: 60, time: openAt },
+          exit: { price: 20, time: exitAt, kind: 'closed' },
+        },
+      ],
+    },
+    {
+      snapshot: {
+        ...SNAP,
+        instrument: {
+          multiplier: 1000,
+          quantityStep: 1,
+          priceCurrency: 'JPY',
+          underlyingKind: 'index',
+          productForm: 'option',
+        },
+      },
+    },
+  );
+  return t;
+})();
 /**
  * 両建てのまとまり（#268・設計書 6.5）の 2 件（架空の値）: 本玉 L（イン 100・LC 99.5）を 2 日前に建て、1 日前の夜に決済の代わり S
  * （同じ量・LC なし）を 100.6 で建てて固定（+1.2R・計画どおりの勝ち）、at（既定は今日の 10:00）に両方を外した。固定は at の fixGap 前。偽の API は最上位の

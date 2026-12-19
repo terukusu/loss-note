@@ -14,8 +14,10 @@ import {
 } from '../base.mjs';
 import {
   ACCOUNTS_3_LONG,
+  FAKE_OPT_QRV,
   installFakeApi,
   PENDING_MANY_ENTRIES,
+  PENDING_NO_UNDERLYING,
   PENDING_TRADES,
   REVIEW_S1,
 } from '../fixtures.mjs';
@@ -678,5 +680,158 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（読み込み中・読み込めない・taken）`;
+  });
+
+  /**
+   * 横・広いの 2 列: 右の列の状態の 1 行（.record__asidestatus）が判定のカードのスクロール（.record__aside）の外にあり、文字が
+   * あって、窓の中・右の列（.record__submit--bar）の中・［保存］ の上に見える（PR-1 のデザインレビュー 1。844×390 で押し出されて
+   * 見えなかった）
+   */
+  async function statusShown(p, tag) {
+    const m = await p.evaluate(() => {
+      const el = document.querySelector('.record__asidestatus');
+      if (!el) return { missing: true };
+      const r = el.getBoundingClientRect();
+      const col = el.closest('.record__submit--bar')?.getBoundingClientRect();
+      const btn = document
+        .querySelector('.record__submit--bar button[type="submit"]')
+        ?.getBoundingClientRect();
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      return {
+        missing: false,
+        inScroll: el.closest('.record__aside') !== null,
+        text: (el.textContent ?? '').trim(),
+        height: Math.round(r.height),
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        vh: Math.round(vh),
+        inCol: col ? r.top >= col.top - 0.5 && r.bottom <= col.bottom + 0.5 : false,
+        aboveBtn: btn ? r.bottom <= btn.top + 0.5 : false,
+      };
+    });
+    const bad =
+      m.missing ||
+      m.inScroll ||
+      m.text === '' ||
+      m.height <= 0 ||
+      m.top < 0 ||
+      m.bottom > m.vh + 0.5 ||
+      !m.inCol ||
+      !m.aboveBtn;
+    if (bad) throw new Error(`${tag}: 右の列の状態の 1 行が見えない ${JSON.stringify(m)}`);
+  }
+
+  // T-A9（#377・設計書 C108・AC-12・AC-14 の PR-1 分）: 向き・原資産の価格の無い足つきの振り返り待ち（px-nu）の 1 件の画面。
+  // 原資産の 2 欄は LC の枠の LC の上（取引の欄のシートに無い）・360×640 と 844×390 で 2 欄と LC が最初の画面に入る・空のまま
+  // ［保存］ で要求を送らずイン（原資産）へフォーカスと 2 欄の 1 行・入れて保存すると PUT の本文に向き L と 2 つの価格。欄の名前は
+  // 詳細と同じ「イン（原資産）」「決済（原資産）」。横・広いの 2 列では右の列の状態の 1 行が判定のカードのスクロールの外で、
+  // 窓と右の列の中・［保存］ の上に見える（PR-1 のデザインレビュー 1）。
+  // 4 つの窓（と 360×640）× ダーク / ライトで横 0・当たり 0・はみ出し 0。--shots は answer-no-underlying（空）・
+  // answer-no-underlying-attempted（押した後）
+  await check('T-A9', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 640],
+      [360, 780],
+      [390, 844],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {
+          trades: [...REVIEW_S1, PENDING_NO_UNDERLYING],
+        });
+        fake.instruments.push(FAKE_OPT_QRV);
+        const tag = `${w}×${h} ${theme}`;
+        try {
+          await p.goto(`${base}/trades/px-nu/answer`);
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          await settle(p);
+          // 2 欄は LC の枠の中に 1 回だけ・空
+          for (const sel of ['#record-entry', '#record-exit']) {
+            expectEq(await p.locator(sel).count(), 1, `${tag} ${sel} の数`);
+            expectEq(await p.locator(`.record__lc ${sel}`).count(), 1, `${tag} ${sel} の置き場`);
+            expectEq(await p.locator(sel).inputValue(), '', `${tag} ${sel} は空`);
+          }
+          // 欄の名前は詳細の事実の段と同じ（デザインレビュー 3）
+          expectEq(
+            await text(p, 'label[for="record-entry"]'),
+            'イン（原資産）',
+            `${tag} イン（原資産）の名前`,
+          );
+          expectEq(
+            await text(p, 'label[for="record-exit"]'),
+            '決済（原資産）',
+            `${tag} 決済（原資産）の名前`,
+          );
+          // 題に向きの文字が出ない
+          expectEq(await text(p, '.appbar__title'), FAKE_OPT_QRV.name, `${tag} 題`);
+          // 最初の画面（スクロールの前）に 2 欄と LC（縦の 360×640・横 844×390。AC-14）
+          if ((w === 360 && h === 640) || (w === 844 && h === 390)) {
+            const fit = await p.evaluate(() => {
+              const vh = window.visualViewport?.height ?? window.innerHeight;
+              // 下に貼り付いた帯が欄と横に重なるとき（縦の形）だけ、帯の上端までを最初の画面とする（横・広いの 2 列は帯が右の列）
+              const bar = document.querySelector('form.record--answer > .record__submit--bar');
+              const b = bar?.getBoundingClientRect();
+              const sticky = bar && getComputedStyle(bar).position !== 'static';
+              return ['#record-entry', '#record-exit', '#record-lc'].map((q) => {
+                const r = document.querySelector(q)?.getBoundingClientRect();
+                const over = sticky && b && r && b.left < r.right && b.right > r.left;
+                const limit = over ? Math.min(vh, b.top) : vh;
+                return {
+                  q,
+                  ok: r !== undefined && r.top >= 0 && r.bottom <= limit + 0.5,
+                  bottom: Math.round(r?.bottom ?? -1),
+                  limit: Math.round(limit),
+                };
+              });
+            });
+            const out = fit.filter((x) => !x.ok);
+            if (out.length > 0)
+              throw new Error(
+                `${tag}: 最初の画面に入らない ${out.map((x) => `${x.q} ${x.bottom}/${x.limit}`).join(' ')}`,
+              );
+          }
+          if (w >= 844) await statusShown(p, `${tag} 空`);
+          await lookOf(p, seen)(`${tag} 空`, w);
+          await shotOf(p)('answer-no-underlying', w, h, theme);
+          // 空のまま押す: 要求なし・イン（原資産）へ・2 欄に 1 行
+          await p.locator('#record-lc').fill('36400');
+          await seg(p, 'LC を動かしたか', 'そのまま').click();
+          await seg(p, '時間足を変えたか', 'そのまま').click();
+          const before = fake.puts.length;
+          await p.locator(SUBMIT).click();
+          await expectPollAsync(
+            async () => p.evaluate(() => document.activeElement?.id === 'record-entry'),
+            `${tag} イン（原資産）へフォーカス`,
+          );
+          expectEq(fake.puts.length, before, `${tag} 要求なし`);
+          expectEq(
+            (await p
+              .locator('.record__lc .field__error, .record__lc [role="alert"]')
+              .filter({ hasText: '入力してください' })
+              .count()) >= 2,
+            true,
+            `${tag} 2 欄の 1 行`,
+          );
+          if (w >= 844) await statusShown(p, `${tag} 押した後`);
+          await lookOf(p, seen)(`${tag} 押した後`, w);
+          await shotOf(p)('answer-no-underlying-attempted', w, h, theme);
+          // 入れて保存: 向き L（LC が下）と 2 つの価格
+          await p.locator('#record-entry').fill('37000');
+          await p.locator('#record-exit').fill('36800');
+          await p.locator(SUBMIT).click();
+          await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
+          const put = fake.puts.at(-1);
+          expectEq(put?.query, '?expect=pending', `${tag} PUT の検索部分`);
+          expectEq(put?.body.side, 'L', `${tag} 向き`);
+          expectEq(put?.body.entries?.[0]?.price, 37000, `${tag} 建てたときの原資産`);
+          expectEq(put?.body.exit?.price, 36800, `${tag} 決済したときの原資産`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。原資産の 2 欄は LC の枠・名前は詳細と同じ・最初の画面に 2 欄と LC・右の列の状態の 1 行は列の見える所・空で押すと要求なしでイン（原資産）へ・保存の本文に向き L と 2 つの価格`;
   });
 }

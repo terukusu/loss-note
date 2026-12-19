@@ -125,7 +125,8 @@ function tradeLine(t: StoredTrade, data: ExportData, index: GroupIndex): string 
     textCell(instrumentNameOf(t, data.instruments)),
     textCell(tradeAccountName(t, data.accounts)),
     // 足を持つ取引は建てたときの Δ・ベガの向き（出なければ目線。C86）。ほかは L / S
-    textCell(r.legs === undefined ? r.side : sideTextOf(t, 'full')),
+    // 向きの無い振り返り待ち（#377・C108）は空
+    textCell(r.legs === undefined ? r.side : sideTextOf(t, 'full') || undefined),
     blank ? '' : textCell(pending ? PENDING_LABEL : badgeModel(s.judgment?.grade ?? null).label),
     blank ? '' : numCell(s.r, 2),
     blank ? '' : numCell(s.riskPct, 2),

@@ -245,6 +245,22 @@
         "period": "7d"
       },
       "content": "{\"period\":{\"key\":\"7d\",\"from\":\"2026-11-13\",\"to\":\"2026-11-19\",\"include_imports\":false},\"total_count\":0,\"excluded_imports_count\":1,\"judged_count\":0,\"planned_count\":0,\"plan_rate_pct\":null,\"grade_counts\":{\"A\":0,\"safeWin\":0,\"B\":0,\"riskyWin\":0,\"C\":0,\"none\":0},\"actual_r\":0,\"planned_r\":0,\"discipline_cost_r\":0,\"lucky_win_count\":0,\"lucky_win_r\":0,\"no_r_count\":0,\"truncated\":false,\"by_reason\":[],\"by_emotion\":[],\"by_instrument\":[],\"more_topics\":[],\"good_topics\":[],\"after_win_streak\":null,\"rows_truncated\":false,\"review_pending_count\":2}"
+    },
+    {
+      "name": "find_trades",
+      "input": {
+        "period": "7d",
+        "grade": "pending",
+        "include_imports": true
+      },
+      "content": "{\"period\":{\"key\":\"7d\",\"from\":\"2026-11-13\",\"to\":\"2026-11-19\",\"include_imports\":true},\"match_count\":1,\"trades\":[{\"id\":\"pn1\",\"exit_date\":\"2026-11-16\",\"instrument\":\"US30\",\"side\":\"\",\"grade\":null,\"grade_name\":\"振り返り待ち\",\"r\":null,\"breach\":null,\"position_group\":false,\"review_pending\":true}],\"truncated\":false,\"rows_truncated\":false}"
+    },
+    {
+      "name": "trade_detail",
+      "input": {
+        "trade_id": "pn1"
+      },
+      "content": "{\"id\":\"pn1\",\"exit_date\":\"2026-11-16\",\"instrument\":\"US30\",\"side\":\"\",\"grade\":null,\"grade_name\":\"振り返り待ち\",\"r\":null,\"breach\":null,\"position_group\":false,\"judged_as_group\":false,\"risk_pct\":null,\"imported\":false,\"reasons\":[],\"ruler\":[],\"taps\":[],\"emotions\":[],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":null,\"rows_truncated\":false,\"review_pending\":true}"
     }
   ]
 }

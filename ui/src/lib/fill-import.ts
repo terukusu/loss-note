@@ -398,12 +398,13 @@ function bodyOf(
     view: {
       name: instrument.name,
       side: t.side,
+      // 先物の取引の本文は価格を必ず持つ（足を持つ振り返り待ちだけが省ける。#377）
       entries: body.entries.map((e) => ({
-        price: e.price,
+        price: e.price as number,
         quantity: e.quantity,
         time: e.time as number,
       })),
-      exit: { price: body.exit.price, time: body.exit.time },
+      exit: { price: exitPrice as number, time: body.exit.time },
       quantity: t.quantity,
       pnl: shown,
       currency: accountCurrency,

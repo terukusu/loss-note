@@ -14,11 +14,13 @@ import {
 } from '../base.mjs';
 import {
   exampleTrade,
+  FAKE_OPT_QRV,
   FAKE_US30,
   fakeTrade,
   GROUP_TRADES,
   GROUP_X_G2,
   PENDING_MANY_ENTRIES,
+  PENDING_NO_UNDERLYING,
   PENDING_TRADES,
   REVIEW_S1,
   waitSaved,
@@ -1177,6 +1179,120 @@ export async function flows(kit) {
       await c.close();
     }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一覧の行と月の見出し・詳細のカード（R・物差し・答えの札・なぜのカードなし）・ホームの行・振り返りの 1 行）`;
+  });
+
+  // PR377（#377・設計書 C108・AC-13・AC-14 の PR-1 分）: 向き・原資産の価格の無い足つきの振り返り待ち（px-nu）の見え方。取引の一覧の
+  // 行（向きの文字なし・「足 2」・振り返り待ち）、詳細（題は銘柄の名前だけ・事実の段「未入力」× 2 と損益 +58,000円・札の先頭に
+  // 「原資産の価格」・1 行）、ホームの直近の取引。幅 360 / 390・横 844×390・広い 1440×900 × ダーク / ライトで横 0・当たり 0・
+  // はみ出し 0・ページのエラー 0。--shots は pr377-list・pr377-detail・pr377-home
+  await check('PR377', async () => {
+    const seen = [];
+    const { c, p, fake, errors } = await recordContext({
+      trades: [...REVIEW_S1, PENDING_NO_UNDERLYING],
+    });
+    fake.instruments.push(FAKE_OPT_QRV);
+    const look = async (what, w) => {
+      await settle(p);
+      const m = await measure(p, w === 360, TAP);
+      const bad = [
+        ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+        ...m.small.map((x) => `当たり<44 ${x}`),
+        ...m.clipped.map((x) => `はみ出し ${x}`),
+      ];
+      if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+      seen.push(what);
+    };
+    const shot = async (slug, w, h, theme) => {
+      if (!opts.shots) return;
+      await settle(p);
+      await p.screenshot({
+        path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`),
+        fullPage: w < 1024 && w < h,
+      });
+    };
+    const text = async (sel) => ((await p.locator(sel).first().textContent()) ?? '').trim();
+    try {
+      for (const [w, h] of [
+        [360, 780],
+        [390, 844],
+        [844, 390],
+        [1440, 900],
+      ]) {
+        for (const theme of THEMES) {
+          await p.setViewportSize({ width: w, height: h });
+          const setTheme = () =>
+            p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+          const tag = `${w} ${theme}`;
+          // 取引の一覧の行
+          await p.goto(`${base}/trades`);
+          await waitReady(p, '取引');
+          await setTheme();
+          const row = p.locator('a.traderow[href="/trades/px-nu"]');
+          await row.waitFor({ timeout: 15000 });
+          const rowText = (await row.textContent()) ?? '';
+          for (const want of [FAKE_OPT_QRV.name, '足 2', '振り返り待ち'])
+            expectEq(rowText.includes(want), true, `${tag} 一覧の行 ${want}`);
+          expectEq(rowText.includes('undefined'), false, `${tag} 一覧の行 undefined`);
+          // 向きの文字の塊は 1 つだけ（「足 2」。空の向きの塊を描かない）
+          expectEq(
+            JSON.stringify(
+              (await row.locator('.traderow__side').allTextContents()).map((x) => x.trim()),
+            ),
+            JSON.stringify(['足 2']),
+            `${tag} 一覧の行の向きの塊`,
+          );
+          await look(`${tag} 一覧`, w);
+          await shot('pr377-list', w, h, theme);
+          // 詳細
+          await p.goto(`${base}/trades/px-nu`);
+          await waitDetail(p);
+          await setTheme();
+          await p.locator('main .pendingcard').waitFor({ timeout: 15000 });
+          expectEq(await text('.appbar__title'), FAKE_OPT_QRV.name, `${tag} 詳細の題`);
+          const facts = await p.locator('main .pendingcard__facts dd').allTextContents();
+          expectEq(
+            JSON.stringify(facts.map((x) => x.trim())),
+            JSON.stringify(['未入力', '未入力', '2 本', '+58,000円']),
+            `${tag} 事実の段`,
+          );
+          expectEq(
+            (await p.locator('main .pendingcard .pendingcard__ask .taps__q').allTextContents())[0],
+            '原資産の価格',
+            `${tag} 札の先頭`,
+          );
+          expectEq(
+            (await text('main .pendingcard__text')).startsWith('原資産の価格と LC と'),
+            true,
+            `${tag} 1 行`,
+          );
+          expectEq(
+            (await p.locator('main').textContent())?.includes('undefined'),
+            false,
+            `${tag} 詳細 undefined`,
+          );
+          await look(`${tag} 詳細`, w);
+          await shot('pr377-detail', w, h, theme);
+          // ホームの直近の取引
+          await p.goto(`${base}/`);
+          await waitReady(p, 'ホーム');
+          await setTheme();
+          await p
+            .locator('.homerow', { hasText: FAKE_OPT_QRV.name })
+            .first()
+            .waitFor({ state: 'attached', timeout: 15000 });
+          const home =
+            (await p.locator('.homerow', { hasText: FAKE_OPT_QRV.name }).first().textContent()) ??
+            '';
+          expectEq(home.includes('undefined'), false, `${tag} ホームの行 undefined`);
+          await look(`${tag} ホーム`, w);
+          await shot('pr377-home', w, h, theme);
+        }
+      }
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一覧の行・詳細のカード（未入力 × 2・損益・札・1 行）・ホームの行）`;
   });
 
   // BK326（#326・規則 B2。ui-guidelines 9.7 の 4）: 1 つ下と同じ行き先へは積まずに戻る。一覧 → メンバーの取引 a → まとまり g →

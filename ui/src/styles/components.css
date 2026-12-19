@@ -985,6 +985,12 @@ a.chip.chip--selected:active,
   white-space: nowrap;
 }
 
+/* 値の無い「未入力」（#377 のデザインレビュー 8）: 値と見分ける */
+.pendingcard__seg--unfilled {
+  color: var(--ink-3);
+  font-weight: var(--fw-regular);
+}
+
 .pendingcard__text {
   color: var(--ink-2);
   font-size: var(--fs-sm);

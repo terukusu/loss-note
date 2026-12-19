@@ -151,6 +151,8 @@ export function timeText(raw: string): string {
 
 const READ_MARKS: readonly FieldMark[] = ['read', 'edited', 'tz', 'unread'];
 
+const NONE_ON_PAGE: ReadonlySet<'side' | 'entryPrice' | 'exitPrice'> = new Set();
+
 /** 取引の欄の 3 行の要約（名前 / 向き・数量・イン → 決済 / 決済の時刻・明細の損益。編集の画面は 4 行の形。#282）と、名指す欄 */
 export function tradeSummary(
   draft: Draft,
@@ -172,6 +174,11 @@ export function tradeSummary(
    * core/pending-facts の factPnlYen と同じ計算）。渡すと 3 行目に「損益 〈額〉」。省けば今の形
    */
   factPnl?: number,
+  /**
+   * 画面に置いた欄（#377・C108: 原資産の価格の無い振り返り待ちの答えの画面の L / S・原資産の 2 欄）。要約の 2 行目と名指しから
+   * 外す（欄が直下にあり、押した後は欄の赤と下の帯が名指す）。省けば今の形
+   */
+  onPage: ReadonlySet<'side' | 'entryPrice' | 'exitPrice'> = NONE_ON_PAGE,
 ): TradeSummary {
   const name =
     errors.instrumentName !== undefined
@@ -182,25 +189,31 @@ export function tradeSummary(
   // オプションの形は向きを Δ・ベガで（判定の枠のプレビューが出てから。出るまでは目線。C86）。L / S の 1 文字を出さない
   const letter = option ? (option.autoSide ?? (option.askSide ? draft.side : null)) : draft.side;
   // 向きが出ない（オプションの形で Δ・目線が出ない）ときは向きの塊を出さない（「— ·」では何か分からない）
-  const side = option
-    ? option.direction !== undefined
-      ? directionText(option.direction)
-      : letter === null
-        ? null
-        : VIEW_TEXT[letter]
-    : (letter ?? `${FIELD_LABEL.side} ${SUMMARY_MISSING}`);
+  const side = onPage.has('side')
+    ? null
+    : option
+      ? option.direction !== undefined
+        ? directionText(option.direction)
+        : letter === null
+          ? null
+          : VIEW_TEXT[letter]
+      : (letter ?? `${FIELD_LABEL.side} ${SUMMARY_MISSING}`);
   const qty = numText(draft.quantity, formatQuantity);
   const entry = numText(draft.entryPrice, formatPrice);
   const exit = numText(draft.exitPrice, formatPrice);
   // 見出しを付ける（「100 → 99.2」だけでは何の数か分からない。#164）。画面は塊ごとに次の行へ回す（区切りは塊の末尾）
   const size = option ? `足 ${draft.legs.length}` : `数量 ${qty}`;
   const inLabel = option ? '原資産 イン' : 'イン';
-  const line2Parts = [
-    ...(side === null ? [] : [`${side} ·`]),
-    `${size} ·`,
-    `${inLabel} ${entry} →`,
-    `決済 ${exit}`,
-  ];
+  // 画面に置いた原資産の 2 欄は 2 行目に出さない（#377）
+  const prices = !(onPage.has('entryPrice') && onPage.has('exitPrice'));
+  const line2Parts = prices
+    ? [
+        ...(side === null ? [] : [`${side} ·`]),
+        `${size} ·`,
+        `${inLabel} ${entry} →`,
+        `決済 ${exit}`,
+      ]
+    : [...(side === null ? [] : [`${side} ·`]), size];
   const time = errors.exitTime !== undefined ? DASH : timeText(draft.exitTime);
   const timeMissing = `${FIELD_LABEL.exitTime} ${SUMMARY_MISSING}`;
   // 足を追加して明細の損益に足したときは、欄の値（1 枚目の明細）ではなく足した合計を出す（保存の本文と同じ値）
@@ -218,8 +231,7 @@ export function tradeSummary(
   const head = [
     ...(side === null ? [] : [side]),
     option ? size : `数量 ${say(qty)}`,
-    `${inLabel} ${say(entry)}`,
-    `決済 ${say(exit)}`,
+    ...(prices ? [`${inLabel} ${say(entry)}`, `決済 ${say(exit)}`] : []),
   ];
   const edit =
     shape === 'edit'
@@ -240,6 +252,8 @@ export function tradeSummary(
   for (const f of SUMMARY_FIELDS) {
     // オプションの形は数量を聞かず、L / S は自動の向きが出ないときだけ聞く
     if (option && (f === 'quantity' || (f === 'side' && !option.askSide))) continue;
+    // 画面に置いた欄は名指さない（#377）
+    if ((f === 'side' || f === 'entryPrice' || f === 'exitPrice') && onPage.has(f)) continue;
     const label = FIELD_LABEL[f];
     if (errors[f] !== undefined) named.push({ field: f, label, kind: 'error' });
     else if (isEmpty(draft, f)) {

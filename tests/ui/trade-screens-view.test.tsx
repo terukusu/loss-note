@@ -925,7 +925,8 @@ describe('AC-4: 直す（例 E1・E2）', () => {
         />,
       );
       const chips = all(tree, hasClass('rsum__chip'));
-      expect(chips.map(text)).toEqual(['誤り手数料']);
+      // 状態と欄の名前の間に区切り「 · 」（#377 のデザインレビュー 2。全画面共通の札の文字）
+      expect(chips.map(text)).toEqual(['誤り · 手数料']);
       ((chips[0] as El).props.onClick as () => void)();
       expect(opened).toEqual([{ kind: 'fields', focus: 'feeYen' }]);
     });

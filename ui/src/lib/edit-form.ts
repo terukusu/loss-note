@@ -29,7 +29,12 @@ import type {
   TradeRecord,
   TradeSnapshot,
 } from '../../../core/record';
-import { accountIdOf, feesTotalYen, isPendingReview } from '../../../core/record';
+import {
+  accountIdOf,
+  feesTotalYen,
+  isPendingReview,
+  lacksUnderlyingPrice,
+} from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { badgeModel } from './badge';
 import { CHART_SLOTS, CHART_TIMEFRAME_FIELD, type ChartSlot } from './charts';
@@ -81,9 +86,10 @@ export function factsDraftOf(r: StoredRecord, instruments: readonly InstrumentRe
   return {
     ...EMPTY_DRAFT,
     instrumentName: instruments.find((i) => i.id === r.instrumentId)?.name ?? '',
-    side: r.side,
-    entryPrice: formatPlain(e.price),
-    exitPrice: formatPlain(x.price),
+    // 振り返り待ちの足を持つ取引は向き・原資産の価格を持たないことがある（#377・C108）。無ければ空の欄（答えの画面で入れる）
+    side: r.side ?? null,
+    entryPrice: e.price === undefined ? '' : formatPlain(e.price),
+    exitPrice: x.price === undefined ? '' : formatPlain(x.price),
     quantity: formatPlain(e.quantity),
     fxRate: x.fxRate === undefined ? '' : formatPlain(x.fxRate),
     exitTime: toLocalInput(x.time),
@@ -174,6 +180,8 @@ export function editContext(
       snapshot: t.snapshot,
       ...(t.record.legs === undefined ? {} : { legs: t.record.legs }),
     },
+    // 原資産の価格の無い振り返り待ち（#377・C108）: 答えの画面の欄の名前を詳細と同じ「イン（原資産）」「決済（原資産）」に
+    ...(lacksUnderlyingPrice(t.record) ? { underlyingAsk: true } : {}),
   };
 }
 

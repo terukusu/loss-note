@@ -3,7 +3,12 @@
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import { factPnlYen } from '../../core/pending-facts';
-import type { StoredTrade, TradeRecord } from '../../core/record';
+import type {
+  InstrumentRecord,
+  PendingTradeRecord,
+  StoredTrade,
+  TradeRecord,
+} from '../../core/record';
 import {
   ANSWER_DELETED,
   ANSWER_MULTI,
@@ -431,5 +436,168 @@ describe('上の帯の題（デザインレビュー 8）', () => {
       title: 'US30 · L',
       sub: '1 / 4 件',
     });
+  });
+});
+
+// ── 原資産の価格の無い振り返り待ち（#377・設計書 C108・AC-12・AC-14 の自動の部分）。共有の fixture の noUnderlying ──
+
+const NU_FIXTURE = (
+  JSON.parse(
+    (
+      globalThis as unknown as {
+        process: {
+          getBuiltinModule(id: 'node:fs'): { readFileSync(p: URL, enc: 'utf8'): string };
+        };
+      }
+    ).process
+      .getBuiltinModule('node:fs')
+      .readFileSync(new URL('../fixtures/records/pending-review.json', import.meta.url), 'utf8'),
+  ) as {
+    noUnderlying: { body: PendingTradeRecord; snapshot: StoredTrade['snapshot'] };
+  }
+).noUnderlying;
+const OPT_K: InstrumentRecord = {
+  ...US30,
+  id: 'inst-qrv',
+  name: '架空指数QRVオプション',
+  underlying: 'QRV',
+  productForm: 'option',
+  priceCurrency: 'JPY',
+  multiplier: 1000,
+};
+const nuTrade = (record: PendingTradeRecord): StoredTrade => ({
+  id: 'nu',
+  schemaVersion: 3,
+  createdAt: 1,
+  updatedAt: 1,
+  snapshot: NU_FIXTURE.snapshot,
+  record: { ...record, instrumentId: OPT_K.id },
+});
+
+async function openNu(t: StoredTrade) {
+  const fake = createFakeApi({
+    trades: [t],
+    instruments: [OPT_K],
+    accounts: [defaultAccount(1_000_000)],
+  });
+  const c = createEditController({
+    api: fake.api,
+    id: t.id,
+    mode: 'answer',
+    prepare: async () => ({ ok: false, reason: 'decode' }) as never,
+    preview: async () => {
+      throw new Error('使わない');
+    },
+  });
+  await c.load();
+  return c;
+}
+
+const cls = (e: El) => String(e.props.class ?? '').split(' ');
+/** 要素の祖先の並び（木の上から） */
+function pathTo(nodes: Node[], id: string, up: El[] = []): El[] | null {
+  for (const n of nodes) {
+    if (typeof n === 'string') continue;
+    if (n.props.id === id) return [...up, n];
+    const found = pathTo(n.children, id, [...up, n]);
+    if (found) return found;
+  }
+  return null;
+}
+
+describe('#377 原資産の価格の無い振り返り待ちの答えの画面', () => {
+  const T = nuTrade(NU_FIXTURE.body);
+
+  it('原資産の 2 欄は LC の枠の LC の上に 1 回だけ（取引の欄のシートの中に無い）・空・ラベルは記録する画面と同じ', async () => {
+    const c = await openNu(T);
+    const tree = view(c.getState());
+    for (const id of ['record-entry', 'record-exit']) {
+      expect(
+        all(tree, (e) => e.props.id === id),
+        id,
+      ).toHaveLength(1);
+      const path = pathTo(tree, id) ?? [];
+      expect(
+        path.some((e) => cls(e).includes('record__lc')),
+        id,
+      ).toBe(true);
+      expect(
+        path.some((e) => cls(e).includes('record__sheetbody')),
+        id,
+      ).toBe(false);
+      expect((byId(tree, id) as El).props.value).toBe('');
+    }
+    const lcBox = all(tree, (e) => cls(e).includes('record__lc'))[0] as El;
+    const order = all([lcBox], (e) => typeof e.props.id === 'string').map((e) => e.props.id);
+    expect(order.indexOf('record-entry')).toBeLessThan(order.indexOf('record-exit'));
+    expect(order.indexOf('record-exit')).toBeLessThan(order.indexOf('record-lc'));
+    const s = text(lcBox);
+    // 欄の名前は詳細の表と同じ「イン（原資産）」「決済（原資産）」（#377 のデザインレビュー 3）
+    expect(s).toContain('イン（原資産）');
+    expect(s).toContain('決済（原資産）');
+    // 決定キー: 原資産（建てた）→ 原資産（決済）→ LC
+    expect((byId(tree, 'record-entry') as El).props.enterKeyHint).toBe('next');
+    expect((byId(tree, 'record-exit') as El).props.enterKeyHint).toBe('next');
+  });
+
+  it('チャートは LC の枠の後ろ（原資産の 2 欄と LC を最初の画面に入れる。価格のある振り返り待ちは今どおり前）', async () => {
+    const orderOf = (tree: ReturnType<typeof view>) =>
+      all(tree, (e) => {
+        const c = cls(e);
+        return c.includes('rcharts') || c.includes('record__lc');
+      }).map((e) => (cls(e).includes('rcharts') ? 'charts' : 'lc'));
+    expect(orderOf(view((await openNu(T)).getState()))).toEqual(['lc', 'charts']);
+  });
+
+  it('L / S は原資産の 2 欄の後ろ（LC の前。自動の向きが出ないと後から出るので 2 欄を下へずらさない。コードレビュー 2）', async () => {
+    const c = await openNu(T);
+    const s = c.getState();
+    // 自動の向きが出ない形（askSide）を読み取りの結果に置いて描く
+    const opt = s.read.option as NonNullable<typeof s.read.option>;
+    const asked = { ...s, read: { ...s.read, option: { ...opt, askSide: true } } } as typeof s;
+    const lcBox = all(view(asked), (e) => cls(e).includes('record__lc'))[0] as El;
+    const ids = all([lcBox], (e) => typeof e.props.id === 'string').map((e) => e.props.id);
+    expect(ids).toContain('record-side');
+    expect(ids.indexOf('record-exit')).toBeLessThan(ids.indexOf('record-side'));
+    expect(ids.indexOf('record-side')).toBeLessThan(ids.indexOf('record-lc'));
+  });
+
+  it('押した後（attempted）: 2 欄に「入力してください」', async () => {
+    const c = await openNu(T);
+    const tree = view(c.getState(), { attempted: true });
+    const lcBox = all(tree, (e) => cls(e).includes('record__lc'))[0] as El;
+    expect(text(lcBox).split('入力してください').length - 1).toBeGreaterThanOrEqual(2);
+  });
+
+  it('KEEP-3: 原資産の価格のある振り返り待ち（足あり・足なし）は今のまま（LC の枠に原資産の欄が無い）', async () => {
+    const priced = nuTrade({
+      ...NU_FIXTURE.body,
+      side: 'L',
+      entries: [{ ...NU_FIXTURE.body.entries[0], price: 37_000 }],
+      exit: { ...NU_FIXTURE.body.exit, price: 36_800 },
+    });
+    for (const t of [priced]) {
+      const tree = view((await openNu(t)).getState());
+      const lcBox = all(tree, (e) => cls(e).includes('record__lc'))[0] as El;
+      expect(all([lcBox], (e) => e.props.id === 'record-entry')).toEqual([]);
+    }
+    const { c } = await open(P_LOSS);
+    const lcBox = all(view(c.getState()), (e) => cls(e).includes('record__lc'))[0] as El;
+    expect(all([lcBox], (e) => e.props.id === 'record-entry')).toEqual([]);
+  });
+
+  it('明細の損益の無い取引: 原資産が空の間も要約の損益は保存済みの事実の値（足の合計）', async () => {
+    const { statementPnlYen: _s, ...noStatement } = NU_FIXTURE.body;
+    const t = nuTrade(noStatement as PendingTradeRecord);
+    const c = await openNu(t);
+    const pnl = answerFactPnl(c);
+    expect(pnl).toBe(factPnlYen(t));
+    expect(pnl).toBeDefined();
+  });
+
+  it('題は銘柄の名前だけ・下の行は進み具合だけ（向きの文字なし）', async () => {
+    const c = await openNu(T);
+    const h = answerHeading(c.getState().trade, [OPT_K], '1 / 3 件');
+    expect([h.title, h.sub]).toEqual(['架空指数QRVオプション', '1 / 3 件']);
   });
 });

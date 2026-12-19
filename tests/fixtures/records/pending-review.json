@@ -865,5 +865,278 @@
       "fees": [],
       "instrumentId": "INSTRUMENT"
     }
+  },
+  "noUnderlying": {
+    "instrument": {
+      "name": "架空指数QRVオプション",
+      "underlying": "QRV",
+      "underlyingKind": "index",
+      "productForm": "option",
+      "priceCurrency": "JPY",
+      "multiplier": 1000,
+      "quantityStep": 1
+    },
+    "body": {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "quantity": 1,
+          "time": 1796086800000
+        }
+      ],
+      "exit": {
+        "time": 1796878800000,
+        "orderType": "limit",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 58000,
+      "fees": [
+        {
+          "amountYen": 2000
+        }
+      ],
+      "legs": [
+        {
+          "id": "l1",
+          "optionType": "P",
+          "contractMonth": "2027-01",
+          "strike": 36000,
+          "side": "sell",
+          "quantity": 2,
+          "entry": {
+            "price": 120,
+            "time": 1796086800000
+          },
+          "exit": {
+            "price": 50,
+            "time": 1796878800000,
+            "kind": "closed"
+          }
+        },
+        {
+          "id": "l2",
+          "optionType": "P",
+          "contractMonth": "2027-01",
+          "strike": 35000,
+          "side": "buy",
+          "quantity": 2,
+          "entry": {
+            "price": 60,
+            "time": 1796086800000
+          },
+          "exit": {
+            "price": 20,
+            "time": 1796878800000,
+            "kind": "closed"
+          }
+        }
+      ]
+    },
+    "snapshot": {
+      "instrument": {
+        "multiplier": 1000,
+        "quantityStep": 1,
+        "priceCurrency": "JPY",
+        "underlyingKind": "index",
+        "productForm": "option"
+      },
+      "capitalYen": 1000000,
+      "riskTolerancePct": 1,
+      "accountCurrency": "JPY"
+    },
+    "invalid": [
+      {
+        "name": "notPending",
+        "body": {
+          "status": "closed",
+          "source": "statement",
+          "instrumentId": "INSTRUMENT",
+          "lcBasis": "chart",
+          "stopOrderPlaced": "unanswered",
+          "entries": [
+            {
+              "quantity": 1,
+              "time": 1796086800000
+            }
+          ],
+          "exit": {
+            "time": 1796878800000,
+            "orderType": "limit",
+            "reason": "other",
+            "gapSlip": "unanswered"
+          },
+          "statementPnlYen": 58000,
+          "fees": [
+            {
+              "amountYen": 2000
+            }
+          ],
+          "legs": [
+            {
+              "id": "l1",
+              "optionType": "P",
+              "contractMonth": "2027-01",
+              "strike": 36000,
+              "side": "sell",
+              "quantity": 2,
+              "entry": {
+                "price": 120,
+                "time": 1796086800000
+              },
+              "exit": {
+                "price": 50,
+                "time": 1796878800000,
+                "kind": "closed"
+              }
+            },
+            {
+              "id": "l2",
+              "optionType": "P",
+              "contractMonth": "2027-01",
+              "strike": 35000,
+              "side": "buy",
+              "quantity": 2,
+              "entry": {
+                "price": 60,
+                "time": 1796086800000
+              },
+              "exit": {
+                "price": 20,
+                "time": 1796878800000,
+                "kind": "closed"
+              }
+            }
+          ]
+        },
+        "issues": [
+          {
+            "field": "side",
+            "kind": "required"
+          },
+          {
+            "field": "entries[0].price",
+            "kind": "required"
+          },
+          {
+            "field": "exit.price",
+            "kind": "required"
+          }
+        ]
+      },
+      {
+        "name": "noLegs",
+        "body": {
+          "status": "closed",
+          "source": "statement",
+          "pendingReview": true,
+          "instrumentId": "INSTRUMENT",
+          "lcBasis": "chart",
+          "stopOrderPlaced": "unanswered",
+          "entries": [
+            {
+              "quantity": 1,
+              "time": 1796086800000
+            }
+          ],
+          "exit": {
+            "time": 1796878800000,
+            "orderType": "limit",
+            "reason": "other",
+            "gapSlip": "unanswered"
+          },
+          "statementPnlYen": 58000,
+          "fees": [
+            {
+              "amountYen": 2000
+            }
+          ]
+        },
+        "issues": [
+          {
+            "field": "side",
+            "kind": "required"
+          },
+          {
+            "field": "entries[0].price",
+            "kind": "required"
+          },
+          {
+            "field": "exit.price",
+            "kind": "required"
+          }
+        ]
+      }
+    ],
+    "factEdit": {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "quantity": 1,
+          "time": 1796086800000,
+          "price": 37000
+        }
+      ],
+      "exit": {
+        "time": 1796878800000,
+        "orderType": "limit",
+        "reason": "other",
+        "gapSlip": "unanswered",
+        "price": 36800
+      },
+      "statementPnlYen": 58000,
+      "fees": [
+        {
+          "amountYen": 2000
+        }
+      ],
+      "legs": [
+        {
+          "id": "l1",
+          "optionType": "P",
+          "contractMonth": "2027-01",
+          "strike": 36000,
+          "side": "sell",
+          "quantity": 2,
+          "entry": {
+            "price": 120,
+            "time": 1796086800000
+          },
+          "exit": {
+            "price": 50,
+            "time": 1796878800000,
+            "kind": "closed"
+          }
+        },
+        {
+          "id": "l2",
+          "optionType": "P",
+          "contractMonth": "2027-01",
+          "strike": 35000,
+          "side": "buy",
+          "quantity": 2,
+          "entry": {
+            "price": 60,
+            "time": 1796086800000
+          },
+          "exit": {
+            "price": 20,
+            "time": 1796878800000,
+            "kind": "closed"
+          }
+        }
+      ]
+    },
+    "pnlYen": 58000
   }
 }

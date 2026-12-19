@@ -257,7 +257,7 @@ export function CompactTradeRow({ row, now }: { readonly row: TradeRow; readonly
       <span class="homerow__main">
         <span class="homerow__title">
           <span class="homerow__name">{row.instrumentName}</span>
-          <span class="homerow__side">{row.sideText}</span>
+          {row.sideText !== '' ? <span class="homerow__side">{row.sideText}</span> : null}
           {row.groupMark !== undefined ? <span class="homerow__side">{row.groupMark}</span> : null}
         </span>
         {/* 2 行目「判定の名前 · 日付 · 口座」。区切りの「 · 」は後ろの塊の頭（折れても行末に残さない）。口座の名前だけを「…」で

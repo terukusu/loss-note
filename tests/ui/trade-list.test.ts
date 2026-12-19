@@ -24,7 +24,8 @@ const local = (y: number, m: number, d: number, h = 12, min = 0) =>
 const at = (t: StoredTrade, id: string, ms: number): StoredTrade => ({
   ...t,
   id,
-  record: { ...t.record, exit: { ...t.record.exit, time: ms } },
+  // 向き・原資産の価格を持たない振り返り待ち（#377）と答えのある取引の和の型なので、広げた後を記録の型に戻す
+  record: { ...t.record, exit: { ...t.record.exit, time: ms } } as StoredTrade['record'],
 });
 
 const rowsOf = (ts: readonly StoredTrade[], hidden: ReadonlySet<string> = new Set()) =>

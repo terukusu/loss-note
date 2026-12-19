@@ -31,6 +31,9 @@ interface PendingFixture {
   }[];
 }
 const PR = load<PendingFixture>('pending-review.json');
+const NU = load<{
+  noUnderlying: { body: PendingTradeRecord; snapshot: TradeSnapshot; factEdit: PendingTradeRecord };
+}>('pending-review.json').noUnderlying;
 
 function pending(name: string) {
   const p = PR.pending.find((x) => x.name === name);
@@ -103,6 +106,26 @@ describe('例: #363 の E1・E4・E12（手計算）', () => {
       source: 'expiry',
       reason: expect.any(String),
     });
+  });
+});
+
+describe('#377 向き・原資産の価格の無い振り返り待ち（C108。fixture の noUnderlying）', () => {
+  const nu = { record: NU.body, snapshot: NU.snapshot };
+  it('損益は明細の損益 +58,000（足の合計 (120 − 50) × 2 − (60 − 20) × 2 = 60 × 乗数 1,000 = 60,000 から手数料を引いた明細の値）', () => {
+    expect(factPnlYen(nu)).toBe(58_000);
+  });
+  it('明細の損益が無ければ足の合計（原資産の価格を使わない）= 60 × 1,000 = +60,000', () => {
+    const { statementPnlYen: _s, ...rest } = NU.body;
+    expect(factPnlYen({ record: rest as PendingTradeRecord, snapshot: NU.snapshot })).toBe(60_000);
+  });
+  it('向きは出さない（建てたときの原資産が無い）', () => {
+    expect(factDirection(nu)).toBeUndefined();
+  });
+  it('原資産の価格を足した後（向きなし）: 損益は同じ・向きは Δ か満期の目線（保存した向きに戻るなら無し）', () => {
+    const priced = { record: NU.factEdit, snapshot: NU.snapshot };
+    expect(factPnlYen(priced)).toBe(58_000);
+    const d = factDirection(priced);
+    if (d?.kind === 'view') expect(d.source).not.toBe('chosen');
   });
 });
 

@@ -18,6 +18,9 @@ import {
   fakeTrade,
   GROUP_TRADES,
   GROUP_X_G2,
+  PENDING_MANY_ENTRIES,
+  PENDING_TRADES,
+  REVIEW_S1,
   waitSaved,
 } from '../fixtures.mjs';
 import { accountsGroup, chartsGroup, fxGroup, pagesGroup, zoomPagesGroup } from '../groups.mjs';
@@ -1007,6 +1010,158 @@ export async function flows(kit) {
       await c.close();
     }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（相手を選ぶシート・まとまりの画面・直すシート・メンバーの詳細・一覧）・結ぶとまとまりの画面・解いて [元に戻す] で結び直す`;
+  });
+
+  // PR369（#369・設計書 C105・9.2）: 振り返り待ちの見え方。取引の一覧の行（判定の名前の場所に「振り返り待ち」・R とリスクの段が無い・
+  // 月の見出しの「振り返り待ち N」）、詳細（判定のカードの代わりの「振り返り待ち」のカード・R / 損益 / 物差し / 答えの札 / 「なぜ」の
+  // カードが無い）、ホームの直近の取引（「振り返り待ち · 日付」）、振り返りのタブの 1 行「振り返り待ち 2 件は数えていません」。
+  // 幅 360 / 390 × ダーク / ライトで横スクロール 0・当たり 44px 未満 0・はみ出し 0・ページのエラー 0。--shots は 390×844 のダークと
+  // ライトを撮る（pr369-list・pr369-detail・pr369-home・pr369-review）
+  await check('PR369', async () => {
+    const seen = [];
+    const { c, p, errors } = await recordContext({
+      trades: [...REVIEW_S1, ...PENDING_TRADES, PENDING_MANY_ENTRIES],
+    });
+    const look = async (what, w) => {
+      await settle(p);
+      const m = await measure(p, w === 360, TAP);
+      const bad = [
+        ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+        ...m.small.map((x) => `当たり<44 ${x}`),
+        ...m.clipped.map((x) => `はみ出し ${x}`),
+      ];
+      if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+      seen.push(what);
+    };
+    const shot = async (slug, w, h, theme) => {
+      if (!opts.shots || w !== 390) return;
+      await p.screenshot({
+        path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`),
+        fullPage: true,
+      });
+    };
+    const text = async (sel) => ((await p.locator(sel).first().textContent()) ?? '').trim();
+    const titleX = [];
+    const titleCenter = () =>
+      p.evaluate(() => {
+        const r = document
+          .querySelector('main .appbar__title, .appbar__title')
+          ?.getBoundingClientRect();
+        if (!r) return -1;
+        // 題の文字の幅（中央寄せの文字の真ん中）を Range で測る
+        const el = document.querySelector('main .appbar__title, .appbar__title');
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const t = range.getBoundingClientRect();
+        return Math.round(t.left + t.width / 2);
+      });
+    try {
+      for (const [w, h] of [
+        [360, 780],
+        [390, 844],
+      ]) {
+        for (const theme of THEMES) {
+          await p.setViewportSize({ width: w, height: h });
+          const setTheme = () =>
+            p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+          const tag = `${w} ${theme}`;
+          // 取引の一覧
+          await p.goto(`${base}/trades`);
+          await waitReady(p, '取引');
+          await setTheme();
+          const row = p.locator('a.traderow[href="/trades/px-1"]');
+          await row.waitFor({ timeout: 15000 });
+          expectEq(
+            (await row.textContent())?.includes('振り返り待ち'),
+            true,
+            `${tag} 一覧の行の名前`,
+          );
+          expectEq(
+            await row
+              .locator('.traderow__nums:not(.traderow__nums--empty), .traderow__r, .traderow__risk')
+              .count(),
+            0,
+            `${tag} 一覧の行の R とリスク`,
+          );
+          // 月の見出しの数（今日が 1 日なら 2 件が 2 つの月に分かれるので、月ごとの数の合計で見る）
+          const sums = await p.locator('.tradelist-month__sum').allTextContents();
+          const pend = sums.reduce((n, t) => n + Number(/振り返り待ち (\d+)/.exec(t)?.[1] ?? 0), 0);
+          expectEq(pend, 3, `${tag} 月の見出しの振り返り待ち`);
+          await look(`${tag} 一覧`, w);
+          await shot('pr369-list', w, h, theme);
+          // 詳細（明細の損益なしの S = 勝ちの側。1 画面目に損益が出ない）
+          for (const tid of ['px-1', 'px-2', 'px-3']) {
+            await p.goto(`${base}/trades/${tid}`);
+            await waitDetail(p);
+            await setTheme();
+            await p.locator('main .pendingcard').waitFor({ timeout: 15000 });
+            expectEq(
+              await text('main .pendingcard h2'),
+              '振り返り待ち',
+              `${tag} ${tid} カードの名前`,
+            );
+            for (const sel of [
+              '.gpicto',
+              '.ruler',
+              '.taps__picto',
+              '.dwhy',
+              '.verdict__stats:not(.pendingcard__facts)',
+              '.verdict__account',
+            ])
+              expectEq(await p.locator(`main ${sel}`).count(), 0, `${tag} ${tid} ${sel}`);
+            expectEq(
+              (await p.locator('main .detail').first().textContent())?.includes('+5,000'),
+              false,
+              `${tag} ${tid} 損益`,
+            );
+            expectEq(
+              await p.locator('main .pendingcard .pendingcard__ask').count(),
+              3,
+              `${tag} ${tid} まだ答えていない欄の札`,
+            );
+            // 上の帯の題の位置（デザインレビュー 6）: ［編集］ の無い振り返り待ちでも、答えのある詳細と同じ真ん中（左右の列は同じ幅）
+            titleX.push(await titleCenter());
+            await look(`${tag} 詳細 ${tid}`, w);
+            if (tid === 'px-2') await shot('pr369-detail', w, h, theme);
+            if (tid === 'px-3') await shot('pr369-detail-many', w, h, theme);
+          }
+          await p.goto(`${base}/trades/rv-1`);
+          await waitDetail(p);
+          const answeredX = await titleCenter();
+          for (const x of titleX.splice(0))
+            expectEq(
+              Math.abs(x - answeredX) <= 1,
+              true,
+              `${tag} 上の帯の題の真ん中 ${x} / ${answeredX}`,
+            );
+          // ホームの直近の取引
+          await p.goto(`${base}/`);
+          await waitReady(p, 'ホーム');
+          await setTheme();
+          await p
+            .locator('.homerow', { hasText: '振り返り待ち · ' })
+            .first()
+            .waitFor({ timeout: 15000 });
+          await look(`${tag} ホーム`, w);
+          await shot('pr369-home', w, h, theme);
+          // 振り返りのタブ（直近 7 日）
+          await p.goto(`${base}/review?period=7d`);
+          await p.locator('main .review__pending').waitFor({ timeout: 15000 });
+          await setTheme();
+          expectEq(
+            await text('main .review__pending'),
+            '振り返り待ち 2 件は数えていません',
+            `${tag} 振り返りの 1 行`,
+          );
+          await look(`${tag} 振り返り`, w);
+          await shot('pr369-review', w, h, theme);
+        }
+      }
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一覧の行と月の見出し・詳細のカード（R・物差し・答えの札・なぜのカードなし）・ホームの行・振り返りの 1 行）`;
   });
 
   // BK326（#326・規則 B2。ui-guidelines 9.7 の 4）: 1 つ下と同じ行き先へは積まずに戻る。一覧 → メンバーの取引 a → まとまり g →

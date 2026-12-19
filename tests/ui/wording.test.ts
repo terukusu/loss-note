@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import guide from '../../docs/ui-guidelines.md?raw';
 import { LC_MOVE_HINT } from '../../ui/src/components/TradeFields';
+import { PENDING_LABEL } from '../../ui/src/lib/badge';
 import { CHART_SLOT_TEXT } from '../../ui/src/lib/charts';
 import { formatHolding } from '../../ui/src/lib/datetime';
 import { TOAST_TEXT } from '../../ui/src/lib/deletions';
@@ -176,6 +177,8 @@ function resolve(id: string): string | undefined {
       return FIELDS_SHEET_TITLE;
     case 'EDIT_PART_TITLE':
       return pick(EDIT_PART_TITLE) as string | undefined;
+    case 'PENDING_LABEL':
+      return PENDING_LABEL;
     case 'ROUTE_TITLE':
       return key === 'tradeEdit'
         ? titleOf({ name: 'tradeEdit', id: 'x' }).replace(/ — .*$/, '')

@@ -716,6 +716,10 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       if (ts.some((t) => t.positionGroupId !== undefined && t.positionGroupId !== gid)) {
         return json(409, { error: 'conflict', reason: 'inOtherGroup' });
       }
+      // 振り返り待ちの取引はメンバーにできない（API と同じ順: inOtherGroup の後。#363・ADR-0032 の決定 10）
+      if (ts.some((t) => (t.record as { pendingReview?: unknown }).pendingReview === true)) {
+        return json(409, { error: 'conflict', reason: 'pendingReview' });
+      }
       const mainSides = new Set(
         ts.filter((_, i) => members[i]?.role === 'main').map((t) => t.record.side),
       );

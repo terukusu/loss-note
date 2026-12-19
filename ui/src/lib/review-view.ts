@@ -25,6 +25,7 @@ import { summarize } from './record-form';
 import type { ReviewState } from './review-controller';
 import {
   type GroupSource,
+  pendingCountOf,
   type ReviewUnit,
   reviewUnits,
   unitExitTime,
@@ -38,6 +39,9 @@ export const REVIEW_TITLE = '規律の振り返り';
 export const REVIEW_EMPTY = 'この期間に決済した取引はありません';
 export const REVIEW_ONLY_IMPORTS =
   'この期間の取引は取り込んだものだけです。上の切り替えで含められます';
+/** 期間の取引が振り返り待ちだけ（数える取引も取り込んだ取引も 0 件）のときの空の文（#369・C105） */
+export const REVIEW_ONLY_PENDING =
+  'この期間の取引は振り返り待ちだけです。LC と 2 つの質問に答えると数えます';
 export const NO_CURVE = 'R が出る取引がありません';
 /** 見出しが「崩れなし」と言うので、ここは線が 1 本に見える理由だけ（C70・#254） */
 export const NO_GAP = '2 本の線は重なっています';
@@ -138,6 +142,11 @@ export interface ReviewModel {
   } | null;
   /** 「取り込んだ取引 2 件は集計に含めていません」（含めていないときだけ） */
   readonly importsNote: string | null;
+  /**
+   * 「振り返り待ち 2 件は数えていません」（期間に振り返り待ちがあるときだけ。#369・C105）。数字（review の中身）は振り返り待ちを
+   * 数えない。reviewModel は null のまま（数字だけの形）で、画面の形は withPending が足す
+   */
+  readonly pendingNote: string | null;
   /** 件数の上限で先頭の分だけ集計した（C44） */
   readonly truncatedText: string | null;
   /** 「危ない勝ち 1 件 +0.5R は運です」 */
@@ -314,6 +323,7 @@ export function reviewModel(
           }
         : null,
     importsNote,
+    pendingNote: null,
     truncatedText: opts.truncated ? TRUNCATED : null,
     luckText:
       v.luck.count > 0 ? `危ない勝ち ${v.luck.count} 件 ${formatR(v.luck.r)} は運です` : null,
@@ -335,6 +345,34 @@ export function reviewModel(
   };
 }
 
+/** 「振り返り待ち 2 件は数えていません」（0 件なら null） */
+export function pendingNoteText(count: number): string | null {
+  return count > 0 ? `振り返り待ち ${count} 件は数えていません` : null;
+}
+
+/**
+ * 振り返りの表示に、期間の振り返り待ち（#363・C104）の 1 行と空の文を足す（#369・C105）。数字（review・曲線・内訳・指標）は
+ * 変えない。振り返り待ちだけの期間（数える取引も取り込んだ取引も 0 件）は空の文を REVIEW_ONLY_PENDING に（取り込みだけの期間は
+ * 今の REVIEW_ONLY_IMPORTS を先に）。件数は消した印を除き、範囲で絞り、取り込みの切り替えによらない
+ */
+export function withPending(
+  m: ReviewModel,
+  trades: readonly StoredTrade[],
+  opts: {
+    readonly hidden: ReadonlySet<string>;
+    readonly range?: { readonly from: number; readonly to: number } | undefined;
+  },
+): ReviewModel {
+  const count = pendingCountOf(trades, opts);
+  if (count === 0) return m;
+  const onlyPending = m.review.total === 0 && m.review.excludedImports === 0;
+  return {
+    ...m,
+    pendingNote: pendingNoteText(count),
+    ...(onlyPending ? { emptyText: REVIEW_ONLY_PENDING } : {}),
+  };
+}
+
 /**
  * 画面の状態 → 振り返りの表示（読み終えた範囲が今の期間の範囲と同じときだけ。期間を変えた直後の 1 回の描画で、前の期間の
  * 件数を新しい範囲の行に出さない・読み上げない）。null = まだ出さない（読み込み中として扱う）
@@ -351,13 +389,14 @@ export function reviewModelFor(
 ): ReviewModel | null {
   if (state.phase !== 'ready' || !range.ok) return null;
   if (state.range.from !== range.from || state.range.to !== range.to) return null;
-  return reviewModel(state.trades, {
+  const m = reviewModel(state.trades, {
     ...opts,
     range: state.range,
     truncated: state.truncated,
     groups: state.groups,
     groupMembers: state.groupMembers,
   });
+  return withPending(m, state.trades, { hidden: opts.hidden, range: state.range });
 }
 
 /**

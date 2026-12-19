@@ -85,6 +85,23 @@ export function reviewUnits(
   return out.filter((u) => keep(unitExitTime(u))).sort(newestFirst);
 }
 
+/**
+ * 期間の振り返り待ち（#363・C104）の件数（#369・C105。振り返りのタブと「数で見る」の「振り返り待ち P 件は数えていません」）。
+ * 消した印を除き、range があれば決済の時刻で絞る。取り込みの出どころ・切り替えによらない（取り込みの件数に数えない）
+ */
+export function pendingCountOf(
+  trades: readonly StoredTrade[],
+  opts: {
+    readonly hidden: ReadonlySet<string>;
+    readonly range?: { readonly from: number; readonly to: number } | undefined;
+  },
+): number {
+  const range = opts.range;
+  return visibleTrades(trades, opts.hidden).filter(
+    (t) => isPendingReview(t.record) && (range === undefined || inRange(t.record.exit.time, range)),
+  ).length;
+}
+
 /** 取引の ID → その取引を数えた単位の集計の 1 件の ID（まとまりのメンバーは最初の本玉の ID） */
 export function unitIdsByTrade(units: readonly ReviewUnit[]): Map<string, string> {
   const out = new Map<string, string>();

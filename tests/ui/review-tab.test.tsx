@@ -19,7 +19,7 @@ import {
   REVIEW_LOAD_FAILED,
   type ReviewState,
 } from '../../ui/src/lib/review-controller';
-import { reviewModelFor } from '../../ui/src/lib/review-view';
+import { REVIEW_ONLY_PENDING, reviewModelFor } from '../../ui/src/lib/review-view';
 import { createNavigator, Link, type NavEnv } from '../../ui/src/lib/router';
 import { HOME_LIMIT } from '../../ui/src/lib/trade-pages';
 import { createTradesController, type TradesState } from '../../ui/src/lib/trades-controller';
@@ -28,7 +28,7 @@ import { ReviewTableView, ReviewView } from '../../ui/src/pages/Review';
 import { createFakeApi } from './helpers/fake-api';
 import { closedInfoTip } from './helpers/info-tip';
 import { REVIEW_NOW, S1, S4_IMPORTS } from './helpers/review-examples';
-import { H1, INSTRUMENTS, US30 } from './helpers/trade-examples';
+import { H1, INSTRUMENTS, pendingOf, US30 } from './helpers/trade-examples';
 
 interface El {
   readonly type: string;
@@ -318,6 +318,63 @@ describe('件数が少ない・0 件・期間の誤り', () => {
     const kids = r.children.filter((c): c is El => typeof c !== 'string');
     const bar = kids.findIndex(hasClass('review__period-bar'));
     expect(text(kids[bar + 1] as El)).toContain('開始日は終了日より前にしてください');
+  });
+});
+
+describe('振り返り待ち（#369 の AC-3・AC-7・設計書 C105）', () => {
+  const pend = [pendingOf(S1[0] as StoredTrade, 'p-1'), pendingOf(S1[1] as StoredTrade, 'p-2')];
+  const ready = (trades: readonly StoredTrade[]): ReviewState => ({
+    phase: 'ready',
+    range: R7,
+    trades,
+    truncated: false,
+  });
+
+  it('E14: 振り返りのタブの範囲の行の下に「振り返り待ち 2 件は数えていません」。数字は振り返り待ちを除いた期間と同じ', () => {
+    const r = reviewOf(home(slot(SEVEN, ready([...S1, ...pend]))));
+    expect(text(all([r], hasClass('review__pending')))).toBe('振り返り待ち 2 件は数えていません');
+    const base = reviewOf(home(slot(SEVEN, ready(S1))));
+    expect(all([base], hasClass('review__pending'))).toEqual([]);
+    expect(text(all([r], hasClass('review__costcard')))).toBe(
+      text(all([base], hasClass('review__costcard'))),
+    );
+    expect(text(all([r], hasClass('review__ratecard')))).toBe(
+      text(all([base], hasClass('review__ratecard'))),
+    );
+  });
+
+  it('E16: 振り返り待ちだけの期間は空の文と 1 行', () => {
+    const r = reviewOf(home(slot(SEVEN, ready(pend))));
+    expect(text(r)).toContain(REVIEW_ONLY_PENDING);
+    expect(text(all([r], hasClass('review__pending')))).toBe('振り返り待ち 2 件は数えていません');
+  });
+
+  it('「数で見る」の画面にも同じ 1 行。表に振り返り待ちの行は無い', () => {
+    const t = expand(<ReviewTableView review={slot(SEVEN, ready([...S1, ...pend]))} />);
+    expect(text(all(t, hasClass('review__pending')))).toBe('振り返り待ち 2 件は数えていません');
+    const table = all(t, hasClass('review__table'));
+    const rows = all(table, (e) => e.type === 'tbody').flatMap((b) =>
+      all([b], (e) => e.type === 'tr'),
+    );
+    expect(rows).toHaveLength(6);
+  });
+
+  it('E9: ホームの直近の取引の詰めた行は「振り返り待ち · 日付」・R もリスクも無い', () => {
+    const p = pendingOf(H1[0] as StoredTrade, 'p-h');
+    const homeTree = expand(
+      <HomeView
+        state={tradesReady([p, ...H1.slice(1)])}
+        hidden={NONE}
+        empty={emptyEl}
+        onReload={noop}
+        onRelogin={noop}
+        month={{ state: { phase: 'idle' }, card: null, onReload: noop, onRelogin: noop }}
+        monthHref={reviewHref(monthSelection())}
+      />,
+    );
+    const row = all(homeTree, hasClass('homerow'))[0] as El;
+    expect(text(row)).toContain('振り返り待ち · ');
+    expect(text(row)).not.toMatch(/R|%|判定なし|—/);
   });
 });
 

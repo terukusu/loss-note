@@ -43,7 +43,9 @@ export function TradeRow({
       {...(current ? { 'aria-current': 'true' as const } : {})}
       {...(replace ? { replace: true } : {})}
     >
-      <span class={`traderow__mark traderow__mark--${m.tier}`}>
+      <span
+        class={`traderow__mark traderow__mark--${m.tier}${m.pending ? ' traderow__mark--pending' : ''}`}
+      >
         <Icon name={m.symbol} />
       </span>
       <span class="traderow__main">
@@ -75,7 +77,12 @@ export function TradeRow({
           noteEl
         )}
       </span>
-      {m.noNums ? null : (
+      {m.noNums ? (
+        m.pending ? (
+          // 振り返り待ち（#369）: 数字は出さず、列の幅だけ空けて隣の行の R の縦の並びを保つ（デザインレビュー 5）
+          <span class="traderow__nums traderow__nums--empty" aria-hidden="true" />
+        ) : null
+      ) : (
         <span class="traderow__nums">
           <span
             class={

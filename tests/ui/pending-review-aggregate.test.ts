@@ -180,9 +180,14 @@ describe('性質: 振り返り待ちを混ぜても集計の結果は混ぜる�
           groups: [],
           groupMembers: [],
         });
-        expect(reviewPeriodResult(p, WEEK_RANGE, data(all), env)).toEqual(
-          reviewPeriodResult(p, WEEK_RANGE, data(base), env),
+        // 振り返り待ちの件数 review_pending_count（#369・C105。数えていない件数）だけは足した結果にある。ほかの鍵はすべて同じ
+        const { review_pending_count: _n, ...got } = reviewPeriodResult(
+          p,
+          WEEK_RANGE,
+          data(all),
+          env,
         );
+        expect(got).toEqual(reviewPeriodResult(p, WEEK_RANGE, data(base), env));
       }
     });
   });
@@ -199,8 +204,8 @@ describe('性質: 振り返り待ちを混ぜても集計の結果は混ぜる�
   });
 });
 
-describe('find_trades は一覧と同じに振り返り待ちを「判定なし」の行で残す（見分けは後の Issue）', () => {
-  it('振り返り待ちの行は判定なし・R なし', () => {
+describe('find_trades は振り返り待ちを振り返り待ちと分かる行で残す（#369・C105）', () => {
+  it('振り返り待ちの行は判定なし（grade null）・R なし・印 review_pending・名前「振り返り待ち」', () => {
     if (WEEK_RANGE === null) throw new Error('期間');
     const t = pendingOf(tagged('p1', 6, 'A', -1, []), 'p1');
     expect(isPendingReview(t.record)).toBe(true);
@@ -214,6 +219,8 @@ describe('find_trades は一覧と同じに振り返り待ちを「判定なし�
     const row = got.trades.find((x) => x.id === 'p1');
     expect(row?.grade).toBeNull();
     expect(row?.r).toBeNull();
+    expect(row?.review_pending).toBe(true);
+    expect(row?.grade_name).toBe('振り返り待ち');
   });
 });
 

@@ -23,6 +23,7 @@ import { CurveLegend, DisciplineCurve } from './DisciplineCurve';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { TierNum } from './Num';
+import { PendingLine } from './PendingCard';
 import { PeriodSegment, PeriodSheet, type PeriodSheetSlot } from './PeriodPicker';
 import { StreakCard } from './StreakCard';
 import { NextCard, WhyCard } from './WhyCard';
@@ -103,6 +104,8 @@ export function ReviewSection(p: ReviewSlot) {
       {m?.imports ? (
         <ChangeLine text={m.imports.stateText} onChange={() => p.period.onOpen('change')} />
       ) : null}
+      {/* 数えていない振り返り待ちの件数（#369・C105。押せない 1 行。埋める入口はホームに置く） */}
+      {m?.pendingNote ? <PendingLine text={m.pendingNote} /> : null}
       {m?.truncatedText ? <p class="review__note">{m.truncatedText}</p> : null}
       <ReviewBody {...p} />
       {p.tail}

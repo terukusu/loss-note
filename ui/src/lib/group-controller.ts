@@ -52,6 +52,8 @@ export const GROUP_SAVE_FAILED = '保存できませんでした。もう一度�
 export const GROUP_NETWORK_FAILED = '通信できませんでした。もう一度押してください。';
 export const GROUP_IN_OTHER =
   'ほかの両建てのまとまりに入っている取引があります。画面を再読み込みしてから変更してください。';
+/** 振り返り待ち（#363・C104）の取引を結ぼうとした 409 pendingReview（#369・C105。候補から外す守りを擦り抜けたとき） */
+export const GROUP_PENDING = '振り返り待ちの取引は、LC と 2 つの質問に答えてから両建てに結べます。';
 export const GROUP_GONE =
   '選んだ取引が見つかりません（削除された可能性があります）。選択を変更してください。';
 /** まとまりの画面の書き（直す・解く）の 404（ほかのタブ・端末で解かれた） */
@@ -130,7 +132,11 @@ async function writeError(
 ): Promise<string> {
   if (kind === 'auth') return AUTH_EXPIRED;
   if (kind === 'network') return GROUP_NETWORK_FAILED;
-  if (res?.status === 409 && (await conflictReason(res)) === 'inOtherGroup') return GROUP_IN_OTHER;
+  if (res?.status === 409) {
+    const reason = await conflictReason(res);
+    if (reason === 'inOtherGroup') return GROUP_IN_OTHER;
+    if (reason === 'pendingReview') return GROUP_PENDING;
+  }
   if (res?.status === 404) return gone;
   if (res?.status === 400) return GROUP_SHAPE;
   return GROUP_SAVE_FAILED;

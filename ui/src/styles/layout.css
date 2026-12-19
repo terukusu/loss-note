@@ -288,6 +288,12 @@ body:has(.shell--bare) {
   padding-inline-end: calc(var(--gutter) - var(--sp-2));
 }
 
+/* 押せる操作の無い場所に、同じ幅だけを取る見えない置き場（振り返り待ちの詳細の ［編集］ の場所。#369）。押せない・読み上げない */
+.appbar__slot {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* 行き先（縦の形: 下のタブ。56px + 下の安全域。面は端まで、押せるものは安全域の内側） */
 .appnav {
   position: fixed;

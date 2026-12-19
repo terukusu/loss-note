@@ -33,8 +33,9 @@ import { summarize } from '../../ui/src/lib/record-form';
 import { reviewModel } from '../../ui/src/lib/review-view';
 import { CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
 import { INSTRUMENTS as GROUP_INSTRUMENTS, h2, MON } from './helpers/group-examples';
+import { tagged } from './helpers/insight-examples';
 import { exitAt, REVIEW_NOW } from './helpers/review-examples';
-import { INSTRUMENTS } from './helpers/trade-examples';
+import { INSTRUMENTS, pendingOf } from './helpers/trade-examples';
 
 const node = (
   globalThis as unknown as {
@@ -275,13 +276,150 @@ describe('見本 chat-tools.json（AC-2。API の結果の検査・評価の道�
         { name: 'review_period', content: JSON.stringify({ ...cases[0]?.result, capital_yen: 1 }) },
         { name: 'find_trades', content: resultText({ error: 'secret' }) },
         { name: 'trade_detail', content: 'x'.repeat(MAX_RESULT_BYTES + 1) },
+        // 振り返り待ちの印は true だけ（#369。false・1 は断る）
+        {
+          name: 'trade_detail',
+          content: JSON.stringify({ ...cases[3]?.result, review_pending: false }),
+        },
+        {
+          name: 'trade_detail',
+          content: JSON.stringify({ ...cases[3]?.result, review_pending: 1 }),
+        },
+        {
+          name: 'review_period',
+          content: JSON.stringify({ ...cases[0]?.result, review_pending_count: -1 }),
+        },
       ],
     };
-    const json = `${JSON.stringify(built, null, 2)}\n`;
+    const json = `${JSON.stringify({ ...built, pendingCases: pendingCases() }, null, 2)}\n`;
     if (node.env.UPDATE_FIXTURES === '1') fs.writeFileSync(FIXTURE, json);
     expect(JSON.parse(fs.readFileSync(FIXTURE, 'utf8'))).toEqual(JSON.parse(json));
     // 決済の日は端末の時間帯の暦日（exitAt はローカルの 10:00）
     expect(new Date(exitAt(0)).getDate()).toBe(13);
+  });
+});
+
+// ── 振り返り待ち（#369・C105 の例 E21〜E23）。既存の見本の取引（c1〜c7）とは別の合成の取引の組 ──
+const P1 = pendingOf(tagged('p1', 5, 'A', -1, []), 'p1');
+const X1 = tagged('x1', 4, 'none', -1, []);
+const E21 = { trades: [P1, X1], truncated: false, groups: [], groupMembers: [] };
+const E14_TRADES: StoredTrade[] = [
+  tagged('j1', 0, 'A', -1, []),
+  tagged('j2', 1, 'A', -0.8, []),
+  pendingOf(tagged('p2', 1, 'C', -1, []), 'p2'),
+  tagged('j3', 2, 'safeWin', 2, []),
+  tagged('j4', 3, 'B', -1.4, []),
+  tagged('j5', 4, 'C', -1, []),
+  pendingOf(tagged('p3', 6, 'safeWin', 2, []), 'p3'),
+];
+const E23 = { trades: E14_TRADES, truncated: false, groups: [], groupMembers: [] };
+/** 出どころが取り込みの振り返り待ち（#364 の一括の取り込みが作る形）と、取り込みの答えのある取引（phase-4 の N1） */
+const PI1 = pendingOf(tagged('pi1', 3, 'A', -1, [], { source: 'import' }), 'pi1');
+const XI1 = tagged('xi1', 2, 'A', -1, [], { source: 'import' });
+const IMPORTED = { trades: [P1, PI1, XI1], truncated: false, groups: [], groupMembers: [] };
+
+/** 見本の pendingCases（API の test_chat_tools.py が結果の許可リストに通す） */
+function pendingCases() {
+  if (!RANGE) throw new Error('range');
+  return [
+    { name: 'find_trades', input: WEEK, result: findTradesResult(WEEK, RANGE, E21, ENV) },
+    ...(['none', 'pending'] as const).map((grade) => ({
+      name: 'find_trades',
+      input: { ...WEEK, grade },
+      result: findTradesResult({ ...WEEK, grade }, RANGE, E21, ENV),
+    })),
+    { name: 'trade_detail', input: { trade_id: 'p1' }, result: tradeDetailResult(P1, INSTRUMENTS) },
+    { name: 'review_period', input: WEEK, result: reviewPeriodResult(WEEK, RANGE, E23, ENV) },
+    {
+      name: 'find_trades',
+      input: { ...WEEK, grade: 'pending' },
+      result: findTradesResult({ ...WEEK, grade: 'pending' }, RANGE, IMPORTED, ENV),
+    },
+    { name: 'review_period', input: WEEK, result: reviewPeriodResult(WEEK, RANGE, IMPORTED, ENV) },
+  ].map(({ name, input, result }) => ({ name, input, content: resultText(result) }));
+}
+
+describe('AC-10: 振り返り待ちは結果だけで判定なしと区別できる（#369・例 E21〜E23）', () => {
+  if (!RANGE) throw new Error('range');
+  it('E21: 絞り込みなし 2 行・振り返り待ちの行は印つきで判定・R・崩れの文なし。none は計算できない取引だけ、pending は振り返り待ちだけ', () => {
+    const all = findTradesResult(WEEK, RANGE, E21, ENV);
+    expect(all.match_count).toBe(2);
+    const p = all.trades.find((t) => t.id === 'p1');
+    expect(p).toMatchObject({
+      review_pending: true,
+      grade: null,
+      r: null,
+      breach: null,
+      grade_name: '振り返り待ち',
+    });
+    const x = all.trades.find((t) => t.id === 'x1');
+    expect(x?.grade_name).toBe('判定なし');
+    expect(x !== undefined && 'review_pending' in x).toBe(false);
+    const none = findTradesResult({ ...WEEK, grade: 'none' }, RANGE, E21, ENV);
+    expect([none.match_count, none.trades.map((t) => t.id)]).toEqual([1, ['x1']]);
+    const pend = findTradesResult({ ...WEEK, grade: 'pending' }, RANGE, E21, ENV);
+    expect([pend.match_count, pend.trades.map((t) => t.id)]).toEqual([1, ['p1']]);
+    const off = findTradesResult({ ...WEEK, grade: 'off' }, RANGE, E21, ENV);
+    expect(off.match_count).toBe(0);
+    // 札の判定の名前も「振り返り待ち」
+    expect(
+      refsOf('find_trades', JSON.parse(resultText(all))).find((r) => r.id === 'p1')?.gradeName,
+    ).toBe('振り返り待ち');
+  });
+  it('E22: trade_detail は印つき・判定・R・リスク・理由・物差し・答えの札なし。銘柄・向き・決済の日は今どおり', () => {
+    const d = tradeDetailResult(P1, INSTRUMENTS);
+    expect(d).toMatchObject({
+      review_pending: true,
+      grade: null,
+      grade_name: '振り返り待ち',
+      r: null,
+      risk_pct: null,
+      breach: null,
+      reasons: [],
+      ruler: [],
+      taps: [],
+    });
+    const base = tradeDetailResult(tagged('p1', 5, 'A', -1, []), INSTRUMENTS);
+    expect([d.instrument, d.side, d.exit_date]).toEqual([
+      base.instrument,
+      base.side,
+      base.exit_date,
+    ]);
+  });
+  it('E23: review_period は数える件数 5・振り返り待ち 2・計画どおり率 60%・内訳は #363 の E14 と同じ', () => {
+    const v = reviewPeriodResult(WEEK, RANGE, E23, ENV);
+    expect(v.total_count).toBe(5);
+    expect(v.review_pending_count).toBe(2);
+    expect(v.plan_rate_pct).toBe(60);
+    expect(v.grade_counts).toEqual({ A: 2, safeWin: 1, B: 1, riskyWin: 0, C: 1, none: 0 });
+    // 振り返り待ちが無い期間は鍵が無い（答えのある取引だけの結果は今と同じ = KEEP-4）
+    expect('review_pending_count' in reviewPeriodResult(WEEK, RANGE, DATA, ENV)).toBe(false);
+  });
+});
+
+describe('取り込みの振り返り待ち（#369 のレビュー N1）: find_trades と review_period の数え方をそろえる', () => {
+  if (!RANGE) throw new Error('range');
+  it('取り込みの切り替えによらず、振り返り待ちは find_trades に出て、review_period の件数と同じ数', () => {
+    const count = reviewPeriodResult(WEEK, RANGE, IMPORTED, ENV).review_pending_count;
+    expect(count).toBe(2);
+    const pend = findTradesResult({ ...WEEK, grade: 'pending' }, RANGE, IMPORTED, ENV);
+    expect([pend.match_count, pend.trades.map((t) => t.id).sort()]).toEqual([2, ['p1', 'pi1']]);
+    const withImports = findTradesResult(
+      { ...WEEK, grade: 'pending', include_imports: true },
+      RANGE,
+      IMPORTED,
+      ENV,
+    );
+    expect(withImports.match_count).toBe(count);
+    // 取り込みの答えのある取引は今どおり切り替えで落とす（KEEP-4）
+    const all = findTradesResult(WEEK, RANGE, IMPORTED, ENV);
+    expect(all.trades.map((t) => t.id).sort()).toEqual(['p1', 'pi1']);
+    const allIn = findTradesResult({ ...WEEK, include_imports: true }, RANGE, IMPORTED, ENV);
+    expect(allIn.trades.map((t) => t.id).sort()).toEqual(['p1', 'pi1', 'xi1']);
+    expect(
+      reviewPeriodResult({ ...WEEK, include_imports: true }, RANGE, IMPORTED, ENV)
+        .review_pending_count,
+    ).toBe(2);
   });
 });
 

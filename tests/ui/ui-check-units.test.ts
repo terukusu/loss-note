@@ -133,3 +133,32 @@ describe('戻るの仕組みの変更で流す単位（#323）', () => {
     }
   });
 });
+
+describe('振り返り待ちに答えを入れる画面の単位（#370）', () => {
+  it('1 件の画面のパスは answer の単位', () => {
+    expect(unitOfPath('/trades/px-1/answer')).toBe('answer');
+    expect(unitOfPath('/trades/px-1/answer?done=2')).toBe('answer');
+    expect(UNIT_IDS).toContain('answer');
+  });
+
+  it('1 件の画面・列の純関数はその単位とホーム・詳細、編集の画面の部品と記録する画面の部品は answer も', () => {
+    // 横・広いの 2 列は形の単位の FF16（#370 のデザインレビュー 1）
+    expect(unitsForChanges(['ui/src/pages/TradeAnswer.tsx']).units).toEqual([
+      'home',
+      'detail',
+      'answer',
+      'forms',
+    ]);
+    expect(unitsForChanges(['ui/src/lib/answer-queue.ts']).units).toEqual([
+      'home',
+      'detail',
+      'answer',
+      'forms',
+    ]);
+    expect(unitsForChanges(['ui/src/styles/record.css']).units).toContain('forms');
+    expect(unitsForChanges(['ui/src/lib/edit-controller.ts']).units).toContain('answer');
+    expect(unitsForChanges(['ui/src/components/RecordParts.tsx']).units).toContain('answer');
+    expect(unitsForChanges(['ui/src/components/HomeCards.tsx']).units).toEqual(['home', 'answer']);
+    expect(unitsForChanges(['scripts/ui-check/screens/answer.mjs']).units).toEqual(['answer']);
+  });
+});

@@ -353,3 +353,22 @@
 .record--edit .part__title[tabindex="-1"]:focus {
   outline: none;
 }
+
+/* 振り返り待ちのカードと ［答えを入れる］（#370・C106・デザインレビュー 2）: 包み .pendingcard__group が 1 枚のカードの面を持ち、
+   中の振り返り待ちのカードは面・影を持たない。ボタンは状態の 1 行の直下に主の重さ・幅いっぱい */
+.pendingcard__group {
+  display: flex;
+  flex-direction: column;
+}
+
+.pendingcard__group > .pendingcard {
+  padding-bottom: 0;
+  border-radius: var(--radius-lg);
+  background: none;
+  box-shadow: none;
+}
+
+.pendingcard__act {
+  display: flex;
+  padding: var(--sp-4) var(--sp-5) var(--sp-4);
+}

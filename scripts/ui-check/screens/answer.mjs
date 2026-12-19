@@ -1,0 +1,682 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  expectPollAsync,
+  measure,
+  opts,
+  ROOT,
+  settle,
+  setupContext,
+  TAP,
+  THEMES,
+  waitDetail,
+  waitReady,
+} from '../base.mjs';
+import {
+  ACCOUNTS_3_LONG,
+  installFakeApi,
+  PENDING_MANY_ENTRIES,
+  PENDING_TRADES,
+  REVIEW_S1,
+} from '../fixtures.mjs';
+import { backOutOfRecord, seg, toReview } from '../helpers.mjs';
+
+/**
+ * 画面の検査の単位「振り返り待ちに答えを入れる」（#370・設計書 C106・9.2）: ホームの「振り返り待ち N 件」の行 → 1 件の画面
+ * （空の LC・損益の行・判定の 1 行・［保存］）→ 保存の後の心理のシート（下のボタン = 流れの主のボタン「次へ（残り N 件）」/
+ * 「完了」）→ 次の件 → 最後の件の後にホーム。答えの入った取引・ほかの画面で答えが入った取引の 1 行、編集の画面からの付け替え、
+ * 読み込み中・読み込めない状態、保存の後の ✕。幅 360 / 390・横 844×390・広い 1440×900 × ダーク / ライトで横スクロール 0・当たり
+ * 44px 未満 0・はみ出し 0・ページのエラー 0（横・広いの 2 列は形の単位の FF16 も測る）。--shots は 4 つの窓のダークとライトを
+ * 撮る（answer-*。移りの動きが落ち着いてから）
+ */
+export const id = 'answer';
+export const title = '振り返り待ちに答えを入れる';
+
+const SUBMIT = '#answer-submit';
+const NEXT = '#answer-next';
+const SHEET = '#answer-emotion-sheet';
+
+/** 手順（T-A1〜T-A6） */
+export async function flows(kit) {
+  const { browser, base, signedIn, check, expectEq, path } = kit;
+
+  /** 振り返り待ち 2 件（px-1 = L・今日、px-2 = S・昨日）+ 答えの入った取引。窓の大きさ・テーマを決めた文脈 */
+  const context = async (w, h, theme, extra = {}) => {
+    const c = await browser.newContext({
+      viewport: { width: w, height: h },
+      storageState: signedIn,
+      hasTouch: w < 1024,
+    });
+    await setupContext(c, theme);
+    const fake = await installFakeApi(c, {
+      trades: [...REVIEW_S1, ...PENDING_TRADES],
+      ...extra,
+    });
+    const p = await c.newPage();
+    const errors = [];
+    p.on('pageerror', (e) => errors.push(e.message));
+    return { c, p, fake, errors };
+  };
+  const lookOf = (p, seen) => async (what, w) => {
+    await settle(p);
+    const m = await measure(p, w <= 390, TAP);
+    const bad = [
+      ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+      ...m.small.map((x) => `当たり<44 ${x}`),
+      ...m.clipped.map((x) => `はみ出し ${x}`),
+    ];
+    if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+    seen.push(what);
+  };
+  const shotOf = (p) => async (slug, w, h, theme) => {
+    if (!opts.shots) return;
+    // 移りの動き（View Transitions）とスクロールが落ち着いてから撮る（途中の絵を撮らない）
+    await settle(p);
+    await p.screenshot({
+      path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`),
+      fullPage: w < 1024 && w < h,
+    });
+  };
+  /** 横・広いの 2 列: 判定のカードと ［保存］ が欄の右（下の帯が欄に重ならない）・ボタンが窓の中・縦の判定の 1 行を出さない */
+  const twoCol = async (p, tag) => {
+    const g = await p.evaluate(() => {
+      const r = (q) => {
+        const e = document.querySelector(q);
+        if (!e) return null;
+        const b = e.getBoundingClientRect();
+        if (b.width === 0 || b.height === 0 || getComputedStyle(e).display === 'none') return null;
+        return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+      };
+      return {
+        fields: r('form.record--answer > .record__fields'),
+        bar: r('form.record--answer > .record__submit--bar'),
+        card: r('.record__aside .verdict'),
+        submit: r('#answer-submit'),
+        line: r('#answer-verdict-line'),
+        vh: window.innerHeight,
+      };
+    });
+    if (!g.fields || !g.bar || !g.card || !g.submit) throw new Error(`${tag}: 2 列でない`);
+    if (g.bar.left < g.fields.right - 0.5) throw new Error(`${tag}: 下の帯が欄に重なる`);
+    if (g.submit.bottom > g.vh + 0.5) throw new Error(`${tag}: ［保存］ が窓の外`);
+    if (g.line) throw new Error(`${tag}: 縦の判定の 1 行が見える`);
+  };
+  const text = async (p, sel) => ((await p.locator(sel).first().textContent()) ?? '').trim();
+  /** LC・一言・2 つのタップを入れる（S は LC が上） */
+  const answer = async (p, side) => {
+    await p.locator('#record-lc').fill(side === 'S' ? '150.5' : '99.5');
+    await p.locator('#record-broken').fill('架空の崩れの条件');
+    await seg(p, 'LC を動かしたか', 'そのまま').click();
+    await seg(p, '時間足を変えたか', 'そのまま').click();
+  };
+
+  // T-A1（AC-1・AC-2・AC-3・AC-5・AC-6・AC-7・AC-8・AC-9）: ホームの行 → 昨日の px-2（S）→ 保存 → 心理のシート「次へ（残り 1 件）」→
+  // 今日の px-1（2 / 2 件）→ 保存 →「完了」→ ホーム（行が消える）。PUT は ?expect=pending・本文 pendingReview: false
+  await check('T-A1', async () => {
+    const seen = [];
+    const out = [];
+    for (const [w, h] of [
+      [360, 780],
+      [390, 844],
+      [844, 390],
+      [1440, 900],
+    ]) {
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme);
+        const look = lookOf(p, seen);
+        const shot = shotOf(p);
+        const tag = `${w} ${theme}`;
+        const cols = w > h;
+        // 最後の件の ［完了］ は、ダークは心理のシートの下のボタンから（AC-7 の主な使い方。コードレビュー 3）、ライトは Escape で
+        // シートを閉じてから画面の ［完了］（最後の件の 1 行とフォーカスを見る）
+        const viaEscape = theme === 'light';
+        try {
+          await p.goto(`${base}/`);
+          await waitReady(p, 'ホーム');
+          const row = p.locator('.homepending a.rowlink');
+          await row.waitFor({ timeout: 15000 });
+          // 流れを開く前の履歴（［完了］ の後に同じ段へ戻る = 1 件の画面の段を残さない）
+          const before = await p.evaluate(() => ({
+            len: history.length,
+            depth: history.state?.appDepth ?? 0,
+          }));
+          expectEq(
+            await text(p, '.homepending .rowlink__text'),
+            '振り返り待ち 2 件',
+            `${tag} ホームの行`,
+          );
+          expectEq(await text(p, '.homepending .rowlink__meta'), '答えを入れる', `${tag} 行の添え`);
+          expectEq(await p.locator('.homepending .homepending__mark').count(), 1, `${tag} 行の札`);
+          {
+            // 添えは › のすぐ左（行の右の端から › の幅 + 余白 + --sp-2 の内側。行の真ん中に浮かせない。見直し 2）
+            const gap = await row.evaluate((a) => {
+              const meta = a.querySelector('.rowlink__meta').getBoundingClientRect();
+              const pad = Number.parseFloat(getComputedStyle(a).paddingRight);
+              const arrow = Number.parseFloat(getComputedStyle(a, '::after').width) || 0;
+              return Math.round(a.getBoundingClientRect().right - pad - arrow - meta.right);
+            });
+            if (gap < 6 || gap > 10)
+              throw new Error(`${tag}: 添えと › の間 ${gap}px（--sp-2 でない）`);
+          }
+          if (cols)
+            expectEq(
+              await p.locator('.home__main > .homepending:first-child').count(),
+              1,
+              `${tag} 2 列のホームの行は左の列の先頭`,
+            );
+          expectEq(await row.getAttribute('href'), '/trades/px-2/answer', `${tag} 行の行き先`);
+          await look(`${tag} ホーム`, w);
+          await shot('answer-home', w, h, theme);
+          const started = Date.now();
+          let ops = 1;
+          await row.click();
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          expectEq(path(p), '/trades/px-2/answer', `${tag} 1 件目の URL`);
+          expectEq(await text(p, '.appbar__sub'), '1 / 2 件', `${tag} 1 件目の進み具合`);
+          expectEq(
+            await p.locator('.appbar__progressbar').getAttribute('width'),
+            '0',
+            `${tag} 1 件目の進み具合の線`,
+          );
+          expectEq(await text(p, SUBMIT), '保存', `${tag} 主のボタン`);
+          expectEq(await p.locator('#record-lc').inputValue(), '', `${tag} 空の LC`);
+          // 損益の行（明細の損益なし = 事実から +5,000 円。オーナーの指示で普通に出す）
+          const sum = await text(p, '.rsum__text');
+          if (!sum.includes('+5,000')) throw new Error(`${tag} 要約に損益が無い: ${sum}`);
+          await look(`${tag} 1 件目を開いた`, w);
+          if (cols) await twoCol(p, `${tag} 1 件目を開いた`);
+          await shot('answer-open', w, h, theme);
+          await answer(p, 'S');
+          ops += 4;
+          const line = await text(p, cols ? '.record__aside .verdict' : '#answer-verdict-line');
+          if (!/R/.test(line)) throw new Error(`${tag} 判定: ${line}`);
+          await look(`${tag} 答えを入れた`, w);
+          if (cols) await twoCol(p, `${tag} 答えを入れた`);
+          await shot('answer-typed', w, h, theme);
+          if (!cols) {
+            // 下の帯の判定の 1 行は 1 行（360 でも札・R・リスク・› が折れない。見直し 6）
+            const v = await p.locator('#answer-verdict-line').evaluate((b) => {
+              const kids = [...b.children].filter((k) => k.getBoundingClientRect().width > 0);
+              const tops = kids.map((k) =>
+                Math.round(k.getBoundingClientRect().top + k.getBoundingClientRect().height / 2),
+              );
+              return {
+                rows: new Set(tops.map((t) => Math.round(t / 12))).size,
+                spread: Math.max(...tops) - Math.min(...tops),
+                widths: kids.map(
+                  (k) =>
+                    `${k.className.baseVal ?? k.className}:${Math.round(k.getBoundingClientRect().width)}`,
+                ),
+                box: Math.round(b.clientWidth),
+              };
+            });
+            if (v.spread > 12)
+              throw new Error(`${tag}: 判定の 1 行が折れる（${v.box}px: ${v.widths.join(' ')}）`);
+          }
+          await p.locator(SUBMIT).click();
+          ops += 1;
+          await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
+          expectEq(await text(p, `${SHEET} h2`), '保存しました', `${tag} 心理のシートの題`);
+          const put = fake.puts.at(-1);
+          expectEq(put?.query, '?expect=pending', `${tag} PUT の検索部分`);
+          expectEq(put?.body.pendingReview, false, `${tag} PUT の pendingReview`);
+          // AC-6: 短い形（平常心 + 候補 3 + ［ほかの心理（N）］）。2 つ目の候補を押すとその取引のタグになる
+          const short = p.locator(`${SHEET} .emotions__short`);
+          expectEq(
+            await short.locator('.chip:not(.emotions__more)').count(),
+            4,
+            `${tag} 平常心 + 候補 3`,
+          );
+          expectEq(await short.locator('.emotions__more').count(), 1, `${tag} ほかの心理`);
+          await short.locator('.chip:not(.emotions__more)').nth(1).click();
+          ops += 1;
+          await expectPollAsync(
+            async () => (fake.trades.find((t) => t.id === 'px-2')?.emotionTags?.length ?? 0) === 1,
+            `${tag} 心理のタグの保存`,
+          );
+          const close = p.locator(`${SHEET} .emotions__actions button`).last();
+          expectEq(
+            ((await close.textContent()) ?? '').trim(),
+            '次へ（残り 1 件）',
+            `${tag} シートのボタン`,
+          );
+          await look(`${tag} 保存の後のシート`, w);
+          await shot('answer-saved-sheet', w, h, theme);
+          await close.click();
+          ops += 1;
+          const firstMs = Date.now() - started;
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          expectEq(path(p), '/trades/px-1/answer', `${tag} 2 件目の URL`);
+          expectEq(new URL(p.url()).search, '?done=1', `${tag} 2 件目の done`);
+          expectEq(await text(p, '.appbar__sub'), '2 / 2 件', `${tag} 2 件目の進み具合`);
+          await answer(p, 'L');
+          await p.locator(SUBMIT).click();
+          await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
+          const last = p.locator(`${SHEET} .emotions__actions button`).last();
+          await expectPollAsync(
+            async () => ((await last.textContent()) ?? '').trim() === '完了',
+            `${tag} 最後の件のシートのボタン`,
+          );
+          await shot('answer-last-sheet', w, h, theme);
+          if (viaEscape) {
+            // シートを閉じる（戻るの段）→ 判定のカードの見出しへフォーカス・片づいた 1 行・画面の主のボタン「完了」
+            await p.keyboard.press('Escape');
+            await p.locator(`${SHEET}[open]`).waitFor({ state: 'detached', timeout: 5000 });
+            expectEq(await text(p, NEXT), '完了', `${tag} 最後の件の主のボタン`);
+            await expectPollAsync(
+              async () =>
+                (await p.evaluate(() => document.activeElement?.id)) === 'answer-saved-title',
+              `${tag} 閉じた後のフォーカス（見出し）`,
+            );
+            const card = await text(p, '.answer__saved .verdict');
+            if (!card.includes('振り返り待ちにすべて答えを入れました（2 件）'))
+              throw new Error(`${tag} 最後の件の 1 行: ${card}`);
+            await look(`${tag} 最後の件の保存の後`, w);
+            await shot('answer-last', w, h, theme);
+            await p.locator(NEXT).click();
+          } else {
+            await last.click();
+          }
+          await waitReady(p, 'ホーム');
+          expectEq(path(p), '/', `${tag} ［完了］ の後`);
+          await p.locator('.homerow').first().waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(await p.locator('.homepending').count(), 0, `${tag} 最後の後のホームの行`);
+          await shot('answer-home-done', w, h, theme);
+          // ［完了］ は流れを開いた画面へ戻る（積まない）: 開く前と同じ段（深さ）に戻る（1 件の画面・詳細を積まない）
+          const after = await p.evaluate(() => ({
+            len: history.length,
+            depth: history.state?.appDepth ?? 0,
+          }));
+          expectEq(after.depth, before.depth, `${tag} ［完了］ の後の段の深さ`);
+          expectEq(
+            fake.trades.filter((t) => t.record.pendingReview === true).length,
+            0,
+            `${tag} 振り返り待ちの残り`,
+          );
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+          if (w === 390 && theme === 'dark')
+            out.push(
+              `1 件の操作 ${ops} 回（行 1・LC と一言 2・タップ 2・保存 1・心理 1・次へ 1）・自動の操作で ${firstMs}ms`,
+            );
+        } finally {
+          await c.close();
+        }
+      }
+    }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。${out.join('')}`;
+  });
+
+  // T-A2（AC-10・AC-5 の詳細）: 詳細のカードの直後の ［答えを入れる］ → 1 件の画面。✕ で詳細へ戻る（書きかけなし）
+  await check('T-A2', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [390, 844],
+    ]) {
+      for (const theme of THEMES) {
+        const { c, p, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        try {
+          await p.goto(`${base}/trades/px-1`);
+          await waitDetail(p);
+          await p.locator('main .pendingcard').waitFor({ timeout: 15000 });
+          const facts = await text(p, 'main .pendingcard__facts');
+          if (!facts.includes('−3,000円')) throw new Error(`${tag} 事実の段の損益: ${facts}`);
+          await lookOf(p, seen)(`${tag} 詳細`, w);
+          await shotOf(p)('answer-detail', w, h, theme);
+          await p.locator('#detail-answer').click();
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          expectEq(path(p), '/trades/px-1/answer', `${tag} 行き先`);
+          await p.locator('.appbar__close').click();
+          await waitDetail(p);
+          expectEq(path(p), '/trades/px-1', `${tag} ✕ の後`);
+          expectEq(await p.locator('.toast').count(), 0, `${tag} 書きかけの知らせ`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。詳細 → 1 件の画面 → ✕ で詳細`;
+  });
+
+  // T-A3（AC-12・AC-13）: 開いている間にほかで答えが入った（409 notPending）→ 書かずに 1 行と ［次へ］。答えの入った取引を直接開く
+  // → 同じ 1 行。エントリーが 3 つの取引 → まだ入れられない旨の 1 行
+  await check('T-A3', async () => {
+    const seen = [];
+    for (const theme of THEMES) {
+      const { c, p, fake, errors } = await context(390, 844, theme, {
+        trades: [...REVIEW_S1, ...PENDING_TRADES, PENDING_MANY_ENTRIES],
+      });
+      try {
+        await p.goto(`${base}/trades/px-1/answer`);
+        await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+        await answer(p, 'L');
+        // ほかの画面で答えが入った（共有の fixture の取引を書き換えず、偽の API の配列の中だけを置き換える）
+        const at = fake.trades.findIndex((x) => x.id === 'px-1');
+        const { pendingReview: _p, ...rest } = fake.trades[at].record;
+        const t = { ...fake.trades[at] };
+        fake.trades[at] = t;
+        t.record = {
+          ...rest,
+          lc: 99.5,
+          lcDecidedBeforeEntry: true,
+          lcMove: { kind: 'none' },
+          timeframeChange: 'none',
+        };
+        const before = JSON.stringify(t);
+        await p.locator(SUBMIT).click();
+        await p.locator('.answer__blocked').waitFor({ timeout: 15000 });
+        expectEq(
+          await text(p, '.answer__blocked [role="status"]'),
+          'この取引はほかの画面で答えが入りました',
+          `${theme} 409 の 1 行`,
+        );
+        expectEq(
+          JSON.stringify(fake.trades.find((x) => x.id === 'px-1')),
+          before,
+          `${theme} 書かない`,
+        );
+        await p.locator(NEXT).waitFor();
+        // 主のボタンは下の帯（ほかの画面と同じ）
+        expectEq(
+          await p.locator('.answer__blocked > .record__submit--bar #answer-next').count(),
+          1,
+          `${theme} 409 の主のボタンの置き場`,
+        );
+        await lookOf(p, seen)(`${theme} 409`, 390);
+        await shotOf(p)('answer-taken-409', 390, 844, theme);
+        await p.goto(`${base}/trades/rv-1/answer`);
+        await p.locator('.answer__blocked').waitFor({ timeout: 15000 });
+        expectEq(
+          await text(p, '.answer__blocked [role="status"]'),
+          'この取引はほかの画面で答えが入りました',
+          `${theme} 答えの入った取引`,
+        );
+        await p.goto(`${base}/trades/px-3/answer`);
+        await p.locator('.answer__blocked').waitFor({ timeout: 15000 });
+        const multi = await text(p, '.answer__blocked [role="status"]');
+        if (!multi.includes('まだ答えを入れられません'))
+          throw new Error(`${theme} エントリーが複数: ${multi}`);
+        await lookOf(p, seen)(`${theme} エントリーが複数`, 390);
+        await shotOf(p)('answer-multi', 390, 844, theme);
+        expectEq(errors.length, 0, `${theme} ページのエラー`);
+      } finally {
+        await c.close();
+      }
+    }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。409 は書かずに 1 行と ［次へ］・答えの入った取引・エントリーが複数`;
+  });
+
+  // T-A4（AC-11）: 振り返り待ちの編集の画面の URL を開くと 1 件の画面に付け替える
+  await check('T-A4', async () => {
+    const { c, p, errors } = await context(390, 844, 'dark');
+    try {
+      await p.goto(`${base}/trades/px-2/edit`);
+      await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+      expectEq(path(p), '/trades/px-2/answer', '付け替えの後の URL');
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '/trades/px-2/edit → /trades/px-2/answer';
+  });
+
+  // T-A5（AC-13）: 390×844・360×780 で振り返り待ちの行だけ・記録の書きかけの行と両方のどちらも、ホームは縦横のスクロール 0
+  await check('T-A5', async () => {
+    const out = [];
+    const scroll = (p) =>
+      p.evaluate(() => ({
+        v: document.scrollingElement.scrollHeight - window.innerHeight,
+        x: document.documentElement.scrollWidth - window.innerWidth,
+      }));
+    for (const [w, h] of [
+      [390, 844],
+      [360, 780],
+      [844, 390],
+    ])
+      for (const theme of THEMES) {
+        const { c, p, errors } = await context(w, h, theme);
+        const tag = `${w}×${h} ${theme}`;
+        // 横（2 列）は高さ 390 で縦に送る形（9.4 の 1 画面の約束は縦の窓だけ）: 横 0・当たり・はみ出しと縦の px を記録する
+        const landscape = w > h;
+        const seen = [];
+        try {
+          await p.goto(`${base}/`);
+          await waitReady(p, 'ホーム');
+          await p.locator('.homepending a.rowlink').waitFor({ timeout: 15000 });
+          await p.locator('.homemonth .num--title').first().waitFor({ timeout: 15000 });
+          await settle(p);
+          let m = await scroll(p);
+          if ((!landscape && m.v > 0) || m.x > 0)
+            throw new Error(`${tag} 行だけ: 縦 ${m.v}px・横 ${m.x}px`);
+          out.push(`${tag} 行だけ 縦 ${m.v}px`);
+          await p.locator('#appnav-record').click();
+          await toReview(p);
+          await p.locator('#record-lc').fill('99.5');
+          await backOutOfRecord(p);
+          await p.locator('.homedraft a.rowlink[href="/record"]').waitFor({ timeout: 15000 });
+          await p.locator('.homepending a.rowlink').waitFor({ timeout: 15000 });
+          await settle(p);
+          m = await scroll(p);
+          if ((!landscape && m.v > 0) || m.x > 0)
+            throw new Error(`${tag} 両方: 縦 ${m.v}px・横 ${m.x}px`);
+          if (landscape) {
+            await lookOf(p, seen)(`${tag} 両方`, w);
+            expectEq(
+              await p.locator('.home__main > .homepending:first-child').count(),
+              1,
+              `${tag} 振り返り待ちの行は左の列の先頭`,
+            );
+          }
+          out.push(`${tag} 両方 縦 ${m.v}px`);
+          await shotOf(p)('answer-home-draft', w, h, theme);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return out.join(' / ');
+  });
+
+  // T-A6（AC-14）: 1 件の画面は縦の 390×844（安全域 0 と 上 47・下 34）で縦のスクロール 0px、幅 360 で横 0px。口座 3 つの取引と
+  // 足を持つ取引（合成の option-legs.json の P4 = 買いの 2 本から答えの欄を外した振り返り待ち）を含む。P1（売りの裸を含む = LC の
+  // 枠に「LC での損失の見込み」が上がる。記録する画面の 2 段目と同じ並び）は縦の px を記録するだけ（横は 0px を見る）
+  await check('T-A6', async () => {
+    const out = [];
+    const items = JSON.parse(
+      readFileSync(join(ROOT, 'tests/fixtures/records/option-legs.json'), 'utf8'),
+    ).items;
+    const insts = [];
+    const legTradeOf = (name, id, n) => {
+      const fx = items.find((x) => x.name === name);
+      const inst = {
+        id: `inst-opt-${name}`,
+        ...fx.instrument,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      };
+      delete inst.underlying;
+      insts.push(inst);
+      const record = { ...fx.record, instrumentId: inst.id, pendingReview: true };
+      for (const k of [
+        'lc',
+        'riskPlan',
+        'lcDecidedBeforeEntry',
+        'lcMove',
+        'timeframeChange',
+        'brokenCondition',
+        'lcLossPlanYen',
+      ])
+        delete record[k];
+      record.entries = record.entries.map(({ lc: _lc, ...e }) => e);
+      return {
+        id,
+        schemaVersion: 3,
+        createdAt: 1700000004009 + n,
+        updatedAt: 1700000004009 + n,
+        record,
+        snapshot: fx.snapshot,
+      };
+    };
+    const legTrades = [legTradeOf('P4', 'px-opt', 0), legTradeOf('P1', 'px-opt-naked', 1)];
+    for (const [w, h] of [
+      [390, 844],
+      [360, 780],
+    ])
+      for (const safe of w === 390 ? [false, true] : [false])
+        for (const [name, tid, extra] of [
+          ['口座 3 つ', 'px-1', { accounts: ACCOUNTS_3_LONG }],
+          ['足を持つ取引', 'px-opt', {}],
+          ['足を持つ取引（売りの裸を含む・参考）', 'px-opt-naked', {}],
+        ]) {
+          const { c, p, fake, errors } = await context(w, h, 'dark', extra);
+          try {
+            fake.instruments.push(...insts);
+            fake.trades.push(...legTrades);
+            if (safe)
+              await c.addInitScript(() => {
+                const put = () => {
+                  const st = document.createElement('style');
+                  st.textContent =
+                    ':root:root{--safe-top:47px;--safe-bottom:34px;--safe-left:0px;--safe-right:0px}';
+                  document.head.append(st);
+                };
+                if (document.head) put();
+                else document.addEventListener('DOMContentLoaded', put);
+              });
+            await p.goto(`${base}/trades/${tid}/answer`);
+            await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+            await settle(p);
+            const m = await p.evaluate(() => ({
+              v: document.scrollingElement.scrollHeight - window.innerHeight,
+              x: document.documentElement.scrollWidth - window.innerWidth,
+            }));
+            const where = `${w}×${h}${safe ? '（安全域 47 / 34）' : ''} ${name}`;
+            if (m.x > 0) throw new Error(`${where}: 横スクロール ${m.x}px`);
+            if (w === 390 && m.v > 0 && tid !== 'px-opt-naked')
+              throw new Error(`${where}: 縦スクロール ${m.v}px`);
+            out.push(`${where} 縦 ${m.v}px`);
+            if (!safe && w === 390) await shotOf(p)(`answer-${tid}`, w, h, 'dark');
+            expectEq(errors.length, 0, `${where} ページのエラー`);
+          } finally {
+            await c.close();
+          }
+        }
+    return out.join(' / ');
+  });
+  // T-A7（コードレビュー 1・設計書 C106）: ホームの行から開いた流れで、保存の後に ✕ を押すと流れを開いた画面（ホーム）へ戻る
+  // （埋めた取引の詳細へ進まない = 開く前と同じ段の深さ）
+  await check('T-A7', async () => {
+    const out = [];
+    for (const [w, h, theme] of [
+      [390, 844, 'dark'],
+      [1440, 900, 'light'],
+    ]) {
+      const { c, p, errors } = await context(w, h, theme);
+      const tag = `${w} ${theme}`;
+      try {
+        await p.goto(`${base}/`);
+        await waitReady(p, 'ホーム');
+        await p.locator('.homepending a.rowlink').waitFor({ timeout: 15000 });
+        const before = await p.evaluate(() => ({
+          len: history.length,
+          depth: history.state?.appDepth ?? 0,
+        }));
+        await p.locator('.homepending a.rowlink').click();
+        await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+        await answer(p, 'S');
+        await p.locator(SUBMIT).click();
+        await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
+        await p.keyboard.press('Escape');
+        await p.locator(`${SHEET}[open]`).waitFor({ state: 'detached', timeout: 5000 });
+        await p.locator('.appbar__close').click();
+        await waitReady(p, 'ホーム');
+        expectEq(path(p), '/', `${tag} 保存の後の ✕`);
+        // 進まずに戻った（埋めた取引の詳細を積まない）: 開く前と同じ段
+        const after = await p.evaluate(() => ({
+          len: history.length,
+          depth: history.state?.appDepth ?? 0,
+        }));
+        expectEq(after.depth, before.depth, `${tag} ✕ の後の段の深さ`);
+        expectEq(errors.length, 0, `${tag} ページのエラー`);
+        out.push(`${tag} ホーム → 保存 → ✕ でホーム`);
+      } finally {
+        await c.close();
+      }
+    }
+    return out.join(' / ');
+  });
+
+  // T-A8（撮影と測り）: 読み込み中・読み込めない・答えの入った取引（taken）の 1 件の画面を、4 つの窓 × ダーク / ライトで測って撮る
+  await check('T-A8', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [390, 844],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const { c, p, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        try {
+          // 読み込み中: 取引の GET を返さない（このページの経路が文脈の偽の API より先に当たる）
+          let release = () => {};
+          const held = new Promise((r) => {
+            release = r;
+          });
+          await p.route('**/api/trades/px-1', async (r) => {
+            await held;
+            await r.fallback();
+          });
+          await p.goto(`${base}/trades/px-1/answer`);
+          await p.locator('main .loading[role="status"]').waitFor({ timeout: 15000 });
+          await lookOf(p, seen)(`${tag} 読み込み中`, w);
+          await shotOf(p)('answer-loading', w, h, theme);
+          // 読み込み中の面は要約のカードと同じ位置・高さ（読み終えても段がずれない。見直し 5）
+          const rectOf = (q) =>
+            p
+              .locator(q)
+              .first()
+              .evaluate((e) => {
+                const b = e.getBoundingClientRect();
+                return { top: Math.round(b.top), height: Math.round(b.height) };
+              });
+          const skel = await rectOf('.answer__skel');
+          release();
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          await settle(p);
+          const card = await rectOf('form.record--answer .rstmt__card--sum');
+          if (Math.abs(skel.top - card.top) > 2 || Math.abs(skel.height - card.height) > 2)
+            throw new Error(
+              `${tag}: 読み込み中の面 ${skel.top}/${skel.height}px と要約のカード ${card.top}/${card.height}px がずれる`,
+            );
+          await p.unroute('**/api/trades/px-1');
+          // 読み込めない（503）: 知らせと ［再読み込み］
+          await p.route('**/api/trades/px-2', (r) =>
+            r.fulfill({
+              status: 503,
+              contentType: 'application/json',
+              body: '{"error":"unavailable"}',
+            }),
+          );
+          await p.goto(`${base}/trades/px-2/answer`);
+          await p.locator('main .notice--error[role="alert"]').waitFor({ timeout: 15000 });
+          await lookOf(p, seen)(`${tag} 読み込めない`, w);
+          await shotOf(p)('answer-failed', w, h, theme);
+          // 答えの入った取引（taken）: 空の状態の形と下の帯の ［次へ］
+          await p.goto(`${base}/trades/rv-1/answer`);
+          await p.locator('.answer__blocked .empty').waitFor({ timeout: 15000 });
+          await p.locator(NEXT).waitFor();
+          await lookOf(p, seen)(`${tag} taken`, w);
+          await shotOf(p)('answer-taken', w, h, theme);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（読み込み中・読み込めない・taken）`;
+  });
+}

@@ -101,6 +101,18 @@ class MemoryStore:
         hit = sorted((it for it in items if trade_range.in_range(it[1], start, end)), key=trade_pages.exit_key)
         return hit[:limit]
 
+    def list_pending_trades(self, uid, limit):
+        # Firestore の where（record.pendingReview == true）・limit と同じ（順は持たない = 呼ぶ側で並べる）
+        with self._lock:
+            items = [(k, copy.deepcopy(v)) for k, v in self._col(uid, "trades").items()]
+        # 返すのは Firestore の select と同じ欄だけ（record.exit.time・record.entries。
+        # ほかの欄に頼る呼び出しをここで落とす）
+        return [
+            (k, {"record": {"exit": {"time": v["record"]["exit"]["time"]}, "entries": v["record"].get("entries", [])}})
+            for k, v in items
+            if v["record"].get("pendingReview") is True
+        ][:limit]
+
     def get_trade(self, uid, trade_id):
         with self._lock:
             return copy.deepcopy(self._col(uid, "trades").get(trade_id))

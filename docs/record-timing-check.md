@@ -63,6 +63,61 @@ uv run --locked python -m statement_eval eval-charts --credential api_key --pres
 
 出力の「読み違い」と「作り話」がどちらも 0 なら合格です（空は許す）。PR・Issue には件数と秒数だけを書きます。実物のチャートで測るときは、画像と `answers.json`（`file`・`kind`・`timeframe`・`label_shown`）を `data/local/` の下に置き、`--set real --dir data/local/<置き場所>` を足します。
 
+## 振り返り待ちを埋める 1 件を測る（#370）
+
+ホームの「振り返り待ち N 件 ›」から、1 件に答えを入れて次の件へ進むまでが **1 件 30 秒以内** に収まるかを測ります（設計書 C106。Issue #370 の AC-15）。明細の読み取りは使いません（振り返り待ちの取引は事実を持っています）。
+
+- 始まり: 1 件目の画面（`/trades/<id>/answer`）が開き、LC の欄が出た時点
+- 終わり: 「次へ（残り N 件）」を押して 2 件目の画面の LC の欄が出た時点
+- やること: LC と崩れの条件の一言を打つ → 2 つのタップを選ぶ → ［保存］ → 開いた心理のシートで心理を選ぶ（任意）→ シートの下の「次へ（残り N 件）」
+- 操作は 打つ 2・選ぶ 2・押す 2〜3 です（自動の検査で固定しています。`tests/ui/answer-controller.test.ts` の操作の数と `ui:check` の T-A1）
+
+### 用意: 画面でログインした利用者に、架空の振り返り待ちを 4 件作る
+
+`npm run emulators`・`npm run dev:api`・`npm run dev` を起動し、画面で **先にログイン** します（エミュレーターのポップアップ）。次に、その利用者の ID トークンを手元で取り、銘柄と振り返り待ちの取引を作ります（値はすべて架空です）。エミュレーターは Google の ID トークンの署名を確かめないので、同じ Google の利用者（`sub`）の署名の無いトークンで入ると、画面と同じ利用者になります。
+
+```sh
+API=http://127.0.0.1:8000/api
+E=http://127.0.0.1:9099
+json() { node -pe "JSON.parse(require('fs').readFileSync(0, 'utf8')).$1"; }
+b64() { printf '%s' "$1" | base64 -w0 | tr '+/' '-_' | tr -d '='; }
+# 画面でログインした利用者（エミュレーターの 1 人目）の Google の sub を読み、同じ利用者で ID トークンを取る
+SUB=$(curl -s -X POST -H 'Authorization: Bearer owner' -H 'Content-Type: application/json' \
+  "$E/identitytoolkit.googleapis.com/v1/projects/demo-loss-note/accounts:query" -d '{}' \
+  | json 'userInfo[0].providerUserInfo[0].rawId')
+JWT="$(b64 '{"alg":"none","typ":"JWT"}').$(b64 "{\"sub\":\"$SUB\",\"email_verified\":true}")."
+TOKEN=$(curl -s -X POST -H 'Content-Type: application/json' \
+  "$E/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=fake-api-key" \
+  -d "{\"postBody\":\"id_token=$JWT&providerId=google.com\",\"requestUri\":\"http://localhost\",\"returnSecureToken\":true}" \
+  | json idToken)
+AUTH="Authorization: Bearer $TOKEN"
+INSTRUMENT=$(curl -s -X POST -H "$AUTH" -H 'Content-Type: application/json' "$API/instruments" \
+  -d '{"name":"TEST","priceCurrency":"JPY"}' | json id)
+curl -s -X PUT -H "$AUTH" -H 'Content-Type: application/json' "$API/settings" \
+  -d '{"capitalYen":1000000,"riskTolerancePct":1,"performanceUnit":"R"}'
+# 答えの欄（LC・2 つのタップ・崩れの条件）を持たない振り返り待ちを 4 件（決済の時刻を 1 時間ずつずらす）
+for i in 1 2 3 4; do
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "$AUTH" -H 'Content-Type: application/json' "$API/trades" -d '{
+    "status":"closed","source":"manual","instrumentId":"'"$INSTRUMENT"'","side":"L","pendingReview":true,
+    "lcBasis":"chart","stopOrderPlaced":"unanswered","fees":[],
+    "entries":[{"price":100,"quantity":100}],
+    "exit":{"time":'"$((1700000000000 + i * 3600000))"',"price":99.5,"orderType":"unknown","reason":"other","gapSlip":"unanswered"}}'
+done   # 201 が 4 回
+```
+
+エミュレーターに利用者が 2 人以上いるときは、`userInfo[0]` を画面でログインした利用者の番号に替えます（エミュレーターの UI `http://127.0.0.1:4000` の Authentication で確かめられます）。
+
+### 手順と合否
+
+1. 画面を読み直し、ホームに「振り返り待ち 4 件 ›」が出たら押す
+2. 1 件目の LC の欄が出たらストップウォッチを始める
+3. LC（例: 99）と一言を打ち、「LC を動かしたか」「時間足を変えたか」を選び、［保存］ を押す
+4. 心理のシートで心理を 1 つ選び（任意）、下の「次へ（残り 3 件）」を押す
+5. 2 件目の LC の欄が出たらストップウォッチを止める（同じ形で 2 件目・3 件目も測る）
+6. **3 回の最大が 30 秒以内** なら合格です。PR・Issue には **秒数と端末の種類だけ** を書きます
+
+画面と部品の側の目安（2026-12-19、PC の Chromium・Playwright の自動の操作。`npm run ui:check -- --only answer` の T-A1）: ホームの行から 1 件目を保存して 2 件目の画面が出るまで約 1.4 秒。これに人が 2 つ打ち 2 つ選び 2〜3 回押す時間（目安 10〜15 秒）が加わります。
+
 ## 端末ごとの確かめ
 
 - iPhone の Safari: 写真（HEIC）を選んで読み取りまで進むか。読めない画像は「画像を読み込めませんでした。PNG か JPEG のスクショを貼ってください。」が出て、送りません（スクショは PNG なので通常は通ります）

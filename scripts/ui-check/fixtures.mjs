@@ -353,10 +353,10 @@ export const REVIEW_S1 = [
 /**
  * 振り返り待ちの取引（#363・#369・設計書 C104・C105）。答えの欄（LC・2 つのタップ・LC を入る前に決めていたか・崩れの条件）を持たず
  * pendingReview: true。値は架空。EXAMPLE_TRADES には入れない（一覧の件数を変えない。PR369 だけが使う）。
- * px-1 = L・明細の損益 −3,000（今日の 9:00）、px-2 = S・明細の損益なし（事実から +5,000。昨日の 9:00）
+ * px-1 = L・明細の損益 −3,000（今日の 9:00）、px-2 = S・明細の損益なし・価格の通貨 JPY（事実から +5,000。昨日の 9:00）
  */
-export function pendingTrade(id, createdAt, over = {}) {
-  const t = exampleTrade(id, createdAt, over);
+export function pendingTrade(id, createdAt, over = {}, top = {}) {
+  const t = exampleTrade(id, createdAt, over, top);
   const record = { ...t.record, pendingReview: true };
   for (const k of [
     'lc',
@@ -400,18 +400,24 @@ export const PENDING_TRADES = [
     },
     statementPnlYen: -3000,
   }),
-  pendingTrade('px-2', 1700000004002, {
-    side: 'S',
-    entries: [{ price: 150, quantity: 10000 }],
-    exit: {
-      time: reviewExit(1) - 3600000,
-      price: 149.5,
-      orderType: 'unknown',
-      reason: 'other',
-      gapSlip: 'unanswered',
+  pendingTrade(
+    'px-2',
+    1700000004002,
+    {
+      side: 'S',
+      entries: [{ price: 150, quantity: 10000 }],
+      exit: {
+        time: reviewExit(1) - 3600000,
+        price: 149.5,
+        orderType: 'unknown',
+        reason: 'other',
+        gapSlip: 'unanswered',
+      },
+      statementPnlYen: undefined,
+      // 価格の通貨が口座と同じ円（事実から損益 +5,000 円が出る。#370・C106）
     },
-    statementPnlYen: undefined,
-  }),
+    { snapshot: { ...SNAP, instrument: { ...SNAP.instrument, priceCurrency: 'JPY' } } },
+  ),
 ];
 /**
  * 両建てのまとまり（#268・設計書 6.5）の 2 件（架空の値）: 本玉 L（イン 100・LC 99.5）を 2 日前に建て、1 日前の夜に決済の代わり S
@@ -1425,6 +1431,33 @@ export async function installFakeApi(context, opts = {}) {
       // ページ分け（Issue #87。本物の trade_pages.py と同じ並びと切り出し。カーソルは並びの鍵の JSON）
       const q = new URL(req.url()).searchParams;
       api.tradeGets.push(q.toString());
+      // 振り返り待ちの列（#370・C106。本物の pending_queue.py と同じ形と並び: 決済の古い順 → エントリーの早い順（無ければ最後）
+      // → ID。500 件まで）。api.pendingStatus で失敗させる
+      if (q.has('pending')) {
+        if (q.get('pending') !== 'true' || [...q.keys()].length !== 1)
+          return json(route, 400, { error: 'invalid' });
+        if ((api.pendingStatus ?? 200) !== 200)
+          return json(route, api.pendingStatus, { error: 'unavailable' });
+        const items = api.trades
+          .filter((t) => t.record.pendingReview === true)
+          .map((t) => {
+            const times = t.record.entries.map((e) => e.time).filter((x) => typeof x === 'number');
+            return {
+              id: t.id,
+              exitTime: t.record.exit.time,
+              entryTime: times.length > 0 ? Math.min(...times) : null,
+              entries: t.record.entries.length,
+            };
+          })
+          .sort(
+            (a, b) =>
+              a.exitTime - b.exitTime ||
+              (a.entryTime ?? Number.POSITIVE_INFINITY) -
+                (b.entryTime ?? Number.POSITIVE_INFINITY) ||
+              cmp(a.id, b.id),
+          );
+        return json(route, 200, { items: items.slice(0, 500), truncated: items.length > 500 });
+      }
       // 決済の時刻の範囲（Issue #88。本物の trade_range.py と同じ境目: 開始を含み終了を含まない。367 日まで）
       if (q.has('exitFrom') || q.has('exitTo')) {
         const from = Number(q.get('exitFrom'));
@@ -1532,6 +1565,14 @@ export async function installFakeApi(context, opts = {}) {
         const query = new URL(req.url()).search;
         const resnap = query === '?snapshot=current';
         api.puts.push({ id, body, query });
+        // ?expect=pending（#370）: 保存済みが振り返り待ちでなければ何も書かずに 409 notPending
+        if (query === '?expect=pending' && prev.record.pendingReview !== true)
+          return json(route, 409, { error: 'conflict', reason: 'notPending' });
+        // 埋める本文の pendingReview: false は保存しない（本物と同じ）
+        if (body.pendingReview === false) {
+          const { pendingReview: _filled, ...rest } = body;
+          body = rest;
+        }
         const inst = api.instruments.find((i) => i.id === body.instrumentId);
         if (!inst) return json(route, 400, { error: 'invalid' });
         // チャートの変更（Issue #89。multipart の PUT: 差し替え・足す画像 + 外す枠）。直した後の枠で時間足を見る

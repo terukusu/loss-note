@@ -1013,8 +1013,8 @@ export async function flows(kit) {
   });
 
   // PR369（#369・設計書 C105・9.2）: 振り返り待ちの見え方。取引の一覧の行（判定の名前の場所に「振り返り待ち」・R とリスクの段が無い・
-  // 月の見出しの「振り返り待ち N」）、詳細（判定のカードの代わりの「振り返り待ち」のカード・R / 損益 / 物差し / 答えの札 / 「なぜ」の
-  // カードが無い）、ホームの直近の取引（「振り返り待ち · 日付」）、振り返りのタブの 1 行「振り返り待ち 2 件は数えていません」。
+  // 月の見出しの「振り返り待ち N」）、詳細（判定のカードの代わりの「振り返り待ち」のカード・R / 物差し / 答えの札 / 「なぜ」の
+  // カードが無い。#370 で事実の段に損益・カードの直後に ［答えを入れる］）、ホームの直近の取引（「振り返り待ち · 日付」）、振り返りのタブの 1 行「振り返り待ち 2 件は数えていません」。
   // 幅 360 / 390 × ダーク / ライトで横スクロール 0・当たり 44px 未満 0・はみ出し 0・ページのエラー 0。--shots は 390×844 のダークと
   // ライトを撮る（pr369-list・pr369-detail・pr369-home・pr369-review）
   await check('PR369', async () => {
@@ -1109,10 +1109,23 @@ export async function flows(kit) {
               '.verdict__account',
             ])
               expectEq(await p.locator(`main ${sel}`).count(), 0, `${tag} ${tid} ${sel}`);
+            // 事実の段の最後に損益（#370・C106。明細の損益か事実の計算の値。オーナーの指示で損益を出す）
+            const pnlWant = { 'px-1': '−3,000円', 'px-2': '+5,000円' }[tid];
+            if (pnlWant !== undefined)
+              expectEq(
+                (await p.locator('main .pendingcard__facts').first().textContent())?.includes(
+                  pnlWant,
+                ),
+                true,
+                `${tag} ${tid} 損益`,
+              );
+            // ［答えを入れる］ はカードの直後（カードの外）。押すとその取引の 1 件の画面（#370・AC-10）
             expectEq(
-              (await p.locator('main .detail').first().textContent())?.includes('+5,000'),
-              false,
-              `${tag} ${tid} 損益`,
+              await p
+                .locator(`main .pendingcard + .pendingcard__act a[href="/trades/${tid}/answer"]`)
+                .count(),
+              1,
+              `${tag} ${tid} ［答えを入れる］`,
             );
             expectEq(
               await p.locator('main .pendingcard .pendingcard__ask').count(),
@@ -1138,10 +1151,12 @@ export async function flows(kit) {
           await p.goto(`${base}/`);
           await waitReady(p, 'ホーム');
           await setTheme();
+          // 360×780 は振り返り待ちの行（#370）があると直近の取引を 1 行まで隠す（今日の 10:00 の rv-7 が先頭で、px-1 は 2 行目 =
+          // 隠れる）。行の文字は 390 で見えること、360 では描いてあることを見る
           await p
             .locator('.homerow', { hasText: '振り返り待ち · ' })
             .first()
-            .waitFor({ timeout: 15000 });
+            .waitFor({ state: w >= 390 ? 'visible' : 'attached', timeout: 15000 });
           await look(`${tag} ホーム`, w);
           await shot('pr369-home', w, h, theme);
           // 振り返りのタブ（直近 7 日）

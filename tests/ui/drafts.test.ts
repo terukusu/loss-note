@@ -13,6 +13,7 @@ import {
   resumedNote,
 } from '../../ui/src/lib/draft-status';
 import {
+  answerKey,
   createDrafts,
   DRAFT_TOAST_TEXT,
   DRAFT_UNDO_MS,
@@ -64,7 +65,11 @@ function fakeTimers() {
 }
 
 /** 状態を手で替えられる偽の書きかけ */
-function fakeEntry(kind: 'record' | 'edit', href: string, status: DraftStatus = 'empty') {
+function fakeEntry(
+  kind: 'record' | 'edit' | 'answer',
+  href: string,
+  status: DraftStatus = 'empty',
+) {
   const log: string[] = [];
   const box = { status };
   const entry: DraftEntry<{ name: string }> = {
@@ -594,6 +599,8 @@ describe('レビュー後の修正（#75 N1〜N3・N8・デザイン 1・5）', 
     expect(DRAFT_TOAST_TEXT.undoName).toEqual({
       record: '記録の入力を元に戻す',
       edit: '編集の変更を元に戻す',
+      // 振り返り待ちに答えを入れる画面（#370・C106）
+      answer: '振り返りの入力を元に戻す',
     });
   });
 
@@ -791,5 +798,61 @@ describe('AI に聞くの段を残して離れた（#323）', () => {
     quiet = false;
     d.release(recordKey(), f.entry.controller);
     expect(d.getState().toast?.type).toBe('kept');
+  });
+});
+
+describe('振り返り待ちに答えを入れる画面の書きかけ（#370・設計書 C106・ADR-0019。例 D1〜D3）', () => {
+  it('鍵は answer:<id>・文は振り返りの言葉', () => {
+    expect(answerKey('p1')).toBe('answer:p1');
+    expect(
+      DRAFT_TOAST_TEXT.discarded('answer', 'US30 L 12/02', { charts: 0, statement: false }),
+    ).toBe('US30 L 12/02 の振り返りの入力を破棄しました');
+    expect(DRAFT_TOAST_TEXT.kept('answer', 'US30 L 12/02')).toBe(
+      'US30 L 12/02 の振り返りは残っています',
+    );
+    expect(DRAFT_TOAST_TEXT.back.answer).toBe('振り返りに戻る');
+  });
+
+  it('D1: LC だけ打って ✕ → 破棄して 8 秒の ［元に戻す］', () => {
+    const { d } = setup();
+    const f = fakeEntry('answer', '/trades/p1/answer?done=1', 'input');
+    d.acquire(answerKey('p1'), () => f.entry);
+    expect(d.cancel(answerKey('p1'))).toBe('discarded');
+    expect(d.getState().toast).toMatchObject({
+      type: 'discarded',
+      kind: 'answer',
+      key: 'answer:p1',
+    });
+    expect(d.undo()).toBe('/trades/p1/answer?done=1');
+  });
+
+  it('D2: LC だけ打って離れる → 残す（「残っています」）・開き直すと同じ書きかけ', () => {
+    const { d } = setup();
+    const f = fakeEntry('answer', '/trades/p1/answer', 'input');
+    d.acquire(answerKey('p1'), () => f.entry);
+    d.release(answerKey('p1'), f.entry.controller);
+    expect(d.getState().toast).toMatchObject({ type: 'kept', kind: 'answer', key: 'answer:p1' });
+    expect(d.getState().kept).toEqual(new Set(['answer:p1']));
+    const again = d.acquire(answerKey('p1'), () => fakeEntry('answer', '/trades/p1/answer').entry);
+    expect(again).toMatchObject({ controller: f.entry.controller, restored: true });
+  });
+
+  it('D3: 何も入れずに ✕ → 知らせを出さずに閉じる', () => {
+    const { d } = setup();
+    const f = fakeEntry('answer', '/trades/p1/answer');
+    d.acquire(answerKey('p1'), () => f.entry);
+    expect(d.cancel(answerKey('p1'))).toBe('empty');
+    expect(d.getState().toast).toBeNull();
+  });
+
+  it('別の取引の 1 件の画面を開いたら、前の件の「残っています」を閉じる（編集の画面と同じ）', () => {
+    const { d } = setup();
+    const f = fakeEntry('answer', '/trades/p1/answer', 'input');
+    d.acquire(answerKey('p1'), () => f.entry);
+    d.release(answerKey('p1'), f.entry.controller);
+    d.acquire(answerKey('p2'), () => fakeEntry('answer', '/trades/p2/answer').entry);
+    expect(d.getState().toast).toBeNull();
+    // 書きかけそのものは残る
+    expect(d.getState().kept).toEqual(new Set(['answer:p1']));
   });
 });

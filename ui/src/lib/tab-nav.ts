@@ -128,8 +128,10 @@ export function bootStack(href: string, opts: RouteOptions): string[] {
     case 'tradeGroup':
       return ['/', '/trades', href];
     case 'tradeEdit':
+    case 'tradeAnswer':
     case 'tradeFields':
     case 'tradeComment':
+      // 振り返り待ちに答えを入れる画面（#370）も編集と同じ = 戻るで詳細
       return ['/', '/trades', `/trades/${route.id}`, href];
     case 'glossary':
     case 'settingsAccounts':

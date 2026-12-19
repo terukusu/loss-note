@@ -685,6 +685,15 @@
   color: var(--ink-2);
 }
 
+/* 幅 360・390 の列（328・358px）では判定の札・R・› を 1 行に収めるため、リスクは判定のシートに任せる（いちばん長い札「計画どおり
+   の勝ち」158・R 70・リスク 82・› 20 と間で 366px > 350px。#370 の見直し 6。記録する画面・編集の画面も同じ部品。430 の列 398px
+   からは出す） */
+@container col (max-width: 369.98px) {
+  .vline--judged .vline__risk {
+    display: none;
+  }
+}
+
 .vline__chev {
   flex: none;
   /* 「押すと開く」の印は判定の前も後も右端（#130 のデザインレビュー a4） */
@@ -1145,7 +1154,8 @@
   display: none;
 }
 
-:root:is([data-form="landscape"], [data-form="wide"]) :is(.record--review, .record--edit) {
+:root:is([data-form="landscape"], [data-form="wide"])
+  :is(.record--review, .record--edit, .record--answer) {
   --aside-w: 420px;
   --aside-room: 112px;
   display: grid;
@@ -1154,14 +1164,14 @@
   column-gap: var(--sp-6);
 }
 
-:root[data-form="landscape"] :is(.record--review, .record--edit) {
+:root[data-form="landscape"] :is(.record--review, .record--edit, .record--answer) {
   --aside-w: clamp(280px, 42%, 380px);
   --aside-room: 88px;
   column-gap: var(--sp-4);
 }
 
 :root:is([data-form="landscape"], [data-form="wide"])
-  :is(.record--review, .record--edit)
+  :is(.record--review, .record--edit, .record--answer)
   > .record__fields {
   /* 左の列も列の幅のコンテナ（欄の 2 つ並びを左の列の幅で決める。#135 レビュー S4） */
   container: col / inline-size;
@@ -1173,10 +1183,10 @@
 /* 右の列: 窓の高さに貼り付き、入らない分は列の中でスクロールする（横 844×390 でも ［記録する］ が窓の中）。列の幅のコンテナ
    （col。判定のカードの損益の行・答えの札は 420px 未満の段）。キーボードが出ている間も本文の最後へ移さずに残す（9.6） */
 :root:is([data-form="landscape"], [data-form="wide"])
-  :is(.record--review, .record--edit)
+  :is(.record--review, .record--edit, .record--answer)
   > .record__submit--bar,
 :root[data-keyboard]:is([data-form="landscape"], [data-form="wide"])
-  :is(.record--review, .record--edit)
+  :is(.record--review, .record--edit, .record--answer)
   > .record__submit--bar {
   container: col / inline-size;
   grid-column: 2;
@@ -1199,7 +1209,7 @@
 }
 
 :root:is([data-form="landscape"], [data-form="wide"])
-  :is(.record--review, .record--edit)
+  :is(.record--review, .record--edit, .record--answer)
   > .record__submit--bar
   > * {
   /* 高さの上限のある列の中で、判定のカード・ボタンを縮めない（入らない分は列の中でスクロール） */
@@ -1214,7 +1224,7 @@
 
 /* 判定のカードの側だけが列の中でスクロールし、［記録する］ / ［保存］ は列の下に残す（横 844×390 でも押せる所に） */
 :root:is([data-form="landscape"], [data-form="wide"])
-  :is(.record--review, .record--edit)
+  :is(.record--review, .record--edit, .record--answer)
   > .record__submit--bar
   > .record__aside {
   flex: 0 1 auto;
@@ -1228,7 +1238,7 @@
 
 /* 判定のカードが右に見えているので、縦の形の判定の 1 行（押すとシート）は置かない。状態の 1 行は右の列が持つ */
 :root:is([data-form="landscape"], [data-form="wide"])
-  :is(.record--review, .record--edit)
+  :is(.record--review, .record--edit, .record--answer)
   .record__submit--bar
   > .vline {
   display: none;
@@ -1251,4 +1261,16 @@
   width: 100%;
   max-width: 816px;
   margin-inline: auto;
+}
+
+/* ── 振り返り待ちに答えを入れる 1 件の画面（#370 の見直し 5・6） ── */
+
+/* 読み込み中の面: 要約のカード（名前の行と ［編集］・2 行）と同じ高さ。読み終えて置き換わっても段がずれない */
+.answer__skel {
+  min-height: 79px;
+}
+
+/* 答えられない件（taken・削除）の空の状態は、上の帯から離す */
+.answer__blocked .empty {
+  margin-top: var(--sp-4);
 }

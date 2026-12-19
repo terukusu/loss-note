@@ -635,7 +635,8 @@ export function recordFields(
   if (r.statementPnlYen !== undefined) {
     rows.push({ label: '損益（明細の値）', value: formatMoney(r.statementPnlYen, currency) });
   } else if (answered === undefined) {
-    // 振り返り待ち（#369・C105）: 判定のカードを出さないので、損益は答えに依らない事実の値をここにだけ 1 行（埋めた後と同じ値）
+    // 振り返り待ち（#369・C105）: 判定のカードを出さないので、損益は答えに依らない事実の値を 1 行（埋めた後と同じ値。詳細の振り返り待ちの
+    // カードの事実の段と同じ値。#370・C106）
     const pnl = factPnlYen(t);
     if (pnl !== undefined) rows.push({ label: '損益', value: formatMoney(pnl, currency) });
   }

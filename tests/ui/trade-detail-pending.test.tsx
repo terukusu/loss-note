@@ -218,15 +218,18 @@ describe.each([
 
 describe('AC-4: 例ごとの残り', () => {
   it('事実の段: E10 は イン 100・決済 99.5・数量 100、E3 は原資産のイン・決済と「足 2 本」', () => {
+    // 損益の行（#370・C106。オーナーの指示 2026-12-19「損益は普通に見せてください」）: 明細の損益 −50
     expect(pendingFacts(E10)).toEqual([
       { label: 'イン', value: '100' },
       { label: '決済', value: '99.5' },
       { label: '数量', value: '100' },
+      { label: '損益', value: '−50円', pnl: -50 },
     ]);
     expect(pendingFacts(E3).map((f) => f.label)).toEqual([
       'イン（原資産）',
       '決済（原資産）',
       '足',
+      '損益',
     ]);
     expect(pendingFacts(E3)[2]?.value).toBe('2 本');
     // 買い増しのインは「 / 」でつなぎ、数量は合計（0.1 + 0.2 = 0.3）
@@ -240,18 +243,20 @@ describe('AC-4: 例ごとの残り', () => {
         ],
       } as StoredTrade['record'],
     };
-    expect(pendingFacts(many).map((f) => f.value)).toEqual(['100 / 101', '99.5', '0.3']);
+    expect(pendingFacts(many).map((f) => f.value)).toEqual(['100 / 101', '99.5', '0.3', '−50円']);
     // 描画: インは区切りごとの塊（「 / 」の後で折れる。再レビュー N6）・数は答えのある判定のカードの静かな数と同じ形
     const facts = all([body(detail(many))], hasClass('pendingcard__fact'));
-    expect(facts.map(text)).toEqual(['100 / 101', '99.5', '0.3']);
+    expect(facts.map(text)).toEqual(['100 / 101', '99.5', '0.3', '−50円']);
     expect(all([facts[0] as El], hasClass('pendingcard__seg')).map(text)).toEqual(['100', '101']);
     expect(facts.every((e) => hasClass('num--quiet')(e) && !hasClass('num--row')(e))).toBe(true);
   });
-  it('E2（勝ちの側）: 1 画面目（「すべての欄」より前）に「+30」が出ない', () => {
-    const s = text(body(detail(E2)));
-    const head = s.slice(0, s.indexOf('すべての欄'));
-    expect(head).not.toContain('+30');
-    expect(head).not.toContain('30円');
+  it('E2（勝ちの側）: 事実の段に損益 +30 が出る（#370・C106。オーナーの指示で損益を出す）', () => {
+    const card = all([body(detail(E2))], hasClass('pendingcard__facts'))[0] as El;
+    const rows = all([card], hasClass('verdict__stat')).map((e) => [
+      text(all([e], (x) => x.type === 'dt')),
+      text(all([e], (x) => x.type === 'dd')),
+    ]);
+    expect(rows.at(-1)).toEqual(['損益', '+30円']);
   });
   it('E3: 足の表は今どおり（足ごとの損益を含む事実の表）', () => {
     const d = body(detail(E3));

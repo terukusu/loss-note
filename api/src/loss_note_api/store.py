@@ -28,7 +28,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Protocol
 
-from loss_note_api import accounts, notes, position_groups, trade_pages, trade_version
+from loss_note_api import accounts, notes, pending_queue, position_groups, trade_pages, trade_version
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID, BuildDefault
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
@@ -135,6 +135,10 @@ class Store(Protocol):
     # 決済の時刻が [start, end) の取引を、決済の新しい順に最大 limit 件（#88・C44）。並べ直すのは呼ぶ側。
     # 単一フィールドの索引（record.exit.time）で読む
     def list_trades_in_exit_range(self, uid: str, start: int, end: int, limit: int) -> list[tuple[str, Doc]]: ...
+    # 振り返り待ち（record.pendingReview == true）の取引を最大 limit 件（#370・C106）。順は持たない（並べるのは呼ぶ側の
+    # pending_queue.sort_key）。自動の単一フィールドの索引で読む（複合索引は要らない）。返す文書は
+    # pending_queue.PENDING_FIELDS の欄だけ（record.exit.time・record.entries。Firestore の select）
+    def list_pending_trades(self, uid: str, limit: int) -> list[tuple[str, Doc]]: ...
     def get_trade(self, uid: str, trade_id: str) -> Doc | None: ...
     # 銘柄・口座の読みと取引の書き込みを 1 つのトランザクションで行う（銘柄の削除と同時でも、
     # 無い銘柄を指す取引を残さない）。銘柄が無ければ MissingInstrument、口座が無ければ MissingAccount
@@ -342,6 +346,13 @@ class FirestoreStore:
         q = q.where(filter=FieldFilter("record.exit.time", "<", end))
         q = q.order_by("record.exit.time", direction=firestore.Query.DESCENDING).limit(limit)
         return [(s.id, s.to_dict()) for s in q.stream()]
+
+    @_guard
+    def list_pending_trades(self, uid, limit):
+        from google.cloud.firestore_v1.base_query import FieldFilter
+
+        q = self._user(uid).collection("trades").where(filter=FieldFilter("record.pendingReview", "==", True))
+        return [(s.id, s.to_dict()) for s in q.select(list(pending_queue.PENDING_FIELDS)).limit(limit).stream()]
 
     @_guard
     def get_trade(self, uid, trade_id):

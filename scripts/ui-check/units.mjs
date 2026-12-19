@@ -16,6 +16,7 @@ export const UNITS = [
   { id: 'trades', weight: 300 },
   { id: 'detail', weight: 240 },
   { id: 'edit', weight: 200 },
+  { id: 'answer', weight: 150 },
   { id: 'review', weight: 200 },
   { id: 'review-more', weight: 150 },
   { id: 'review-insight', weight: 100 },
@@ -49,6 +50,7 @@ export function unitOfPath(path) {
   if (p === '/settings' || p.startsWith('/settings/')) return 'settings';
   if (/^\/trades\/groups\/[^/]+$/.test(p)) return 'detail';
   if (/^\/trades\/[^/]+\/edit$/.test(p)) return 'edit';
+  if (/^\/trades\/[^/]+\/answer$/.test(p)) return 'answer';
   if (/^\/trades\/[^/]+$/.test(p)) return 'detail';
   return null;
 }
@@ -289,7 +291,10 @@ export const CHANGE_RULES = [
   // 画面の行き来は 1 つ下と同じ行き先へ戻る（詳細の BK326。#326）も
   [/^ui\/src\/lib\/(tab-nav|router|back-stack|back-layers)\./, () => ['chat', 'sheets']],
   [/^ui\/src\/lib\/(tab-nav|router)\./, () => ['detail']],
-  [/Home\.tsx$|HomeCards|home-view|home\.css|StreakStrip|streak\.(ts|css)$/, () => ['home']],
+  [
+    /Home\.tsx$|HomeCards|home-view|home\.css|StreakStrip|streak\.(ts|css)$/,
+    () => ['home', 'answer'],
+  ],
   [
     /pages\/Plan(Hold)?\.tsx$|lib\/(plan-(form|controller|memory)|hold-form)\.ts$|plan\.css$|^core\/(pre-entry|hold-guard)\.ts$/,
     () => ['home'],
@@ -302,7 +307,9 @@ export const CHANGE_RULES = [
     /TradeDetail|TradeNotes|detail-view|detail\.css|trade-detail-controller|Ruler|ruler-view|Resnapshot|resnapshot/,
     () => ['detail', 'edit'],
   ],
-  [/TradeEdit|edit-(form|screen|controller)/, () => ['edit']],
+  [/TradeEdit|edit-(form|screen|controller)/, () => ['edit', 'answer']],
+  // 振り返り待ちに答えを入れる（#370・C106）: 1 件の画面・列・ホームの行・詳細の ［答えを入れる］
+  [/TradeAnswer|answer-queue/, () => ['answer', 'home', 'detail', 'forms']],
   // 判定のピクトグラム・答えの札の絵（#68・C97）: 詳細の D68・判定のカード（記録する・編集の判定のシート）
   [/GradePicto|pictogram/, () => ['detail', 'edit', 'record']],
   // 空の状態の絵（#351・C101）: ホームの最初の記録・取引 0 件・振り返り 0 件・見つからない（詳細）と、部品の見本（殻）
@@ -316,7 +323,7 @@ export const CHANGE_RULES = [
     () => ['detail', 'trades'],
   ],
   // 振り返り待ちの見え方（#369・C105）: 詳細のカード・一覧の行・ホームの行・振り返りの 1 行（PR369 は詳細の単位）
-  [/PendingCard|pending-facts/, () => ['detail', 'trades', 'home', 'review']],
+  [/PendingCard|pending-facts/, () => ['detail', 'trades', 'home', 'review', 'answer']],
   [
     /Emotions?|emotion-|emotions\.css|Reflection|reflection/,
     () => ['detail', 'record', 'review-insight', 'settings'],
@@ -365,8 +372,10 @@ export const CHANGE_RULES = [
   [/sizing/, () => ['record-fx']],
   [
     /^ui\/src\/(pages\/Record|lib\/record-|lib\/keyboard|lib\/enter-chain|styles\/record\.css|components\/(RecordParts|TradeFields|Verdict))/,
-    () => [...RECORD_ALL, 'edit'],
+    () => [...RECORD_ALL, 'edit', 'answer'],
   ],
+  // 横・広いの 2 列の CSS（記録する・編集・答えを入れる画面。形の単位の FF8・FF16。#370 のデザインレビュー 1）
+  [/^ui\/src\/styles\/record\.css$/, () => ['forms']],
 ];
 
 /** 変えたファイルの一覧 → 単位の ID の一覧（全体なら UNIT_IDS）と、全体にした理由のファイル */

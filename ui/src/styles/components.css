@@ -1525,6 +1525,11 @@ a.chip.chip--selected:active,
   color: var(--accent);
 }
 
+/* 知らせの中の折らない塊（振り返り待ちの最後の件の「（N 件）」。#370 の見直し 3） */
+.verdict__nowrap {
+  white-space: nowrap;
+}
+
 .verdict__head {
   display: flex;
   flex-wrap: wrap;

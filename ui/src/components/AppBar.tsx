@@ -71,6 +71,11 @@ export interface SheetBarProps {
   readonly sub?: ComponentChildren;
   /** 題の読み上げの名前（見える題と違う言い方にするとき。編集の画面「US30 L の取引を編集」。#280）。省けば見える題のまま */
   readonly titleLabel?: string;
+  /**
+   * 帯の下の端の進み具合の線（0〜1。振り返り待ちに答えを入れる流れの済んだ割合。#370 のデザインレビュー 7）。省けば線なし（今の
+   * DOM のまま）。数は sub の文字が持つので、線は読み上げない
+   */
+  readonly progress?: number;
 }
 
 /** 全画面のシートの帯（左上の ✕ = キャンセル。広い形でも同じ左上） */
@@ -108,6 +113,21 @@ export function SheetBar(p: SheetBarProps) {
         </h1>
       )}
       <div class="appbar__end">{p.end ?? null}</div>
+      {p.progress === undefined ? null : (
+        <svg
+          class="appbar__progress"
+          viewBox="0 0 100 2"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <rect
+            class="appbar__progressbar"
+            width={Math.max(0, Math.min(1, p.progress)) * 100}
+            height="2"
+          />
+        </svg>
+      )}
     </header>
   );
 }

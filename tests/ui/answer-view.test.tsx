@@ -1,0 +1,435 @@
+// 振り返り待ちに答えを入れる 1 件の画面の描画（#370・設計書 C106 の契約 E・AC-3・AC-5・AC-6・AC-7）。DOM のライブラリを使わず、
+// hook を持たない View を要素の木に展開して見る。値はすべて架空
+import type { VNode } from 'preact';
+import { describe, expect, it } from 'vitest';
+import { factPnlYen } from '../../core/pending-facts';
+import type { StoredTrade, TradeRecord } from '../../core/record';
+import {
+  ANSWER_DELETED,
+  ANSWER_MULTI,
+  ANSWER_TAKEN,
+  createEditController,
+  type EditState,
+} from '../../ui/src/lib/edit-controller';
+import { answerHeading } from '../../ui/src/lib/edit-screen';
+import type { EmotionState } from '../../ui/src/lib/emotion-controller';
+import { Link } from '../../ui/src/lib/router';
+import {
+  ANSWER_NEXT_ID,
+  ANSWER_SAVED_TEXT,
+  ANSWER_SUBMIT_ID,
+  type AnswerFlow,
+  answerFactPnl,
+  blockedView,
+  flowOf,
+  TradeAnswerView,
+  type TradeAnswerViewProps,
+} from '../../ui/src/pages/TradeAnswer';
+import { notFoundState } from '../../ui/src/pages/TradeDetail';
+import { defaultAccount } from './helpers/accounts';
+import { createFakeApi } from './helpers/fake-api';
+import { closedInfoTip } from './helpers/info-tip';
+import { pendingOf, SNAP_1M, stored, T_1110, US30 } from './helpers/trade-examples';
+
+interface El {
+  readonly type: string;
+  readonly props: Record<string, unknown>;
+  readonly children: Node[];
+}
+type Node = El | string;
+
+function expand(v: unknown): Node[] {
+  if (v === null || v === undefined || typeof v === 'boolean') return [];
+  if (typeof v === 'string' || typeof v === 'number') return [String(v)];
+  if (Array.isArray(v)) return v.flatMap(expand);
+  const vn = v as VNode<Record<string, unknown>>;
+  const tip = closedInfoTip(vn);
+  if (tip) return expand(tip);
+  if (vn.type === (Link as unknown)) {
+    const { children, ...props } = vn.props ?? {};
+    return [{ type: 'a', props, children: expand(children) }];
+  }
+  if (typeof vn.type === 'function') return expand((vn.type as (p: unknown) => unknown)(vn.props));
+  const { children, ...props } = vn.props ?? {};
+  return [{ type: String(vn.type), props, children: expand(children) }];
+}
+function all(nodes: Node[], pred: (e: El) => boolean, out: El[] = []): El[] {
+  for (const n of nodes) {
+    if (typeof n === 'string') continue;
+    if (pred(n)) out.push(n);
+    all(n.children, pred, out);
+  }
+  return out;
+}
+const text = (n: Node | Node[]): string =>
+  Array.isArray(n) ? n.map(text).join('') : typeof n === 'string' ? n : text(n.children);
+const byId = (tree: Node[], id: string) => all(tree, (e) => e.props.id === id)[0];
+const noop = () => {};
+
+/** E1（L・イン 100・決済 99・数量 1・明細の損益なし）と E6 相当の勝ち（決済 101・取り込み） */
+const exit = (price: number) => ({
+  time: T_1110,
+  price,
+  orderType: 'unknown' as const,
+  reason: 'other' as const,
+  gapSlip: 'unanswered' as const,
+});
+/** 価格の通貨が口座と同じ（円）= 価格と数量から損益が出る */
+const SNAP_JPY = { ...SNAP_1M, instrument: { ...SNAP_1M.instrument, priceCurrency: 'JPY' } };
+const P_LOSS = pendingOf(
+  stored(
+    'e1',
+    { statementPnlYen: undefined, entries: [{ price: 100, quantity: 1 }], exit: exit(99) },
+    { snapshot: SNAP_JPY },
+  ),
+);
+const P_WIN = pendingOf(
+  stored(
+    'e6',
+    {
+      statementPnlYen: undefined,
+      source: 'import',
+      entries: [{ price: 100, quantity: 1 }],
+      exit: exit(101),
+    } as unknown as Partial<TradeRecord>,
+    { snapshot: SNAP_JPY },
+  ),
+);
+
+async function open(t: StoredTrade) {
+  const fake = createFakeApi({
+    trades: [t],
+    instruments: [US30],
+    accounts: [defaultAccount(1_000_000)],
+  });
+  const c = createEditController({
+    api: fake.api,
+    id: t.id,
+    mode: 'answer',
+    prepare: async () => ({ ok: false, reason: 'decode' }) as never,
+    preview: async () => {
+      throw new Error('使わない');
+    },
+  });
+  await c.load();
+  return { c, fake };
+}
+
+const FLOW: AnswerFlow = { progress: '1 / 3 件', label: '次へ（残り 2 件）', onNext: noop };
+
+function view(state: EditState, over: Partial<TradeAnswerViewProps> = {}): Node[] {
+  return expand(
+    <TradeAnswerView
+      id={state.trade?.id ?? 'x'}
+      state={state}
+      flow={FLOW}
+      hidden={new Set()}
+      notFound={notFoundState()}
+      onUpdate={noop}
+      onSave={noop}
+      onReload={noop}
+      onRelogin={noop}
+      onCancel={noop}
+      {...over}
+    />,
+  );
+}
+
+describe('契約 E: 1 件の画面', () => {
+  it('上の帯: ✕・題「どの取引か」・進み具合・読み上げ', async () => {
+    const { c } = await open(P_LOSS);
+    const tree = view(c.getState());
+    const h1 = all(tree, (e) => e.type === 'h1')[0] as El;
+    expect(text(h1)).toBe('US30 · L');
+    expect(h1.props['aria-label']).toBe('US30 L の振り返り待ちに答えを入れる');
+    expect(text(all(tree, (e) => String(e.props.class ?? '').includes('appbar__sub')))).toBe(
+      '1 / 3 件',
+    );
+    expect(all(tree, (e) => e.props['aria-label'] === 'キャンセル')).toHaveLength(1);
+  });
+
+  it('AC-3: LC の欄は空で、LC を入る前に決めていたかの問いが無い・主のボタンは ［保存］（記録済みの取引に答えを足すだけ。デザインレビュー 6）', async () => {
+    const { c } = await open(P_LOSS);
+    const tree = view(c.getState());
+    const lc = byId(tree, 'record-lc') as El;
+    expect(lc.props.value).toBe('');
+    const s = text(tree);
+    expect(s).not.toContain('入る前に決めていましたか');
+    expect(text(byId(tree, ANSWER_SUBMIT_ID) as El)).toBe('保存');
+    // LC の根拠・決済の理由・「今の値と比べる」は出さない
+    expect(s).not.toContain('今の値と比べる');
+    expect(s).not.toContain('LC の根拠');
+  });
+
+  it.each([
+    ['負け（E1）', P_LOSS, '損益 −1円'],
+    ['勝ち（E6）', P_WIN, '損益 +1円'],
+  ] as const)('AC-5: %s の要約の 3 行目に損益（答えに依らない計算の値）', async (_n, t, want) => {
+    const { c } = await open(t);
+    const pnl = answerFactPnl(c);
+    expect(pnl).toBe(factPnlYen(t));
+    const tree = view(c.getState(), pnl === undefined ? {} : { factPnl: pnl });
+    const card = text(all(tree, (e) => String(e.props.class ?? '').includes('rstmt__card--sum')));
+    expect(card).toContain(want);
+    // 答えを入れても同じ値
+    c.update({ type: 'fill', values: { lc: '98.0', lcMove: 'none', timeframeChange: 'none' } });
+    expect(answerFactPnl(c)).toBe(pnl);
+  });
+
+  it('明細の損益があればその値（「明細の損益」）で、計算の値は出さない', async () => {
+    const t = pendingOf(
+      stored('s1', {
+        statementPnlYen: -50,
+        entries: [{ price: 100, quantity: 1 }],
+        exit: exit(99),
+      }),
+    );
+    const { c } = await open(t);
+    expect(answerFactPnl(c)).toBeUndefined();
+    expect(text(view(c.getState()))).toContain('明細の損益');
+  });
+});
+
+describe('保存の後（AC-6・AC-7）', () => {
+  const emotion: EmotionState = {
+    selected: [],
+    saved: [],
+    opened: [],
+    sending: false,
+    error: null,
+  };
+
+  it('判定のカード・主のボタン・心理のシートの下のボタンが流れの主のボタン', async () => {
+    const { c } = await open(P_LOSS);
+    c.update({ type: 'fill', values: { lc: '99.0', lcMove: 'none', timeframeChange: 'none' } });
+    await c.save();
+    const s = c.getState();
+    expect(s.phase).toBe('saved');
+    const tree = view(s, {
+      emotion,
+      sheet: { kind: 'emotion' },
+      emotionShort: { candidates: [], expanded: false, onMore: noop },
+    });
+    expect(text(byId(tree, ANSWER_NEXT_ID) as El)).toBe('次へ（残り 2 件）');
+    expect(text(tree)).toContain(ANSWER_SAVED_TEXT);
+    expect(text(tree)).not.toContain('記録しました');
+    expect(text(tree)).toContain('A いい損失');
+    // 心理のシートの題も「保存しました」
+    const sheetTitle = all(
+      all(tree, (e) => e.props.id === 'answer-emotion-sheet'),
+      (e) => e.type === 'h2',
+    ).map(text);
+    expect(sheetTitle).toContain(ANSWER_SAVED_TEXT);
+    // シートの下のボタン（閉じる）の文字も同じ
+    const sheet = all(tree, (e) => e.props.id === 'answer-emotion-sheet')[0] as El;
+    const buttons = all([sheet], (e) => e.type === 'button').map(text);
+    expect(buttons).toContain('次へ（残り 2 件）');
+    // 心理を選んでいなくても流れの主の重さ（見直し 3）
+    const close = all(
+      [sheet],
+      (e) => e.type === 'button' && text(e) === '次へ（残り 2 件）',
+    )[0] as El;
+    expect(String(close.props.class)).toContain('btn--primary');
+    // 保存の後は ［保存］ を描かない
+    expect(byId(tree, ANSWER_SUBMIT_ID)).toBeUndefined();
+  });
+
+  it('最後の 1 件の後は ［完了］', async () => {
+    const { c } = await open(P_LOSS);
+    c.update({ type: 'fill', values: { lc: '99.0', lcMove: 'none', timeframeChange: 'none' } });
+    await c.save();
+    const f = flowOf(
+      { phase: 'ready', items: [], truncated: false },
+      { id: 'e1', done: 2, hidden: new Set(), saved: true },
+    );
+    expect(f).toEqual({
+      progress: '3 / 3 件',
+      ratio: 1,
+      label: '完了',
+      next: null,
+      cleared: '振り返り待ちにすべて答えを入れました（3 件）',
+    });
+    const tree = view(c.getState(), {
+      flow: { progress: f.progress, label: f.label, cleared: f.cleared, onNext: noop },
+    });
+    expect(text(byId(tree, ANSWER_NEXT_ID) as El)).toBe('完了');
+    // 件数の塊「（3 件）」は折らない（見直し 3）
+    const keep = all(tree, (e) => e.props.class === 'verdict__nowrap').map(text);
+    expect(keep).toEqual(['（3 件）']);
+    // 最後のシートの ［完了］ も主の重さ
+    const withSheet = view(c.getState(), {
+      flow: { progress: f.progress, label: f.label, cleared: f.cleared, onNext: noop },
+      emotion,
+      sheet: { kind: 'emotion' },
+      emotionShort: { candidates: [], expanded: false, onMore: noop },
+    });
+    const sheet = all(withSheet, (e) => e.props.id === 'answer-emotion-sheet')[0] as El;
+    const done = all([sheet], (e) => e.type === 'button' && text(e) === '完了')[0] as El;
+    expect(String(done.props.class)).toContain('btn--primary');
+    // 最後の件は片づいたことを言葉で（デザインレビュー 4）
+    expect(text(tree)).toContain('振り返り待ちにすべて答えを入れました（3 件）');
+    expect(text(tree)).not.toContain(ANSWER_SAVED_TEXT);
+  });
+
+  it('最後の件でも、エントリーが複数の振り返り待ちが残っていれば「保存しました」', () => {
+    const f = flowOf(
+      {
+        phase: 'ready',
+        items: [{ id: 'm1', exitTime: T_1110, entryTime: null, entries: 2 }],
+        truncated: false,
+      },
+      { id: 'e1', done: 0, hidden: new Set(), saved: true },
+    );
+    expect(f.label).toBe('完了');
+    expect(f.cleared).toBeNull();
+  });
+
+  it('保存の前は cleared を出さない・進み具合の線の割合 = 済んだ件数 ÷ 全件', () => {
+    const items = [
+      { id: 'e1', exitTime: T_1110, entryTime: null, entries: 1 },
+      { id: 'e2', exitTime: T_1110 + 1, entryTime: null, entries: 1 },
+      { id: 'e3', exitTime: T_1110 + 2, entryTime: null, entries: 1 },
+    ];
+    const q = { phase: 'ready', items, truncated: false } as const;
+    const before = flowOf(q, { id: 'e1', done: 1, hidden: new Set(), saved: false });
+    expect(before.progress).toBe('2 / 4 件');
+    expect(before.ratio).toBe(1 / 4);
+    expect(before.cleared).toBeNull();
+    const after = flowOf(q, { id: 'e1', done: 1, hidden: new Set(), saved: true });
+    expect(after.ratio).toBe(2 / 4);
+    expect(
+      flowOf(
+        { phase: 'loading', items: [], truncated: false },
+        { id: 'e1', done: 0, hidden: new Set(), saved: false },
+      ).ratio,
+    ).toBeNull();
+  });
+
+  it('上の帯の下の端の進み具合の線（読み上げから隠す）。列が読めていなければ線なし（デザインレビュー 7）', async () => {
+    const { c } = await open(P_LOSS);
+    const bar = (flow: AnswerFlow) =>
+      all(view(c.getState(), { flow }), (e) => String(e.props.class ?? '') === 'appbar__progress');
+    const line = bar({ ...FLOW, ratio: 0.25 });
+    expect(line).toHaveLength(1);
+    expect(line[0]?.props['aria-hidden']).toBe('true');
+    const fill = all(line, (e) => e.type === 'rect')[0] as El;
+    expect(fill.props.width).toBe(25);
+    expect(bar({ ...FLOW, ratio: null })).toEqual([]);
+    expect(bar(FLOW)).toEqual([]);
+  });
+
+  it('保存の後の ✕ は流れを開いた画面へ戻る口（onClose。［完了］ と同じ。コードレビュー 1）', async () => {
+    const { c } = await open(P_LOSS);
+    c.update({ type: 'fill', values: { lc: '99.0', lcMove: 'none', timeframeChange: 'none' } });
+    await c.save();
+    let closed = 0;
+    const tree = view(c.getState(), {
+      onClose: () => {
+        closed += 1;
+      },
+    });
+    const x = all(tree, (e) => e.props['aria-label'] === 'キャンセル')[0] as El;
+    expect(x.type).toBe('button');
+    expect(x.props.href).toBeUndefined();
+    (x.props.onClick as () => void)();
+    expect(closed).toBe(1);
+    // onClose を渡さなければ今の形（詳細へのリンク）
+    const plain = all(view(c.getState()), (e) => e.props['aria-label'] === 'キャンセル')[0] as El;
+    expect(plain.props.href).toBe('/trades/e1');
+  });
+
+  it('読み直しの途中は「次へ」・読めなかったら「完了」', () => {
+    const o = { id: 'e1', done: 0, hidden: new Set<string>(), saved: true };
+    expect(flowOf({ phase: 'loading', items: [], truncated: false }, o).label).toBe('次へ');
+    expect(flowOf({ phase: 'failed', items: [], truncated: false }, o).label).toBe('完了');
+  });
+});
+
+describe('読み込み中', () => {
+  it('1 件の画面の形のまま、要約のカードの面と「読み込んでいます…」（読み終えても段がずれない。見直し 5）', () => {
+    const fake = createFakeApi({ trades: [P_LOSS], instruments: [US30] });
+    const c = createEditController({
+      api: fake.api,
+      id: P_LOSS.id,
+      mode: 'answer',
+      prepare: async () => ({ ok: false, reason: 'decode' }) as never,
+      preview: async () => {
+        throw new Error('使わない');
+      },
+    });
+    expect(c.getState().phase).toBe('loading');
+    const tree = view(c.getState());
+    const skel = all(tree, (e) => String(e.props.class ?? '').includes('answer__skel'))[0] as El;
+    expect(String(skel.props.class)).toContain('rstmt__card--sum');
+    expect(skel.props['aria-hidden']).toBe('true');
+    const status = all(tree, (e) => e.props.role === 'status').map(text);
+    expect(status).toContain('読み込んでいます…');
+  });
+});
+
+describe('答えられない件', () => {
+  it('答えのある取引: 空の状態の形で理由を中央に・［次へ］ は下の帯（主の重さ・幅いっぱい。デザインレビュー 5）', async () => {
+    const { c } = await open(stored('a1', {}));
+    const tree = view(c.getState());
+    const empty = all(tree, (e) =>
+      String(e.props.class ?? '')
+        .split(' ')
+        .includes('empty'),
+    )[0] as El;
+    expect(text(all([empty], (e) => e.type === 'h2'))).toBe(
+      'この取引はほかの画面で答えが入りました',
+    );
+    const next = byId(tree, ANSWER_NEXT_ID) as El;
+    expect(text(next)).toBe('次へ（残り 2 件）');
+    expect(String(next.props.class)).toContain('btn--primary');
+    expect(String(next.props.class)).toContain('btn--block');
+    const bar = all(tree, (e) =>
+      String(e.props.class ?? '').includes('record__submit--bar'),
+    )[0] as El;
+    expect(all([bar], (e) => e.props.id === ANSWER_NEXT_ID)).toHaveLength(1);
+  });
+  it('blockedView: 最初の文を見出し・残りを説明。削除された件は「見つからない」の絵', () => {
+    expect(blockedView(ANSWER_TAKEN)).toEqual({
+      art: 'noTrades',
+      title: 'この取引はほかの画面で答えが入りました',
+      description: null,
+    });
+    expect(blockedView(ANSWER_DELETED).art).toBe('notFound');
+    expect(blockedView(ANSWER_MULTI)).toEqual({
+      art: 'noTrades',
+      title: 'エントリーが複数の取引は、まだ答えを入れられません',
+      description: '削除して、もう一度記録することはできます。',
+    });
+  });
+});
+
+describe('上の帯の題（デザインレビュー 8）', () => {
+  it('足を持つ取引は題を銘柄の名前だけにして、向きは下の行の後ろ', () => {
+    const t = pendingOf(
+      stored('o1', {
+        legs: [
+          {
+            id: 'l1',
+            optionType: 'C',
+            contractMonth: '2027-03',
+            strike: 1000,
+            side: 'buy',
+            quantity: 1,
+            entry: { price: 30 },
+            exit: { price: 100, kind: 'closed' },
+          },
+        ],
+      } as unknown as Partial<TradeRecord>),
+    );
+    const h = answerHeading(t, [US30], '1 / 4 件');
+    expect(h.title).toBe('US30');
+    expect(h.sub).toMatch(/^1 \/ 4 件 · /);
+    expect(h.sub?.length).toBeGreaterThan('1 / 4 件 · '.length);
+    expect(answerHeading(t, [US30], null).sub).not.toContain('件');
+    // 足の無い取引は今のまま
+    expect(answerHeading(P_LOSS, [US30], '1 / 4 件')).toMatchObject({
+      title: 'US30 · L',
+      sub: '1 / 4 件',
+    });
+  });
+});

@@ -25,12 +25,17 @@
 //   明細の特徴の覚え・端末の時間帯は変えない。損益・手数料は readDraft が決める（開いたときの足が変わっていなければ保存済みの
 //   値 + 追加した行。4.7）。決済の時点が追加した足になったら、決済の時刻（この編集で触っていなければ）・注文の種類・逆指値を
 //   入れたかをその足の値にする（決済の理由は保存した値のまま）。読み取り中は保存しない・チャートの時間足の読み取りは後
+// - 答えを入れる形（mode: 'answer'。#370・設計書 C106）: 振り返り待ちの取引だけを開き、答えの欄が空の下書き（draftFromPending）から
+//   始める。保存は答えをすべて本文から取る mergeAnswer と PUT の ?expect=pending（ほかの画面で埋めた後は 409 notPending で何も
+//   書かない = blocked の ANSWER_TAKEN、消した後は 404 = ANSWER_DELETED）。今の値の再計算（#31）は出さない。既定の 'edit' は今のまま
 import {
   type AccountRecord,
   type AnsweredTrade,
   accountCurrencyOf,
   type InstrumentRecord,
   isAnswered,
+  isPendingReview,
+  type PendingTradeRecord,
   type StoredTrade,
   type TradeRecord,
 } from '../../../core/record';
@@ -74,6 +79,8 @@ import {
 } from './charts';
 import { accountCurrencyIn } from './currency';
 import {
+  answerMergedOf,
+  draftFromPending,
   draftFromStored,
   EDIT_PENDING,
   editBlock,
@@ -81,6 +88,7 @@ import {
   editFxOpts,
   editPreview,
   editSnapshot,
+  mergeAnswer,
   mergedOf,
   mergeEdit,
   type OrphanTimeframe,
@@ -163,6 +171,19 @@ export const EDIT_VALUES_CHANGED =
   '開いてから口座・銘柄の値が変わりました。表示を今の値に更新したので、確認してから、もう一度 [保存] を押してください。';
 export const EDIT_NETWORK_FAILED =
   '通信できませんでした。入力内容は残っています。もう一度 [保存] を押してください（二重には保存されません）。';
+
+/** 答えを入れる形（#370）で、開いた・保存しようとした取引がもう振り返り待ちでない（ほかの画面で答えが入った） */
+export const ANSWER_TAKEN = 'この取引はほかの画面で答えが入りました。';
+/** 答えを入れる形で、保存しようとした取引が消えていた */
+export const ANSWER_DELETED = 'この取引は削除されています。';
+/** 答えを入れる形で、エントリーが複数の振り返り待ち（下書きで表せない。編集の EDIT_BLOCKED と同じ理由） */
+export const ANSWER_MULTI =
+  'エントリーが複数の取引は、まだ答えを入れられません。削除して、もう一度記録することはできます。';
+/** 埋める PUT の前提のクエリ（#370。API の routes.py の EXPECT_PENDING） */
+export const EXPECT_PENDING_QUERY = '?expect=pending';
+
+/** controller の形: 'edit' = 答えのある取引の編集（既定）/ 'answer' = 振り返り待ちに答えを入れる（#370） */
+export type EditMode = 'edit' | 'answer';
 
 export type EditPhase =
   | 'loading'
@@ -284,6 +305,12 @@ function answeredTrade(t: StoredTrade): AnsweredTrade {
   return t;
 }
 
+/** 答えを入れる形の間の取引（読み込みで振り返り待ちでなければ blocked にするので、入力の間は振り返り待ちだけ。#370） */
+function pendingTrade(t: StoredTrade): StoredTrade<PendingTradeRecord> {
+  if (!isPendingReview(t.record)) throw new Error(ANSWER_TAKEN);
+  return t as StoredTrade<PendingTradeRecord>;
+}
+
 /** 2 つの組が同じか（価格の通貨と口座の通貨） */
 const samePair = (a: FxPair, b: FxPair) => a.price === b.price && a.account === b.account;
 
@@ -312,7 +339,10 @@ export function createEditController(deps: {
   readonly statementReadTimeoutMs?: number;
   /** 端末に覚えた明細の時間帯（読むだけ。書かない = KEEP-4。#263） */
   readonly zoneMemory?: ZoneMemory;
+  /** 'answer' = 振り返り待ちに答えを入れる（#370）。省けば編集 */
+  readonly mode?: EditMode;
 }): EditController {
+  const answerMode = deps.mode === 'answer';
   const request = createRequest(deps.api, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
   const listeners = new Set<(s: EditState) => void>();
   const emptyRead = readDraft(EMPTY_DRAFT, EMPTY_CTX);
@@ -423,9 +453,14 @@ export function createEditController(deps: {
       read = readDraft(draft, ctx);
     }
     const id = read.instrument.matchedId ?? trade.record.instrumentId;
-    const merged = mergedOf(answeredTrade(trade), initial, draft, read, id, ctx);
+    const merged = answerMode
+      ? answerMergedOf(pendingTrade(trade), initial, draft, read, id, ctx)
+      : mergedOf(answeredTrade(trade), initial, draft, read, id, ctx);
     const stored = editSnapshot(read, ctx, draft);
-    const offer = resnapshotOffer(stored, currentSnapshot(read, ctx, draft), merged);
+    // 答えを入れる形は取り込んだときの値で計算する（今の値の再計算は出さない。#370）
+    const offer = answerMode
+      ? null
+      : resnapshotOffer(stored, currentSnapshot(read, ctx, draft), merged);
     const snapshot = refresh && offer !== null ? offer.snapshot : stored;
     // 今の値で通貨の組（価格の通貨 / 口座の通貨）が変わるなら、打った為替は今の組では意味を失うので外して計算する（#47 PR-2）
     const forPreview =
@@ -550,9 +585,16 @@ export function createEditController(deps: {
       }
       if (my !== gen || disposed) return;
       const accounts = sortAccounts(acc.items);
-      // 直せない取引・振り返り待ち（#363）は下書きを作らず、保存を送らない
-      const block = editBlock(trade);
-      if (block !== null || !isAnswered(trade)) {
+      // 直せない取引・振り返り待ち（#363）は下書きを作らず、保存を送らない。答えを入れる形（#370）は振り返り待ちでない取引
+      // （ほかの画面で答えが入った）・エントリーが複数の取引を開かない
+      const block = answerMode
+        ? !isPendingReview(trade.record)
+          ? ANSWER_TAKEN
+          : trade.record.entries.length > 1
+            ? ANSWER_MULTI
+            : null
+        : editBlock(trade);
+      if (block !== null || (!answerMode && !isAnswered(trade))) {
         set({
           phase: 'blocked',
           trade,
@@ -563,7 +605,9 @@ export function createEditController(deps: {
         });
         return;
       }
-      const initial = draftFromStored(trade, inst.items);
+      const initial = answerMode
+        ? draftFromPending(pendingTrade(trade), inst.items)
+        : draftFromStored(answeredTrade(trade), inst.items);
       endLegAdd();
       touched = new Set();
       legSheets = 0;
@@ -690,14 +734,10 @@ export function createEditController(deps: {
       // 足した銘柄は保存に失敗しても一覧に残す（次に押したときに同じ名前を足し直さない）
       if (inst.instruments !== state.instruments) set({ instruments: inst.instruments });
       const ctx = editContext(trade, state.instruments, state.accounts);
-      const record0 = mergeEdit(
-        answeredTrade(trade).record,
-        initial,
-        draft,
-        body,
-        inst.id,
-        editFxOpts(read, ctx, initial, draft),
-      );
+      const opts = editFxOpts(read, ctx, initial, draft);
+      const record0: TradeRecord = answerMode
+        ? mergeAnswer(pendingTrade(trade).record, initial, draft, body, inst.id, opts)
+        : mergeEdit(answeredTrade(trade).record, initial, draft, body, inst.id, opts);
       // 今の値で写し直す（#31）とき、通貨の組が変わるなら為替を外して送る（#47 PR-2。為替は組に縛られた値）
       const offer = state.offer;
       const merged =
@@ -708,7 +748,7 @@ export function createEditController(deps: {
       const record: TradeRecord = { ...merged, ...(extraCharts ? { extraCharts } : {}) };
       // チャートの変更があれば取引と一緒に 1 要求（multipart。API が 1 トランザクションで書く）。無ければ今の JSON
       const changes = chartChanges(trade);
-      const path = `${tradePath(deps.id)}${refresh ? RESNAPSHOT_QUERY : ''}`;
+      const path = `${tradePath(deps.id)}${refresh ? RESNAPSHOT_QUERY : ''}${answerMode ? EXPECT_PENDING_QUERY : ''}`;
       if (changes) set({ sendingCharts: true });
       const res = changes
         ? await request(
@@ -723,7 +763,19 @@ export function createEditController(deps: {
           });
       if (disposed) return;
       if (res.status === 404) {
+        // 答えを入れる形（#370 の X2）: 開いた後に消えた取引は理由の 1 行と ［次へ］
+        if (answerMode) {
+          unsend();
+          set({ phase: 'blocked', block: ANSWER_DELETED, error: null });
+          return;
+        }
         set({ phase: 'notFound', error: null });
+        return;
+      }
+      // 答えを入れる形（#370 の X1）: ほかの画面で答えが入った後は上書きしない（API は何も書かない）
+      if (answerMode && res.status === 409 && (await conflictReason(res)) === 'notPending') {
+        unsend();
+        set({ phase: 'blocked', block: ANSWER_TAKEN, error: null });
         return;
       }
       // 本文に付属の並びがあれば JSON の保存でも同じ食い違いが起きうる（#89 R4）
@@ -1224,7 +1276,7 @@ export function createEditController(deps: {
 
   const self: EditController = {
     getState: () => state,
-    draftKey: () => `edit:${deps.id}`,
+    draftKey: () => `${answerMode ? 'answer' : 'edit'}:${deps.id}`,
     fillMemo(fields) {
       return {
         draft: Object.fromEntries(fields.map((f) => [f, state.draft[f]])) as Partial<Draft>,

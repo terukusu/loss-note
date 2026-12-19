@@ -2,12 +2,14 @@
 // - HomeHead: 小さな見出し（印 + 「損失ノート」と今日の日付・入る前の計算のアイコンのボタン（#6）。大きな題「ホーム」は見せず、
 //   読み上げの h1 に入れる）
 // - DraftRow: 書きかけがあるときの「記録の書きかけがあります ›」（押せる行）
+// - PendingRow: 振り返り待ちがあるときの「振り返り待ち N 件 ›」（押せる行。押すと決済の古い順に 1 件ずつ答えを入れる流れ。#370・C106）
 // - MonthCard: 今月の規律（計画どおり率と規律コストの 2 つの主役の数字と小さな曲線）。カードを押すと振り返りのタブを今月で
 // - HomeRecent: 直近の取引 3 件の詰めた行と「すべての取引 ›」（押せる行）
 // 押せるカードは、見出しの行の右のリンク（文字 + ›）を当たりにし、CSS でカードの全面に広げる（カードの中にほかの操作が無い）。
 // 図（小さな曲線）は読み上げから外し、同じ中身を数字と文で読ませる（P5）
 import type { CurvePoint } from '../../../core/review';
 import { APP_NAME } from '../lib/app-name';
+import { PENDING_LABEL, pendingBadge } from '../lib/badge';
 import {
   compactRowModel,
   DRAFT_ROW,
@@ -46,6 +48,43 @@ export function HomeHead({ today }: { readonly today: string }) {
         />
       </div>
     </header>
+  );
+}
+
+/** 振り返り待ちの行の右の添え（押した先の操作。#370 のデザインレビュー 3） */
+export const PENDING_ROW_META = '答えを入れる';
+
+/**
+ * 振り返り待ちの行（#370。縦は書きかけの行の下・直近の流れの上、横・広いは左の列の先頭）。先頭に一覧の行と同じ破線の札（記号は
+ * 読み上げから隠す）、件数は数字の書体、右に「答えを入れる ›」（デザインレビュー 3）。n・more は answer-queue.ts の pendingCount、
+ * href は列の先頭の 1 件の画面
+ */
+export function PendingRow({
+  n,
+  more,
+  href,
+}: {
+  readonly n: number;
+  readonly more: boolean;
+  readonly href: string;
+}) {
+  const b = pendingBadge();
+  return (
+    <div class="homepending">
+      <RowLink href={href} meta={PENDING_ROW_META}>
+        <span class="homepending__body">
+          <span
+            class="homerow__mark homerow__mark--neutral homerow__mark--pending homepending__mark"
+            aria-hidden="true"
+          >
+            <Icon name={b.symbol} />
+          </span>
+          <span>
+            {PENDING_LABEL} <span class="num homepending__num">{n}</span> 件{more ? '以上' : ''}
+          </span>
+        </span>
+      </RowLink>
+    </div>
   );
 }
 

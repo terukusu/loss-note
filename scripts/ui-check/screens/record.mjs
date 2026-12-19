@@ -737,6 +737,15 @@ export async function flows(kit) {
                 if (t !== 'LC で切っていれば −1.0R') out.push(`帯の文: ${t}`);
                 if (document.documentElement.scrollWidth > vw + 0.5) out.push('横スクロール');
               }
+              // 帯の判定の 1 行は 1 行（幅 360・390 でも折れない。リスクは列の幅 370 未満で判定のシートに任せる。#370 の見直し 6）
+              const vl = two ? null : document.querySelector('.vline--judged');
+              if (vl) {
+                const mids = [...vl.children]
+                  .map((k) => k.getBoundingClientRect())
+                  .filter((r) => r.width > 1)
+                  .map((r) => r.top + r.height / 2);
+                if (Math.max(...mids) - Math.min(...mids) > 12) out.push('帯の判定の 1 行が折れる');
+              }
               for (const [nm, sel] of parts) {
                 const r = document.querySelector(sel)?.getBoundingClientRect();
                 if (!r || r.height === 0) out.push(`${nm} が無い`);

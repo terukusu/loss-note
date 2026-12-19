@@ -73,6 +73,7 @@ from loss_note_api import (
     emotion_tags,
     export,
     notes,
+    pending_queue,
     position_groups,
     reflection,
     schema,
@@ -119,6 +120,10 @@ EMOTION_TAGS_KEY = "emotionTags"
 REFLECTION_KEY = "reflection"
 # 取引の PUT のクエリ snapshot の決まった値（#31。今の口座・銘柄の値で写し直す）
 SNAPSHOT_CURRENT = "current"
+# 取引の PUT のクエリ expect の決まった値と、外れたときの 409 の理由（#370。1 件ずつ答えを入れる画面の保存の前提 =
+# 保存済みが振り返り待ちであること。ほかの画面で埋めた答えを上書きしない）
+EXPECT_PENDING = "pending"
+NOT_PENDING = "notPending"
 
 
 def error(status: int, code: str, **extra) -> Response:
@@ -351,7 +356,11 @@ def make_blueprint(
         # 決済の時刻の範囲（Issue #88・C44）: exitFrom・exitTo を付けたときだけ。範囲の中の全件を一覧と同じ並びで
         # （集計は画面。長さは 367 日まで）。ページ分けの引数とは同時に受けない
         # ページ分け（Issue #87・ADR-0016）: limit を付けたときだけ。付けなければ今と同じ全件（古い画面が壊れない）
+        # 振り返り待ちの列（Issue #370・C106）: pending=true を付けたときだけ。ID と時刻と数だけを答えを入れる順に
         try:
+            if pending_queue.parse_pending_param(request.args):
+                return pending_queue.queue_response(
+                    store.list_pending_trades(g.uid, pending_queue.MAX_PENDING_ITEMS + 1))
             span = trade_range.parse_range_params(request.args)
             params = None if span is not None else trade_pages.parse_page_params(request.args)
         except trade_pages.PageParamError as e:
@@ -453,6 +462,11 @@ def make_blueprint(
         if modes and modes != [SNAPSHOT_CURRENT]:
             return invalid([{"field": "snapshot", "kind": "invalid"}])
         refresh = bool(modes)
+        # 保存の前提（#370）: ?expect=pending のときだけ、保存済みが振り返り待ちでなければ何も書かずに 409
+        expects = request.args.getlist("expect")
+        if expects and expects != [EXPECT_PENDING]:
+            return invalid([{"field": "expect", "kind": "invalid"}])
+        expect_pending = bool(expects)
         # チャートの変更（#89）: multipart なら、差し替え・足す画像と外す枠を取引と同じトランザクションで書く
         images: dict[str, bytes] = {}
         removes: set[str] = set()
@@ -472,6 +486,9 @@ def make_blueprint(
         chart_docs.update({slot: None for slot in removes})
 
         def mutate(doc: dict, new_instrument: dict | None, new_account: dict | None) -> dict:
+            # 保存の前提（#370）: 振り返り待ちでなくなっていたら（ほかの画面で埋めた）上書きしない
+            if expect_pending and not pending_queue.is_pending(doc):
+                raise Conflict(NOT_PENDING)
             # 振り返り待ちの状態の移り（#363・ADR-0032）: 保存済みが振り返り待ちなら、鍵の無い本文は 409（振り返り待ちを
             # 知らない画面が答えを既定で埋めない）。答えのある取引を振り返り待ちに戻す本文は 400（一方向）
             if doc["record"].get("pendingReview") is True:
@@ -542,6 +559,8 @@ def make_blueprint(
                 log_event(event="trade_legs_missing")
             elif e.reason == PENDING_REVIEW_MISSING:
                 log_event(event="trade_pending_review_missing")
+            elif e.reason == NOT_PENDING:
+                log_event(event="trade_not_pending")
             return error(409, "conflict", reason=e.reason)
         if doc is None:
             return error(404, "not_found")

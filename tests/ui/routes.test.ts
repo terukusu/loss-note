@@ -1603,3 +1603,28 @@ describe('ナビの Tab の順（#353 の R7・例 18）', () => {
       expect(navOrderOf(f)).toEqual(['home', 'trades', 'record', 'review', 'settings']);
   });
 });
+
+describe('振り返り待ちに答えを入れる画面の経路（#370・設計書 C106）', () => {
+  it('/trades/<id>/answer は tradeAnswer・全画面のシート・取引のタブ・題「答えを入れる」', () => {
+    const r = parseRoute('/trades/p1/answer', PROD);
+    expect(r).toEqual({ name: 'tradeAnswer', id: 'p1' });
+    expect(hrefOf({ name: 'tradeAnswer', id: 'p1' })).toBe('/trades/p1/answer');
+    expect(isSheetRoute({ name: 'tradeAnswer', id: 'p1' })).toBe(true);
+    expect(tabOfRoute({ name: 'tradeAnswer', id: 'p1' })).toBe('trades');
+    expect(titleOf({ name: 'tradeAnswer', id: 'p1' })).toContain('答えを入れる');
+  });
+  it('印の無い起動の組み直しは編集の画面と同じ形（?done も残す）', () => {
+    expect(bootStack('/trades/p1/answer', PROD)).toEqual([
+      '/',
+      '/trades',
+      '/trades/p1',
+      '/trades/p1/answer',
+    ]);
+    expect(bootStack('/trades/p1/answer?done=2', PROD)).toEqual([
+      '/',
+      '/trades',
+      '/trades/p1',
+      '/trades/p1/answer?done=2',
+    ]);
+  });
+});

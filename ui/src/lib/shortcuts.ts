@@ -194,7 +194,7 @@ export function writeSingleKeys(storage: StorageLike | null | undefined, on: boo
 export const SHORTCUT_TARGET = {
   record: 'appnav-record',
   tab: (tab: Tab) => `appnav-${tab}`,
-  submit: ['record-submit', 'edit-submit'],
+  submit: ['record-submit', 'edit-submit', 'answer-submit'],
   edit: 'detail-edit',
 } as const;
 

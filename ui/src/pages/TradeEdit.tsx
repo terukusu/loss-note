@@ -90,6 +90,7 @@ import {
   editVerdictLine,
   legSheetTitle,
   openLegIndex,
+  pendingRedirectOf,
 } from '../lib/edit-screen';
 import { FormContext } from '../lib/form-context';
 import {
@@ -290,6 +291,11 @@ function TradeEditScreen({
     document.addEventListener('paste', onPaste);
     return () => document.removeEventListener('paste', onPaste);
   }, [controller]);
+  // 振り返り待ちの取引（#370・C106）: 編集の画面を描かずに、履歴を置き換えて 1 件ずつ答えを入れる画面へ（戻るで詳細）
+  const redirect = pendingRedirectOf(state);
+  useEffect(() => {
+    if (redirect !== null) nav?.push(redirect, { replace: true });
+  }, [redirect, nav]);
   useEffect(() => {
     const before = prev.current;
     prev.current = state.phase;

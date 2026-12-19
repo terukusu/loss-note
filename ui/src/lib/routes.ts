@@ -20,6 +20,8 @@ export type Route =
   | { readonly name: 'reviewNotes' }
   | { readonly name: 'trade'; readonly id: string }
   | { readonly name: 'tradeEdit'; readonly id: string }
+  /** 振り返り待ちに 1 件ずつ答えを入れる画面（全画面のシート。#370・設計書 C106・9.2） */
+  | { readonly name: 'tradeAnswer'; readonly id: string }
   /** 詳細の次の画面「すべての欄」と「総評」（#131。設計書 9.2・ui-guidelines 9.3） */
   | { readonly name: 'tradeFields'; readonly id: string }
   | { readonly name: 'tradeComment'; readonly id: string }
@@ -83,6 +85,9 @@ export function parseRoute(pathname: string, opts: RouteOptions): Route | null {
   // 直す（Issue #9。URL を持つ = 再読み込みで同じ取引の直しが開く。P6）
   const e = /^\/trades\/([^/]+)\/edit$/.exec(path);
   if (e && TRADE_ID.test(e[1] ?? '')) return { name: 'tradeEdit', id: e[1] ?? '' };
+  // 振り返り待ちに答えを入れる（#370。流れの進み具合は検索部分の ?done= = answer-queue.ts の doneOf）
+  const a = /^\/trades\/([^/]+)\/answer$/.exec(path);
+  if (a && TRADE_ID.test(a[1] ?? '')) return { name: 'tradeAnswer', id: a[1] ?? '' };
   // 詳細の次の画面（#131）
   const n = /^\/trades\/([^/]+)\/(fields|comment)$/.exec(path);
   if (n && TRADE_ID.test(n[1] ?? '')) {
@@ -117,6 +122,8 @@ export function hrefOf(route: Route): string {
       return `/trades/${route.id}`;
     case 'tradeEdit':
       return `/trades/${route.id}/edit`;
+    case 'tradeAnswer':
+      return `/trades/${route.id}/answer`;
     case 'tradeFields':
       return `/trades/${route.id}/fields`;
     case 'tradeComment':
@@ -155,6 +162,7 @@ const NAMES: Readonly<Record<RouteName, string>> = {
   reviewNotes: '気づき',
   trade: '取引の詳細',
   tradeEdit: '取引を編集',
+  tradeAnswer: '答えを入れる',
   tradeFields: 'すべての欄',
   tradeComment: '総評',
   tradeGroup: '両建て',
@@ -230,6 +238,7 @@ export function tabOfRoute(route: Route): Tab {
     case 'trades':
     case 'trade':
     case 'tradeEdit':
+    case 'tradeAnswer':
     case 'tradeFields':
     case 'tradeComment':
     case 'tradeGroup':
@@ -270,7 +279,7 @@ export function rootTabOf(route: Route): Tab | null {
 
 /** 全画面のシート（作業）の画面か（記録する・編集。タブを隠し、どのタブの積み重ねにも残さない。9.3） */
 export function isSheetRoute(route: Route): boolean {
-  return route.name === 'record' || route.name === 'tradeEdit';
+  return route.name === 'record' || route.name === 'tradeEdit' || route.name === 'tradeAnswer';
 }
 
 /** 画面の種類（殻の上の帯と余白の決め方。root = タブの根・push = 次の画面・sheet = 全画面のシート・bare = それ以外） */

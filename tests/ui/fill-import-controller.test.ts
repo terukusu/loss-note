@@ -12,7 +12,18 @@ import { pendingCountOf } from '../../ui/src/lib/review-units';
 import { reviewModel } from '../../ui/src/lib/review-view';
 import { account, defaultAccount } from './helpers/accounts';
 import { createFakeApi, type FakeOptions, type ReadScript } from './helpers/fake-api';
-import { E1, E2, E3, FILL_INSTRUMENTS, fillsRead, jstAt } from './helpers/fill-rows';
+import {
+  E1,
+  E2,
+  E3,
+  FILL_INSTRUMENTS,
+  fillsRead,
+  jstAt,
+  OPT_E1,
+  OPT_XYZ,
+  type OptSpec,
+  optSpec,
+} from './helpers/fill-rows';
 import { blobOf, fakePreview, pngBytes } from './helpers/statement-rows';
 import { D1, INSTRUMENTS, L1, L2 } from './helpers/trade-examples';
 
@@ -161,12 +172,15 @@ describe('保存（AC-10・AC-11・AC-14・AC-15）', () => {
     });
     await c.pick([img()]);
     expect(c.getState().model?.candidates).toHaveLength(3);
+    const ids = c.getState().model?.candidates.map((x) => x.id) ?? [];
     await c.submit();
     expect(c.getState().phase).toBe('saved');
     expect(c.getState().saved).toMatchObject({ saved: 2, failed: 1 });
+    // 保存できなかった 1 件を画面に出す（#377 のデザインレビュー 8）
+    expect(c.getState().saved?.failedItems.map((x) => x.id)).toEqual([ids[1]]);
     expect(fake.trades).toHaveLength(2);
     await c.submit();
-    expect(c.getState().saved).toMatchObject({ saved: 3, failed: 0 });
+    expect(c.getState().saved).toMatchObject({ saved: 3, failed: 0, failedItems: [] });
     expect(fake.trades).toHaveLength(3);
     const keys = fake.trades.map((t) => JSON.stringify([t.record.entries, t.record.exit]));
     expect(new Set(keys).size).toBe(3);
@@ -331,5 +345,150 @@ describe('保存（AC-10・AC-11・AC-14・AC-15）', () => {
     await c.submit();
     expect(posts(fake)).toHaveLength(0);
     expect(c.getState().phase).toBe('confirm');
+  });
+});
+
+// ── オプションのポジション（Issue #377 の AC-6・AC-15）。値はすべて架空 ──
+
+/** E2（#377）: E1 に 12/05 の C38000 の調整の足 */
+const OPT_E2: readonly OptSpec[] = [
+  ...OPT_E1,
+  { at: '2026-12-05 11:00', kind: 'openSell', pc: 'call', strike: 38000, qty: 1, price: 80 },
+  { at: '2026-12-10 14:00', kind: 'closeBuy', pc: 'call', strike: 38000, qty: 1, price: 30 },
+];
+/** 別の画像の 2 件目のポジション（12/14 に建てて 12/16 に決済） */
+const OPT_LATER: readonly OptSpec[] = [
+  { at: '2026-12-14 10:00', kind: 'openSell', strike: 35500, qty: 1, price: 70, fee: 300 },
+  {
+    at: '2026-12-16 10:00',
+    kind: 'closeBuy',
+    strike: 35500,
+    qty: 1,
+    price: 30,
+    pnl: 39_700,
+    fee: 300,
+  },
+];
+
+describe('オプションのポジション（#377 の AC-6・AC-15）', () => {
+  const withOption = (fillReads: ReadScript[]) =>
+    opened(fillReads, { instruments: [...FILL_INSTRUMENTS, OPT_XYZ, ...INSTRUMENTS] });
+
+  it('AC-15: 先物とオプションの混ざった 2 枚 → ［取り込む］ 1 回で確認の件数と同じだけ振り返り待ちで保存・ポジションの本文は向き・原資産の価格なし', async () => {
+    const { fake, c } = await withOption([
+      fillsRead([...E1, ...OPT_E1.map(optSpec)]),
+      fillsRead([...E2, ...OPT_LATER.map(optSpec)]),
+    ]);
+    await c.pick([img(), img(1002)]);
+    const s = c.getState();
+    expect(s.model?.candidates).toHaveLength(2);
+    expect(s.model?.positions).toHaveLength(2);
+    expect(s.model?.skipped).toEqual([]);
+    await c.submit();
+    expect(c.getState().saved).toMatchObject({ saved: 4, failed: 0 });
+    expect(posts(fake)).toHaveLength(4);
+    const legBodies = posts(fake)
+      .map((x) => x.body as Record<string, unknown>)
+      .filter((b) => Array.isArray(b.legs));
+    expect(legBodies).toHaveLength(2);
+    for (const b of legBodies) {
+      expect(b.pendingReview).toBe(true);
+      expect(b.source).toBe('statement');
+      expect(b).not.toHaveProperty('side');
+      expect((b.entries as Record<string, unknown>[])[0]).not.toHaveProperty('price');
+      expect(b.exit as Record<string, unknown>).not.toHaveProperty('price');
+      for (const k of ANSWER_KEYS) expect(b).not.toHaveProperty(k);
+    }
+    expect(legBodies.map((b) => b.statementPnlYen)).toEqual([58_000, 39_700]);
+    expect(fake.trades.every((t) => t.record.pendingReview === true)).toBe(true);
+  });
+
+  it('AC-6: 分ける・入れる で組み直し、時間帯を替えると元に戻る。取り込まないの印は残る候補だけ', async () => {
+    const unknown = OPT_E2.map((r) => optSpec({ ...r, zone: 'unknown' }));
+    const { c } = await withOption([fillsRead(unknown)]);
+    await c.pick([img()]);
+    const base = c.getState().model?.positions[0];
+    expect(base?.body.legs).toHaveLength(3);
+    const l3 = base?.view.legs[2]?.key as string;
+    c.split(base?.id as string, l3);
+    expect(c.getState().model?.positions.map((p) => p.body.legs?.length)).toEqual([2, 1]);
+    const child = c.getState().model?.positions[1]?.id as string;
+    c.toggle(child);
+    expect(c.getState().excluded.has(child)).toBe(true);
+    // 入れ直すと分けたポジションは無くなり、その印も消える
+    c.merge(base?.id as string);
+    expect(c.getState().model?.positions.map((p) => p.body.legs?.length)).toEqual([3]);
+    expect(c.getState().excluded.size).toBe(0);
+    c.split(base?.id as string, l3);
+    expect(c.getState().model?.positions).toHaveLength(2);
+    await c.setZone('gmt');
+    expect(c.getState().model?.positions.map((p) => p.body.legs?.length)).toEqual([3]);
+    // 足が 1 本のポジション・入れる先の無いポジションの操作は何もしない
+    c.merge(base?.id as string);
+    expect(c.getState().model?.positions).toHaveLength(1);
+  });
+
+  it('取り込まないにしたポジションを分けると、分けた側も取り込まないのまま（コードレビュー 6）', async () => {
+    const { fake, c } = await withOption([fillsRead(OPT_E2.map(optSpec))]);
+    await c.pick([img()]);
+    const base = c.getState().model?.positions[0];
+    if (!base) throw new Error('ポジションが無い');
+    c.toggle(base.id);
+    c.split(base.id, base.view.legs[2]?.key as string);
+    const ids = c.getState().model?.positions.map((p) => p.id) ?? [];
+    expect(ids).toHaveLength(2);
+    expect(ids.every((id) => c.getState().excluded.has(id))).toBe(true);
+    // 取り込む候補が 0 件なので送らない
+    await c.submit();
+    expect(posts(fake)).toHaveLength(0);
+  });
+
+  it('分ける・入れるの後は知らせ（lastEdit）と ［元に戻す］。戻すと前の組み方・間に別の組み直しがあれば戻さない', async () => {
+    const { c } = await withOption([fillsRead(OPT_E2.map(optSpec))]);
+    await c.pick([img()]);
+    const base = c.getState().model?.positions[0];
+    if (!base) throw new Error('ポジションが無い');
+    const l3 = base.view.legs[2]?.key as string;
+    c.split(base.id, l3);
+    expect(c.getState().lastEdit).toEqual({ kind: 'split', position: base.id, legs: 1 });
+    // 分けたのは押した足だけ（残りの 2 本は元のポジションに残る）
+    expect(c.getState().model?.positions.map((p) => p.view.legs.map((l) => l.key))).toEqual([
+      base.view.legs.slice(0, 2).map((l) => l.key),
+      [l3],
+    ]);
+    c.undoEdit();
+    expect(c.getState().lastEdit).toBeUndefined();
+    expect(c.getState().model?.positions.map((p) => p.body.legs?.length)).toEqual([3]);
+    expect(c.getState().model?.positions[0]?.id).toBe(base.id);
+    // 入れるも同じ
+    c.split(base.id, l3);
+    c.merge(base.id);
+    expect(c.getState().lastEdit).toEqual({ kind: 'merge', position: base.id, legs: 1 });
+    c.undoEdit();
+    expect(c.getState().model?.positions.map((p) => p.body.legs?.length)).toEqual([2, 1]);
+    // シートを閉じたら知らせを忘れ、戻さない
+    c.split(base.id, base.view.legs[1]?.key as string);
+    c.dismissEdit();
+    expect(c.getState().lastEdit).toBeUndefined();
+    c.undoEdit();
+    expect(c.getState().model?.positions).toHaveLength(3);
+    // 時間帯を替えて組み直したら知らせは無し
+    const p0 = c.getState().model?.positions[0];
+    c.merge(p0?.id as string);
+    expect(c.getState().lastEdit?.kind).toBe('merge');
+    await c.setZone('gmt');
+    expect(c.getState().lastEdit).toBeUndefined();
+  });
+
+  it('分けたポジションを外して取り込むと、残りだけを保存する', async () => {
+    const { fake, c } = await withOption([fillsRead(OPT_E2.map(optSpec))]);
+    await c.pick([img()]);
+    const base = c.getState().model?.positions[0];
+    if (!base) throw new Error('ポジションが無い');
+    c.split(base.id, base.view.legs[2]?.key as string);
+    c.toggle(c.getState().model?.positions[1]?.id as string);
+    await c.submit();
+    expect(posts(fake)).toHaveLength(1);
+    expect((posts(fake)[0]?.body as { legs?: unknown[] } | undefined)?.legs).toHaveLength(2);
   });
 });

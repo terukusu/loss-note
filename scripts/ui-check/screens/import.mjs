@@ -1,12 +1,14 @@
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES, waitReady } from '../base.mjs';
-import { ACCOUNTS_3_LONG, installFakeApi, setAccounts } from '../fixtures.mjs';
+import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../fixtures.mjs';
 
 /**
  * 画面の検査の単位「約定の履歴から取り込む」（#364・設計書 7.5・9.2・C107）: 記録する画面の 1 段目の ［約定の履歴から取り込む］ →
  * /record/import の選ぶ画面 → 読み取り中（下のシート）→ 確かめ（取り込む 25 件・取り込まない理由 5 種類・タイムゾーンの選択・
  * 口座 3 つ）→ 0 件で押せない → 一部の保存の失敗と ［もう一度］ → 保存の後。幅 360 / 390・横 844×390・広い 1440×900 × ダーク /
  * ライトで横スクロール 0・当たり 44px 未満 0・はみ出し 0・主のボタンが窓の中・ページのエラー 0。--shots は撮る（import-*）。
+ * オプションのポジション（#377・C109。IM5）: 先物とオプションの混ざった 2 枚 → ポジションの行「足 N」・足のシート・
+ * ［分ける］ / ［元に戻す］ / ［次のポジションをこのポジションに入れる］ → ［取り込む］ 1 回で確認の件数を保存。
  * 読み取りは偽の API（fixtures.mjs の fillReads）。値はすべて架空
  */
 export const id = 'import';
@@ -43,6 +45,44 @@ const row = (action, side, h, price, qty, over = {}) => ({
   form: over.form ?? 'fill',
   ...(over.symbol ? { symbol: over.symbol } : {}),
 });
+/** オプションの約定の行（#377。原資産 架空指数QRV・限月 2027-01・指値。side は建玉の向き） */
+const optRow = (action, side, h, price, qty, strike, pc = 'put', over = {}) => ({
+  ...row(action, side, h, price, qty, {
+    ...over,
+    form: 'option',
+    orderType: 'limit',
+    symbol: `架空指数QRV 01月 ${pc === 'put' ? 'P' : 'C'}${strike}`,
+  }),
+  orderType: 'limit',
+  fees: [250],
+  feesTotal: 250,
+  option: {
+    underlying: '架空指数QRV',
+    expiry: '2027-01',
+    expiryYearInferred: false,
+    putCall: pc,
+    strike,
+  },
+});
+/** 2 枚: 1 枚目 = 先物 2 件とポジション（足 3 本: P36000 売り・P35000 買い・C38000 売りの調整）、2 枚目 = 後のポジション（足 2 本） */
+const READS_OPT = () => [
+  fills([
+    ...pairs(2, 0),
+    optRow('open', 'S', 10, 120, 2, 36000),
+    optRow('open', 'L', 10, 60, 2, 35000),
+    optRow('open', 'S', 34, 80, 1, 38000, 'call'),
+    optRow('close', 'S', 82, 50, 2, 36000, 'put', { pnl: 140000 }),
+    optRow('close', 'L', 82, 20, 2, 35000, 'put', { pnl: -80000 }),
+    optRow('close', 'S', 82, 30, 1, 38000, 'call', { pnl: 50000 }),
+  ]),
+  fills([
+    optRow('open', 'S', 106, 90, 1, 35500),
+    optRow('open', 'L', 106, 40, 1, 34500),
+    optRow('close', 'S', 130, 30, 1, 35500, 'put', { pnl: 60000 }),
+    optRow('close', 'L', 130, 10, 1, 34500, 'put', { pnl: -30000 }),
+  ]),
+];
+
 /** 取引 n 件分の行（新規買 → 決済売。1 件ごとに 2 時間ずらす。start = 最初の時） */
 const pairs = (n, start) =>
   Array.from({ length: n }, (_, i) => {
@@ -60,7 +100,7 @@ const fills = (rows, truncated = false) => ({
   status: 200,
   body: { kind: 'fills', truncated, rows },
 });
-/** 25 件（うち 1 件はタイムゾーンの書かれていない行）+ 取り込まない理由 5 種類（保有中・新規の約定が見つからない決済・オプション・決済明細の形・一覧に無い銘柄）+ 時間帯の無い行 */
+/** 25 件（うち 1 件はタイムゾーンの書かれていない行）+ 取り込まない理由 5 種類（保有中・新規の約定が見つからない決済・オプションの限月などが読めない行・決済明細の形・一覧に無い銘柄）+ 時間帯の無い行 */
 const READS_25 = () => [
   fills(pairs(13, 0)),
   fills(pairs(11, 26)),
@@ -279,5 +319,118 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一部の失敗・［もう一度］・保存の後 → 1 件の画面）`;
+  });
+
+  // IM5（#377 の AC-14・AC-15）: 先物とオプションの混ざった 2 枚 → 取引 2 件 + ポジション 2 件。ポジションの行・足のシート・
+  // 分ける・入れる を測って撮り、［取り込む］ 1 回で確認の件数を振り返り待ちで保存（ポジションの本文は向き・原資産の価格なし）
+  await check('IM5', async () => {
+    const seen = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        try {
+          fake.instruments.push(FAKE_OPT_QRV);
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          fake.fillReads.push(...READS_OPT());
+          await pickFiles(p, 2);
+          await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            '取り込む（4 件）',
+            `${tag} 主のボタン`,
+          );
+          expectEq(await p.locator('.fimport__legs').count(), 2, `${tag} 足のボタン`);
+          expectEq(await p.locator('#import-skip').count(), 0, `${tag} 取り込まないものなし`);
+          const heads = await p.locator('.fimport__name').allTextContents();
+          if (!heads.includes(FAKE_OPT_QRV.name))
+            throw new Error(`${tag}: ポジションの行の名前（${heads.join(' / ')}）`);
+          await look(p, `${tag} ポジションの行`, w, seen);
+          await buttonInWindow(p, tag);
+          await shot(p, 'import-positions', w, h, theme);
+          // 足のシート（足 3 本）→ 3 本目を別のポジションにする → 帯の ［このポジションに入れる］
+          await p.locator('.fimport__legs').first().click();
+          const sheet = p.locator('dialog#import-legs-sheet[open]');
+          await sheet.waitFor({ timeout: 10000 });
+          expectEq(await sheet.locator('.fimport__leg').count(), 3, `${tag} 足の行`);
+          await look(p, `${tag} 足のシート`, w, seen);
+          await shot(p, 'import-legs', w, h, theme);
+          // 先頭の足には ［分ける］ を出さない
+          expectEq(
+            await sheet.getByRole('button', { name: /別のポジションに分ける/ }).count(),
+            2,
+            `${tag} ［分ける］ の数`,
+          );
+          const splitC = sheet.getByRole('button', { name: /C 38,000 .*別のポジションに分ける/ });
+          await splitC.click();
+          await sheet.locator('.fimport__legactions').waitFor({ timeout: 10000 });
+          expectEq(await sheet.locator('.fimport__leg').count(), 2, `${tag} 分けた後の足の行`);
+          // 押した足だけを分け、知らせの 1 行と ［元に戻す］。押したボタンが消えてもフォーカスは見出しへ（コードレビュー 1）
+          expectEq(
+            ((await sheet.locator('[role="status"]').textContent()) ?? '').trim(),
+            '足 1 本を別のポジションにしました',
+            `${tag} 分けた後の知らせ`,
+          );
+          const focusedTitle = () =>
+            p.waitForFunction(
+              () => document.activeElement?.id === 'import-legs-sheet-title',
+              null,
+              { timeout: 5000 },
+            );
+          await focusedTitle();
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            '取り込む（5 件）',
+            `${tag} 分けた後の主のボタン`,
+          );
+          await look(p, `${tag} 分けた後の足のシート`, w, seen);
+          await shot(p, 'import-legs-split', w, h, theme);
+          // ［元に戻す］ → 足 3 本に戻り、フォーカスは見出し。もう一度分けてから入れる
+          await sheet.getByRole('button', { name: '元に戻す' }).click();
+          await p.waitForFunction(
+            () =>
+              document.querySelectorAll('dialog#import-legs-sheet[open] .fimport__leg').length ===
+              3,
+            null,
+            { timeout: 10000 },
+          );
+          await focusedTitle();
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            '取り込む（4 件）',
+            `${tag} 元に戻した後の主のボタン`,
+          );
+          await splitC.click();
+          await sheet.locator('.fimport__legactions').waitFor({ timeout: 10000 });
+          await sheet
+            .getByRole('button', { name: /次のポジションをこのポジションに入れる/ })
+            .click();
+          await p.waitForFunction(
+            () =>
+              document.querySelectorAll('dialog#import-legs-sheet[open] .fimport__leg').length ===
+              3,
+            null,
+            { timeout: 10000 },
+          );
+          await focusedTitle();
+          await p.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'detached', timeout: 10000 });
+          await p.locator(SUBMIT).click();
+          await p.getByText('4 件を振り返り待ちで保存しました').first().waitFor({ timeout: 20000 });
+          const saved = fake.trades.filter((t) => t.record.pendingReview === true);
+          expectEq(saved.length, 4, `${tag} 保存した数`);
+          const legs = saved.filter((t) => Array.isArray(t.record.legs));
+          expectEq(legs.map((t) => t.record.legs.length).join(','), '3,2', `${tag} 足の本数`);
+          for (const t of legs) {
+            if ('side' in t.record || 'price' in t.record.entries[0] || 'price' in t.record.exit)
+              throw new Error(`${tag}: ポジションの本文に向き・原資産の価格がある`);
+          }
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（ポジションの行・足のシート・分けた後の帯）と ［取り込む］ 1 回で 4 件（足 3・2 本・向きと原資産の価格なし）`;
   });
 }

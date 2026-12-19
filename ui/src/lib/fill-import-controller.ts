@@ -9,6 +9,9 @@
 //   分からない作成を 2 件にしない）。保存できた取引は記録済みに足し、できなかった取引は ［もう一度］ で送り直す
 // - 保存の後は振り返り待ちの列（GET /api/trades?pending=true）を読み、ホームの行と同じ最初の件（answer-queue.ts の firstOf）
 // - 画像・読み取りの値は記憶の中だけ（端末の保存先・URL・履歴に書かない）。端末に書くのは時間帯の覚え（zoneMemory）だけ
+// - オプションのポジション（#377 の R7）: ［分ける］ split（押した足だけ）・［このポジションに入れる］ merge は直す操作の列（edits）に
+//   足して組み直す。保存の前だけの操作で、時間帯を替えて組み直す・選び直すと空に戻る。取り込まないの印は残る候補の分だけ保ち、
+//   取り込まないにしたポジションを分けたら分けた側にも付ける。直前の 1 回は ［元に戻す］ undoEdit（列の最後を外す）で戻せる
 import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../../core/record';
 import { defaultAccountId, sortAccounts } from './accounts';
 import { answerHref, firstOf, parseQueue, QUEUE_PATH } from './answer-queue';
@@ -16,15 +19,17 @@ import { BATCH_RESULT, type BatchRow, type BatchState, fillsDoneText } from './b
 import { createBatchRunner, STOPPED } from './batch-runner';
 import type { DraftStatus } from './draft-status';
 import {
+  type AnyCandidate,
   buildImport,
   FILL_IMPORT_MAX,
   type FillImageRead,
-  type ImportCandidate,
   type ImportModel,
+  importList,
   recordedCounts,
   recordedKeyOf,
   savedRangesOf,
 } from './fill-import';
+import type { PositionEdit } from './fill-import-option';
 import type { UnreadGroup } from './fill-import-view';
 import type { FillReadFailure } from './fill-read';
 import { fatalFill, fetchFillRead } from './read-fetch';
@@ -79,6 +84,17 @@ export interface ImportSaved {
   readonly recorded: number;
   /** 1 件ずつ答えを入れる流れの最初の件（無ければ null） */
   readonly nextHref: string | null;
+  /** 保存できなかった候補（画面に 1 件ずつ出す。［もう一度］ で送るもの） */
+  readonly failedItems: readonly AnyCandidate[];
+}
+
+/** 直前の分ける・入れる（足のシートの知らせと ［元に戻す］。#377 のデザインレビュー 4） */
+export interface LastPositionEdit {
+  readonly kind: 'split' | 'merge';
+  /** 操作したポジション（元の側の ID。分けても入れても残る） */
+  readonly position: string;
+  /** 分けた・入れた足の本数 */
+  readonly legs: number;
 }
 
 export interface ImportState {
@@ -101,6 +117,8 @@ export interface ImportState {
   readonly checking: boolean;
   readonly saving?: { readonly done: number; readonly total: number };
   readonly saved?: ImportSaved;
+  /** 直前の分ける・入れる（取り消せる間だけ。時間帯を替える・選び直す・シートを閉じると無し） */
+  readonly lastEdit?: LastPositionEdit;
   /** 決まった文言の失敗（応答の本文・例外の文字を持たない） */
   readonly error: string | null;
   readonly errorKind?: FailureKind;
@@ -119,6 +137,14 @@ export interface ImportController {
   toggle(id: string): void;
   /** 取り込む取引をすべて選ぶ（true）・すべて解除する（false） */
   setAll(on: boolean): void;
+  /** オプションのポジションの足（押した 1 本だけ）を別のポジションにする（#377 の R7） */
+  split(position: string, leg: string): void;
+  /** 同じ銘柄の次のポジションの足をこのポジションに入れる（#377 の R7） */
+  merge(position: string): void;
+  /** 直前の分ける・入れるを取り消す（lastEdit がある間だけ） */
+  undoEdit(): void;
+  /** 直前の操作の知らせを閉じる（足のシートを閉じた） */
+  dismissEdit(): void;
   /** ［取り込む］ と ［もう一度］（できなかった取引だけを送る） */
   submit(): Promise<void>;
   /** 書きかけがあるか（読み取りの後から保存の前まで） */
@@ -164,7 +190,11 @@ export function createImportController(deps: {
   /** 読んだ保存済みの範囲（覆っていなければ読み直す） */
   let covered: { min: number; max: number } | null = null;
   /** 保存に失敗した候補（［もう一度］ で送る） */
-  let failedCands: ImportCandidate[] = [];
+  let failedCands: AnyCandidate[] = [];
+  /** オプションのポジションのまとめ方を直す操作（時間帯を替える・選び直すと空） */
+  let edits: PositionEdit[] = [];
+  /** lastEdit が指す操作の後の edits の長さ（取り消すのはこの長さのときだけ = 間に別の操作・組み直しがあれば戻さない） */
+  let lastEditAt = -1;
   /** 最初の ［取り込む］ で送る直前の保存済みの鍵ごとの件数（［もう一度］ で届いていた作成を見分ける。多重集合。N1） */
   let baseAtSave = new Map<string, number>();
   let runner: ReturnType<typeof createBatchRunner> | null = null;
@@ -176,6 +206,14 @@ export function createImportController(deps: {
     for (const fn of listeners) fn(state);
   };
 
+  /** 直前の操作の知らせを外す（state から鍵ごと。set は呼ぶ側） */
+  const dropLastEdit = () => {
+    lastEditAt = -1;
+    if (state.lastEdit === undefined) return;
+    const { lastEdit: _l, ...rest } = state;
+    state = rest as ImportState;
+  };
+
   const rebuild = (): ImportModel =>
     buildImport({
       images: reads,
@@ -184,7 +222,14 @@ export function createImportController(deps: {
       accounts: state.accounts,
       accountId: state.accountId,
       saved,
+      edits,
     });
+
+  /** 組み直した後に、取り込まないの印を残る候補の分だけ保つ */
+  const pruneExcluded = (model: ImportModel): ReadonlySet<string> => {
+    const ids = new Set(importList(model).map((c) => c.id));
+    return new Set([...state.excluded].filter((id) => ids.has(id)));
+  };
 
   /** 組んだ取引の範囲の保存済みの取引を読む（覆っていれば読まない。force = 必ず読み直す） */
   const loadSaved = async (model: ImportModel, force: boolean): Promise<boolean> => {
@@ -297,6 +342,8 @@ export function createImportController(deps: {
       saved = [];
       covered = null;
       failedCands = [];
+      edits = [];
+      dropLastEdit();
       baseAtSave = new Map();
       set({
         phase: 'reading',
@@ -402,8 +449,14 @@ export function createImportController(deps: {
     async setZone(id) {
       if (state.zone === id) return;
       deps.zoneMemory?.write(id);
+      // 時間帯を替えて組み直すと、まとめ方を直した操作は元に戻る（R7）
+      edits = [];
+      dropLastEdit();
       set({ zone: id });
-      if (state.phase === 'confirm') await refresh(false);
+      if (state.phase === 'confirm') {
+        await refresh(false);
+        if (state.model) set({ excluded: pruneExcluded(state.model) });
+      }
     },
 
     setAccount(id) {
@@ -423,17 +476,61 @@ export function createImportController(deps: {
     setAll(on) {
       if (state.phase !== 'confirm') return;
       set({
-        excluded: on ? new Set() : new Set((state.model?.candidates ?? []).map((c) => c.id)),
+        excluded: on ? new Set() : new Set(importList(state.model).map((c) => c.id)),
       });
+    },
+
+    split(position, leg) {
+      if (state.phase !== 'confirm' || state.checking) return;
+      const p = state.model?.positions.find((c) => c.id === position);
+      if (!p?.view.canSplit || !p.view.legs.some((l) => l.key === leg)) return;
+      edits = [...edits, { kind: 'split', position, leg }];
+      lastEditAt = edits.length;
+      const model = rebuild();
+      // 取り込まないにした行を分けたら、分けた側も取り込まないのまま（外したはずの足を保存しない）
+      const excluded = new Set(pruneExcluded(model));
+      const splitId = `${position}~${leg}`;
+      if (state.excluded.has(position) && model.positions.some((c) => c.id === splitId))
+        excluded.add(splitId);
+      set({ model, excluded, lastEdit: { kind: 'split', position, legs: 1 } });
+    },
+
+    merge(position) {
+      if (state.phase !== 'confirm' || state.checking) return;
+      const p = state.model?.positions.find((c) => c.id === position);
+      if (!p?.view.next || p.view.next.tooMany) return;
+      edits = [...edits, { kind: 'merge', position }];
+      lastEditAt = edits.length;
+      const model = rebuild();
+      set({
+        model,
+        excluded: pruneExcluded(model),
+        lastEdit: { kind: 'merge', position, legs: p.view.next.legs },
+      });
+    },
+
+    undoEdit() {
+      if (state.phase !== 'confirm' || state.checking || state.lastEdit === undefined) return;
+      if (edits.length !== lastEditAt) return;
+      edits = edits.slice(0, -1);
+      dropLastEdit();
+      const model = rebuild();
+      set({ model, excluded: pruneExcluded(model) });
+    },
+
+    dismissEdit() {
+      if (state.lastEdit === undefined) return;
+      dropLastEdit();
+      set({});
     },
 
     async submit() {
       if (state.phase !== 'confirm' && state.phase !== 'saved') return;
       const retry = state.phase === 'saved';
       if (state.checking) return;
-      const wanted: ImportCandidate[] = retry
+      const wanted: AnyCandidate[] = retry
         ? failedCands
-        : (state.model?.candidates ?? []).filter((c) => !state.excluded.has(c.id));
+        : importList(state.model).filter((c) => !state.excluded.has(c.id));
       if (wanted.length === 0) return;
       const prevSaved = state.saved;
       // 組んだときの保存済みの件数（最初の ［取り込む］ で、その後にほかの画面で保存された分を見分ける）
@@ -457,7 +554,7 @@ export function createImportController(deps: {
           : (before.get(k) ?? 0);
         if (n > expected) extra.set(k, n - expected);
       }
-      const targets: ImportCandidate[] = [];
+      const targets: AnyCandidate[] = [];
       for (const c of wanted) {
         const k = recordedKeyOf(c.body as Parameters<typeof recordedKeyOf>[0]);
         const left = k === null ? 0 : (extra.get(k) ?? 0);
@@ -473,7 +570,7 @@ export function createImportController(deps: {
       let done = already;
       let progress = skipped;
       let auth = false;
-      const failed: ImportCandidate[] = [];
+      const failed: AnyCandidate[] = [];
       await Promise.all(
         targets.map(async (c) => {
           const out = await run.run(
@@ -522,7 +619,13 @@ export function createImportController(deps: {
       set({
         phase: 'saved',
         model: rebuild(),
-        saved: { saved: total, failed: failed.length, recorded: recordedNow, nextHref },
+        saved: {
+          saved: total,
+          failed: failed.length,
+          recorded: recordedNow,
+          nextHref,
+          failedItems: failed,
+        },
         ...(auth ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : { error: null }),
       });
     },

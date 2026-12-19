@@ -1,0 +1,576 @@
+// 約定の履歴のオプションの約定をポジションにまとめて取り込む候補を組む純関数（#377・設計書 7.5・C109）。DOM・通信・今の時刻に
+// 触れない。fill-import.ts の buildImport が先物の取引と並べる。
+// - 銘柄（R4）: 商品の形がオプションの銘柄の中から、記録する画面の明細のオプションの行と同じ当て方（statement-positions.ts の
+//   optionInstrumentName。原資産の名前 → 無ければ銘柄の名前）。当たらなければ「銘柄が一覧に無い」（名前を出す）
+// - 足とポジション（R2〜R4）: core/fill-match.ts の matchFills（鍵 = 銘柄 + 限月 + P / C + 行使価格・向き = 足の売買）→
+//   core/fill-positions.ts の legsOfMatch・groupLegs
+// - 取り込まないポジション（R5。最初に当たった理由 1 つ）: 保有中 → 足が欠けているかもしれない → 足が 11 本以上 → 銘柄が一覧に無い →
+//   記録済み → 取引の欄の誤り。足に組めなかった行（新規の見つからない決済・新規 / 決済・売買・数量・時刻・限月・P / C・行使価格の
+//   読めない行）が同じ銘柄のポジションの建てた時刻〜建玉が 0 になった時刻に入れば、そのポジションを「足が欠けているかもしれない」に
+//   して行としては数えない。時刻の読めない行はどこにでも入り得るので、同じ銘柄のポジションをすべてそうする（取り込まない側）
+// - 直す操作（R7）: 分ける（その足を新しいポジションにして元のすぐ後）・入れる（同じ銘柄の次のポジションの足を足す。11 本以上は不可）。
+//   直したポジションは本文・記録済み・取引の欄の誤りを組み直す
+// - 本文（R6）: 出どころ「明細」・振り返り待ち・足（建てた順に l1 から）・エントリー 1 つ（最初の足を建てた時刻・数量 1・価格なし）・
+//   決済（C54 の決済の時点の時刻と注文の種類・価格なし）・向きなし。明細の損益 = 決済の行の損益の和、手数料 = 組んだ行の手数料の和
+//   （すべて読めて、行の通貨が口座に合い、決済の行の足がすべてこのポジションにあるときだけ）
+import { type Fill, matchFills } from '../../../core/fill-match';
+import {
+  compareLegs,
+  type FillLeg,
+  type FillPosition,
+  groupLegs,
+  legsOfMatch,
+  type OptionFill,
+} from '../../../core/fill-positions';
+import { MAX_LEGS, positionExitOrderType, positionExitPoint } from '../../../core/option';
+import { factPnlYen } from '../../../core/pending-facts';
+import {
+  type AccountRecord,
+  accountCurrencyOf,
+  type InstrumentRecord,
+  type PendingTradeRecord,
+} from '../../../core/record';
+import type { ExitOrderType, Leg } from '../../../core/trade';
+import type { FillRow } from './fill-read';
+import { nameKey } from './instrument-name';
+import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
+import { pnlFillOf } from './statement-account';
+import { optionInstrumentName } from './statement-positions';
+
+/** 直す操作（保存の前だけ。時間帯を替えて組み直すと空に戻る） */
+export type PositionEdit =
+  | { readonly kind: 'split'; readonly position: string; readonly leg: string }
+  | { readonly kind: 'merge'; readonly position: string };
+
+/** オプションの約定の 1 行（重なりを除いた後・選んだ画像の順） */
+export interface OptionRowIn {
+  readonly row: FillRow;
+  readonly image: number;
+  readonly index: number;
+  /** 時刻（epoch ms。読めなければ null） */
+  readonly ms: number | null;
+}
+
+/** 確認の画面の足の 1 行 */
+export interface PositionLegView {
+  /** 足の鍵（［分ける］ で指す） */
+  readonly key: string;
+  readonly optionType: 'P' | 'C';
+  readonly contractMonth: string;
+  readonly strike: number;
+  readonly side: 'buy' | 'sell';
+  readonly quantity: number;
+  readonly entry: number;
+  /** 決済値（満期で消滅は 0） */
+  readonly exit: number;
+  readonly expired: boolean;
+  /** 建てた時刻（epoch ms） */
+  readonly entryTime: number;
+  /** 決済の時刻（満期で消滅は SQ の日の終わり） */
+  readonly exitTime: number;
+}
+
+export interface PositionView {
+  readonly name: string;
+  readonly legs: readonly PositionLegView[];
+  /** 最初の足を建てた時刻 */
+  readonly start: number;
+  /** 決済の時点（C54） */
+  readonly exit: number;
+  /** 決済の時点が SQ（満期） */
+  readonly expiry: boolean;
+  /** 損益（口座の通貨。明細の損益 → 足から計算した損益 → null） */
+  readonly pnl: number | null;
+  readonly currency: string;
+  /** 足が 2 本以上（［分ける］ を出す。先頭の足には出さない = fill-import-view.ts の showSplit） */
+  readonly canSplit: boolean;
+  /** 同じ銘柄の次のポジション（［このポジションに入れる］。無ければ null） */
+  readonly next: {
+    readonly id: string;
+    readonly start: number;
+    /** 次のポジションの足の本数 */
+    readonly legs: number;
+    /** 合わせると足が 11 本以上（押せない） */
+    readonly tooMany: boolean;
+  } | null;
+}
+
+export interface PositionCandidate {
+  readonly kind: 'position';
+  readonly id: string;
+  readonly instrumentId: string;
+  readonly body: PendingTradeRecord;
+  readonly view: PositionView;
+  /** 一覧の並び（元のポジションの決済の時点・分けた枝の順） */
+  readonly sort: readonly [number, number];
+}
+
+/** ポジションの組み立ての結果（理由の件数は fill-import.ts の SkipKind の部分） */
+export interface OptionImport {
+  readonly candidates: readonly PositionCandidate[];
+  readonly counts: {
+    readonly optionHeld: number;
+    readonly optionGap: number;
+    readonly optionTooMany: number;
+    readonly unlisted: number;
+    readonly recorded: number;
+    readonly invalid: number;
+    readonly orphanClose: number;
+    readonly unreadableAction: number;
+    readonly unplaceable: number;
+    readonly optionUnreadable: number;
+  };
+  readonly unlistedNames: readonly string[];
+  readonly invalidFields: readonly DraftField[];
+  /** 記録済みを読む範囲に入れる決済の時刻（一覧に当たった銘柄のポジション） */
+  readonly exitTimes: readonly number[];
+}
+
+export interface OptionBuildInput {
+  readonly rows: readonly OptionRowIn[];
+  /** 範囲の終わり（読めたすべての約定の行の時刻の最大。無ければ null = 満期を判断しない） */
+  readonly rangeEnd: number | null;
+  readonly instruments: readonly InstrumentRecord[];
+  readonly accounts: readonly AccountRecord[];
+  readonly accountId: string;
+  /** 記録済みの鍵ごとの件数（使った分を減らす。先物の鍵とは形が違うので混ざらない） */
+  readonly recorded: Map<string, number>;
+  readonly edits: readonly PositionEdit[];
+}
+
+const MINUTE = 60_000;
+const minuteOf = (ms: number) => Math.floor(ms / MINUTE);
+const rowId = (r: { readonly image: number; readonly index: number }) => `${r.image}-${r.index}`;
+
+/** 足を持つ保存済みの取引の記録済みの鍵（銘柄 + 足の集合を並べ替えた JSON）。時刻の無い足が 1 本でもあれば null（比べない） */
+export function optionRecordedKeyOf(record: {
+  readonly instrumentId: string;
+  readonly legs?: readonly Leg[];
+}): string | null {
+  const legs = record.legs;
+  if (legs === undefined || legs.length === 0) return null;
+  if (legs.some((l) => l.entry.time === undefined || l.exit.time === undefined)) return null;
+  const items = legs
+    .map((l) =>
+      JSON.stringify([
+        l.contractMonth,
+        l.optionType,
+        l.strike,
+        l.side,
+        l.quantity,
+        l.entry.price,
+        l.exit.price,
+        l.exit.kind,
+        minuteOf(l.entry.time as number),
+        minuteOf(l.exit.time as number),
+      ]),
+    )
+    .sort();
+  return JSON.stringify(['option', record.instrumentId, items]);
+}
+
+interface Group {
+  readonly key: string;
+  readonly instrument: InstrumentRecord | undefined;
+  /** 読んだ名前（一覧に無いときに出す） */
+  readonly name: string;
+}
+
+/** 組めない行（足にならなかった行）。ポジションの期間に入れば吸われる */
+interface Loose {
+  readonly group: string;
+  readonly ms: number | null;
+  readonly reason: 'orphanClose' | 'unreadableAction' | 'unplaceable' | 'optionUnreadable';
+}
+
+interface Work {
+  id: string;
+  group: string;
+  legs: FillLeg[];
+  /** 元のポジションの決済の時点（並びの鍵） */
+  root: number;
+}
+
+const PC = { put: 'P', call: 'C' } as const;
+
+export function buildOptionImport(input: OptionBuildInput): OptionImport {
+  const { instruments } = input;
+  const counts = {
+    optionHeld: 0,
+    optionGap: 0,
+    optionTooMany: 0,
+    unlisted: 0,
+    recorded: 0,
+    invalid: 0,
+    orphanClose: 0,
+    unreadableAction: 0,
+    unplaceable: 0,
+    optionUnreadable: 0,
+  };
+  const unlistedNames: string[] = [];
+  const invalidFields = new Set<DraftField>();
+
+  // 銘柄の当て方（名前の同一視ごとに 1 回）
+  const groups = new Map<string, Group>();
+  const groupOf = (name: string): Group => {
+    const nk = nameKey(name);
+    const hit = groups.get(nk);
+    if (hit) return hit;
+    const m = optionInstrumentName(name, instruments);
+    const instrument = m.matched
+      ? instruments.find((i) => i.productForm === 'option' && nameKey(i.name) === nameKey(m.name))
+      : undefined;
+    const g: Group = {
+      key: instrument ? `id:${instrument.id}` : `name:${nk}`,
+      instrument,
+      name,
+    };
+    groups.set(nk, g);
+    return g;
+  };
+
+  const fills: OptionFill[] = [];
+  /** fills の ref → 入力の行 */
+  const source: OptionRowIn[] = [];
+  const loose: Loose[] = [];
+  for (const r of input.rows) {
+    const row = r.row;
+    const name = row.option?.underlying ?? row.symbol;
+    if (name === null) {
+      counts.unplaceable++;
+      continue;
+    }
+    const g = groupOf(name);
+    const o = row.option;
+    if (row.action === null) {
+      loose.push({ group: g.key, ms: r.ms, reason: 'unreadableAction' });
+      continue;
+    }
+    if (row.side === null || row.quantity === null || r.ms === null) {
+      loose.push({ group: g.key, ms: r.ms, reason: 'unplaceable' });
+      continue;
+    }
+    if (!o || o.expiry === null || o.putCall === null || o.strike === null) {
+      loose.push({ group: g.key, ms: r.ms, reason: 'optionUnreadable' });
+      continue;
+    }
+    const option = { contractMonth: o.expiry, optionType: PC[o.putCall], strike: o.strike };
+    const ref = fills.length;
+    fills.push({
+      ref,
+      key: JSON.stringify([g.key, option.contractMonth, option.optionType, option.strike]),
+      group: g.key,
+      action: row.action,
+      side: row.side,
+      minute: minuteOf(r.ms),
+      ms: r.ms,
+      price: row.price,
+      quantity: row.quantity,
+      fee: row.feesTotal,
+      pnl: row.pnl,
+      orderType: row.orderType,
+      order: [r.image, r.index],
+      option,
+    } satisfies OptionFill & Fill);
+    source.push(r);
+  }
+
+  const match = matchFills(fills);
+  for (const ref of match.orphans) {
+    const f = fills[ref] as OptionFill;
+    loose.push({ group: f.group, ms: f.ms, reason: 'orphanClose' });
+  }
+  // 範囲の終わりが無い（時刻の読める行が無い）ときは満期を判断しない = 決済の無い足はすべて保有中
+  const legs = legsOfMatch(match, fills, input.rangeEnd ?? Number.NEGATIVE_INFINITY);
+  const base = groupLegs(legs);
+  /** 決済の行ごとの足の本数（分けた後にその行の足がすべて同じポジションにあるか） */
+  const legsPerClose = new Map<number, number>();
+  for (const l of legs)
+    if (l.close !== null) legsPerClose.set(l.close, (legsPerClose.get(l.close) ?? 0) + 1);
+
+  // 組めない行をポジションに吸わせる（足が欠けているかもしれない）
+  const gap = new Set<FillPosition>();
+  for (const x of loose) {
+    const mates = base.filter((p) => p.group === x.group);
+    const hits =
+      x.ms === null
+        ? mates
+        : mates.filter(
+            (p) => p.start <= minuteOf(x.ms as number) && minuteOf(x.ms as number) <= p.end,
+          );
+    if (hits.length === 0) counts[x.reason]++;
+    for (const p of hits) gap.add(p);
+  }
+
+  const groupByKey = new Map([...groups.values()].map((g) => [g.key, g]));
+  const legId = (l: FillLeg) => {
+    const open = source[l.open] as OptionRowIn;
+    const close = l.close === null ? null : (source[l.close] as OptionRowIn);
+    return `${rowId(open)}:${close === null ? 'x' : rowId(close)}`;
+  };
+
+  // 取り込める形のポジション（保有中・欠け・11 本以上・一覧に無いを除く）
+  const work: Work[] = [];
+  for (const p of base) {
+    const g = groupByKey.get(p.group) as Group;
+    if (p.legs.some((l) => l.kind === 'held')) {
+      counts.optionHeld++;
+      continue;
+    }
+    if (gap.has(p)) {
+      counts.optionGap++;
+      continue;
+    }
+    if (p.legs.length > MAX_LEGS) {
+      counts.optionTooMany++;
+      continue;
+    }
+    if (g.instrument === undefined) {
+      counts.unlisted++;
+      if (!unlistedNames.includes(g.name)) unlistedNames.push(g.name);
+      continue;
+    }
+    const first = source[(p.legs[0] as FillLeg).open] as OptionRowIn;
+    work.push({
+      id: `opt-${rowId(first)}`,
+      group: p.group,
+      legs: [...p.legs],
+      root: exitOf(p.legs),
+    });
+  }
+  work.sort((a, b) => a.root - b.root);
+
+  // 本文は Work ごとに 1 回だけ組む（足を差し替えたら組み直す。入れる先を探すたびに組み直さない）
+  const builtOf = new Map<Work, { readonly legs: FillLeg[]; readonly built: Built }>();
+  const build = (w: Work): Built => {
+    const hit = builtOf.get(w);
+    if (hit !== undefined && hit.legs === w.legs) return hit.built;
+    const built = bodyOf(
+      w.legs,
+      groupByKey.get(w.group)?.instrument as InstrumentRecord,
+      source,
+      legsPerClose,
+      input,
+    );
+    builtOf.set(w, { legs: w.legs, built });
+    return built;
+  };
+  /** 候補になるか（記録済みでない・取引の欄の誤りが無い）。入れる先の「次のポジション」は候補の中で探す */
+  const importable = (w: Work): boolean => {
+    const b = build(w);
+    if (b.errors.length > 0) return false;
+    const key = optionRecordedKeyOf(b.body);
+    return key === null || (input.recorded.get(key) ?? 0) === 0;
+  };
+  const nextOf = (i: number): number => {
+    const w = work[i] as Work;
+    return work.findIndex((x, k) => k > i && x.group === w.group && importable(x));
+  };
+
+  // 直す操作を順に当てる（指す先が無い・できない操作は飛ばす）
+  for (const e of input.edits) {
+    const i = work.findIndex((w) => w.id === e.position);
+    const w = work[i];
+    if (w === undefined) continue;
+    if (e.kind === 'split') {
+      if (w.legs.length < 2) continue;
+      const leg = w.legs.find((l) => legId(l) === e.leg);
+      if (leg === undefined) continue;
+      w.legs = w.legs.filter((l) => l !== leg);
+      work.splice(i + 1, 0, { id: `${w.id}~${e.leg}`, group: w.group, legs: [leg], root: w.root });
+    } else {
+      const j = nextOf(i);
+      const next = work[j];
+      if (next === undefined || w.legs.length + next.legs.length > MAX_LEGS) continue;
+      w.legs = [...w.legs, ...next.legs].sort(compareLegs);
+      work.splice(j, 1);
+    }
+  }
+
+  const candidates: PositionCandidate[] = [];
+  const exitTimes: number[] = [];
+  // 候補の「次のポジション」は記録済みを使う前に決める（使った後の数で候補を数え直さない）
+  const nexts = work.map((_, i) => nextOf(i));
+  work.forEach((w, seq) => {
+    const instrument = groupByKey.get(w.group)?.instrument as InstrumentRecord;
+    const built = build(w);
+    exitTimes.push(built.exit);
+    const key = optionRecordedKeyOf(built.body);
+    const left = key === null ? 0 : (input.recorded.get(key) ?? 0);
+    if (key !== null && left > 0) {
+      input.recorded.set(key, left - 1);
+      counts.recorded++;
+      return;
+    }
+    if (built.errors.length > 0) {
+      counts.invalid++;
+      for (const f of built.errors) invalidFields.add(f);
+      return;
+    }
+    const next = work[nexts[seq] as number];
+    candidates.push({
+      kind: 'position',
+      id: w.id,
+      instrumentId: instrument.id,
+      body: built.body,
+      sort: [w.root, seq],
+      view: {
+        name: instrument.name,
+        // 足の行の値と鍵は同じ並び（bodyOf が並べ直した sorted）から取る
+        legs: (built.body.legs ?? []).map((l, n) => ({
+          key: legId(built.sorted[n] as FillLeg),
+          optionType: l.optionType,
+          contractMonth: l.contractMonth,
+          strike: l.strike,
+          side: l.side,
+          quantity: l.quantity,
+          entry: l.entry.price,
+          exit: l.exit.price,
+          expired: l.exit.kind === 'expired',
+          entryTime: l.entry.time as number,
+          exitTime: l.exit.time as number,
+        })),
+        start: built.body.entries[0].time as number,
+        exit: built.exit,
+        expiry: built.body.exit.orderType === 'expiry',
+        pnl: built.pnl,
+        currency: built.currency,
+        canSplit: w.legs.length >= 2,
+        next:
+          next === undefined
+            ? null
+            : {
+                id: next.id,
+                start: (next.legs[0] as FillLeg).entry.time,
+                legs: next.legs.length,
+                tooMany: w.legs.length + next.legs.length > MAX_LEGS,
+              },
+      },
+    });
+  });
+
+  return {
+    candidates,
+    counts,
+    unlistedNames,
+    invalidFields: (['legs', 'pnlYen', 'feeYen'] as const).filter((f) => invalidFields.has(f)),
+    exitTimes,
+  };
+}
+
+/** 足の並び → 保存の形の足（l1 から）。価格の読めない足は価格 NaN（誤りで止める） */
+function legsOf(legs: readonly FillLeg[]): Leg[] {
+  return legs.map((l, i) => ({
+    id: `l${i + 1}`,
+    optionType: l.optionType,
+    contractMonth: l.contractMonth,
+    strike: l.strike,
+    side: l.side,
+    quantity: l.quantity,
+    entry: { price: l.entry.price ?? Number.NaN, time: l.entry.time },
+    exit: {
+      price: l.exit?.price ?? Number.NaN,
+      time: l.exit?.time as number,
+      kind: l.kind === 'expired' ? 'expired' : 'closed',
+    },
+  }));
+}
+
+/** 決済の時点（C54。満期で消滅・保有中を除いた足の組でも同じ関数） */
+function exitOf(legs: readonly FillLeg[]): number {
+  const saved = legsOf([...legs].sort(compareLegs));
+  return positionExitPoint(saved)?.time ?? Math.max(...saved.map((l) => l.exit.time ?? 0));
+}
+
+const validLegPrice = (p: number) => Number.isFinite(p) && p >= 0 && p <= MAX_ABS;
+
+interface Built {
+  readonly body: PendingTradeRecord;
+  /** 本文の足（body.legs）と同じ並びの足（足の鍵を取る） */
+  readonly sorted: readonly FillLeg[];
+  readonly errors: DraftField[];
+  readonly exit: number;
+  readonly pnl: number | null;
+  readonly currency: string;
+}
+
+/** ポジション 1 件の本文と見え方の材料 */
+function bodyOf(
+  legsIn: readonly FillLeg[],
+  instrument: InstrumentRecord,
+  source: readonly OptionRowIn[],
+  legsPerClose: ReadonlyMap<number, number>,
+  ctx: Pick<OptionBuildInput, 'instruments' | 'accounts' | 'accountId'>,
+): Built {
+  const sorted = [...legsIn].sort(compareLegs);
+  const legs = legsOf(sorted);
+  const errors: DraftField[] = [];
+  if (
+    legs.some(
+      (l) => !validLegPrice(l.entry.price) || !validLegPrice(l.exit.price) || l.strike > MAX_ABS,
+    )
+  )
+    errors.push('legs');
+  const point = positionExitPoint(legs);
+  const pointLeg =
+    point === undefined ? undefined : sorted[legs.findIndex((l) => l.id === point.legId)];
+  const pointRow =
+    pointLeg === undefined || pointLeg.close === null ? undefined : source[pointLeg.close];
+  const fromStatement: ExitOrderType | undefined = pointRow?.row.orderType;
+  const orderType = positionExitOrderType(legs, fromStatement);
+  const exitTime = point?.time ?? Math.max(...legs.map((l) => l.exit.time ?? 0));
+  const stop = orderType === 'stop';
+
+  const snapshot = snapshotOf(
+    { instruments: ctx.instruments, accounts: ctx.accounts },
+    instrument,
+    ctx.accountId,
+  );
+  const currency = accountCurrencyOf(snapshot);
+  // 損益と手数料: 組んだ行（新規と決済）の通貨がすべて口座に合い、決済の行の足がすべてこのポジションにあるときだけ
+  const closes = [...new Set(sorted.flatMap((l) => (l.close === null ? [] : [l.close])))];
+  const opens = [...new Set(sorted.map((l) => l.open))];
+  const rows = [...opens, ...closes].map((ref) => (source[ref] as OptionRowIn).row);
+  const money = rows.every(
+    (r) => pnlFillOf(r.pnlCurrency, currency, '', instrument.priceCurrency).fills,
+  );
+  const whole = closes.every(
+    (ref) => sorted.filter((l) => l.close === ref).length === legsPerClose.get(ref),
+  );
+  const feeParts = [
+    ...closes.map((ref) => (source[ref] as OptionRowIn).row.feesTotal),
+    ...sorted.map((l) => l.entryFee),
+  ];
+  const feesRead = feeParts.every((x) => x !== null);
+  const fee = money && whole && feesRead ? (feeParts as number[]).reduce((s, x) => s + x, 0) : null;
+  const pnls = closes.map((ref) => (source[ref] as OptionRowIn).row.pnl);
+  const pnl =
+    money && whole && feesRead && closes.length > 0 && pnls.every((x) => x !== null)
+      ? (pnls as number[]).reduce((s, x) => s + x, 0)
+      : null;
+  if (pnl !== null && Math.abs(pnl) > MAX_ABS) errors.push('pnlYen');
+  if (fee !== null && (fee < 0 || fee > MAX_ABS)) errors.push('feeYen');
+
+  const body: PendingTradeRecord = {
+    status: 'closed',
+    source: 'statement',
+    pendingReview: true,
+    instrumentId: instrument.id,
+    ...(ctx.accounts.length >= 2 ? { accountId: ctx.accountId } : {}),
+    lcBasis: 'chart',
+    stopOrderPlaced: stop ? 'placed' : 'unanswered',
+    entries: [{ quantity: 1, time: legs[0]?.entry.time as number }],
+    exit: {
+      time: exitTime,
+      orderType,
+      reason: stop ? 'lc' : 'other',
+      gapSlip: 'unanswered',
+    },
+    ...(pnl === null ? {} : { statementPnlYen: pnl }),
+    fees: fee === null ? [] : [{ amountYen: fee }],
+    legs: legs as unknown as readonly [Leg, ...Leg[]],
+  };
+  // ポジションの損益（明細の損益 + 満期で消えた足、無ければ足の合計。4.7）。詳細の振り返り待ちのカードと同じ値
+  const shown = errors.length > 0 ? null : (factPnlYen({ record: body, snapshot }) ?? null);
+  return { body, sorted, errors, exit: exitTime, pnl: shown, currency };
+}

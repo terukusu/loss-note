@@ -3,11 +3,17 @@
 // - 読めなかった画像は理由ごとの枚数と、何枚目か
 // - 取り込む取引の 1 行: 銘柄 · L / S（エントリーが 2 つ以上なら札「エントリー N」）・決済の時刻（日本時間）・イン → 決済 ·
 //   数量・損益（口座の通貨）
+// - オプションのポジションの 1 行（#377 の R7）: 銘柄（1 行で省略）・エントリーの時刻 → 決済の時点（満期は日付だけ）· 足 N 本 ›・
+//   損益。向きと原資産の価格は出さない。足の一覧は下のシート（題の下にどのポジションか・足ごとに建てた / 決済した時刻と価格・
+//   2 本目からの ［分ける］（その足だけを別のポジションにする）と、同じ銘柄の次のポジションを ［このポジションに入れる］。
+//   分けた・入れた後は知らせの 1 行と ［元に戻す］）
 import type { AccountRecord } from '../../../core/record';
 import { LONG_NAME_WIDTH, nameWidth } from './accounts';
 import type { CandidateView, ImportModel, SkipItem, SkipKind } from './fill-import';
+import type { PositionLegView, PositionView } from './fill-import-option';
 import type { FillReadFailure } from './fill-read';
-import { formatMoney, formatPrice, formatQuantity } from './format';
+import { formatMoney, formatPlain, formatPrice, formatQuantity } from './format';
+import { LEG_SIDE_LABEL } from './legs-form';
 import type { DraftField } from './record-form';
 import { jstText } from './statement-tz';
 
@@ -32,18 +38,27 @@ export const SKIP_NAME: Readonly<Record<SkipKind, string>> = {
   orphanClose: '新規の約定が見つからない決済',
   unreadableAction: '新規か決済か読めない行',
   unplaceable: '銘柄・向き・数量・時刻が読めない行',
-  option: 'オプションの約定',
+  optionUnreadable: 'オプションの限月・P / C・行使価格が読めない行',
   roundTrip: '決済明細の形の行',
+  optionHeld: '保有中のポジション',
+  optionGap: '足が欠けているかもしれないポジション',
+  optionTooMany: '足が 11 本以上のポジション',
   unlisted: '銘柄が一覧に無い',
   recorded: '記録済み',
   invalid: '取引の欄の誤り',
 };
 
 /** 行で数える理由（ほかは件 = 取引・新規の約定） */
-const ROW_KINDS: readonly SkipKind[] = ['unreadableAction', 'unplaceable', 'option', 'roundTrip'];
+const ROW_KINDS: readonly SkipKind[] = [
+  'unreadableAction',
+  'unplaceable',
+  'optionUnreadable',
+  'roundTrip',
+];
 
 /** 取引の欄の誤りの欄の名前 */
 export const INVALID_FIELD_NAME: Readonly<Partial<Record<DraftField, string>>> = {
+  legs: '足',
   entryPrice: 'イン',
   exitPrice: '決済',
   pnlYen: '損益',
@@ -110,6 +125,11 @@ export function shortJst(ms: number): string {
   return t.slice(5);
 }
 
+/** 日本時間の「12/01」（満期の決済の時点は SQ の日の終わり = 保存の都合の時刻なので日付だけ出す） */
+export function shortJstDate(ms: number): string {
+  return shortJst(ms).slice(0, 5);
+}
+
 /** 損益が出せない行の読み上げ（見た目は「—」） */
 export const PNL_UNKNOWN = '損益は出せません';
 
@@ -147,6 +167,119 @@ export function candidateLines(v: CandidateView): {
   };
 }
 
+/** オプションのポジションの 1 行の文（#377 の R7。数は MoneyNum が出す） */
+export function positionLines(v: PositionView): {
+  /** 題（銘柄の名前だけ。足の本数はメタの行の末尾のボタン） */
+  readonly head: string;
+  /** 行の 2 行目（エントリー → 決済。「12/01 10:00 → 12/10 14:00」。満期なら「→ 満期 01/08」） */
+  readonly sub: string;
+  /** 読み上げの名前（「XYZオプション 足 2 12/10 14:00 決済を取り込む」） */
+  readonly label: string;
+  /** 読み上げの説明（「エントリー 12/01 10:00 → 決済 12/10 14:00 · 損益 +58,000円」） */
+  readonly detail: string;
+  /** 足の一覧を開くボタンの文（「足 2 本」）と読み上げ */
+  readonly legsButton: string;
+  readonly legsLabel: string;
+  /** 足のシートの題の下の 1 行（どのポジションか: 「XYZオプション · 12/01 10:00 → 12/10 14:00」） */
+  readonly sheetSub: string;
+} {
+  const n = v.legs.length;
+  const exit = v.expiry ? `満期 ${shortJstDate(v.exit)}` : shortJst(v.exit);
+  const sub = `${shortJst(v.start)} → ${exit}`;
+  return {
+    head: v.name,
+    sub,
+    sheetSub: `${v.name} · ${sub}`,
+    label: `${v.name} 足 ${n} ${exit} 決済を取り込む`,
+    detail: [
+      `エントリー ${shortJst(v.start)} → 決済 ${exit}`,
+      v.pnl === null ? PNL_UNKNOWN : `損益 ${formatMoney(v.pnl, v.currency)}`,
+    ].join(' · '),
+    legsButton: `足 ${n} 本`,
+    legsLabel: `${v.name} の足 ${n} 本を見る`,
+  };
+}
+
+/** 足の一覧のシートの題 */
+export function legsSheetTitle(n: number): string {
+  return `足（${n} 本）`;
+}
+
+/**
+ * 足の 1 行（1 行目は記録する画面の足のカードと同じ形「売り 2 · P 36,000 · 2027-01」。2 行目は建てた → 決済した時刻と価格
+ * 「12/01 10:00 → 12/04 10:00 · 120 → 50」。満期で消えた足は「12/20 10:00 → 01/08 · 50 → 0 満期で消滅（決済値 0）」=
+ * SQ で価値の残っていた足は答えの画面で決済値を直す。分ける足を時期で選べるよう時刻を先に置く）
+ */
+export function positionLegLine(l: PositionLegView): {
+  readonly head: string;
+  /** 2 行目の時刻の段（「12/01 10:00 → 12/04 10:00」） */
+  readonly times: string;
+  /** 2 行目の価格の段（「120 → 50」/「50 → 0 満期で消滅（決済値 0）」） */
+  readonly prices: string;
+  /** 2 行目の全体 */
+  readonly sub: string;
+} {
+  const times = `${shortJst(l.entryTime)} → ${l.expired ? shortJstDate(l.exitTime) : shortJst(l.exitTime)}`;
+  const prices = `${formatPrice(l.entry)} → ${formatPrice(l.exit)}${l.expired ? ' 満期で消滅（決済値 0）' : ''}`;
+  return {
+    head: `${LEG_SIDE_LABEL[l.side]} ${formatPlain(l.quantity)} · ${l.optionType} ${formatPrice(l.strike)} · ${l.contractMonth}`,
+    times,
+    prices,
+    sub: `${times} · ${prices}`,
+  };
+}
+
+/**
+ * 足のシートの操作（入れる操作の見える文字は記録する画面の足の一覧の ［このポジションに入れる］ と同じ）。
+ * ［分ける］ は押した足だけを新しいポジションにする（後ろの足は元のポジションに残る）
+ */
+export const POSITION_ACTIONS = {
+  split: '分ける',
+  merge: 'このポジションに入れる',
+  /** 入れられない理由（合わせて 11 本以上） */
+  mergeTooMany: '合わせると足が 11 本以上になります',
+  undo: '元に戻す',
+} as const;
+
+/**
+ * ［分ける］ を出すか（足が 2 本以上で、先頭の足でない。先頭はポジションの始まりで、2 本なら 2 本目を分けるのと同じ区切り。
+ * 3 本以上で先頭だけを外したいときは、後ろの足を分けてから ［このポジションに入れる］ でまとめ直す）
+ */
+export function showSplit(canSplit: boolean, index: number): boolean {
+  return canSplit && index > 0;
+}
+
+/** ［分ける］ の読み上げ（どの足か。同じ限月・P / C・行使価格・売買・枚数の足を価格で見分ける。見える文字「分ける」を含む） */
+export function splitLabel(l: PositionLegView): string {
+  const v = positionLegLine(l);
+  return `${v.head} · ${v.prices} の足を別のポジションに${POSITION_ACTIONS.split}`;
+}
+
+/** 分けた・入れた後の知らせ（足のシートの一覧の下。［元に戻す］ と並べる） */
+export function positionEditText(e: {
+  readonly kind: 'split' | 'merge';
+  readonly legs: number;
+}): string {
+  return e.kind === 'split'
+    ? `足 ${e.legs} 本を別のポジションにしました`
+    : `次のポジションの足 ${e.legs} 本を入れました`;
+}
+
+/** 帯の見出しの 1 行（入れる先の次のポジション: 「次のポジション 12/05 11:00 · 足 1」） */
+export function nextPositionLine(next: { readonly start: number; readonly legs: number }): string {
+  return `次のポジション ${shortJst(next.start)} · 足 ${next.legs}`;
+}
+
+/** ［このポジションに入れる］ の読み上げ（次のポジションのエントリーの時刻つき） */
+export function mergeLabel(nextStart: number): string {
+  return `${shortJst(nextStart)} にエントリーした次のポジションを${POSITION_ACTIONS.merge}`;
+}
+
+/** 取り込む候補の数（取引 + ポジション） */
+export function candidateCount(model: ImportModel | null): number {
+  return model === null ? 0 : model.candidates.length + model.positions.length;
+}
+
 /** 主のボタンの文と押せない理由 */
 export function primaryOf(p: {
   readonly model: ImportModel | null;
@@ -155,7 +288,7 @@ export function primaryOf(p: {
 }): { readonly label: string; readonly blocked: string | null } {
   const label = `取り込む（${p.selected} 件）`;
   if (p.checking) return { label, blocked: '記録済みの取引を確認しています' };
-  if (p.model === null || p.model.candidates.length === 0)
+  if (p.model === null || candidateCount(p.model) === 0)
     return { label, blocked: '取り込む取引がありません' };
   if (p.selected === 0) return { label, blocked: '取り込む取引を選んでください' };
   return { label, blocked: null };
@@ -276,6 +409,11 @@ export const SAVED_ACTIONS = {
   retry: 'もう一度',
   close: '閉じる',
 } as const;
+
+/** 保存できなかった件があるときの主のボタン（「もう一度（1 件）」） */
+export function retryText(n: number): string {
+  return `${SAVED_ACTIONS.retry}（${n} 件）`;
+}
 
 /** 書きかけの知らせの頭（drafts.ts） */
 export const IMPORT_DRAFT_NOTE = (images: number) => `スクショ ${images} 枚`;

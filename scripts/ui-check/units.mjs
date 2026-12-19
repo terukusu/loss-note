@@ -312,7 +312,7 @@ export const CHANGE_RULES = [
   [/TradeEdit|edit-(form|screen|controller)/, () => ['edit', 'answer']],
   // 約定の履歴から取り込む（#364・C107）: 画面・組み方・読み取り・記録する画面の 1 段目の入口
   [
-    /RecordImport|fill-(import|read|match)|import\.css$|^core\/fill-match\.ts$/,
+    /RecordImport|fill-(import|read|match)|import\.css$|^core\/fill-(match|positions)\.ts$/,
     () => ['import', 'forms'],
   ],
   // 振り返り待ちに答えを入れる（#370・C106）: 1 件の画面・列・ホームの行・詳細の ［答えを入れる］

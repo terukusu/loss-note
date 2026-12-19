@@ -109,3 +109,25 @@ def test_other_users_instrument_and_account_are_not_found(api):
     assert res.status_code == 400
     assert res.get_json()["issues"] == [{"field": "accountId", "kind": "notFound"}]
     assert api.get("/api/trades", B).get_json()["items"] == []
+
+
+def test_option_positions_created_as_pending_without_underlying(api):
+    """#377 の AC-7: オプションのポジションの本文（足あり・向きと原資産の価格なし）が 201・
+    読み戻すと振り返り待ちのまま、向き・建てたとき / 決済したときの原資産の鍵が無く、
+    足・決済の時点・明細の損益・手数料は送ったまま"""
+    ids = setup(api)
+    for body in FIXTURE["options"]:
+        assert "side" not in body and "price" not in body["entries"][0] and "price" not in body["exit"]
+        res = api.post("/api/trades", A, sent(body, ids))
+        assert res.status_code == 201, res.get_json()
+        rec = api.get(f"/api/trades/{res.get_json()['id']}", A).get_json()["record"]
+        assert rec["pendingReview"] is True
+        assert "side" not in rec
+        assert "price" not in rec["entries"][0] and "price" not in rec["exit"]
+        for k in ANSWER_KEYS:
+            assert k not in rec
+        assert rec["legs"] == body["legs"]
+        assert rec["exit"] == body["exit"]
+        assert rec.get("statementPnlYen") == body.get("statementPnlYen")
+        assert rec["fees"] == body["fees"]
+    assert [b["exit"]["orderType"] for b in FIXTURE["options"]] == ["limit", "expiry", "limit"]

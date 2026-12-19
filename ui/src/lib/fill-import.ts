@@ -5,6 +5,8 @@
 // - 本文: 出どころ「明細」・振り返り待ち（答えの欄を持たない。C104）・損益と手数料は行の通貨が口座に合うときだけ
 //   （記録する画面の fillFromRow と同じ pnlFillOf）・口座は 2 つ以上のときだけ（readDraft と同じ）
 // - 記録済み: 銘柄・向き・エントリー（時刻（分）・価格・数量）の並び・決済（時刻（分）・価格）がすべて同じ保存済みの取引
+// - オプションの約定の行（form = option）は fill-import-option.ts がポジションに組み、先物の取引と同じ一覧に並べる（#377・C109）。
+//   記録済みの鍵は足を持つ取引だけ別の形（optionRecordedKeyOf）で、先物の鍵と混ざらない
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
 import { guessInstrument, yearMonthOf } from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
@@ -15,8 +17,15 @@ import {
   type PendingTradeRecord,
   type StoredTrade,
 } from '../../../core/record';
-import type { Side } from '../../../core/trade';
+import type { Leg, Side } from '../../../core/trade';
 import { toLocalInput } from './datetime';
+import {
+  buildOptionImport,
+  type OptionRowIn,
+  optionRecordedKeyOf,
+  type PositionCandidate,
+  type PositionEdit,
+} from './fill-import-option';
 import type { FillRow } from './fill-read';
 import { nameKey } from './instrument-name';
 import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
@@ -31,14 +40,20 @@ export interface FillImageRead {
   readonly rows: readonly FillRow[];
 }
 
-/** 取り込まない理由（画面の並びの順） */
+/**
+ * 取り込まない理由（画面の並びの順）。option* はオプションの約定（#377）: 保有中・足が欠けているかもしれない・足が 11 本以上の
+ * ポジション（件）と、限月・P / C・行使価格の読めないオプションの行（行）
+ */
 export const SKIP_KINDS = [
   'held',
   'orphanClose',
   'unreadableAction',
   'unplaceable',
-  'option',
+  'optionUnreadable',
   'roundTrip',
+  'optionHeld',
+  'optionGap',
+  'optionTooMany',
   'unlisted',
   'recorded',
   'invalid',
@@ -71,6 +86,7 @@ export interface CandidateView {
 }
 
 export interface ImportCandidate {
+  readonly kind: 'trade';
   /** 決済の行から作る決まった鍵（時間帯を替えても同じ） */
   readonly id: string;
   readonly instrumentId: string;
@@ -78,14 +94,35 @@ export interface ImportCandidate {
   readonly view: CandidateView;
 }
 
+/** 取り込む候補: 先物などの取引（#364）かオプションのポジション（#377） */
+export type AnyCandidate = ImportCandidate | PositionCandidate;
+
 export interface ImportModel {
-  /** 決済の古い順 */
+  /** 取引（足を持たない。#364）。決済の古い順 */
   readonly candidates: readonly ImportCandidate[];
+  /** オプションのポジション（#377）。決済の古い順（分けたポジションは元のすぐ後） */
+  readonly positions: readonly PositionCandidate[];
   readonly skipped: readonly SkipItem[];
   /** 時間帯の読めない時刻の行がある（時間帯の選択を出す） */
   readonly needsZone: boolean;
   /** 組んだ取引（記録済みを含む）の決済の時刻の範囲（記録済みを読む範囲。無ければ null） */
   readonly exitSpan: { readonly min: number; readonly max: number } | null;
+}
+
+/**
+ * 確認の画面の一覧の並び: 取引とポジションを決済の古い順に 1 つに（分けたポジションは元のすぐ後 = 元の決済の時点と枝の順。
+ * 同じ時刻なら取引が先）
+ */
+export function importList(
+  model: Pick<ImportModel, 'candidates' | 'positions'> | null,
+): AnyCandidate[] {
+  if (model === null) return [];
+  const keyOf = (c: AnyCandidate): readonly [number, number] =>
+    c.kind === 'position' ? c.sort : [c.body.exit.time, -1];
+  return [...model.candidates, ...model.positions]
+    .map((c, i) => ({ c, i, k: keyOf(c) }))
+    .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i)
+    .map((x) => x.c);
 }
 
 export interface BuildInput {
@@ -95,6 +132,8 @@ export interface BuildInput {
   readonly accounts: readonly AccountRecord[];
   readonly accountId: string;
   readonly saved: readonly Pick<StoredTrade, 'record'>[];
+  /** オプションのポジションのまとめ方を直す操作（#377 の R7。無ければ組んだまま） */
+  readonly edits?: readonly PositionEdit[];
 }
 
 const MINUTE = 60_000;
@@ -109,9 +148,16 @@ export function rowEpoch(row: FillRow, zone: TzId): number | null {
   return r.kind === 'ok' ? r.ms : null;
 }
 
-/** 重なりの鍵（銘柄の名前の同一視・形・新規 / 決済・向き・時刻（分）・価格・数量） */
+/**
+ * 重なりの鍵（銘柄の名前の同一視・形・新規 / 決済・向き・時刻（分）・価格・数量と、オプションの行は原資産・限月・P / C・行使価格。
+ * 入れないと同じ時刻・価格・数量の別の行使価格の行が重なりとして消える）
+ */
 function overlapKey(row: FillRow, ms: number | null): string {
+  const o = row.option;
   return JSON.stringify([
+    o === undefined
+      ? null
+      : [o.underlying === null ? null : nameKey(o.underlying), o.expiry, o.putCall, o.strike],
     row.form,
     row.symbol === null ? null : nameKey(row.symbol),
     row.action,
@@ -122,21 +168,26 @@ function overlapKey(row: FillRow, ms: number | null): string {
   ]);
 }
 
-/** 保存済みの取引の記録済みの鍵（銘柄・限月・向き・エントリーの列・決済。エントリーに時刻の無い取引は当てない = null） */
+/**
+ * 保存済みの取引の記録済みの鍵（銘柄・限月・向き・エントリーの列・決済。エントリーに時刻の無い取引は当てない = null）。
+ * 足を持つ取引は足の集合の鍵（fill-import-option.ts の optionRecordedKeyOf。先物の鍵とは形が違う。#377）
+ */
 export function recordedKeyOf(record: {
   readonly instrumentId: string;
   readonly contractMonth?: string;
-  readonly side: Side;
+  readonly side?: Side;
   readonly entries: readonly {
     readonly time?: number;
-    readonly price: number;
+    readonly price?: number;
     readonly quantity: number;
   }[];
-  readonly exit: { readonly time: number; readonly price: number };
+  readonly exit: { readonly time: number; readonly price?: number };
+  readonly legs?: readonly Leg[];
 }): string | null {
+  if (record.legs !== undefined) return optionRecordedKeyOf(record);
   if (record.entries.some((e) => e.time === undefined)) return null;
   const entries = record.entries
-    .map((e) => [minuteOf(e.time as number), e.price, e.quantity] as const)
+    .map((e) => [minuteOf(e.time as number), e.price ?? Number.NaN, e.quantity] as const)
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   return JSON.stringify([
     record.instrumentId,
@@ -181,8 +232,15 @@ interface Placed {
   readonly contractMonth?: string;
 }
 
-/** 誤りを確かめる欄（取引の欄の検査。LC と 2 つのタップを除く。並びは画面の順） */
-const CHECK_FIELDS: readonly DraftField[] = ['entryPrice', 'exitPrice', 'pnlYen', 'feeYen'];
+/** オプションの行の足の欄（限月・P / C・行使価格）が読めたか（足に組める行。時間帯の選択を出すか） */
+const optionLegReadable = (r: FillRow): boolean =>
+  r.option !== undefined &&
+  r.option.expiry !== null &&
+  r.option.putCall !== null &&
+  r.option.strike !== null;
+
+/** 誤りを確かめる欄（取引の欄の検査。LC と 2 つのタップを除く。並びは画面の順。足 = オプションのポジション） */
+const CHECK_FIELDS: readonly DraftField[] = ['legs', 'entryPrice', 'exitPrice', 'pnlYen', 'feeYen'];
 
 export function buildImport(input: BuildInput): ImportModel {
   const { zone, instruments, accounts, accountId } = input;
@@ -190,15 +248,16 @@ export function buildImport(input: BuildInput): ImportModel {
   const timed = input.images.map((img) =>
     img.rows.map((row) => ({ row, ms: rowEpoch(row, zone) })),
   );
-  // 時間帯の選択は組む行（ふつうの約定・新規 / 決済・銘柄・向き・数量が読めた行）の時刻が読めないときだけ出す
+  // 時間帯の選択は組む行（ふつうの約定と、限月・P / C・行使価格の読めたオプションの約定で、新規 / 決済・銘柄・向き・数量が
+  // 読めた行）の時刻が読めないときだけ出す
   const needsZone = input.images.some((img) =>
     img.rows.some(
       (r) =>
         r.time !== null &&
         r.time.epochMs === null &&
-        r.form === 'fill' &&
+        (r.form === 'fill' || (r.form === 'option' && optionLegReadable(r))) &&
         r.action !== null &&
-        r.symbol !== null &&
+        (r.symbol !== null || (r.option?.underlying ?? null) !== null) &&
         r.side !== null &&
         r.quantity !== null,
     ),
@@ -210,8 +269,11 @@ export function buildImport(input: BuildInput): ImportModel {
     orphanClose: 0,
     unreadableAction: 0,
     unplaceable: 0,
-    option: 0,
+    optionUnreadable: 0,
     roundTrip: 0,
+    optionHeld: 0,
+    optionGap: 0,
+    optionTooMany: 0,
     unlisted: 0,
     recorded: 0,
     invalid: 0,
@@ -220,9 +282,14 @@ export function buildImport(input: BuildInput): ImportModel {
   const invalidFields = new Set<DraftField>();
 
   const placed: Placed[] = [];
+  const optionRows: OptionRowIn[] = [];
+  // 範囲の終わり（読めたすべての約定の行の時刻の最大。満期で消滅か保有中かを決める。今日の日付は使わない。#377 の R3）
+  let rangeEnd: number | null = null;
+  for (const { row: x } of rows)
+    if (x.ms !== null) rangeEnd = rangeEnd === null ? x.ms : Math.max(rangeEnd, x.ms);
   for (const { row: x, image, index } of rows) {
     const row = x.row;
-    if (row.form === 'option') counts.option++;
+    if (row.form === 'option') optionRows.push({ row, image, index, ms: x.ms });
     else if (row.form === 'roundTrip') counts.roundTrip++;
     else if (row.action === null) counts.unreadableAction++;
     else if (row.symbol === null || row.side === null || row.quantity === null || x.ms === null)
@@ -293,11 +360,29 @@ export function buildImport(input: BuildInput): ImportModel {
       continue;
     }
     candidates.push({
+      kind: 'trade',
       id: `fill-${close.image}-${close.index}`,
       instrumentId: close.instrument.id,
       body,
       view: built.view as CandidateView,
     });
+  }
+  // オプションのポジション（記録済みの件数の残りを先物と分け合う。鍵の形が違うので混ざらない）
+  const opt = buildOptionImport({
+    rows: optionRows,
+    rangeEnd,
+    instruments,
+    accounts,
+    accountId,
+    recorded,
+    edits: input.edits ?? [],
+  });
+  for (const [k, n] of Object.entries(opt.counts)) counts[k as SkipKind] += n;
+  for (const name of opt.unlistedNames) if (!unlistedNames.includes(name)) unlistedNames.push(name);
+  for (const f of opt.invalidFields) invalidFields.add(f);
+  for (const t of opt.exitTimes) {
+    min = min === null ? t : Math.min(min, t);
+    max = max === null ? t : Math.max(max, t);
   }
   candidates.sort((a, b) => a.body.exit.time - b.body.exit.time);
 
@@ -312,6 +397,7 @@ export function buildImport(input: BuildInput): ImportModel {
   }
   return {
     candidates,
+    positions: opt.candidates,
     skipped,
     needsZone,
     exitSpan: min === null || max === null ? null : { min, max },

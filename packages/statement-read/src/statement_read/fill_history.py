@@ -10,6 +10,10 @@
   建玉を閉じる。C27）
 - 時刻の換算・範囲の外の欄の扱い・手数料の合計は明細の読み取り（``normalize``）と同じ
 - 1 枚 30 行まで（``MAX_ROWS``。明細の 20 とは別の定数）。31 行以上写っていれば AI は上から 30 行と ``truncated``
+- オプションの約定の行（``form`` = option）は原資産の名前・限月（年と月）・P / C・行使価格も読む（#377・設計書 C109）。
+  欄の形と検査は決済明細の読み取りと同じ（``result._OPTION_SCHEMA``・``check_option``）。応答はオプションの行にだけ
+  ``option``（限月は「YYYY-MM」。年が書かれていなければ、その行の約定の日（日本時間）から明細と同じ規則で補う =
+  ``values.expiry_of``）。オプションの行の価格（プレミアム）は 0 を受ける（足の建値・決済値は 0 以上。設計書 4.7）
 - 会社の名前・口座番号・残高は読まない（明細の特徴の覚え #66 は使わない）
 - 形に合わない結果は全体を捨てる（``Bad``。値を持たない）
 
@@ -18,10 +22,21 @@ I/O・時刻・乱数を持たない。
 
 from typing import Any
 
-from .normalize import MAX_ABS, _time
-from .result import _CURRENCY_RE, _ISO_MINUTE_RE, MAX_FEES, MAX_SYMBOL_LEN, UNKNOWN_CURRENCY, Bad, _is_num, _symbol_ok
+from .normalize import MAX_ABS, _time, opened_for_expiry
+from .result import (
+    _CURRENCY_RE,
+    _ISO_MINUTE_RE,
+    _OPTION_SCHEMA,
+    MAX_FEES,
+    MAX_SYMBOL_LEN,
+    UNKNOWN_CURRENCY,
+    Bad,
+    _is_num,
+    _symbol_ok,
+    check_option,
+)
 from .task import ReadTask
-from .values import ORDER_TYPES, opened_side, sum_fees, time_key
+from .values import ORDER_TYPES, expiry_of, opened_side, sum_fees, time_key
 
 TOOL_NAME = "report_fills"
 MAX_ROWS = 30
@@ -44,6 +59,7 @@ ROW_KEYS = (
     "pnl_currency",
     "order_type",
     "form",
+    "option",
 )
 
 FILL_SYSTEM = """\
@@ -68,6 +84,13 @@ FILL_SYSTEM = """\
   書かれていなければ unknown です
 - form: ふつうの約定の行は fill。限月・P / C・行使価格のあるオプションの約定は option。1 行に建値と決済値の両方が
   ある行（決済明細の形）は round_trip（price は決済値、qty は数量にします）
+
+# オプションの約定の行
+- form = option の行だけ option を返し、ほかの行は null です。symbol は今どおり書かれたまま返します
+  - underlying: 銘柄名から限月・P / C・行使価格を除いた部分（書かれたまま。例「日経225OP」）
+  - expiry_year・expiry_month: 限月の年と月（書かれたまま。年が 2 桁なら 2 桁、無ければ null）
+  - put_call: プットは put、コールは call。strike: 行使価格
+- price はプレミアム（約定の価格）のまま返します。0 と書かれていれば 0 です
 
 # 返さないもの
 - 会社の名前・氏名・口座番号・注文番号・残高・証拠金など、約定の事実の欄以外は返しません
@@ -106,6 +129,7 @@ TOOL_INPUT_SCHEMA: dict[str, Any] = {
                     "pnl_currency": {"type": "string", "description": "英字 3 文字（JPY・USD など）か unknown"},
                     "order_type": {"type": "string", "enum": list(ORDER_TYPES)},
                     "form": {"type": "string", "enum": list(FORMS)},
+                    "option": _OPTION_SCHEMA,
                 },
             },
         },
@@ -154,6 +178,7 @@ def check_row(row, path: str) -> dict:
     out["pnl_currency"] = cur if isinstance(cur, str) and _CURRENCY_RE.fullmatch(cur) else UNKNOWN_CURRENCY
     out["order_type"] = _enum(row.get("order_type", "unknown"), f"{path}.order_type", ORDER_TYPES, nullable=False)
     out["form"] = _enum(row.get("form", "fill"), f"{path}.form", FORMS, nullable=False)
+    out["option"] = check_option(row.get("option"), f"{path}.option")
     return out
 
 
@@ -191,6 +216,26 @@ def _bounded(v):
     return v if v is not None and abs(v) <= MAX_ABS else None
 
 
+def _non_negative(v):
+    return v if v is not None and 0 <= v <= MAX_ABS else None
+
+
+def _option(row: dict) -> dict:
+    """オプションの行の応答の欄（Issue #377）。決済明細の ``normalize._option`` と同じ形から、明細だけの欄（足の向き・
+    まとまりの番号）を除いたもの。限月の年が無ければ、その行の約定の日（日本時間。時間帯が読めなければ書かれた日）から補う。
+    AI が欄を返さなかったオプションの行も同じ鍵をすべて null で持つ（画面が組めない行として数える）"""
+    opt = row.get("option") or {}
+    opened = opened_for_expiry(row.get("time"), row.get("time_zone"))
+    expiry, inferred = expiry_of(opt.get("expiry_year"), opt.get("expiry_month"), opened)
+    return {
+        "underlying": opt.get("underlying"),
+        "expiry": expiry,
+        "expiryYearInferred": inferred,
+        "putCall": opt.get("put_call"),
+        "strike": _positive(opt.get("strike")),
+    }
+
+
 def fill_side(action: str | None, side_written: str | None) -> str | None:
     """新規 / 決済 × 書かれた向き → 建玉の向き（新規買 = L・新規売 = S・決済売 = L・決済買 = S）。直せなければ None"""
     if action == "open":
@@ -201,18 +246,21 @@ def fill_side(action: str | None, side_written: str | None) -> str | None:
 
 
 def normalize_row(row: dict) -> dict:
-    """``check_row`` を通った 1 行 → 応答の 1 行（鍵の集合は常に同じ）。暦にない日時は Bad"""
+    """``check_row`` を通った 1 行 → 応答の 1 行。鍵の集合はオプションでない行で常に同じ（#364 の形のまま）、
+    オプションの行（form = option）だけ ``option`` を足す。暦にない日時は Bad"""
+    option = (row.get("form") or "fill") == "option"
     fees = row.get("fees")
     if fees is not None and any(abs(x) > MAX_ABS for x in fees):
         fees = None
     total = sum_fees(list(fees)) if fees is not None else None
     fees_total = None if total is None else (int(total) if total == total.to_integral_value() else float(total))
-    return {
+    out = {
         "symbol": row.get("symbol"),
         "action": row.get("action"),
         "side": fill_side(row.get("action"), row.get("side_written")),
         "time": _time(row.get("time"), row.get("time_zone")),
-        "price": _positive(row.get("price")),
+        # オプションの行の価格（プレミアム）は 0 を受ける（足の建値・決済値は 0 以上。設計書 4.7）
+        "price": _non_negative(row.get("price")) if option else _positive(row.get("price")),
         "quantity": _positive(row.get("qty")),
         "fees": None if fees is None else list(fees),
         "feesTotal": fees_total,
@@ -222,6 +270,9 @@ def normalize_row(row: dict) -> dict:
         # 応答の値は API のほかの列挙と同じ camelCase（notFills と同じ）
         "form": _FORM_OUT[row.get("form") or "fill"],
     }
+    if option:
+        out["option"] = _option(row)
+    return out
 
 
 def normalize_fills(checked: dict) -> dict:

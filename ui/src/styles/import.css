@@ -39,12 +39,12 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: var(--sp-2);
-  /* 2 つ並びのときは左右のカードの高さをそろえる（要約は上下の中央） */
+  /* 2 つ並びのときは左右のカードの高さをそろえ、中身は上に寄せる（要約の上下が大きく空かない。#377 のデザインレビュー 7） */
   align-items: stretch;
 }
 
 .fimport__summary {
-  align-content: center;
+  align-content: start;
 }
 
 .fimport__summary,
@@ -107,8 +107,9 @@
   gap: var(--sp-1) var(--sp-2);
 }
 
+/* 選択は口座の欄と同じ幅（列いっぱい。ラベルはその上の行に折れる） */
 .fimport__setrow--inline .select {
-  width: auto;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
 }
@@ -178,10 +179,6 @@
   font-weight: var(--fw-heavy);
 }
 
-.fimport__retry {
-  margin-top: var(--sp-2);
-}
-
 .fimport__subtitle {
   margin: 0;
   font-size: var(--fs-sm);
@@ -222,13 +219,23 @@
   list-style: none;
 }
 
+/* 取り込まないもの: 名前と数の 2 列（名前が折れても数は右上）。行の間は足のシートと同じ線と余白 */
+.fimport__reasons {
+  gap: 0;
+}
+
 .fimport__reason {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 var(--sp-2);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 var(--sp-3);
+  padding-block: var(--sp-2);
   font-size: var(--fs-sm);
   color: var(--ink);
+}
+
+.fimport__reason + .fimport__reason {
+  border-top: 1px solid var(--line);
 }
 
 .fimport__reasonname {
@@ -236,8 +243,9 @@
   overflow-wrap: anywhere;
 }
 
+/* 括弧の銘柄の名前は名前と同じ文字の色（2 番目の色はライトで青寄りに見え、リンクと取り違える） */
 .fimport__reasondetail {
-  color: var(--ink-2);
+  color: inherit;
 }
 
 .fimport__reasoncount {
@@ -346,6 +354,195 @@
   font-weight: 600;
 }
 
+/* オプションのポジションの行（#377 の R7）: 1 行目 = 選ぶ印・銘柄（1 行で省略）・損益、2 行目 = メタの行（エントリー → 決済）と
+   その末尾の足の一覧を開くボタン（label の外 = 当たりを分ける・44px）。選ぶ印の checkbox は項目の全面に広げ（2 行目の文字を
+   押しても選ぶ）、ボタンだけをその上に重ねる。文字の始まりは行の文字にそろえる（四角 20px + 間 sp-3） */
+.fimport__pos {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.fimport__pos > .fimport__row {
+  grid-column: 1 / -1;
+  position: static;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.fimport__pos .fimport__rowhead {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.fimport__pos .fimport__name {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 行の全面の checkbox のフォーカスの輪は項目の全体に（label の 1 行目だけにしない） */
+.fimport__pos > .fimport__row:has(.fimport__check:focus-visible) {
+  outline: none;
+}
+
+.fimport__pos:has(.fimport__check:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.fimport__possub {
+  min-width: 0;
+  padding-left: calc(var(--sp-3) * 2 + 20px);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.fimport__pos--off .fimport__possub {
+  opacity: 0.5;
+}
+
+.fimport__legs {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--tap);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fimport__legs:hover {
+  background: var(--s2);
+}
+
+.fimport__legs:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.fimport__legs:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.fimport__legs .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* 足のシートの中身: どのポジションかの 1 行・足の 2 行と ［分ける］（足の行の右に収める）・知らせの 1 行 */
+.fimport__legsheet {
+  display: grid;
+  /* 列は中身の最小の幅で広げない（足の 2 行目が長くても ［分ける］ を本文の中に収める） */
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.fimport__legpos {
+  margin: calc(var(--sp-2) * -1) 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+/* 分けた・入れた後の知らせと ［元に戻す］（記録する画面の「足 N を削除しました ［元に戻す］」と同じ形）。
+   知らせが無い間も読み上げの領域は置いたまま、箱は並びの間を取らない */
+.fimport__legnote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+
+.fimport__legnote:not(:has(button)) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.fimport__leglist {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fimport__leg {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  padding-block: var(--sp-2);
+}
+
+.fimport__split {
+  flex: none;
+  font-size: var(--fs-sm);
+}
+
+.fimport__leg + .fimport__leg {
+  border-top: 1px solid var(--line);
+}
+
+.fimport__legtext {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.fimport__leghead {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.fimport__legsub {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+/* 次のポジションの 1 行と ［このポジションに入れる］ の帯: シートの中身の下に貼り付ける（心理のシートの帯と同じ = emotions.css） */
+.fimport__legnext {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.fimport__legactions {
+  position: sticky;
+  bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  z-index: 1;
+  display: grid;
+  gap: var(--sp-2);
+  margin-bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  padding-block: var(--sp-3) calc(var(--sp-3) + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--s2);
+}
+
 .fimport__result {
   display: grid;
   gap: var(--sp-1);
@@ -354,6 +551,22 @@
 .fimport__savedbar {
   display: grid;
   gap: var(--sp-2);
+}
+
+/* 保存できなかった取引の行（選ぶ印なし・押せない） */
+.fimport__failed {
+  padding-inline: var(--sp-1);
+}
+
+.fimport__row--plain {
+  grid-template-columns: minmax(0, 1fr) auto;
+  cursor: default;
+}
+
+/* 広い形: 足のシート・取り込まないもののシートは中身の高さで開く（中央のダイアログが 80dvh まで伸びて帯が中ほどに浮かない。
+   共通の Sheet は変えず、この 2 つだけ。#377 のデザインレビュー 2） */
+:root[data-form="wide"] :is(#import-legs-sheet, #import-skip-sheet).sheet--form {
+  block-size: fit-content;
 }
 
 /* 取り込まないに切り替えた行（行の中身ごと薄く。チェックの枠は見えるまま） */

@@ -130,6 +130,27 @@ def test_gmt_rows_are_jst(client, sdk):
     assert [r["time"]["jst"] for r in rows] == ["2026-12-01T10:00", "2026-12-01T11:00"]
 
 
+def test_option_rows_have_option_fields(client, sdk):
+    # #377 の AC-1: オプションの約定の行にだけ option（原資産・限月・P / C・行使価格）。
+    # 年の無い限月は約定の日本時間の日から補う。先物の行の鍵の集合は #364 のまま。値は架空
+    opt = {"underlying": "XYZOP", "expiry_year": None, "expiry_month": 1, "put_call": "put", "strike": 36000}
+    sdk.tool_input = fills(
+        fill(),
+        fill(symbol="XYZOP 1月 P36000", side_written="sell", form="option", price=120, qty=2, option=opt),
+        fill(symbol="XYZOP 1月 P36000", action="close", side_written="buy", form="option", price=0, qty=2,
+             time="2026-12-10T14:00", option=opt),
+    )
+    res = client.post(IMAGE)
+    assert res.status_code == 200
+    fut, opened, closed = res.get_json()["rows"]
+    assert "option" not in fut
+    assert opened["option"] == {"underlying": "XYZOP", "expiry": "2027-01", "expiryYearInferred": True,
+                                "putCall": "put", "strike": 36000}
+    assert opened["side"] == "S" and opened["price"] == 120
+    # 決済買 = 売りの足を閉じる（建玉の向き S）。プレミアム 0 を受ける
+    assert closed["side"] == "S" and closed["price"] == 0 and closed["option"]["expiry"] == "2027-01"
+
+
 def test_not_fills(client, sdk):
     sdk.tool_input = fills(fill(), kind="not_fills")
     assert client.post(IMAGE).get_json() == {"kind": "notFills", "truncated": False, "rows": []}

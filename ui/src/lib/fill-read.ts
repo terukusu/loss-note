@@ -1,6 +1,8 @@
 // 約定の履歴の読み取りの応答（POST /api/fill-reads。#364・ADR-0033）の検査と失敗の文言。純関数。DOM・通信なし。
 // - 応答の形は画面の側でも確かめる（行は 12 の鍵だけを写し、型違い・範囲の外の欄は null。kind・行の数が外れたら null）
 // - 失敗は決まった文言だけ（応答の本文・例外の文字列を持たない）
+// - オプションの約定の行（form = option）は option（原資産の名前・限月・P / C・行使価格。#377・設計書 C109）を写し、価格
+//   （プレミアム）は 0 を受ける。オプションでない行は option を持たない（#364 の形のまま）
 import type { Side } from '../../../core/trade';
 import { currencyOf } from './statement-account';
 import { type ReadTime, readFailureOf } from './statement-fill';
@@ -20,6 +22,18 @@ export type FillOrderType = (typeof ORDER_TYPES)[number];
 /** fill = 1 つの約定 / option = オプションの約定 / roundTrip = 1 行に建てと決済の両方（決済明細の形） */
 export type FillForm = (typeof FORMS)[number];
 
+/**
+ * オプションの約定の行の欄（#377。API の fill_history._option の形）。型違い・範囲の外の欄は null。限月は「YYYY-MM」で、
+ * 年を約定の日から補ったら expiryYearInferred
+ */
+export interface FillOption {
+  readonly underlying: string | null;
+  readonly expiry: string | null;
+  readonly expiryYearInferred: boolean;
+  readonly putCall: 'put' | 'call' | null;
+  readonly strike: number | null;
+}
+
 /** 応答の 1 行（約定 1 つ） */
 export interface FillRow {
   readonly symbol: string | null;
@@ -34,6 +48,8 @@ export interface FillRow {
   readonly pnlCurrency: string;
   readonly orderType: FillOrderType;
   readonly form: FillForm;
+  /** オプションの約定の行だけ（form = option） */
+  readonly option?: FillOption;
 }
 
 export interface FillReadResult {
@@ -95,20 +111,53 @@ function timeOf(v: unknown): ReadTime | null {
   };
 }
 
+const nonNegative = (v: unknown): number | null => {
+  const n = finite(v);
+  return n !== null && n >= 0 ? n : null;
+};
+
+const EXPIRY = /^(\d{4})-(\d{2})$/;
+
+function expiryOf(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const m = EXPIRY.exec(v);
+  if (!m) return null;
+  const mo = Number(m[2]);
+  return mo >= 1 && mo <= 12 ? v : null;
+}
+
+/** 応答の option → FillOption（オブジェクトでなければすべて null = 組めないオプションの行） */
+function optionOf(v: unknown): FillOption {
+  const o = isObj(v) ? v : {};
+  const expiry = expiryOf(o.expiry);
+  return {
+    underlying: symbolOf(o.underlying),
+    expiry,
+    // 年を補った印は限月が読めたときだけ
+    expiryYearInferred: expiry !== null && o.expiryYearInferred === true,
+    putCall: o.putCall === 'put' || o.putCall === 'call' ? o.putCall : null,
+    strike: positive(o.strike),
+  };
+}
+
 function rowOf(v: unknown): FillRow | null {
   if (!isObj(v)) return null;
+  const form = FORMS.find((f) => f === v.form) ?? 'fill';
+  const option = form === 'option';
   return {
     symbol: symbolOf(v.symbol),
     action: v.action === 'open' || v.action === 'close' ? v.action : null,
     side: v.side === 'L' || v.side === 'S' ? v.side : null,
     time: timeOf(v.time),
-    price: positive(v.price),
+    // オプションの行の価格（プレミアム）は 0 以上（足の建値・決済値。設計書 4.7）
+    price: option ? nonNegative(v.price) : positive(v.price),
     quantity: positive(v.quantity),
     feesTotal: finite(v.feesTotal),
     pnl: finite(v.pnl),
     pnlCurrency: currencyOf(v.pnlCurrency),
     orderType: ORDER_TYPES.find((o) => o === v.orderType) ?? 'unknown',
-    form: FORMS.find((f) => f === v.form) ?? 'fill',
+    form,
+    ...(option ? { option: optionOf(v.option) } : {}),
   };
 }
 

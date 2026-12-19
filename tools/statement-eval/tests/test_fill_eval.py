@@ -70,7 +70,7 @@ def test_passed_needs_no_wrong_key_fields():
     base = dict(model="m", effort="low", n_images=1, repeat=1, n_reads=1, seconds_median=None, seconds_max=None,
                 failures={})
     images = dict.fromkeys(fill_score.IMAGE_CATEGORIES, 0) | {"ok": 1}
-    fields = {f: dict.fromkeys(fill_score.FIELD_CATEGORIES, 0) for f in fill_synthetic.SCORED}
+    fields = {f: dict.fromkeys(fill_score.FIELD_CATEGORIES, 0) for f in fill_score.ALL_SCORED}
     assert fill_score.FillSummary(images=images, fields=fields, **base).passed
     # 組み立てに効かない欄（損益・注文の種類）の読み違いは合否に入れない（件数だけ出す）
     soft = copy.deepcopy(fields)
@@ -81,6 +81,53 @@ def test_passed_needs_no_wrong_key_fields():
         bad[f]["wrong"] = 1
         assert not fill_score.FillSummary(images=images, fields=bad, **base).passed, f
     assert not fill_score.FillSummary(images=images | {"row_count": 1}, fields=fields, **base).passed
+
+
+def test_option_fields_are_scored_on_option_rows_only():
+    """#377: オプションの正解の行だけ 4 欄を数える（分母 = オプションの正解の行）。
+    年の無い限月は約定の日から補って比べる"""
+    i = next(k for k, c in enumerate(fill_synthetic.CASES) if c.file == "f10.png")
+    a = fill_synthetic.answers()["images"][i]
+    ok = fill_score.score_image(a, correct(i))
+    n_opt = sum(1 for r in a["rows"] if "option" in r)
+    assert n_opt == len(a["rows"]) == 6
+    for f in fill_synthetic.OPTION_SCORED:
+        assert ok.fields[f]["match"] == n_opt, f
+    # 年を書いて読んでも、補った年と同じなら一致（12/28 に建てた 2 月限 = 2027-02）
+    wrote_year = copy.deepcopy(correct(i))
+    for r in wrote_year["rows"]:
+        r["option"]["expiry_year"] = 2027
+    assert fill_score.score_image(a, wrote_year).fields["option_expiry"]["match"] == n_opt
+    # 先物の行だけの画像は 4 欄を数えない
+    f01 = fill_score.score_image(fill_synthetic.answers()["images"][0], correct(0))
+    assert all(sum(f01.fields[f].values()) == 0 for f in fill_synthetic.OPTION_SCORED)
+    # 行使価格の読み違い・P / C の取り違えは数える
+    bad = copy.deepcopy(correct(i))
+    bad["rows"][0]["option"]["strike"] = 36500
+    bad["rows"][1]["option"]["put_call"] = "call"
+    got = fill_score.score_image(a, bad)
+    assert got.fields["option_strike"]["wrong"] == 1
+    assert got.fields["option_put_call"]["wrong"] == 1
+    # 正解は option があるのに読みが落とした = 空（許す）
+    dropped = copy.deepcopy(correct(i))
+    dropped["rows"][0]["option"] = None
+    assert fill_score.score_image(a, dropped).fields["option_strike"]["empty"] == 1
+
+
+def test_passed_needs_no_wrong_option_key_fields():
+    base = dict(model="m", effort="low", n_images=1, repeat=1, n_reads=1, seconds_median=None, seconds_max=None,
+                failures={})
+    images = dict.fromkeys(fill_score.IMAGE_CATEGORIES, 0) | {"ok": 1}
+    fields = {f: dict.fromkeys(fill_score.FIELD_CATEGORIES, 0) for f in fill_score.ALL_SCORED}
+    assert fill_score.FillSummary(images=images, fields=fields, **base).passed
+    # 原資産の名前の読み違いは件数だけ（銘柄の当て方で一覧に無いに落ちる = 別の取引を作らない）
+    soft = copy.deepcopy(fields)
+    soft["option_underlying"]["wrong"] = 1
+    assert fill_score.FillSummary(images=images, fields=soft, **base).passed
+    for f in fill_score.OPTION_KEY_FIELDS:
+        bad = copy.deepcopy(fields)
+        bad[f]["invented"] = 1
+        assert not fill_score.FillSummary(images=images, fields=bad, **base).passed, f
 
 
 # ---- 合成の約定の履歴 ----
@@ -114,6 +161,13 @@ def test_cases_cover_the_scenes():
     assert all(len(a["rows"]) <= 30 for a in fill_synthetic.answers()["images"])
     # 新規の行は損益を持たない（作り話を数えられる）
     assert all(f.pnl is None for f in fills if f.action == "open")
+    # #377: オプションの行は欄を持ち、年のある限月・年の無い限月・P と C・決済値 0 の行がある
+    opts = [f for f in fills if f.form == "option"]
+    assert all(f.option is not None for f in opts)
+    assert {f.option.year is None for f in opts} == {True, False}
+    assert {f.option.put_call for f in opts} == {"put", "call"}
+    assert any(f.price == "0" for f in opts)
+    assert all(f.option is None for f in fills if f.form != "option")
 
 
 def test_images_are_within_app_limits():

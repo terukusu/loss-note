@@ -56,7 +56,7 @@ export const EDIT_BLOCKED =
  * 振り返り待ち（#363・C104）の取引は編集の画面で直させない（答えの欄を既定で埋めて保存させない。埋める画面は後の Issue の「振り返り待ちを埋める」）
  */
 export const EDIT_PENDING =
-  '振り返り待ちの取引（LC と 2 つのタップをまだ入れていない取引）は、まだ編集できません。削除はできます。';
+  '振り返り待ちの取引（LC と 2 つの質問にまだ答えていない取引）は、まだ編集できません。削除はできます。';
 
 /** 直せない理由（直せるなら null）。振り返り待ちはほかの理由より先 */
 export function editBlock(t: Pick<StoredTrade, 'record'>): string | null {

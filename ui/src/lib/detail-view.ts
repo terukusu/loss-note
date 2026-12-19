@@ -4,11 +4,12 @@
 // - 「すべての欄」「総評」は次の画面（その場で開かない）
 // - チャートの下に「なぜ」のカード 1 枚（心理 → Good / More → 総評。題と Good / More の並びは判定の段。#248・C69）
 import type { Grade, Judgment } from '../../../core/judge';
-import type { StoredTrade } from '../../../core/record';
+import { isPendingReview, type StoredTrade } from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
 import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
 import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
+import { formatPrice, formatQuantity } from './format';
 import type { GroupDetail } from './trade-detail-controller';
 import type { ChartSlotView } from './trade-view';
 
@@ -59,7 +60,7 @@ export function detailActions(
 }
 
 /**
- * 両建ての行の出し方（7.7）: 足を持つ取引は出さない。まとまりが ok ならまとまりを見る、メンバーでない（逆参照が無い・
+ * 両建ての行の出し方（7.7）: 足を持つ取引・振り返り待ちの取引（#369）は出さない。まとまりが ok ならまとまりを見る、メンバーでない（逆参照が無い・
  * 指す先が無い）なら結ぶ。読み込み中・読めなかった・崩れたまとまり（判定のカードの上の ［解く］）は出さない
  */
 export function groupActionOf(
@@ -67,10 +68,49 @@ export function groupActionOf(
   group: { readonly phase: string; readonly state?: { readonly kind: string } } | undefined,
 ): GroupAction {
   if (t.record.legs !== undefined) return null;
+  // 振り返り待ち（#369・C105）は両建てに結べない（ADR-0032 の決定 10）ので入口を出さない
+  if (isPendingReview(t.record)) return null;
   const phase = group?.phase ?? 'none';
   if (phase === 'none') return 'link';
   if (phase === 'ready') return group?.state?.kind === 'ok' ? 'open' : null;
   return null;
+}
+
+/**
+ * 振り返り待ち（#363・C104）の取引の詳細のカードの 1 行（#369・C105）。振り返り待ちを説明する文は詳細の 1 画面目でここ 1 か所
+ * （編集できない理由の 1 行 EDIT_PENDING は詳細に出さない）
+ */
+export const PENDING_CARD_TEXT = 'LC と 2 つの質問の答えがそろうと、判定が表示されます。';
+
+/** 振り返り待ちのカードの「まだ答えていない欄」の札（#369 のデザインレビュー 1）。名前は記録する画面の欄の名前 */
+export const PENDING_ASKS: readonly string[] = ['LC', 'LC を動かしたか', '時間足を変えたか'];
+/** 札の値（空の欄の言い方。記録する画面の帯の「未入力: …」と同じ言葉） */
+export const PENDING_ASK_VALUE = '未入力';
+/** 札の一覧の読み上げの名前 */
+export const PENDING_ASKS_LABEL = 'まだ答えていない欄';
+
+/**
+ * 振り返り待ちのカードの事実の段（#369 のデザインレビュー 2）: どの取引だったかを思い出せるよう、イン・決済・数量（足を持つ
+ * 取引は原資産のイン・決済と足の本数）。損益は出さない（勝ちの額を 1 画面目に先に見せない = 例 E2。C34・C59）。R・リスクは
+ * LC が無いので出せない。買い増し（エントリーが 2 つ以上）のインは「 / 」でつなぎ、数量は合計（15 桁に丸める）
+ */
+export function pendingFacts(t: StoredTrade): readonly { label: string; value: string }[] {
+  const r = t.record;
+  const entry = r.entries.map((e) => formatPrice(e.price)).join(' / ');
+  const exit = formatPrice(r.exit.price);
+  if (r.legs) {
+    return [
+      { label: 'イン（原資産）', value: entry },
+      { label: '決済（原資産）', value: exit },
+      { label: '足', value: `${r.legs.length} 本` },
+    ];
+  }
+  const quantity = Number(r.entries.reduce((sum, e) => sum + e.quantity, 0).toPrecision(15));
+  return [
+    { label: 'イン', value: entry },
+    { label: '決済', value: exit },
+    { label: '数量', value: formatQuantity(quantity) },
+  ];
 }
 
 /** 削除の行の文字 */

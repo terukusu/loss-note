@@ -43,3 +43,16 @@ export function badgeModel(grade: Grade | null): BadgeModel {
     grade === null ? { label: '判定なし', tier: 'neutral' as const } : BY_GRADE[grade];
   return { label, tier, symbol: TIER_SYMBOL[tier], className: `badge badge--${tier}` };
 }
+
+/** 振り返り待ち（#363・C104）の取引の判定の名前の場所の言葉（#369・C105。判定しないので判定の名前ではない） */
+export const PENDING_LABEL = '振り返り待ち';
+
+/**
+ * 振り返り待ちのバッジ（#369・C105）: 段は中立（記号は「判定なし」と同じ。段の 4 つを増やさない）。言葉と形で「判定なし」と分ける
+ * = 修飾 badge--pending（地なし・破線の枠 =「空いている」の形。色だけに頼らない。デザインレビュー 3）。badgeModel の判定と段の
+ * 対応には混ぜない
+ */
+export function pendingBadge(): BadgeModel {
+  const b = badgeModel(null);
+  return { ...b, label: PENDING_LABEL, className: `${b.className} badge--pending` };
+}

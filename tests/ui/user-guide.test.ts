@@ -118,6 +118,39 @@ describe('使い方・判定の決まりの節（AC-1）', () => {
   });
 });
 
+/** 番号の節の本文（見出しの行から次の同じ段以上の見出しの前まで） */
+function sectionBody(md: string, id: string): string {
+  const lines = md.split('\n');
+  const depth = id.split('.').length + 1;
+  const head = new RegExp(`^#{${depth}} +${id.replaceAll('.', '\\.')} `);
+  const start = lines.findIndex((l) => head.test(l));
+  if (start < 0) return '';
+  const end = lines.findIndex((l, i) => i > start && new RegExp(`^#{2,${depth}} `).test(l));
+  return lines.slice(start, end < 0 ? undefined : end).join('\n');
+}
+
+describe('振り返り待ち（#369 の AC-11・設計書 C105）', () => {
+  it('判定の決まりの 1.3 に、判定・集計に入らないことと判定なしとの違い', () => {
+    expect(RULES.get('1.3')).toBe('振り返り待ち');
+    const body = sectionBody(rulesMd, '1.3');
+    for (const w of ['判定・R・リスク（%）を出さず', '集計', '判定なし', '答えると判定が表示され'])
+      expect(body).toContain(w);
+  });
+  it.each(['4.1', '5.1', '8.1'])('使い方の %s に振り返り待ちの見え方', (id) => {
+    expect(sectionBody(guideMd, id)).toContain('振り返り待ち');
+  });
+  it.each([
+    ['rules', '1.3'],
+    ['guide', '4.1'],
+    ['guide', '5.1'],
+    ['guide', '8.1'],
+  ] as const)('%s の %s は 1 回の読みの上限（6 KiB）に収まる', (file, id) => {
+    const body = sectionBody(file === 'rules' ? rulesMd : guideMd, id);
+    expect(body.length).toBeGreaterThan(0);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+  });
+});
+
 // ── 使わない言葉（wording.test.ts と同じ表の読み方） ──
 
 function tableRows(heading: string): string[][] {

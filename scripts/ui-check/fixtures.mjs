@@ -351,6 +351,69 @@ export const REVIEW_S1 = [
   reviewTrade(6, 'rv-7', 100.6),
 ];
 /**
+ * 振り返り待ちの取引（#363・#369・設計書 C104・C105）。答えの欄（LC・2 つのタップ・LC を入る前に決めていたか・崩れの条件）を持たず
+ * pendingReview: true。値は架空。EXAMPLE_TRADES には入れない（一覧の件数を変えない。PR369 だけが使う）。
+ * px-1 = L・明細の損益 −3,000（今日の 9:00）、px-2 = S・明細の損益なし（事実から +5,000。昨日の 9:00）
+ */
+export function pendingTrade(id, createdAt, over = {}) {
+  const t = exampleTrade(id, createdAt, over);
+  const record = { ...t.record, pendingReview: true };
+  for (const k of [
+    'lc',
+    'riskPlan',
+    'lcDecidedBeforeEntry',
+    'lcMove',
+    'timeframeChange',
+    'brokenCondition',
+    'lcLossPlanYen',
+  ])
+    delete record[k];
+  return { ...t, schemaVersion: 3, record };
+}
+/**
+ * 買い増しでエントリーが 3 つの振り返り待ち（#369 の再レビュー N6。詳細の事実の段のインが「 / 」の後で折れるか。7 日の範囲の外 =
+ * 振り返りのタブの 1 行の件数を変えない）
+ */
+export const PENDING_MANY_ENTRIES = pendingTrade('px-3', 1700000004003, {
+  entries: [
+    { price: 12345.5, quantity: 3000 },
+    { price: 12360, quantity: 3000 },
+    { price: 12380.25, quantity: 4000 },
+  ],
+  exit: {
+    time: reviewExit(9) - 3600000,
+    price: 12300,
+    orderType: 'unknown',
+    reason: 'other',
+    gapSlip: 'unanswered',
+  },
+  statementPnlYen: undefined,
+});
+export const PENDING_TRADES = [
+  pendingTrade('px-1', 1700000004001, {
+    exit: {
+      time: reviewExit(0) - 3600000,
+      price: 99.7,
+      orderType: 'unknown',
+      reason: 'other',
+      gapSlip: 'unanswered',
+    },
+    statementPnlYen: -3000,
+  }),
+  pendingTrade('px-2', 1700000004002, {
+    side: 'S',
+    entries: [{ price: 150, quantity: 10000 }],
+    exit: {
+      time: reviewExit(1) - 3600000,
+      price: 149.5,
+      orderType: 'unknown',
+      reason: 'other',
+      gapSlip: 'unanswered',
+    },
+    statementPnlYen: undefined,
+  }),
+];
+/**
  * 両建てのまとまり（#268・設計書 6.5）の 2 件（架空の値）: 本玉 L（イン 100・LC 99.5）を 2 日前に建て、1 日前の夜に決済の代わり S
  * （同じ量・LC なし）を 100.6 で建てて固定（+1.2R・計画どおりの勝ち）、at（既定は今日の 10:00）に両方を外した。固定は at の fixGap 前。偽の API は最上位の
  * positionGroupId・groupRole（偽の API だけの印）からまとまりを組み、範囲の一覧に positionGroups・groupMembers を返す

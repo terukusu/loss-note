@@ -16,7 +16,7 @@ import '../styles/detail.css';
 import { Fragment, type JSX } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { type EmotionTagId, normalizeEmotions } from '../../../core/emotion-tags';
-import { accountCurrencyOf } from '../../../core/record';
+import { accountCurrencyOf, isPendingReview } from '../../../core/record';
 import {
   normalizeReflection,
   type ReflectionSide,
@@ -32,6 +32,7 @@ import { EmptyState } from '../components/EmptyState';
 import { BrokenGroupNotice, GroupLineLink, GroupPickerBody } from '../components/GroupParts';
 import { InfoTip } from '../components/InfoTip';
 import { LegTable } from '../components/LegTable';
+import { PendingCard } from '../components/PendingCard';
 import { ReflectionCard, ReflectionSheetBody } from '../components/Reflection';
 import { ResnapshotSummary } from '../components/Resnapshot';
 import { Sheet } from '../components/Sheet';
@@ -497,6 +498,12 @@ export function TradeDetailView(p: TradeDetailViewProps) {
               >
                 編集
               </Button>
+            ) : isPendingReview(t.record) ? (
+              // 振り返り待ち（#369 のデザインレビュー 6）: ［編集］ の無い帯でも題の位置を答えのある詳細とそろえる、見えない同じ幅の
+              // 置き場（読み上げ・フォーカスの外。押せない）。ほかの画面の帯は変えない
+              <span class="btn btn--secondary btn--sm appbar__slot" aria-hidden="true">
+                編集
+              </span>
             ) : null}
             <IconButton
               icon="more"
@@ -540,7 +547,12 @@ function DetailBody(p: TradeDetailViewProps) {
       })
     : undefined;
   const g = state.group ?? { phase: 'none' as const };
-  const verdict = (
+  // 振り返り待ち（#369・C105）: 判定のカードの代わりに「振り返り待ち」のカード（判定・物差し・R・リスク・損益・口座の 1 行・
+  // 答えの札を出さない）。振り返り待ちを説明する文はカードの 1 行だけ（編集できない理由の 1 行を重ねない）
+  const pending = isPendingReview(t.record);
+  const verdict = pending ? (
+    <PendingCard trade={t} />
+  ) : (
     <Verdict
       summary={state.summary}
       side={t.record.side}
@@ -597,7 +609,7 @@ function DetailBody(p: TradeDetailViewProps) {
           )}
         />
       )}
-      {block !== null ? <p class="detail__note">{block}</p> : null}
+      {block !== null && !pending ? <p class="detail__note">{block}</p> : null}
       {/* オプションのポジションの足（#117。設計書 7.6。1R の出どころ・最大損失は判定のカードの行） */}
       {t.record.legs !== undefined ? (
         <LegTable
@@ -632,6 +644,8 @@ function DetailWhy(p: TradeDetailViewProps) {
   const { state } = p;
   if (state.phase !== 'ready') return null;
   const t = state.trade;
+  // 振り返り待ち（#369・C105）は判定の前なので「なぜ守れたか / 崩れたか」を問わない（題と並びは判定の段で決まる。C69）
+  if (isPendingReview(t.record)) return null;
   const tags = normalizeEmotions(t.emotionTags);
   const reflection = normalizeReflection(t.reflection);
   const filled = reflectionCardSides(reflection);

@@ -186,6 +186,8 @@ export interface CompactRow {
   readonly riskText: string | null;
   /** R・リスクの段を出さない（両建てのまとまりの最初の本玉でないメンバー。#267・6.5） */
   readonly noNums?: true;
+  /** 振り返り待ちの行（#369）: 段の札を破線の形にし、数字の列の幅を空けておく（デザインレビュー 3・5） */
+  readonly pending?: true;
 }
 
 /** 決済の日付（dateIso = 端末の時間帯の YYYY-MM-DD）→「11/19」（今年でなければ「2025/11/19」） */
@@ -211,5 +213,6 @@ export function compactRowModel(row: TradeRow, now: number): CompactRow {
     ...(!rMissing && quietR(row.grade) ? { rQuiet: true as const } : {}),
     riskText: rMissing || row.riskNote !== null || row.noNums ? null : `リスク ${row.riskText}`,
     ...(row.noNums ? { noNums: true as const } : {}),
+    ...(row.reviewPending ? { pending: true as const } : {}),
   };
 }

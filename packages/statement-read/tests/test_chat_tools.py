@@ -36,9 +36,11 @@ def test_enums_match_the_screen():
     assert tuple(e["emotionIds"]) == ct.EMOTION_IDS
     assert tuple(e["rulerKinds"]) == ct.RULER_KINDS
     assert tuple(e["errors"]) == ct.ERRORS
+    assert tuple(e["findGrades"]) == ct.FIND_GRADES
 
 
-@pytest.mark.parametrize("case", DATA["cases"], ids=lambda c: f"{c['name']}:{json.dumps(c['input'])}")
+@pytest.mark.parametrize("case", DATA["cases"] + DATA["pendingCases"],
+                         ids=lambda c: f"{c['name']}:{json.dumps(c['input'])}")
 def test_screen_results_pass_the_allowlist(case):
     """AC-2: 画面が作った結果は許可リストを通り、入力も道具の検査を通る"""
     tool = ct.tool_map()[case["name"]]
@@ -55,6 +57,34 @@ def test_off_list_results_are_rejected(case):
     """例 #4: 許可リストに無いキー（金額）・知らない誤り・大きすぎる結果は断る"""
     with pytest.raises(ct.BadResult):
         ct.check_result(case["name"], case["content"])
+
+
+def test_pending_review_marks_only_on_pending_results():
+    """#369（C105・AC-10）: 振り返り待ちの印 review_pending は振り返り待ちの行・詳細だけ
+    （答えのある取引の結果に鍵が無い）、review_pending_count は振り返り待ちのある期間だけ"""
+    for case in DATA["cases"]:
+        assert "review_pending" not in case["content"]
+    # 同じ名前・入力の場面は最初の組（E21〜E23）を引く。後ろの組は取り込みの振り返り待ち（#369 のレビュー N1）
+    pend: dict = {}
+    imported = []
+    for c in DATA["pendingCases"]:
+        key = (c["name"], json.dumps(c["input"]))
+        if key in pend:
+            imported.append(ct.check_result(c["name"], c["content"]))
+        else:
+            pend[key] = ct.check_result(c["name"], c["content"])
+    detail = pend[("trade_detail", json.dumps({"trade_id": "p1"}))]
+    assert detail["review_pending"] is True
+    assert detail["grade"] is None and detail["r"] is None and detail["reasons"] == [] and detail["taps"] == []
+    assert pend[("review_period", json.dumps({"period": "7d"}))]["review_pending_count"] == 2
+    only = pend[("find_trades", json.dumps({"period": "7d", "grade": "pending"}))]
+    assert only["match_count"] == 1 and all(t["review_pending"] is True for t in only["trades"])
+    none = pend[("find_trades", json.dumps({"period": "7d", "grade": "none"}))]
+    assert all("review_pending" not in t for t in none["trades"])
+    # 取り込みの振り返り待ち: find_trades の件数と review_period の件数が同じ（取り込みの切り替えによらない）
+    found, period = imported
+    assert found["match_count"] == period["review_pending_count"] == 2
+    assert all(t["review_pending"] is True for t in found["trades"])
 
 
 @pytest.mark.parametrize("code", ct.ERRORS)

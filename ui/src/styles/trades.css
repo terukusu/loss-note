@@ -176,6 +176,23 @@
   border-color: var(--tier-neutral-line);
 }
 
+/* 振り返り待ち（#369。デザインレビュー 3・7）: 地なし・破線の枠（「判定なし」と形で分ける）。記号は本文の 2 番目の色で太く */
+.traderow__mark--pending {
+  color: var(--ink-2);
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--tier-neutral-solid);
+}
+
+.traderow__mark--pending .icon {
+  stroke-width: 2.8;
+}
+
+/* 振り返り待ちの行の空の数字の列（デザインレビュー 5）: R の 2 段の列と同じ幅を空け、名前の右端を隣の行とそろえる */
+.traderow__nums--empty {
+  min-width: 4.5rem;
+}
+
 .traderow__main {
   grid-area: main;
   display: flex;

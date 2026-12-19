@@ -1109,3 +1109,14 @@
     display: none;
   }
 }
+
+/* 数えていない振り返り待ちの 1 行（#369・C105。デザインレビュー 4）: 範囲の行の続きに見えないよう、振り返り待ちの札と同じ破線の
+   小さな記号を頭に置き、本文の色にする（押せない） */
+.review__pending {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-inline: var(--sp-1);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}

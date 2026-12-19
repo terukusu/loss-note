@@ -6,6 +6,7 @@ import type { AccountRecord, AnsweredTrade, StoredTrade } from '../../core/recor
 import { Toast } from '../../ui/src/components/Toast';
 import { toLocalInput } from '../../ui/src/lib/datetime';
 import { createDeletions, type ToastState } from '../../ui/src/lib/deletions';
+import { PENDING_CARD_TEXT } from '../../ui/src/lib/detail-view';
 import { createEditController } from '../../ui/src/lib/edit-controller';
 import { EDIT_BLOCKED, EDIT_PENDING } from '../../ui/src/lib/edit-form';
 import { summarize } from '../../ui/src/lib/record-form';
@@ -1275,12 +1276,14 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     expect(all(tree, hasClass('section__note')).map(text)).toEqual([EDIT_PENDING]);
     const back = all(tree, (e) => e.type === 'a' && e.props.href === '/trades/p1');
     expect(back.map(text)).toContain('詳細へ戻る');
-    // 詳細も ［編集］ を出さず、直せない旨（今の直せない取引と同じ振る舞い）
+    // 詳細も ［編集］ を出さない。振り返り待ちの説明は詳細の 1 画面目で 1 か所 = 振り返り待ちのカードの 1 行（#369・C105 の
+    // ルール 5。編集できない理由の 1 行 EDIT_PENDING を重ねない）
     const detail = detailTree(pending);
     expect(all(detail, (e) => e.type === 'a' && String(e.props.href).includes('/edit'))).toEqual(
       [],
     );
-    expect(text(detail)).toContain(EDIT_PENDING);
+    expect(text(detail)).toContain(PENDING_CARD_TEXT);
+    expect(text(detail)).not.toContain(EDIT_PENDING);
   });
 
   it('直せない・見つからない・消した印', async () => {

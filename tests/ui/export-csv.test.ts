@@ -1,6 +1,12 @@
 // データの書き出しの CSV（Issue #167 の AC-5・例 E4〜E8）と応答の検査・ファイルの名前。値はすべて架空
 import { describe, expect, it } from 'vitest';
-import type { InstrumentRecord, StoredTrade, TradeSnapshot } from '../../core/record';
+import type {
+  InstrumentRecord,
+  PendingTradeRecord,
+  StoredTrade,
+  TradeRecord,
+  TradeSnapshot,
+} from '../../core/record';
 import {
   BOM,
   CSV_COLUMNS,
@@ -289,6 +295,81 @@ describe('exportCsv（AC-5）', () => {
   it('日時は端末の時間帯の YYYY-MM-DD HH:mm', () => {
     expect(csvDateTime(new Date(2026, 10, 24, 9, 5).getTime())).toBe('2026-11-24 09:05');
     expect(csvDateTime(undefined)).toBe('');
+  });
+});
+
+describe('振り返り待ち（#369 の AC-8・例 E18・E19・設計書 C105）', () => {
+  const node = (
+    globalThis as unknown as {
+      process: {
+        getBuiltinModule(id: 'node:fs'): { readFileSync(p: URL, enc: 'utf8'): string };
+      };
+    }
+  ).process;
+  const FIXTURE = JSON.parse(
+    node
+      .getBuiltinModule('node:fs')
+      .readFileSync(new URL('../fixtures/records/pending-review.json', import.meta.url), 'utf8'),
+  ) as {
+    readonly pending: readonly {
+      readonly name: string;
+      readonly body: PendingTradeRecord;
+      readonly snapshot: TradeSnapshot;
+    }[];
+  };
+  const pending = (name: string, id: string): StoredTrade => {
+    const p = FIXTURE.pending.find((x) => x.name === name);
+    if (!p) throw new Error(name);
+    return {
+      id,
+      schemaVersion: 3,
+      createdAt: 1,
+      updatedAt: 1,
+      snapshot: p.snapshot,
+      record: { ...p.body, instrumentId: NK.id },
+    };
+  };
+
+  it('E18: E1（明細の損益 −50）と E2（S・明細の損益なし・+30）。判定の列は「振り返り待ち」・R・リスク・LC・崩れの条件は空・損益は事実', () => {
+    const csv = exportCsv(data([pending('E1', 'e1'), pending('E4', 'e2')]));
+    const [head, ...lines] = parseCsv(csv.slice(BOM.length));
+    const rows = lines.map((l) => Object.fromEntries((head ?? []).map((h, i) => [h, l[i] ?? ''])));
+    const byId = Object.fromEntries(rows.map((r) => [r.ID, r]));
+    const e1 = byId.e1 as Record<string, string>;
+    expect([e1.判定, e1.R, e1['リスク（%）'], e1.損益, e1.LC, e1.根拠が崩れる条件]).toEqual([
+      '振り返り待ち',
+      '',
+      '',
+      '-50',
+      '',
+      '',
+    ]);
+    const e2 = byId.e2 as Record<string, string>;
+    expect([e2.判定, e2.損益, e2.R, e2['リスク（%）'], e2['L / S']]).toEqual([
+      '振り返り待ち',
+      '30',
+      '',
+      '',
+      'S',
+    ]);
+  });
+
+  it('E19: E1 を LC 99.50・動かしていない・変えていない で埋めた後（#363 の E2）は「A いい損失」・R −1・損益 −50（埋める前と同じ）', () => {
+    const direct = (
+      FIXTURE as unknown as {
+        readonly direct: readonly { readonly name: string; readonly body: TradeRecord }[];
+      }
+    ).direct.find((x) => x.name === 'E2');
+    const p = pending('E1', 'e1');
+    if (!direct) throw new Error('E2');
+    const filled: StoredTrade = {
+      ...p,
+      schemaVersion: 1,
+      record: { ...direct.body, instrumentId: NK.id },
+    };
+    const r = rowOf(filled);
+    expect([r.判定, r.R, r.損益]).toEqual(['A いい損失', '-1', '-50']);
+    expect(r.損益).toBe(rowOf(p).損益);
   });
 });
 

@@ -943,6 +943,60 @@ a.chip.chip--selected:active,
   border-color: var(--tier-neutral-line);
 }
 
+/* 振り返り待ち（#369・C105。デザインレビュー 3・7）: 段は中立のまま、地なし・破線の枠で「空いている（これから埋める）」の形にする
+   （「判定なし」の実線の札と形で分ける。色だけに頼らない）。地が無いぶん記号は本文の 2 番目の色で濃く・太く */
+.badge--pending {
+  color: var(--ink-2);
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--tier-neutral-solid);
+}
+
+.badge--pending .badge__mark {
+  stroke-width: 3;
+}
+
+/* 振り返り待ちの小さな記号（#369。振り返りのタブの「振り返り待ち N 件は数えていません」の頭。札と同じ破線・地なし。デザインレビュー 4） */
+.pendingmark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--ink-2);
+  border: 1px dashed var(--tier-neutral-solid);
+  border-radius: var(--radius-sm);
+}
+
+.pendingmark .icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 3;
+}
+
+/* 振り返り待ちのカード（#369。判定のカードの代わり）: 事実の段・まだ答えていない欄の札・状態の 1 行 */
+.pendingcard__facts .pendingcard__fact {
+  margin: 0;
+}
+
+/* 買い増しのインの区切りの中は折らない（折れるのは「 / 」の後だけ。#369 の再レビュー N6） */
+.pendingcard__seg {
+  white-space: nowrap;
+}
+
+.pendingcard__text {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  text-wrap: pretty;
+}
+
+/* 文の後ろの塊（「判定が表示されます。」）は折らない。列が塊より狭いときだけ折る（文字を大きくした端末） */
+.pendingcard__nowrap {
+  display: inline-block;
+  max-width: 100%;
+}
+
 /* 等幅の補助（R・円ではない番号など） */
 .mono {
   font-family: var(--mono);
@@ -1941,6 +1995,16 @@ a.chip.chip--selected:active,
   width: 18px;
   height: 18px;
   color: var(--ink);
+}
+
+/* 振り返り待ちのカードの、まだ答えていない欄の札（#369。デザインレビュー 1）: 答えの札と同じ形の破線・値は 3 番目の色 */
+.pendingcard__ask {
+  border-style: dashed;
+  border-color: var(--tier-neutral-solid);
+}
+
+.pendingcard__ask .taps__a {
+  color: var(--ink-3);
 }
 
 /* 任意の欄の畳み */

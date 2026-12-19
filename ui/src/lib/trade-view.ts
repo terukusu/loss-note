@@ -8,18 +8,20 @@
 // （通貨が違う取引だけ）を出す（U32・D2・D3）
 import type { Grade, Judgment } from '../../../core/judge';
 import { type PositionDirection, positionDirection } from '../../../core/option';
+import { factDirection, factPnlYen } from '../../../core/pending-facts';
 import {
   type AccountRecord,
   type AnsweredTrade,
   accountCurrencyOf,
   type InstrumentRecord,
   isAnswered,
+  isPendingReview,
   type StoredTrade,
   toTradeInput,
 } from '../../../core/record';
 import { isLongerTimeframe } from '../../../core/trade';
 import { hasManyAccounts, tradeAccountName } from './accounts';
-import { type BadgeModel, badgeModel } from './badge';
+import { type BadgeModel, badgeModel, PENDING_LABEL, pendingBadge } from './badge';
 import {
   type AnySlot,
   CHART_SLOT_TEXT,
@@ -73,9 +75,9 @@ export function sideTextOf(
   /** 計算済みの向き（summarize の option.direction。渡せば Δ・ベガを出し直さない） */
   known?: PositionDirection,
 ): string {
-  // 振り返り待ち（#363）は答え（LC）が無いので、向きは保存した L / S
-  if (t.record.legs !== undefined && isAnswered(t)) {
-    const d = known ?? positionDirection(toTradeInput(t));
+  if (t.record.legs !== undefined) {
+    // 振り返り待ち（#363）は答え（LC）が無いので、事実だけの向き（Δ・ベガ → 満期の損益の目線 → 保存した L / S。#369・C105）
+    const d = isAnswered(t) ? (known ?? positionDirection(toTradeInput(t))) : factDirection(t);
     if (d !== undefined) return form === 'short' ? directionShort(d) : directionText(d);
   }
   return (form === 'short' ? SIDE_SHORT : SIDE_TEXT)[t.record.side];
@@ -119,6 +121,11 @@ export interface TradeRow {
    * 6.5）
    */
   readonly noNums?: true;
+  /**
+   * 振り返り待ち（#363・C104）の行（#369・C105）: 判定の名前の場所は「振り返り待ち」・中立の段、R・リスクの段を出さない（noNums）。
+   * 月の見出しの「振り返り待ち P」に数える
+   */
+  readonly reviewPending?: true;
 }
 
 /** 決済の時刻の新しい順 → 作った時刻の新しい順 → ID の昇順（API の trade_sort_key と同じ）。入力は変えない */
@@ -163,6 +170,8 @@ export function tradeRow(
   // まとまりを読めていないメンバーは「両建て」だけ（単独の判定を出さない。C78）
   if (group !== undefined && group.kind !== 'lead')
     return memberRow(t, instruments, accounts, group);
+  // 振り返り待ち（#369・C105）: 判定・R・リスクを出さない（「—」も出さない = 「表示されない値」の説明に数えない）
+  if (isPendingReview(t.record)) return pendingRow(t, instruments, accounts);
   const s = group?.kind === 'lead' ? group.summary : summarize(t);
   const grade = s.judgment?.grade ?? null;
   const badge = badgeModel(grade);
@@ -232,6 +241,40 @@ function memberRow(
     label: `${dateText} ${instrumentName} ${SIDE_TEXT[t.record.side]} ${GROUP_MARK}${accountName === undefined ? '' : ` ${accountName}`} ${role}`,
     groupMark: GROUP_MARK,
     noNums: true,
+  };
+}
+
+/** 振り返り待ちの行（#369・C105）: 判定の名前の場所は「振り返り待ち」、R・リスクの段は無い。向き・足の数・口座は今どおり */
+function pendingRow(
+  t: StoredTrade,
+  instruments: readonly InstrumentRecord[],
+  accounts: readonly AccountRecord[],
+): TradeRow {
+  const instrumentName = instrumentNameOf(t, instruments);
+  const accountName = hasManyAccounts(accounts) ? tradeAccountName(t, accounts) : undefined;
+  const legsText = legCountText(t);
+  const d = new Date(t.record.exit.time);
+  const dateText = formatDate(t.record.exit.time);
+  return {
+    id: t.id,
+    href: `/trades/${t.id}`,
+    grade: null,
+    badge: pendingBadge(),
+    rText: '',
+    r: null,
+    rNote: null,
+    riskText: '',
+    riskNote: null,
+    instrumentName,
+    ...(accountName === undefined ? {} : { accountName }),
+    sideText: sideTextOf(t, 'short'),
+    ...(legsText === null ? {} : { legsText }),
+    dateText,
+    dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+    exitTime: t.record.exit.time,
+    label: `${dateText} ${instrumentName} ${sideTextOf(t, 'full')}${legsText === null ? '' : ` ${legsText}`}${accountName === undefined ? '' : ` ${accountName}`} ${PENDING_LABEL}`,
+    noNums: true,
+    reviewPending: true,
   };
 }
 
@@ -548,7 +591,7 @@ export function recordFields(
   }
   rows.push({ label: '決済の時刻', value: formatDateTime(x.time) });
   if (e.time !== undefined) rows.push({ label: 'エントリーの時刻', value: formatDateTime(e.time) });
-  // 振り返り待ち（#363）は LC と答えの行を出さない（「なし」「そのまま」と読めないように。見え方は後の Issue）
+  // 振り返り待ち（#363）は LC と答えの行を出さない（「なし」「そのまま」と読めないように）
   const answered = isAnswered(t) ? t : undefined;
   if (answered !== undefined) {
     rows.push({
@@ -591,6 +634,10 @@ export function recordFields(
   }
   if (r.statementPnlYen !== undefined) {
     rows.push({ label: '損益（明細の値）', value: formatMoney(r.statementPnlYen, currency) });
+  } else if (answered === undefined) {
+    // 振り返り待ち（#369・C105）: 判定のカードを出さないので、損益は答えに依らない事実の値をここにだけ 1 行（埋めた後と同じ値）
+    const pnl = factPnlYen(t);
+    if (pnl !== undefined) rows.push({ label: '損益', value: formatMoney(pnl, currency) });
   }
   if (r.fees.length > 0) {
     const total = r.fees.reduce((acc, f) => acc + f.amountYen, 0);

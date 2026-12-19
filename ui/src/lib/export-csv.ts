@@ -1,6 +1,7 @@
 // データの書き出しの CSV（#167 の R5・例 E4〜E8・ADR-0025）。DOM・通信・現在時刻に触れない純関数。
 // - 1 行 1 取引。並びは取引の一覧と同じ（決済の新しい順。trade-view.ts の sortTrades = API の trade_sort_key）
-// - 判定・R・リスク（%）・損益は画面と同じ計算（record-form.ts の summarize = core の evaluateTrade）。値は保存した snapshot だけから
+// - 判定・R・リスク（%）・損益は画面と同じ計算（record-form.ts の summarize = core の evaluateTrade）。値は保存した snapshot だけから。
+//   振り返り待ち（#369）は判定「振り返り待ち」・R・リスクは空・損益は事実の値（core/pending-facts.ts）
 // - 数の欄は表計算で数として読める形（桁区切り・単位・符号の記号を付けない）。R・リスク・損益は小数 2 桁に丸める（計算の誤差を出さない）。
 //   出ない値（LC なしの R など）は空の欄（「—」を書かない）
 // - 文字の欄が = + - @（全角の ＝ ＋ － ＠ も。先頭の空白の後も）・タブ・CR で始まるときは先頭に ' を足す（表計算で式として
@@ -11,14 +12,20 @@
 //   建てたときの Δ・ベガの向き（「Δ L · ν S」/「目線 上（LC から）」。C86・#293）
 // - 日時は端末の時間帯の「YYYY-MM-DD HH:mm」（画面の日時の表示と同じ時間帯）
 import { EMOTION_TAG_IDS } from '../../../core/emotion-tags';
-import { accountCurrencyOf, type GroupRole, type StoredTrade } from '../../../core/record';
+import { factPnlYen } from '../../../core/pending-facts';
+import {
+  accountCurrencyOf,
+  type GroupRole,
+  isPendingReview,
+  type StoredTrade,
+} from '../../../core/record';
 import {
   normalizeReflection,
   REFLECTION_SIDES,
   type ReflectionSide,
 } from '../../../core/reflection';
 import { tradeAccountName } from './accounts';
-import { badgeModel } from './badge';
+import { badgeModel, PENDING_LABEL } from './badge';
 import { emotionNames } from './emotion-tags';
 import type { ExportData } from './export-data';
 import { ROLE_TEXT } from './group-text';
@@ -102,6 +109,9 @@ function tradeLine(t: StoredTrade, data: ExportData, index: GroupIndex): string 
   const blank = info !== undefined && info.kind !== 'lead';
   const role = roleOf(t, index);
   const r = t.record;
+  // 振り返り待ち（#369・C105）: 判定 =「振り返り待ち」、R・リスク（%）は空（summarize が出さない）、損益は答えに依らない事実の値
+  // （埋めた後の同じ取引の行と同じ）。LC・根拠が崩れる条件は鍵が無いので空
+  const pending = isPendingReview(r);
   // 数量の合計は有効数字 15 桁に丸める（0.1 + 0.2 を 0.3 に。core/numeric.ts の floorToStep と同じ桁）
   const quantity = Number(r.entries.reduce((sum, e) => sum + e.quantity, 0).toPrecision(15));
   // 買い増し・ナンピン（エントリーが 2 つ以上）は価格を「 / 」でつないだ文字（数の欄にしない）
@@ -116,10 +126,10 @@ function tradeLine(t: StoredTrade, data: ExportData, index: GroupIndex): string 
     textCell(tradeAccountName(t, data.accounts)),
     // 足を持つ取引は建てたときの Δ・ベガの向き（出なければ目線。C86）。ほかは L / S
     textCell(r.legs === undefined ? r.side : sideTextOf(t, 'full')),
-    blank ? '' : textCell(badgeModel(s.judgment?.grade ?? null).label),
+    blank ? '' : textCell(pending ? PENDING_LABEL : badgeModel(s.judgment?.grade ?? null).label),
     blank ? '' : numCell(s.r, 2),
     blank ? '' : numCell(s.riskPct, 2),
-    numCell(own.pnlYen, 2),
+    numCell(pending ? factPnlYen(t) : own.pnlYen, 2),
     textCell(accountCurrencyOf(t.snapshot)),
     numCell(quantity),
     entryPrice,

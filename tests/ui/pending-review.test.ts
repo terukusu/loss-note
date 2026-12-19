@@ -115,18 +115,27 @@ describe('AC-3: 振り返り待ちは判定しない', () => {
     expect(breachItemOf(trade(n)).reasons).toBeUndefined();
   });
 
-  it.each(NAMES)('%s: 一覧の行は判定なし（R は「—」）・答えの札・時間足の 1 行が無い', (n) => {
-    const row = tradeRow(trade(n), []);
-    expect(row.grade).toBeNull();
-    expect(row.rText).toBe('—');
-    expect(tapAnswers(trade(n))).toEqual([]);
-    expect(timeframeNote(trade(n))).toBeNull();
-  });
+  // 一覧の行の見え方は #369（C105）で「判定なし」から「振り返り待ち」（R・リスクの段なし）に替えた
+  it.each(NAMES)(
+    '%s: 一覧の行は振り返り待ち（R・リスクの段なし）・答えの札・時間足の 1 行が無い',
+    (n) => {
+      const row = tradeRow(trade(n), []);
+      expect(row.grade).toBeNull();
+      expect(row.badge.label).toBe('振り返り待ち');
+      expect(row.rText).toBe('');
+      expect(row.noNums).toBe(true);
+      expect(tapAnswers(trade(n))).toEqual([]);
+      expect(timeframeNote(trade(n))).toBeNull();
+    },
+  );
 
-  it('E12: 向きは保存した L / S（答えの LC から出さない）・足の行は事実から出る', () => {
+  // #369（C105・ルール 3）: 足を持つ振り返り待ちの向きは、答え（LC）を使わない事実だけの向き（Δ・ベガ → 満期の損益の目線）。
+  // 埋めた後（E12 の direct = 「最大損失まで」で LC を持たない）と同じ文字
+  it('E12: 向きは答えの LC から出さない（事実だけの向き = 埋めた後と同じ）・足の行は事実から出る', () => {
     const t = trade('E12');
-    expect(sideTextOf(t, 'short')).toBe('L');
-    expect(sideTextOf(t, 'full')).toBe('L');
+    expect(sideTextOf(t, 'short')).toBe(sideTextOf(filled('E12'), 'short'));
+    expect(sideTextOf(t, 'full')).toBe(sideTextOf(filled('E12'), 'full'));
+    expect(sideTextOf(t, 'short')).toBe('目線 上');
     const legs = legRows(t);
     expect(legs.map((l) => l.head)).toHaveLength(2);
     // 損益（円の口座・円建て・乗数 1）: C の買い (100 − 30) = +70・C の売り −(40 − 10) = −30

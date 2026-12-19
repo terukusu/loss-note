@@ -40,9 +40,10 @@ PERIOD_KEYS = ("1d", "7d", "1m", "3m", "custom")
 # 判定（core/judge.ts の Grade）と判定なし
 GRADES = ("A", "safeWin", "B", "riskyWin", "C")
 GRADE_KEYS = (*GRADES, "none")
-# find_trades の判定の絞り込み（off = 崩れの取引 = B・危ない勝ち・C。振り返りの「崩れの取引」と同じ。件数を AI に
-# 数えさせない）
-FIND_GRADES = (*GRADE_KEYS, "off")
+# find_trades の判定の絞り込み（off = 崩れの取引 = B・危ない勝ち・C。振り返りの「崩れの取引」と同じ。
+# pending = 振り返り待ち（本人の答えが無く判定しない。none = 判定なしに入れない。#369・C105）。
+# 件数を AI に数えさせない）
+FIND_GRADES = (*GRADE_KEYS, "off", "pending")
 # 崩れ方（core/review.ts の BREACH_KINDS。5.3 の表の順）
 BREACH_KINDS = ("noLc", "lcCancelled", "lcWidened", "timeframeLonger", "heldPastLc", "overRisk", "amountBasedLc",
                 "averagingDown")
@@ -144,7 +145,7 @@ REVIEW_PERIOD = ChatTool(
     "review_period",
     "本人の期間の規律の集計（振り返りのタブと同じ数）。件数・判定の内訳・計画どおり率・規律コスト（R）・運（危ない勝ち）・"
     "崩れ方ごと・心理ごと・銘柄ごと（同じ銘柄として数える銘柄をまとめた行）・Good / More の話題ごと・"
-    "連勝の後の行を返す。金額は返さない",
+    "連勝の後の行・振り返り待ちの件数（数えていない。あるときだけ）を返す。金額は返さない",
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
     check_review_period,
     lambda content, is_error: check_result("review_period", content, is_error=is_error),
@@ -157,7 +158,8 @@ FIND_TRADES = ChatTool(
         **_PERIOD_PROPS,
         "grade": {"type": "string", "enum": list(FIND_GRADES),
                   "description": "判定で絞る（A = いい損失・safeWin = 計画どおりの勝ち・B = 悪い損失・"
-                                 "riskyWin = 危ない勝ち・C = 極悪な損失・none = 判定なし・off = 崩れの取引すべて）"},
+                                 "riskyWin = 危ない勝ち・C = 極悪な損失・none = 判定なし・off = 崩れの取引すべて・"
+                                 "pending = 振り返り待ち）"},
         "breach": {"type": "string", "enum": list(BREACH_KINDS), "description": "崩れ方で絞る"},
         "emotion": {"type": "string", "enum": list(EMOTION_IDS), "description": "心理のタグで絞る"},
         "instrument": {"type": "string",
@@ -182,8 +184,9 @@ TOOL_NAMES = tuple(t.name for t in TOOLS)
 
 
 # ── 結果（許可リスト）──
-# 形: "int" / "num" / "bool" / ("str", 上限) / ("enum", 値の組) / ("re", 正規表現) / ("list", 形, 上限) / dict = 鍵 → 形
-# （dict の鍵はすべて要る）。形の後ろに "?" を付けた tuple ("null", 形) は null も可
+# 形: "int" / "num" / "bool" / ("str", 上限) / ("enum", 値の組) / ("re", 正規表現) / ("list", 形, 上限) /
+# dict = 鍵 → 形（dict の鍵はすべて要る。("opt", 形) の鍵だけは無くてよい = あれば形どおり）。
+# ("null", 形) は null も可、("const", 値) はその値だけ（True は True だけ。1 を通さない）
 
 def _n(spec):
     return ("null", spec)
@@ -195,6 +198,8 @@ _TRADE_ROW = {
     "id": ("re", TRADE_ID), "exit_date": ("re", DATE), "instrument": ("str", MAX_INSTRUMENT), "side": ("str", 24),
     "grade": _n(("enum", GRADES)), "grade_name": ("str", 20), "r": _n("num"), "breach": _n(("str", 80)),
     "position_group": "bool",
+    # 振り返り待ち（#363・C104）の行だけに付く印（#369・C105。答えのある取引の行には鍵が無い）。grade・r・breach は null
+    "review_pending": ("opt", ("const", True)),
 }
 _TOPIC_ROW = {"id": ("re", TOPIC_ID), "name": ("str", 40), "trade_count": "int"}
 _REFLECTION_SIDE = {"topics": ("list", ("str", 40), 8), "notes": ("list", ("str", 100), 3)}
@@ -217,6 +222,8 @@ RESULT_SHAPES: dict[str, dict] = {
         "good_topics": ("list", _TOPIC_ROW, 8),
         "after_win_streak": _n({"trade_count": "int", "plan_rate_pct": _RATE, "discipline_cost_r": "num"}),
         "rows_truncated": "bool",
+        # 期間の振り返り待ちの件数（数えていない。1 件以上のときだけ。#369・C105）
+        "review_pending_count": ("opt", "int"),
     },
     "find_trades": {
         "period": _PERIOD, "match_count": "int", "trades": ("list", _TRADE_ROW, MAX_FIND_ROWS), "truncated": "bool",
@@ -246,12 +253,20 @@ def _is_num(v) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool) and v == v and abs(v) < 1e12
 
 
+def _is_opt(spec) -> bool:
+    return isinstance(spec, tuple) and spec[0] == "opt"
+
+
 def _check(v, spec) -> None:
     if isinstance(spec, dict):
-        if not isinstance(v, dict) or set(v) != set(spec):
+        if not isinstance(v, dict):
+            raise BadResult()
+        required = {k for k, s in spec.items() if not _is_opt(s)}
+        if not required <= set(v) <= set(spec):
             raise BadResult()
         for k, s in spec.items():
-            _check(v[k], s)
+            if k in v:
+                _check(v[k], s[1] if _is_opt(s) else s)
         return
     if spec == "int":
         if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v < 10**9:
@@ -266,6 +281,10 @@ def _check(v, spec) -> None:
             raise BadResult()
         return
     kind = spec[0]
+    if kind == "const":
+        if v is not spec[1]:
+            raise BadResult()
+        return
     if kind == "null":
         if v is not None:
             _check(v, spec[1])

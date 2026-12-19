@@ -17,7 +17,7 @@ import {
 } from '../../../core/instrument-group';
 import type { Grade, Reason, ReasonKind } from '../../../core/judge';
 import { REASON_ORDER } from '../../../core/judge';
-import type { InstrumentRecord, StoredTrade } from '../../../core/record';
+import { type InstrumentRecord, isPendingReview, type StoredTrade } from '../../../core/record';
 import { normalizeReflection, type ReflectionSide } from '../../../core/reflection';
 import {
   BREACH_KINDS,
@@ -34,7 +34,7 @@ import {
   runKindOf,
 } from '../../../core/review';
 import type { StoredPositionGroup } from '../../../core/review-group';
-import { badgeModel } from './badge';
+import { badgeModel, PENDING_LABEL } from './badge';
 import { commentOf, commentPreview } from './detail-view';
 import { EMOTION_TEXT, emotionNames } from './emotion-tags';
 import { insightUnitItems, NOTES_ROW_NAME } from './insight-view';
@@ -45,6 +45,7 @@ import { summarize } from './record-form';
 import { REFLECTION_TOPIC_NAME } from './reflection';
 import {
   newestFirst,
+  pendingCountOf,
   positionGroupIdOf,
   reviewUnits,
   unitExitTime,
@@ -70,9 +71,10 @@ export const GRADE_KEYS = ['A', 'safeWin', 'B', 'riskyWin', 'C', 'none'] as cons
 export type GradeFilter = (typeof GRADE_KEYS)[number];
 /**
  * find_trades の判定の絞り込み（判定のほかに off = 崩れの取引 = 計画どおりでない判定（B・危ない勝ち・C）。振り返りの
- * 「崩れの取引」と同じ runKindOf。件数を AI に数えさせない。2 回目の評価の v04）
+ * 「崩れの取引」と同じ runKindOf。件数を AI に数えさせない。2 回目の評価の v04）。pending = 振り返り待ち（#369・C105。
+ * none = 判定なしにも off にも入れない）
  */
-export const FIND_GRADES = [...GRADE_KEYS, 'off'] as const;
+export const FIND_GRADES = [...GRADE_KEYS, 'off', 'pending'] as const;
 export type FindGrade = (typeof FIND_GRADES)[number];
 export const RULER_KINDS = ['entry', 'plannedLc', 'movedLc', 'exit', 'tp', 'noLc'] as const;
 export const TOOL_ERRORS = [
@@ -90,6 +92,7 @@ export type ToolError = (typeof TOOL_ERRORS)[number];
 export const TOOL_ENUMS = {
   periods: ['1d', '7d', '1m', '3m', 'custom'] as readonly PeriodKey[],
   grades: GRADE_KEYS.filter((g) => g !== 'none') as readonly string[],
+  findGrades: FIND_GRADES,
   breachKinds: BREACH_KINDS,
   reasonKinds: REASON_ORDER,
   emotionIds: EMOTION_TAG_IDS,
@@ -334,6 +337,8 @@ export interface ReviewPeriodResult {
     discipline_cost_r: number;
   } | null;
   readonly rows_truncated: boolean;
+  /** 期間の振り返り待ち（数えていない）の件数（1 件以上のときだけ鍵がある。#369・C105） */
+  readonly review_pending_count?: number;
 }
 
 function topicRows(items: readonly ReviewItem[], side: ReflectionSide, includeImports: boolean) {
@@ -359,6 +364,8 @@ export function reviewPeriodResult(
   const v = reviewPeriod(items, { includeImports });
   const streak = reviewAfterWinStreak(items, { includeImports });
   const byInstrument = reviewByInstrument(items, env.instruments, { includeImports }).rows;
+  // 振り返り待ち（#369）は数えない。件数だけを返す（消した印を除く・取り込みの切り替えによらない = 振り返りのタブの 1 行と同じ）
+  const pending = pendingCountOf(data.trades, { hidden: env.hidden, range });
   return {
     period: periodOut(p, range),
     total_count: v.total,
@@ -405,6 +412,7 @@ export function reviewPeriodResult(
           },
     // 銘柄のまとまりの行を上限で切ったときも立てる（#141）
     rows_truncated: byInstrument.length > MAX_INSTRUMENT_ROWS,
+    ...(pending > 0 ? { review_pending_count: pending } : {}),
   };
 }
 
@@ -418,6 +426,8 @@ export interface TradeRowOut {
   readonly r: number | null;
   readonly breach: string | null;
   readonly position_group: boolean;
+  /** 振り返り待ち（#363・C104）の取引だけに付く印（#369・C105）。grade・r・breach は null、grade_name は「振り返り待ち」 */
+  readonly review_pending?: true;
 }
 
 export interface FindTradesResult {
@@ -458,16 +468,18 @@ function rowOut(
   instruments: readonly InstrumentRecord[],
 ): TradeRowOut {
   const first = item.reasons?.[0];
+  const pending = !group && isPendingReview(trade.record);
   return {
     id: item.id,
     exit_date: ymdText(ymdOf(exitTime)),
     instrument: clip(instrumentNameOf(trade, instruments), 40),
     side: clip(sideTextOf(trade, 'short'), 24),
     grade: item.grade,
-    grade_name: badgeModel(item.grade).label,
+    grade_name: pending ? PENDING_LABEL : badgeModel(item.grade).label,
     r: item.r === undefined || !Number.isFinite(item.r) ? null : roundR(item.r),
     breach: first === undefined ? null : BREACH_NAME[first],
     position_group: group,
+    ...(pending ? { review_pending: true as const } : {}),
   };
 }
 
@@ -488,11 +500,14 @@ export function findTradesResult(
   units.forEach((u, i) => {
     const item = items[i];
     if (!item) return;
-    if (item.imported && !includeImports) return;
+    // 振り返り待ち（#369）は判定の鍵 pending（判定なし none・崩れの取引 off に入れない）。集計に入らないので取り込みの切り替え
+    // （include_imports）では落とさない = review_period の review_pending_count と同じ数え方（C105。#364 の取り込みの振り返り待ち）
+    const pending = u.kind === 'trade' && isPendingReview(u.trade.record);
+    if (item.imported && !includeImports && !pending) return;
     if (
       p.grade === 'off'
-        ? runKindOf(item.grade ?? null) !== 'off'
-        : p.grade !== undefined && (item.grade ?? 'none') !== p.grade
+        ? pending || runKindOf(item.grade ?? null) !== 'off'
+        : p.grade !== undefined && (pending ? 'pending' : (item.grade ?? 'none')) !== p.grade
     )
       return;
     if (p.breach !== undefined && !(item.reasons ?? []).includes(p.breach)) return;
@@ -580,13 +595,15 @@ export function tradeDetailResult(
   });
   const comment = commentOf(t);
   const head = comment === null ? null : commentPreview(comment);
+  // 振り返り待ち（#369・C105）: summarize が判定・R・リスク・物差しを出さず、答えの札も空。印と名前だけを足す
+  const pending = isPendingReview(t.record);
   return {
     id: t.id,
     exit_date: ymdText(ymdOf(t.record.exit.time)),
     instrument: clip(instrumentNameOf(t, instruments), 40),
     side: clip(sideTextOf(t, 'short', s.option?.direction), 24),
     grade,
-    grade_name: badgeModel(grade).label,
+    grade_name: pending ? PENDING_LABEL : badgeModel(grade).label,
     r: s.r === undefined || !Number.isFinite(s.r) ? null : roundR(s.r),
     breach: firstBreach === undefined ? null : BREACH_NAME[firstBreach],
     position_group: positionGroupIdOf(t) !== undefined,
@@ -608,6 +625,7 @@ export function tradeDetailResult(
     more: side('more'),
     comment_head: head === null ? null : clip(head, NOTE_CHARS),
     rows_truncated: false,
+    ...(pending ? { review_pending: true as const } : {}),
   };
 }
 

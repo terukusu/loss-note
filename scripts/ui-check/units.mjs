@@ -315,6 +315,8 @@ export const CHANGE_RULES = [
     /TradeGroup|GroupParts|group-(controller|text)|position-group|groups\.css|^core\/position-group\.ts$/,
     () => ['detail', 'trades'],
   ],
+  // 振り返り待ちの見え方（#369・C105）: 詳細のカード・一覧の行・ホームの行・振り返りの 1 行（PR369 は詳細の単位）
+  [/PendingCard|pending-facts/, () => ['detail', 'trades', 'home', 'review']],
   [
     /Emotions?|emotion-|emotions\.css|Reflection|reflection/,
     () => ['detail', 'record', 'review-insight', 'settings'],

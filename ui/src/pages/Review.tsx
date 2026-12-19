@@ -16,6 +16,7 @@ import { RowLink } from '../components/Button';
 import { EmptyState } from '../components/EmptyState';
 import { MetricsCard } from '../components/MetricsCard';
 import { PageHeader } from '../components/PageHeader';
+import { PendingLine } from '../components/PendingCard';
 import type { PeriodSheetSlot } from '../components/PeriodPicker';
 import { ReviewSection, type ReviewSlot, ReviewTable } from '../components/ReviewSummary';
 import { FormContext } from '../lib/form-context';
@@ -389,6 +390,8 @@ export function ReviewTableView(p: ReviewTableViewProps) {
             {m ? ` · ${m.countText}` : ''}
           </p>
         ) : null}
+        {/* 数えていない振り返り待ちの件数（#369・C105。振り返りのタブと同じ 1 行） */}
+        {m?.pendingNote ? <PendingLine text={m.pendingNote} /> : null}
         {m && !m.empty && m.rows.length > 0 ? <MetricsCard m={m.metrics} /> : null}
         <section class="card section review__card">{body}</section>
       </div>

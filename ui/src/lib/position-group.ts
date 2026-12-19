@@ -20,6 +20,7 @@ import {
   type GroupExitBody,
   type GroupRole,
   type InstrumentRecord,
+  isPendingReview,
   type PositionGroupBody,
   type StoredPositionGroup,
   type StoredTrade,
@@ -414,9 +415,12 @@ export function groupWhy(members: readonly { readonly trade: StoredTrade }[]): {
 
 // ── 相手を選ぶ（7.7） ──
 
-/** 選べる取引か（足が無く、ほかのまとまりにいない。editing = 直しているまとまりの ID のメンバーは選べる） */
+/**
+ * 選べる取引か（足が無く、振り返り待ちでなく（#369・ADR-0032 の決定 10）、ほかのまとまりにいない。editing = 直しているまとまりの ID の
+ * メンバーは選べる）
+ */
 export function linkable(t: StoredTrade, editing?: string): boolean {
-  if (t.record.legs !== undefined) return false;
+  if (t.record.legs !== undefined || isPendingReview(t.record)) return false;
   return t.positionGroupId === undefined || t.positionGroupId === editing;
 }
 

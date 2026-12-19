@@ -16,6 +16,7 @@ import {
   groupSummary,
   groupTitle,
   groupWhy,
+  linkable,
   linkBlock,
   mainsOf,
   memberLineText,
@@ -53,6 +54,7 @@ import {
   XYZ_CFD,
   XYZ_MINI,
 } from './helpers/group-examples';
+import { pendingOf } from './helpers/trade-examples';
 
 const byId = (...ts: StoredTrade[]) => new Map(ts.map((t) => [t.id, t]));
 const DAY = 86_400_000;
@@ -341,6 +343,28 @@ describe('R8・R9: メンバーの詳細の 1 行と崩れたまとまり', () =
     ).toBeNull();
     expect(detailActions(false, 'link')).toEqual(['link', 'delete']);
     expect(detailActions(true, 'open')).toEqual(['compare', 'openGroup', 'delete']);
+  });
+});
+
+describe('振り返り待ち（#369 の AC-6・例 E11・E12・設計書 C105）', () => {
+  it('E11: 振り返り待ちの取引の「…」に ［両建てに結ぶ］ が無い（削除はある）', () => {
+    const p = pendingOf(cfd('p', { price: 38_450, exitPrice: 38_620 }), 'p');
+    expect(groupActionOf(p, undefined)).toBeNull();
+    expect(groupActionOf(p, { phase: 'none' })).toBeNull();
+    const rows = detailActions(false, groupActionOf(p, undefined));
+    expect(rows).not.toContain('link');
+    expect(rows).toContain('delete');
+  });
+  it('E12: 判定の出る S の相手の候補に振り返り待ちの L が出ない（判定の出る L は出る）', () => {
+    const base = future('fs', { side: 'S', exitPrice: 38_400 });
+    const judgedL = cfd('jl', { side: 'L', price: 38_450, exitPrice: 38_620 });
+    const pendL = pendingOf(cfd('pl', { side: 'L', price: 38_440, exitPrice: 38_610 }), 'pl');
+    expect(judgedL.record.side).toBe('L');
+    const s = pickerSections(base, [judgedL, pendL], INSTRUMENTS);
+    expect(s.opposite.map((t) => t.id)).toEqual(['jl']);
+    expect([...s.same, ...s.other].map((t) => t.id)).not.toContain('pl');
+    // まとまりのメンバーを直す候補も同じ（editing を渡しても振り返り待ちは選べない）
+    expect(linkable(pendL, 'g1')).toBe(false);
   });
 });
 

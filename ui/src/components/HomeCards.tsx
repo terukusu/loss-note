@@ -210,7 +210,9 @@ export function CompactTradeRow({ row, now }: { readonly row: TradeRow; readonly
   const m = compactRowModel(row, now);
   return (
     <Link href={row.href} class="homerow" aria-label={row.label}>
-      <span class={`homerow__mark homerow__mark--${m.tier}`}>
+      <span
+        class={`homerow__mark homerow__mark--${m.tier}${m.pending ? ' homerow__mark--pending' : ''}`}
+      >
         <Icon name={m.symbol} />
       </span>
       <span class="homerow__main">
@@ -230,7 +232,12 @@ export function CompactTradeRow({ row, now }: { readonly row: TradeRow; readonly
         </span>
       </span>
       {/* R が出ない行は「—」を 1 つだけ、リスクが出ない行は 2 段目を出さない（理由は行の読み上げの名前。デザイン a4） */}
-      {m.noNums ? null : (
+      {m.noNums ? (
+        m.pending ? (
+          // 振り返り待ち（#369）: 数字は出さず、列の幅だけ空けて隣の行の R の縦の並びを保つ（デザインレビュー 5）
+          <span class="homerow__nums homerow__nums--empty" aria-hidden="true" />
+        ) : null
+      ) : (
         <span class="homerow__nums">
           <span
             class={

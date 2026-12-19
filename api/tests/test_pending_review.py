@@ -356,3 +356,26 @@ def test_side_entries_still_work(api):
     assert set(got["charts"]) == {"entry"}
     assert api.delete(f"/api/trades/{tid}", A).status_code == 204
     assert api.get(f"/api/trades/{tid}", A).status_code == 404
+
+
+# ── 書き出しの JSON の往復（Issue #369 の AC-9・例 E20・設計書 C105） ──
+
+
+@pytest.mark.parametrize("name", ["E1", "E4", "E12"])
+def test_export_roundtrip(api, name):
+    """書き出しの取引に振り返り待ちの印が残り答えの欄が無い。その record をそのまま作成の本文で送ると 201 で、読み戻すと
+    同じ record（事実の欄・印・銘柄の ID）"""
+    tid, _ = create_pending(api, name)
+    res = api.get("/api/export", A)
+    assert res.status_code == 200, res.get_json()
+    exported = next(t for t in res.get_json()["trades"] if t["id"] == tid)
+    record = exported["record"]
+    assert record["pendingReview"] is True
+    for k in ANSWER_KEYS:
+        assert k not in record, k
+    assert all("lc" not in e for e in record["entries"])
+    again = post(api, copy.deepcopy(record))
+    assert again["id"] != tid
+    got = read(api, again["id"])
+    assert got["record"] == record
+    assert got["schemaVersion"] == 3

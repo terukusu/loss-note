@@ -25,9 +25,9 @@ export const MAX_USER_TEXT = 2_000;
 export const MAX_MESSAGES = 40;
 /**
  * 本文のバイト数の上限（API の chat_request.MAX_BODY_BYTES。#305 で道具の定義の分だけ 28 → 24 KiB、#306 で入力の案の道具の分
- * 24 → 21 KiB）。送る前に見るのは余裕を引いた値
+ * 24 → 21 KiB、#369 で振り返り待ちの道具の説明・指示・文書の目次の分 21 → 20 KiB）。送る前に見るのは余裕を引いた値
  */
-export const MAX_BODY_BYTES = 21 * 1024;
+export const MAX_BODY_BYTES = 20 * 1024;
 const BODY_MARGIN = 1024;
 /** 画面の側の時間の上限（ms）。API の締め切り 40 秒 + 後始末 8 秒 + 精算の余裕 */
 export const CHAT_TIMEOUT_MS = 75_000;

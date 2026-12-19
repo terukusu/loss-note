@@ -5,6 +5,8 @@ import {
   createGroupController,
   createPickerController,
   GROUP_IN_OTHER,
+  GROUP_PENDING,
+  GROUP_SAVE_FAILED,
   GROUP_SCREEN_GONE,
   loadGroupIndex,
 } from '../../ui/src/lib/group-controller';
@@ -15,6 +17,7 @@ import { createTradesController } from '../../ui/src/lib/trades-controller';
 import { createUnlinks, UNLINK_TOAST_TEXT } from '../../ui/src/lib/unlinks';
 import { createFakeApi } from './helpers/fake-api';
 import { cfd, ENTRY, future, h1, h2, INSTRUMENTS, MON } from './helpers/group-examples';
+import { pendingOf } from './helpers/trade-examples';
 
 const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((ok) => setTimeout(ok, 0));
@@ -99,6 +102,43 @@ describe('相手を選ぶシート（AC-2・AC-4）', () => {
       ['c1'],
       false,
     ]);
+  });
+});
+
+describe('振り返り待ち（#369 の AC-6・例 E12・E13・設計書 C105）', () => {
+  it('E12: 振り返り待ちの取引は相手の候補に出ない（判定の出る取引は今どおり出る）', async () => {
+    const f = future('f1', { exitPrice: 38_600 });
+    const c = cfd('c1', { price: 38_450, exitPrice: 38_620 });
+    const c2 = pendingOf(cfd('c2', { price: 38_460, exitPrice: 38_610 }), 'c2');
+    const fake = createFakeApi({ trades: [f, c, c2], instruments: [...INSTRUMENTS] });
+    const p = createPickerController({
+      request: createRequest(fake.api),
+      base: f,
+      instruments: INSTRUMENTS,
+    });
+    await p.load();
+    const s = p.getState();
+    expect(s.phase === 'ready' && s.sections.opposite.map((t) => t.id)).toEqual(['c1']);
+  });
+
+  it('E13: 409 pendingReview は理由の文（一般の失敗の文でない）・まとまりは作られない', async () => {
+    const f = future('f1', { exitPrice: 38_600 });
+    const c = cfd('c1', { price: 38_450, exitPrice: 38_620 });
+    const fake = createFakeApi({ trades: [f, c], instruments: [...INSTRUMENTS] });
+    const p = createPickerController({
+      request: createRequest(fake.api),
+      base: f,
+      instruments: INSTRUMENTS,
+    });
+    await p.load();
+    p.toggle('c1');
+    // 候補から外す守りを擦り抜けた（開いた後に c1 が振り返り待ちとして読まれた場合を偽の API で作る）
+    fake.trades[1] = pendingOf(c, 'c1');
+    expect(await p.link()).toBeNull();
+    const s = p.getState();
+    expect(s.phase === 'ready' && s.error).toBe(GROUP_PENDING);
+    expect(GROUP_PENDING).not.toBe(GROUP_SAVE_FAILED);
+    expect(fake.groups).toEqual([]);
   });
 });
 

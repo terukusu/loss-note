@@ -195,11 +195,11 @@ describe('取り込まないもの（AC-3・AC-4・AC-7）', () => {
     expect(m.skipped).toEqual([{ kind: 'unlisted', count: 1, names: ['先物Z'] }]);
   });
 
-  it('E14: オプションの約定 3 行', () => {
+  it('E14: オプションの約定 3 行（#377 からはポジションに組む。限月・P / C・行使価格の読めない行として数える）', () => {
     const opt: FillSpec = { kind: 'openBuy', at: '09:00', price: 5, qty: 1, form: 'option' };
     const m = build([[...E1, opt, { ...opt, at: '09:05' }, { ...opt, at: '09:10' }]]);
     expect(m.candidates).toHaveLength(1);
-    expect(skipOf(m)).toEqual({ option: 3 });
+    expect(skipOf(m)).toEqual({ optionUnreadable: 3 });
   });
 
   it('E15: 新規か決済か読めない行 1 行・見つからない決済 1 件', () => {

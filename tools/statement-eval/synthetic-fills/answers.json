@@ -259,7 +259,14 @@
           "qty": 1,
           "pnl": null,
           "order_type": "unknown",
-          "form": "option"
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 12,
+            "put_call": "put",
+            "strike": 37000
+          }
         },
         {
           "symbol": "架空先物A",
@@ -283,7 +290,14 @@
           "qty": 1,
           "pnl": -25000,
           "order_type": "unknown",
-          "form": "option"
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 12,
+            "put_call": "put",
+            "strike": 37000
+          }
         },
         {
           "symbol": "架空先物A",
@@ -714,6 +728,272 @@
       "kind": "not_fills",
       "truncated": false,
       "rows": []
+    },
+    {
+      "file": "f09.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "架空指数A 2027年01月限 P 36000",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-12-01T10:00",
+          "time_zone": "JST",
+          "price": 120,
+          "qty": 2,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": 2027,
+            "expiry_month": 1,
+            "put_call": "put",
+            "strike": 36000
+          }
+        },
+        {
+          "symbol": "架空指数A 2027年01月限 P 35000",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-12-01T10:00",
+          "time_zone": "JST",
+          "price": 60,
+          "qty": 2,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": 2027,
+            "expiry_month": 1,
+            "put_call": "put",
+            "strike": 35000
+          }
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-12-02T09:15",
+          "time_zone": "JST",
+          "price": 38100,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空先物A",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-12-02T13:40",
+          "time_zone": "JST",
+          "price": 38160,
+          "qty": 1,
+          "pnl": 6000,
+          "order_type": "unknown",
+          "form": "fill"
+        },
+        {
+          "symbol": "架空指数A 2027年01月限 C 38000",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-12-05T11:00",
+          "time_zone": "JST",
+          "price": 80,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": 2027,
+            "expiry_month": 1,
+            "put_call": "call",
+            "strike": 38000
+          }
+        },
+        {
+          "symbol": "架空指数A 2027年01月限 P 36000",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2026-12-10T14:00",
+          "time_zone": "JST",
+          "price": 50,
+          "qty": 2,
+          "pnl": 140000,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": 2027,
+            "expiry_month": 1,
+            "put_call": "put",
+            "strike": 36000
+          }
+        },
+        {
+          "symbol": "架空指数A 2027年01月限 P 35000",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2026-12-10T14:00",
+          "time_zone": "JST",
+          "price": 20,
+          "qty": 2,
+          "pnl": -80000,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": 2027,
+            "expiry_month": 1,
+            "put_call": "put",
+            "strike": 35000
+          }
+        },
+        {
+          "symbol": "架空指数A 2027年01月限 C 38000",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2026-12-10T14:00",
+          "time_zone": "JST",
+          "price": 30,
+          "qty": 1,
+          "pnl": 50000,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": 2027,
+            "expiry_month": 1,
+            "put_call": "call",
+            "strike": 38000
+          }
+        }
+      ]
+    },
+    {
+      "file": "f10.png",
+      "kind": "fills",
+      "truncated": false,
+      "rows": [
+        {
+          "symbol": "架空指数A 1月限 P 35500",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-12-14T09:30",
+          "time_zone": "JST",
+          "price": 90,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 1,
+            "put_call": "put",
+            "strike": 35500
+          }
+        },
+        {
+          "symbol": "架空指数A 1月限 P 35500",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2026-12-28T10:00",
+          "time_zone": "JST",
+          "price": 40,
+          "qty": 1,
+          "pnl": 50000,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 1,
+            "put_call": "put",
+            "strike": 35500
+          }
+        },
+        {
+          "symbol": "架空指数A 2月限 P 35000",
+          "action": "open",
+          "side_written": "sell",
+          "time": "2026-12-28T10:00",
+          "time_zone": "JST",
+          "price": 85,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 2,
+            "put_call": "put",
+            "strike": 35000
+          }
+        },
+        {
+          "symbol": "架空指数A 2月限 C 39500",
+          "action": "open",
+          "side_written": "buy",
+          "time": "2026-12-28T10:00",
+          "time_zone": "JST",
+          "price": 5,
+          "qty": 1,
+          "pnl": null,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 2,
+            "put_call": "call",
+            "strike": 39500
+          }
+        },
+        {
+          "symbol": "架空指数A 2月限 C 39500",
+          "action": "close",
+          "side_written": "sell",
+          "time": "2027-01-20T14:10",
+          "time_zone": "JST",
+          "price": 0,
+          "qty": 1,
+          "pnl": -5000,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 2,
+            "put_call": "call",
+            "strike": 39500
+          }
+        },
+        {
+          "symbol": "架空指数A 2月限 P 35000",
+          "action": "close",
+          "side_written": "buy",
+          "time": "2027-01-20T14:10",
+          "time_zone": "JST",
+          "price": 25,
+          "qty": 1,
+          "pnl": 60000,
+          "order_type": "unknown",
+          "form": "option",
+          "option": {
+            "underlying": "架空指数A",
+            "expiry_year": null,
+            "expiry_month": 2,
+            "put_call": "put",
+            "strike": 35000
+          }
+        }
+      ]
     }
   ]
 }

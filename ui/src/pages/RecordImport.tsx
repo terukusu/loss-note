@@ -19,13 +19,17 @@ import { StatementArt } from '../components/RecordArt';
 import { Sheet } from '../components/Sheet';
 import { IMPORT_KEY } from '../lib/drafts';
 import { DraftsContext } from '../lib/drafts-context';
+import type { AnyCandidate } from '../lib/fill-import';
+import { importList } from '../lib/fill-import';
 import {
   createImportController,
   type ImportController,
   type ImportState,
   importDraftStatus,
 } from '../lib/fill-import-controller';
+import type { PositionCandidate } from '../lib/fill-import-option';
 import {
+  candidateCount,
   candidateLines,
   confirmSummary,
   emptyReasonText,
@@ -36,15 +40,26 @@ import {
   IMPORT_PICK,
   IMPORT_TITLE,
   importAccountSelect,
+  legsSheetTitle,
+  mergeLabel,
+  nextPositionLine,
+  PNL_UNKNOWN,
+  POSITION_ACTIONS,
+  positionEditText,
+  positionLegLine,
+  positionLines,
   primaryOf,
   recordedText,
+  retryText,
   SAVED_ACTIONS,
   SAVED_DESC,
   SKIP_SHEET_TITLE,
   savedText,
   savingText,
+  showSplit,
   skipLine,
   skipTotalOf,
+  splitLabel,
   toggleAllLabel,
   truncatedText,
   unreadText,
@@ -64,6 +79,10 @@ const IMPORT_SAVED_ID = 'import-saved-title';
 const IMPORT_CONFIRM_ID = 'import-confirm-title';
 const IMPORT_SKIP_ID = 'import-skip';
 export const IMPORT_SKIP_SHEET_ID = 'import-skip-sheet';
+/** オプションのポジションの足のシート（#377 の R7） */
+export const IMPORT_LEGS_SHEET_ID = 'import-legs-sheet';
+/** 足のシートを開くボタンの ID（閉じたら戻す先） */
+const legsButtonId = (id: string) => `${id}-legs`;
 
 /** 送る前の注意（記録する画面の明細の注意と同じ 2 文。畳まない） */
 export const IMPORT_NOTICE = [
@@ -105,10 +124,18 @@ export function RecordImport() {
   }, [store]);
   const [state, setState] = useState<ImportState>(controller.getState());
   const [problemsOpen, setProblemsOpen] = useState(false);
-  // 取り込まないもののシートは確認の間だけ（保存・選び替えで閉じる）
+  /** 足のシートを開いているポジションの ID（#377） */
+  const [legsOf, setLegsOf] = useState<string | null>(null);
+  // 取り込まないもの・足のシートは確認の間だけ（保存・選び替えで閉じる）
   useEffect(() => {
-    if (state.phase !== 'confirm') setProblemsOpen(false);
+    if (state.phase !== 'confirm') {
+      setProblemsOpen(false);
+      setLegsOf(null);
+    }
   }, [state.phase]);
+  // 組み直して開いていたポジションが無くなったら閉じる（時間帯を替えた・入れた）
+  const legsShown =
+    legsOf !== null && state.model?.positions.some((c) => c.id === legsOf) ? legsOf : null;
   useEffect(() => {
     const off = controller.subscribe(setState);
     if (!restored) void controller.load();
@@ -132,6 +159,15 @@ export function RecordImport() {
       onToggleAll={(on) => controller.setAll(on)}
       problemsOpen={problemsOpen && state.phase === 'confirm'}
       onProblems={setProblemsOpen}
+      legsOpen={state.phase === 'confirm' ? legsShown : null}
+      onLegs={(id) => {
+        // 分けた・入れたの知らせと ［元に戻す］ は開いているシートの間だけ（閉じる・別の行を開いたら忘れる）
+        controller.dismissEdit();
+        setLegsOf(id);
+      }}
+      onSplit={(position, leg) => controller.split(position, leg)}
+      onMerge={(position) => controller.merge(position)}
+      onUndoEdit={() => controller.undoEdit()}
       onSubmit={() => {
         void controller.submit().then(() => focusLater(IMPORT_SAVED_ID));
       }}
@@ -166,6 +202,13 @@ export interface RecordImportViewProps {
   readonly problemsOpen?: boolean;
   readonly onProblems?: (open: boolean) => void;
   readonly onToggleAll?: (on: boolean) => void;
+  /** 足のシートを開いているポジションの ID（hook の層が持つ。#377） */
+  readonly legsOpen?: string | null;
+  readonly onLegs?: (id: string | null) => void;
+  readonly onSplit?: (position: string, leg: string) => void;
+  readonly onMerge?: (position: string) => void;
+  /** 直前の分ける・入れるを取り消す */
+  readonly onUndoEdit?: () => void;
 }
 
 /** 取り込む画面（hook を持たない） */
@@ -275,14 +318,14 @@ function ImportPick(p: RecordImportViewProps) {
 function ImportConfirm(p: RecordImportViewProps) {
   const { state } = p;
   const model = state.model;
-  const candidates = model?.candidates ?? [];
+  const candidates: readonly AnyCandidate[] = importList(model);
   const selected = candidates.filter((c) => !state.excluded.has(c.id)).length;
   const saving = state.phase === 'saving';
   const primary = primaryOf({ model, selected, checking: state.checking });
   const blockedId = 'import-blocked';
   const skipTotal = skipTotalOf(state);
   const summary = confirmSummary(selected, skipTotal);
-  const empty = model !== null && candidates.length === 0 && !state.checking;
+  const empty = model !== null && candidateCount(model) === 0 && !state.checking;
   const skipRow = summary.skip ? (
     <button
       type="button"
@@ -340,6 +383,24 @@ function ImportConfirm(p: RecordImportViewProps) {
       onDismiss={() => p.onProblems?.(false)}
     >
       <Problems state={state} />
+    </Sheet>
+  );
+  const legsPosition = model?.positions.find((c) => c.id === p.legsOpen) ?? null;
+  const legsSheet = (
+    <Sheet
+      id={IMPORT_LEGS_SHEET_ID}
+      open={legsPosition !== null}
+      kind="form"
+      title={legsSheetTitle(legsPosition?.view.legs.length ?? 0)}
+      // 分ける・入れる・元に戻すで押したボタンが消えても、見出し（「足（N 本）」）へフォーカスを戻して結果を読ませる
+      {...(legsPosition
+        ? {
+            focusKey: `${legsPosition.view.legs.map((l) => l.key).join(',')}|${legsPosition.view.next?.id ?? ''}`,
+          }
+        : {})}
+      onDismiss={() => p.onLegs?.(null)}
+    >
+      {legsPosition ? <PositionLegs {...p} position={legsPosition} /> : null}
     </Sheet>
   );
   if (empty) {
@@ -420,6 +481,9 @@ function ImportConfirm(p: RecordImportViewProps) {
           </div>
           <ul class="fimport__rows">
             {candidates.map((c) => {
+              if (c.kind === 'position') {
+                return <PositionRow key={c.id} {...p} c={c} saving={saving} />;
+              }
               const v = candidateLines(c.view);
               const on = !state.excluded.has(c.id);
               return (
@@ -486,6 +550,143 @@ function ImportConfirm(p: RecordImportViewProps) {
         </Button>
       </div>
       {sheet}
+      {legsSheet}
+    </div>
+  );
+}
+
+/** 選ぶ印の四角（取引の行と同じ形） */
+function CheckBox({ on }: { readonly on: boolean }) {
+  return (
+    <svg class="fimport__box" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <rect class="fimport__box-frame" x="1" y="1" width="18" height="18" rx="6" />
+      {on ? <path class="fimport__box-check" d="M5.5 10.5l3 3L14.8 7" /> : null}
+    </svg>
+  );
+}
+
+/** オプションのポジションの行（#377 の R7）: 行全体が選ぶ印・その下に足の一覧を開くボタン（label の外） */
+function PositionRow(
+  p: RecordImportViewProps & { readonly c: PositionCandidate; readonly saving: boolean },
+) {
+  const { c } = p;
+  const v = positionLines(c.view);
+  const on = !p.state.excluded.has(c.id);
+  return (
+    <li class={`fimport__item fimport__pos${on ? '' : ' fimport__pos--off'}`}>
+      <label class={`fimport__row fimport__row--pos${on ? '' : ' fimport__row--off'}`}>
+        <input
+          type="checkbox"
+          class="fimport__check"
+          checked={on}
+          disabled={p.saving}
+          aria-label={v.label}
+          aria-describedby={`${c.id}-detail`}
+          onChange={() => p.onToggle(c.id)}
+        />
+        <CheckBox on={on} />
+        <span class="sr-only" id={`${c.id}-detail`}>
+          {v.detail}
+        </span>
+        <span class="fimport__rowtext" aria-hidden="true">
+          <span class="fimport__rowhead">
+            <span class="fimport__name">{v.head}</span>
+          </span>
+        </span>
+        <span class="fimport__pnl" aria-hidden="true">
+          {c.view.pnl === null ? '—' : <MoneyNum value={c.view.pnl} currency={c.view.currency} />}
+        </span>
+      </label>
+      {/* メタの行（押すと選ぶ印 = 行の全面の checkbox の上）と、その末尾の足の一覧を開くボタン（label の外・44px） */}
+      <span class="fimport__possub num" aria-hidden="true">
+        {v.sub}
+      </span>
+      <button
+        type="button"
+        class="fimport__legs"
+        id={legsButtonId(c.id)}
+        aria-haspopup="dialog"
+        aria-label={v.legsLabel}
+        disabled={p.saving}
+        onClick={() => p.onLegs?.(c.id)}
+      >
+        <span>{v.legsButton}</span>
+        <Icon name="chevron" />
+      </button>
+    </li>
+  );
+}
+
+/**
+ * 足のシートの中身（どのポジションかの 1 行・足ごとの 2 行と 2 本目からの ［分ける］・分けた / 入れた後の知らせと ［元に戻す］・
+ * 下の帯の次のポジションの 1 行と ［このポジションに入れる］）
+ */
+function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCandidate }) {
+  const { view, id } = p.position;
+  const next = view.next;
+  const blockedId = `${id}-merge-blocked`;
+  const last = p.state.lastEdit?.position === id ? p.state.lastEdit : undefined;
+  return (
+    <div class="fimport__legsheet">
+      <p class="fimport__legpos">
+        {view.name} · <span class="num">{positionLines(view).sub}</span>
+      </p>
+      <ol class="fimport__leglist">
+        {view.legs.map((l, n) => {
+          const v = positionLegLine(l);
+          return (
+            <li key={l.key} class="fimport__leg">
+              <span class="fimport__legtext">
+                <span class="fimport__leghead num">{v.head}</span>
+                {/* 時刻と価格の間で折れる（どちらの塊も中では折らない） */}
+                <span class="fimport__legsub">
+                  <span class="num">{v.times}</span> · <span class="num">{v.prices}</span>
+                </span>
+              </span>
+              {showSplit(view.canSplit, n) ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  class="fimport__split"
+                  label={splitLabel(l)}
+                  onClick={() => p.onSplit?.(id, l.key)}
+                >
+                  {POSITION_ACTIONS.split}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+      {/* 知らせの領域は空でも置いておく（中身が替わったときに読み上げる） */}
+      <div class="fimport__legnote">
+        <span role="status">{last ? positionEditText(last) : ''}</span>
+        {last ? (
+          <Button variant="tonal" size="sm" onClick={p.onUndoEdit}>
+            {POSITION_ACTIONS.undo}
+          </Button>
+        ) : null}
+      </div>
+      {next ? (
+        <div class="fimport__legactions">
+          <p class="fimport__legnext num">{nextPositionLine(next)}</p>
+          {next.tooMany ? (
+            <p class="fimport__blocked" id={blockedId}>
+              {POSITION_ACTIONS.mergeTooMany}
+            </p>
+          ) : null}
+          <Button
+            variant="secondary"
+            block
+            disabled={next.tooMany}
+            label={mergeLabel(next.start)}
+            {...(next.tooMany ? { describedBy: blockedId } : {})}
+            onClick={() => p.onMerge?.(id)}
+          >
+            {POSITION_ACTIONS.merge}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -567,17 +768,27 @@ function ImportSaved(p: RecordImportViewProps) {
           {s.recorded > 0 ? <p class="fimport__note">{recordedText(s.recorded)}</p> : null}
           {p.state.error ? <p class="fimport__error">{p.state.error}</p> : null}
           {!failed && s.saved > 0 ? <p class="fimport__donedesc">{SAVED_DESC}</p> : null}
-          {failed ? (
-            <Button variant="secondary" class="fimport__retry" onClick={p.onSubmit}>
-              {SAVED_ACTIONS.retry}
-            </Button>
-          ) : null}
         </div>
+        {failed && s.failedItems.length > 0 ? (
+          <section class="fimport__failed" aria-label="保存できなかった取引">
+            <ul class="fimport__rows">
+              {s.failedItems.map((c) => (
+                <FailedRow key={c.id} c={c} />
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
+      {/* 保存できなかった件があれば ［もう一度（N 件）］ を主に、［答えを入れる］ を 2 番目に（閉じるは上の ✕） */}
       <div class="record__submit record__submit--bar fimport__savedbar">
+        {failed ? (
+          <Button id={IMPORT_SUBMIT_ID} block onClick={p.onSubmit}>
+            {retryText(s.failed)}
+          </Button>
+        ) : null}
         {s.nextHref ? (
           <Button
-            id={IMPORT_SUBMIT_ID}
+            {...(failed ? { variant: 'secondary' as const } : { id: IMPORT_SUBMIT_ID })}
             block
             {...(p.onAnswer
               ? { onClick: () => p.onAnswer?.(s.nextHref as string) }
@@ -586,14 +797,41 @@ function ImportSaved(p: RecordImportViewProps) {
             {SAVED_ACTIONS.answer}
           </Button>
         ) : null}
-        <Button
-          variant={s.nextHref ? 'secondary' : 'primary'}
-          block
-          {...(p.onClose ? { onClick: p.onClose } : { href: '/' })}
-        >
-          {SAVED_ACTIONS.close}
-        </Button>
+        {failed && s.nextHref ? null : (
+          <Button
+            variant={s.nextHref || failed ? 'secondary' : 'primary'}
+            block
+            {...(p.onClose ? { onClick: p.onClose } : { href: '/' })}
+          >
+            {SAVED_ACTIONS.close}
+          </Button>
+        )}
       </div>
     </div>
+  );
+}
+
+/** 保存できなかった取引・ポジションの 1 行（選ぶ印なし。取り込む一覧の行と同じ文） */
+function FailedRow({ c }: { readonly c: AnyCandidate }) {
+  const v = c.kind === 'position' ? positionLines(c.view) : candidateLines(c.view);
+  return (
+    <li class="fimport__row fimport__row--plain">
+      <span class="fimport__rowtext">
+        <span class="fimport__rowhead">
+          <span class="fimport__name">{v.head}</span>
+        </span>
+        <span class="fimport__rowsub num">{v.sub}</span>
+      </span>
+      <span class="fimport__pnl">
+        {c.view.pnl === null ? (
+          <>
+            <span aria-hidden="true">—</span>
+            <span class="sr-only">{PNL_UNKNOWN}</span>
+          </>
+        ) : (
+          <MoneyNum value={c.view.pnl} currency={c.view.currency} />
+        )}
+      </span>
+    </li>
   );
 }

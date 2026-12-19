@@ -169,7 +169,7 @@ uv sync --locked --group ai
 uv run --locked python -m statement_eval eval-fills --credential api_key --preset app
 ```
 
-出力は画像の分類（一致・種類の違い・30 行で切ったかの違い・行の数の違い・失敗）と欄ごとの件数（一致・空・読み違い・作り話）と 1 枚の秒数だけです。`--preset app` はアプリと同じ最大出力（14,000 トークン）で読みます。実物で測るときは、画像と `answers.json`（`images` の各行に `file`・`kind`（`fills` / `not_fills`）・`truncated`・`rows`（各行に `symbol`・`action`・`side_written`・`time`・`time_zone`・`price`・`qty`・`pnl`・`order_type`・`form`。書かれたままの値））を `data/local/` の下に置き、`--set real --dir data/local/<置き場所>` を足します。
+出力は画像の分類（一致・種類の違い・30 行で切ったかの違い・行の数の違い・失敗）と欄ごとの件数（一致・空・読み違い・作り話）と 1 枚の秒数だけです。`--preset app` はアプリと同じ最大出力（16,000 トークン）で読みます。実物で測るときは、画像と `answers.json`（`images` の各行に `file`・`kind`（`fills` / `not_fills`）・`truncated`・`rows`（各行に `symbol`・`action`・`side_written`・`time`・`time_zone`・`price`・`qty`・`pnl`・`order_type`・`form`。書かれたままの値））を `data/local/` の下に置き、`--set real --dir data/local/<置き場所>` を足します。
 
 ## 会話（AI チャット）の答えを測る（#304）
 

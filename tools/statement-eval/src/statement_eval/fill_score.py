@@ -6,6 +6,12 @@
 - 欄ごと（``SCORED``）: ``match``（同じ。どちらも null を含む）/ ``empty``（正解は値なのに null。許す）/
   ``wrong``（別の値。**読み違い**）/ ``invented``（正解は null なのに値。**作り話**）
 
+オプションの行（#377）: 正解に ``option`` がある行だけ、原資産の名前・限月・P / C・行使価格の 4 欄
+（``OPTION_SCORED``）を同じ分類で数える（分母 = オプションの正解の行）。限月は読み取りの年・月を
+``values.expiry_of``（年が無ければ約定の日 = 日本時間の日から。API と同じ ``normalize.opened_for_expiry``）で
+「YYYY-MM」に直して比べる。限月・P / C・行使価格は足を分ける鍵なので、読み違い・作り話を合否に入れる
+（``OPTION_KEY_FIELDS``）。
+
 組み立てに効く欄（``KEY_FIELDS`` = 新規 / 決済・向き・日時・価格・数量）の読み違い・作り話は、FIFO の組み立てで
 別の取引を
 作りうるので合否に入れる。合否は、種類の違い 0・行の数の違い 0・``KEY_FIELDS`` の読み違い 0・作り話 0。
@@ -15,11 +21,16 @@
 import json
 from dataclasses import asdict, dataclass
 
-from .fill_synthetic import SCORED
+from statement_read.normalize import opened_for_expiry
+from statement_read.values import expiry_of
+
+from .fill_synthetic import OPTION_SCORED, SCORED
 
 FIELD_CATEGORIES = ("match", "empty", "wrong", "invented")
 IMAGE_CATEGORIES = ("ok", "kind_mismatch", "truncated_mismatch", "row_count", "failed")
 KEY_FIELDS = ("action", "side_written", "time", "price", "qty")
+OPTION_KEY_FIELDS = ("option_expiry", "option_put_call", "option_strike")
+ALL_SCORED = SCORED + OPTION_SCORED
 
 
 def _same(a, b) -> bool:
@@ -43,6 +54,19 @@ def field_category(field: str, want, got) -> str:
     return "wrong"
 
 
+def option_values(row: dict) -> dict:
+    """行の option → 比べる 4 欄（限月は「YYYY-MM」。年が無ければ約定の日から補う）"""
+    opt = row.get("option") or {}
+    opened = opened_for_expiry(row.get("time"), row.get("time_zone"))
+    expiry, _ = expiry_of(opt.get("expiry_year"), opt.get("expiry_month"), opened)
+    return {
+        "option_underlying": opt.get("underlying"),
+        "option_expiry": expiry,
+        "option_put_call": opt.get("put_call"),
+        "option_strike": opt.get("strike"),
+    }
+
+
 @dataclass(frozen=True)
 class ImageScore:
     category: str
@@ -50,7 +74,7 @@ class ImageScore:
 
 
 def score_image(answer: dict, result: dict | None) -> ImageScore:
-    blank = {f: dict.fromkeys(FIELD_CATEGORIES, 0) for f in SCORED}
+    blank = {f: dict.fromkeys(FIELD_CATEGORIES, 0) for f in ALL_SCORED}
     if result is None:
         return ImageScore("failed", blank)
     if result.get("kind") != answer["kind"]:
@@ -59,6 +83,10 @@ def score_image(answer: dict, result: dict | None) -> ImageScore:
     for w, g in zip(want_rows, got_rows, strict=False):
         for f in SCORED:
             blank[f][field_category(f, w.get(f), g.get(f))] += 1
+        if w.get("option") is not None:
+            wo, go = option_values(w), option_values(g)
+            for f in OPTION_SCORED:
+                blank[f][field_category(f, wo[f], go[f])] += 1
     if len(want_rows) != len(got_rows):
         return ImageScore("row_count", blank)
     if bool(result.get("truncated")) != answer["truncated"]:
@@ -83,15 +111,17 @@ class FillSummary:
     def passed(self) -> bool:
         if self.images.get("kind_mismatch", 0) or self.images.get("row_count", 0) or self.images.get("failed", 0):
             return False
-        return all(self.fields[f]["wrong"] == 0 and self.fields[f]["invented"] == 0 for f in KEY_FIELDS)
+        return all(
+            self.fields[f]["wrong"] == 0 and self.fields[f]["invented"] == 0 for f in KEY_FIELDS + OPTION_KEY_FIELDS
+        )
 
 
 def summarize(scores: list[ImageScore]) -> tuple[dict, dict]:
     images = dict.fromkeys(IMAGE_CATEGORIES, 0)
-    fields = {f: dict.fromkeys(FIELD_CATEGORIES, 0) for f in SCORED}
+    fields = {f: dict.fromkeys(FIELD_CATEGORIES, 0) for f in ALL_SCORED}
     for s in scores:
         images[s.category] += 1
-        for f in SCORED:
+        for f in ALL_SCORED:
             for k in FIELD_CATEGORIES:
                 fields[f][k] += s.fields[f][k]
     return images, fields
@@ -117,7 +147,7 @@ def to_markdown(s: FillSummary) -> str:
     for k in IMAGE_CATEGORIES:
         lines.append(f"| {IMAGE_NAMES[k]} | {s.images.get(k, 0)} |")
     lines += ["", "| 欄 | 一致 | 空（許す） | 読み違い | 作り話 |", "|---|---|---|---|---|"]
-    for f in SCORED:
+    for f in ALL_SCORED:
         c = s.fields[f]
         lines.append(f"| {f} | {c['match']} | {c['empty']} | {c['wrong']} | {c['invented']} |")
     lines += ["", f"- 1 枚の秒数: 中央値 {sec(s.seconds_median)}・最大 {sec(s.seconds_max)}"]
@@ -147,7 +177,14 @@ def check_answers(obj) -> list[dict]:
         if not isinstance(rows, list) or len(rows) > 30:
             raise ValueError(f"images[{i}].rows")
         for j, r in enumerate(rows):
-            if not isinstance(r, dict) or set(r) != set(SCORED):
+            # オプションの行（#377）は option も持つ（形は result.check_option の出力の 5 鍵）
+            extra = set(r) - set(SCORED) if isinstance(r, dict) else set()
+            if not isinstance(r, dict) or not set(SCORED) <= set(r) or extra - {"option"}:
                 raise ValueError(f"images[{i}].rows[{j}]")
+            if "option" in r and (
+                not isinstance(r["option"], dict)
+                or set(r["option"]) != {"underlying", "expiry_year", "expiry_month", "put_call", "strike"}
+            ):
+                raise ValueError(f"images[{i}].rows[{j}].option")
         out.append(im)
     return out

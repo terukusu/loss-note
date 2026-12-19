@@ -170,3 +170,93 @@ def test_reserve_is_within_statement_reserve():
     fills = pricing.reserve_micro_usd(app_settings.APP_MODEL, app_settings.APP_FILLS_MAX_OUTPUT_TOKENS, FILL_TASK)
     statement = pricing.reserve_micro_usd(app_settings.APP_MODEL, app_settings.APP_MAX_OUTPUT_TOKENS)
     assert fills <= statement
+
+
+# ---- オプションの約定の行（Issue #377 の AC-1・R1。値はすべて架空）----
+
+
+def opt(**kw) -> dict:
+    base = {"underlying": "XYZOP", "expiry_year": 2027, "expiry_month": 1, "put_call": "put", "strike": 36000}
+    base.update(kw)
+    return base
+
+
+def option_row(**kw) -> dict:
+    base = {"symbol": "XYZOP 01月 P36000", "form": "option", "price": 120, "qty": 2, "option": opt()}
+    base.update(kw)
+    return row(**base)
+
+
+def test_option_row_has_option_fields():
+    r = norm(option_row())["rows"][0]
+    assert r["form"] == "option"
+    assert r["option"] == {"underlying": "XYZOP", "expiry": "2027-01", "expiryYearInferred": False,
+                           "putCall": "put", "strike": 36000}
+    # 足の売買は建玉の向き（新規買 = L）のまま。プレミアムは価格の欄
+    assert r["side"] == "L" and r["price"] == 120 and r["quantity"] == 2
+
+
+def test_option_year_inferred_from_fill_day():
+    # 年が無い限月は、その行の約定の日（日本時間）から補う。限月の月が約定の月より前なら翌年
+    no_year = norm(row(form="option", time="2026-12-01T10:00", option=opt(expiry_year=None, expiry_month=1)))
+    assert no_year["rows"][0]["option"]["expiry"] == "2027-01"
+    assert no_year["rows"][0]["option"]["expiryYearInferred"] is True
+    same = norm(row(form="option", time="2026-12-01T10:00", option=opt(expiry_year=None, expiry_month=12)))
+    assert same["rows"][0]["option"]["expiry"] == "2026-12"
+
+
+def test_option_year_uses_jst_day_for_gmt():
+    # GMT の 2026-12-31 15:30 = 日本時間 2027-01-01 00:30 → 1 月限は 2027 年（書かれた日の 2026 年ではない）
+    r = norm(row(form="option", time="2026-12-31T15:30", time_zone="GMT",
+                 option=opt(expiry_year=None, expiry_month=1)))["rows"][0]
+    assert r["option"]["expiry"] == "2027-01" and r["option"]["expiryYearInferred"] is True
+    # 時間帯が読めなければ書かれた日（2026-12-31）から補う（12 月限 = 2026 年。日本時間の翌日なら 2027 年になる）
+    u = norm(row(form="option", time="2026-12-31T15:30", time_zone="unknown",
+                 option=opt(expiry_year=None, expiry_month=12)))["rows"][0]
+    assert u["option"]["expiry"] == "2026-12"
+
+
+def test_option_two_digit_year_and_bad_fields():
+    r = norm(row(form="option", option=opt(expiry_year=27, put_call="call", strike=0)))["rows"][0]
+    # 年が 2 桁なら 2000 年代。行使価格 0 は範囲の外 = null
+    assert r["option"]["expiry"] == "2027-01" and r["option"]["putCall"] == "call" and r["option"]["strike"] is None
+    bad = norm(row(form="option", option=opt(underlying="XYZ<OP>", expiry_month=13)))["rows"][0]
+    assert bad["option"]["underlying"] is None and bad["option"]["expiry"] is None
+
+
+def test_option_row_without_fields_has_null_option():
+    # form = option なのに欄を返さなかった行も同じ鍵をすべて null で持つ（画面が組めない行として数える）
+    r = norm(row(form="option", option=None))["rows"][0]
+    assert r["option"] == {"underlying": None, "expiry": None, "expiryYearInferred": False, "putCall": None,
+                           "strike": None}
+
+
+def test_option_price_zero_is_kept_only_for_option_rows():
+    assert norm(option_row(price=0))["rows"][0]["price"] == 0
+    assert norm(row(price=0))["rows"][0]["price"] is None
+    assert norm(option_row(price=-1))["rows"][0]["price"] is None
+
+
+def test_non_option_rows_keep_their_keys():
+    # オプションでない行は #364 の鍵の集合のまま（AI が option を埋めても足さない）
+    keys = {"symbol", "action", "side", "time", "price", "quantity", "fees", "feesTotal", "pnl", "pnlCurrency",
+            "orderType", "form"}
+    for form in ("fill", "round_trip"):
+        r = norm(row(form=form, option=opt()))["rows"][0]
+        assert set(r) == keys
+    assert set(norm(option_row())["rows"][0]) == keys | {"option"}
+
+
+@pytest.mark.parametrize("bad", [{"option": "P36000"}, {"option": {**opt(), "side": "sell"}},
+                                 {"option": opt(strike="36000")}, {"option": opt(expiry_year=2027.5)}])
+def test_option_wrong_shape_is_bad(bad):
+    with pytest.raises(Bad):
+        check_result(result(row(form="option", **bad)))
+
+
+def test_option_schema_is_the_statement_schema():
+    from statement_read.result import _OPTION_SCHEMA
+
+    items = fill_history.TOOL_INPUT_SCHEMA["properties"]["rows"]["items"]
+    assert items["properties"]["option"] is _OPTION_SCHEMA
+    assert "option" in items["required"]

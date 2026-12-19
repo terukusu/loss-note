@@ -48,6 +48,18 @@
       "style": "not_fills",
       "rows": 0,
       "order_type_column": false
+    },
+    {
+      "file": "f09.png",
+      "style": "ymd",
+      "rows": 8,
+      "order_type_column": false
+    },
+    {
+      "file": "f10.png",
+      "style": "ymd",
+      "rows": 6,
+      "order_type_column": false
     }
   ]
 }

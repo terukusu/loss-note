@@ -7,7 +7,17 @@ import type { ImportState } from '../../ui/src/lib/fill-import-controller';
 import { Link } from '../../ui/src/lib/router';
 import { IMPORT_SUBMIT_ID, RecordImportView } from '../../ui/src/pages/RecordImport';
 import { account, defaultAccount } from './helpers/accounts';
-import { E1, E3, FILL_INSTRUMENTS, type FillSpec, fill } from './helpers/fill-rows';
+import {
+  E1,
+  E3,
+  FILL_INSTRUMENTS,
+  type FillSpec,
+  fill,
+  OPT_E1,
+  OPT_INSTRUMENTS,
+  type OptSpec,
+  optSpec,
+} from './helpers/fill-rows';
 import { closedInfoTip } from './helpers/info-tip';
 
 interface El {
@@ -113,7 +123,10 @@ describe('確かめの画面', () => {
 
   it('記録済みで送らなかった取引があれば 1 行（N5）', () => {
     const tree = view(
-      stateOf(E1, { phase: 'saved', saved: { saved: 1, failed: 0, recorded: 2, nextHref: null } }),
+      stateOf(E1, {
+        phase: 'saved',
+        saved: { saved: 1, failed: 0, recorded: 2, nextHref: null, failedItems: [] },
+      }),
       { onClose: noop },
     );
     expect(text(tree)).toContain('2 件は記録済みのため保存しませんでした');
@@ -215,27 +228,76 @@ describe('確かめの画面', () => {
 });
 
 describe('保存の後（AC-14）', () => {
-  it('［答えを入れる］ は列の先頭へ・できなかった件があれば ［もう一度］', () => {
+  it('［答えを入れる］ は列の先頭へ（保存できた件だけのとき主のボタン）', () => {
     const opened: string[] = [];
     const tree = view(
       stateOf(E1, {
         phase: 'saved',
-        saved: { saved: 2, failed: 1, recorded: 0, nextHref: '/trades/t1/answer' },
+        saved: {
+          saved: 2,
+          failed: 0,
+          recorded: 0,
+          nextHref: '/trades/t1/answer',
+          failedItems: [],
+        },
       }),
       { onAnswer: (h: string) => opened.push(h), onClose: noop },
     );
     expect(text(tree)).toContain('2 件を振り返り待ちで保存しました');
-    expect(text(tree)).toContain('1 件を保存できませんでした');
-    expect(text(tree)).toContain('もう一度');
     const answer = submit(tree);
     expect(text(answer)).toBe('答えを入れる');
     (answer.props.onClick as () => void)();
     expect(opened).toEqual(['/trades/t1/answer']);
   });
 
+  it('できなかった件があれば、その取引の行と下の帯の主の ［もう一度（N 件）］・2 番目の ［答えを入れる］（#377 のデザインレビュー 8）', () => {
+    const opened: string[] = [];
+    let retried = 0;
+    const base = stateOf(E1);
+    const failedItem = base.model?.candidates[0];
+    const tree = view(
+      {
+        ...base,
+        phase: 'saved',
+        saved: {
+          saved: 2,
+          failed: 1,
+          recorded: 0,
+          nextHref: '/trades/t1/answer',
+          failedItems: failedItem ? [failedItem] : [],
+        },
+      },
+      {
+        onAnswer: (h: string) => opened.push(h),
+        onClose: noop,
+        onSubmit: () => {
+          retried++;
+        },
+      },
+    );
+    expect(text(tree)).toContain('1 件を保存できませんでした');
+    const failedList = all(tree, (e) => e.props.class === 'fimport__failed')[0] as El;
+    expect(all(failedList.children, (e) => e.props.class === 'fimport__name').map(text)).toEqual([
+      '先物A · L',
+    ]);
+    expect(all(failedList.children, (e) => e.type === 'input')).toEqual([]);
+    const retry = submit(tree);
+    expect(text(retry)).toBe('もう一度（1 件）');
+    (retry.props.onClick as () => void)();
+    expect(retried).toBe(1);
+    const bar = all(tree, (e) => String(e.props.class).includes('fimport__savedbar'))[0] as El;
+    const buttons = all(bar.children, (e) => e.type === 'button');
+    expect(buttons.map(text)).toEqual(['もう一度（1 件）', '答えを入れる']);
+    ((buttons[1] as El).props.onClick as () => void)();
+    expect(opened).toEqual(['/trades/t1/answer']);
+  });
+
   it('答えられる件が無ければ ［閉じる］ だけ', () => {
     const tree = view(
-      stateOf(E1, { phase: 'saved', saved: { saved: 1, failed: 0, recorded: 0, nextHref: null } }),
+      stateOf(E1, {
+        phase: 'saved',
+        saved: { saved: 1, failed: 0, recorded: 0, nextHref: null, failedItems: [] },
+      }),
       { onClose: noop },
     );
     expect(all(tree, (e) => e.props.id === IMPORT_SUBMIT_ID)).toHaveLength(0);
@@ -249,5 +311,187 @@ describe('選ぶ画面', () => {
     const file = all(tree, (e) => e.type === 'input' && e.props.type === 'file')[0];
     expect(file?.props.multiple).toBe(true);
     expect(text(tree)).toContain('AI の提供元（Anthropic）に送って読み取り、保存しません');
+  });
+});
+
+// ── オプションのポジション（#377 の R7・AC-6）。値はすべて架空 ──
+describe('オプションのポジションの行と足のシート', () => {
+  const E2: readonly OptSpec[] = [
+    ...OPT_E1,
+    { at: '2026-12-05 11:00', kind: 'openSell', pc: 'call', strike: 38000, qty: 1, price: 80 },
+    { at: '2026-12-10 14:00', kind: 'closeBuy', pc: 'call', strike: 38000, qty: 1, price: 30 },
+  ];
+  function optState(specs: readonly (OptSpec | FillSpec)[]): ImportState {
+    const model = buildImport({
+      images: [{ rows: specs.map((r) => fill('strike' in r ? optSpec(r) : r)) }],
+      zone: 'jst',
+      instruments: OPT_INSTRUMENTS,
+      accounts: ACC,
+      accountId: 'default',
+      saved: [],
+    });
+    return { ...stateOf(E1), instruments: OPT_INSTRUMENTS, model };
+  }
+
+  it('先物の取引とポジションを決済の順に並べ、ポジションは「足 N」・向きと原資産の価格を出さない・足のボタンは選ぶ行の外', () => {
+    const tree = view(optState([...E1, ...E2]));
+    const checks = all(tree, (e) => e.type === 'input' && e.props.type === 'checkbox');
+    expect(checks.map((c) => c.props['aria-label'])).toEqual([
+      '先物A L 12/01 11:00 決済を取り込む',
+      'XYZオプション 足 3 12/10 14:00 決済を取り込む',
+    ]);
+    expect(text(submit(tree))).toBe('取り込む（2 件）');
+    const desc = all(tree, (e) => e.props.id === checks[1]?.props['aria-describedby'])[0] as El;
+    expect(text(desc)).toBe('エントリー 12/01 10:00 → 決済 12/10 14:00 · 損益 +110,000円');
+    const legs = all(tree, (e) => e.type === 'button' && e.props.class === 'fimport__legs');
+    expect(legs).toHaveLength(1);
+    expect(text(legs[0] as El)).toBe('足 3 本');
+    // 題は銘柄の名前だけ（足の本数はメタの行の末尾のボタン。#377 のデザインレビュー 3）
+    expect(all(tree, (e) => e.props.class === 'fimport__name').map(text)).toEqual([
+      '先物A · L',
+      'XYZオプション',
+    ]);
+    expect(all(tree, (e) => String(e.props.class).includes('fimport__possub')).map(text)).toEqual([
+      '12/01 10:00 → 12/10 14:00',
+    ]);
+    expect(legs[0]?.props['aria-label']).toBe('XYZオプション の足 3 本を見る');
+    // ボタンは label の外（当たりを分ける）
+    const labels = all(
+      tree,
+      (e) => e.type === 'label' && String(e.props.class).startsWith('fimport__row'),
+    );
+    expect(
+      labels.some((l) => all(l.children, (e) => e.props.class === 'fimport__legs').length > 0),
+    ).toBe(false);
+    expect(text(tree)).not.toMatch(/XYZオプション · [LS]/);
+  });
+
+  it('足を押すと足の一覧のシート: 足の 2 行・足ごとの ［別のポジションにする］・入れる先が無ければ帯なし', () => {
+    let split: [string, string] | null = null;
+    const state = optState(E2);
+    const id = state.model?.positions[0]?.id as string;
+    const tree = view(state, {
+      legsOpen: id,
+      onSplit: (a: string, b: string) => {
+        split = [a, b];
+      },
+    });
+    const sheet = all(
+      tree,
+      (e) => e.type === 'dialog' && e.props.id === 'import-legs-sheet',
+    )[0] as El;
+    expect(text(all(sheet.children, (e) => e.type === 'h2')[0] as El)).toBe('足（3 本）');
+    expect(
+      all(sheet.children, (e) => String(e.props.class).split(' ').includes('fimport__leghead')).map(
+        text,
+      ),
+    ).toEqual([
+      '売り 2 · P 36,000 · 2027-01',
+      '買い 2 · P 35,000 · 2027-01',
+      '売り 1 · C 38,000 · 2027-01',
+    ]);
+    expect(
+      all(sheet.children, (e) => String(e.props.class).split(' ').includes('fimport__legsub')).map(
+        text,
+      ),
+    ).toEqual([
+      '12/01 10:00 → 12/10 14:00 · 120 → 50',
+      '12/01 10:00 → 12/10 14:00 · 60 → 20',
+      '12/05 11:00 → 12/10 14:00 · 80 → 30',
+    ]);
+    // 題の下にどのポジションか
+    expect(
+      text(all(sheet.children, (e) => String(e.props.class).includes('fimport__legpos'))[0] as El),
+    ).toBe('XYZオプション · 12/01 10:00 → 12/10 14:00');
+    // ［分ける］ は 2 本目から（先頭の足には出さない）
+    const buttons = all(sheet.children, (e) => e.type === 'button' && text(e) === '分ける');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1]?.props['aria-label']).toBe(
+      '売り 1 · C 38,000 · 2027-01 · 80 → 30 の足を別のポジションに分ける',
+    );
+    ((buttons[1] as El).props.onClick as () => void)();
+    expect(split).toEqual([id, state.model?.positions[0]?.view.legs[2]?.key]);
+    expect(all(sheet.children, (e) => e.props.class === 'fimport__legactions')).toEqual([]);
+    // 知らせの領域は空のまま置いてある（role=status）
+    const status = all(sheet.children, (e) => e.props.role === 'status');
+    expect(status.map(text)).toEqual(['']);
+  });
+
+  it('分けた後: 知らせの 1 行と ［元に戻す］（開いているポジションの操作だけ）', () => {
+    const state = optState(E2);
+    const id = state.model?.positions[0]?.id as string;
+    let undone = 0;
+    const tree = view(
+      { ...state, lastEdit: { kind: 'split', position: id, legs: 1 } },
+      {
+        legsOpen: id,
+        onUndoEdit: () => {
+          undone++;
+        },
+      },
+    );
+    const sheet = all(
+      tree,
+      (e) => e.type === 'dialog' && e.props.id === 'import-legs-sheet',
+    )[0] as El;
+    expect(all(sheet.children, (e) => e.props.role === 'status').map(text)).toEqual([
+      '足 1 本を別のポジションにしました',
+    ]);
+    const undo = all(sheet.children, (e) => e.type === 'button' && text(e) === '元に戻す');
+    expect(undo).toHaveLength(1);
+    ((undo[0] as El).props.onClick as () => void)();
+    expect(undone).toBe(1);
+    // ほかのポジションの操作の知らせは出さない
+    const other = view(
+      { ...state, lastEdit: { kind: 'merge', position: 'other', legs: 2 } },
+      { legsOpen: id },
+    );
+    const sheet2 = all(
+      other,
+      (e) => e.type === 'dialog' && e.props.id === 'import-legs-sheet',
+    )[0] as El;
+    expect(all(sheet2.children, (e) => e.type === 'button' && text(e) === '元に戻す')).toEqual([]);
+  });
+
+  it('分けた後: 1 本の側は ［分ける］ なし・元の側の帯に ［次のポジションをこのポジションに入れる］（読み上げに時刻）', () => {
+    const base = optState(E2);
+    const first = base.model?.positions[0];
+    const model = buildImport({
+      images: [{ rows: E2.map((r) => fill(optSpec(r))) }],
+      zone: 'jst',
+      instruments: OPT_INSTRUMENTS,
+      accounts: ACC,
+      accountId: 'default',
+      saved: [],
+      edits: [
+        { kind: 'split', position: first?.id as string, leg: first?.view.legs[2]?.key as string },
+      ],
+    });
+    const state = { ...base, model };
+    let merged: string | null = null;
+    const tree = view(state, {
+      legsOpen: first?.id,
+      onMerge: (x: string) => {
+        merged = x;
+      },
+    });
+    const band = all(tree, (e) => e.props.class === 'fimport__legactions')[0] as El;
+    const btn = all(band.children, (e) => e.type === 'button')[0] as El;
+    expect(text(btn)).toBe('このポジションに入れる');
+    expect(
+      text(all(band.children, (e) => String(e.props.class).includes('fimport__legnext'))[0] as El),
+    ).toBe('次のポジション 12/05 11:00 · 足 1');
+    expect(btn.props['aria-label']).toBe(
+      '12/05 11:00 にエントリーした次のポジションをこのポジションに入れる',
+    );
+    (btn.props.onClick as () => void)();
+    expect(merged).toBe(first?.id);
+    const child = model.positions[1]?.id as string;
+    const one = view(state, { legsOpen: child });
+    const sheet = all(
+      one,
+      (e) => e.type === 'dialog' && e.props.id === 'import-legs-sheet',
+    )[0] as El;
+    expect(all(sheet.children, (e) => e.type === 'button' && text(e) === '分ける')).toEqual([]);
   });
 });

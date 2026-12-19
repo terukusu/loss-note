@@ -14,6 +14,9 @@
 - f06: 1 行に建値と決済値の両方がある行（決済明細の形）が混ざる
 - f07: 31 行以上（上から 30 行だけを返し truncated）
 - f08: 約定の履歴でない画像（口座の残高の表）
+- f09: オプションのポジション（#377。売りと買いの 2 本を同じ分に建て、別の日に調整の足を足し、同じ日に決済）と先物の行が
+  混ざる。銘柄の欄は「架空指数A 2027年01月限 P 36000」の形
+- f10: 年の無い限月（「1月限」。12 月に建てた 1 月限 = 翌年）・同じ分のロール（決済と新規が同じ時刻）・決済値 0 の行
 
 正解の行は送り口の検査済みの形（``fill_history.check_result`` の出力と同じ鍵の名前）で持つ。値は書かれたまま。
 """
@@ -25,6 +28,20 @@ from .synthetic import Layout
 TITLE = "約定の履歴（合成・架空の値）"
 ISSUER = "架空証券 X"
 SCORED = ("symbol", "action", "side_written", "time", "time_zone", "price", "qty", "pnl", "order_type", "form")
+# オプションの行だけの欄（#377。正解に option がある行だけ数える。限月は「YYYY-MM」に直して比べる
+# = score.py の OPTION_FIELDS と同じ考え）
+OPTION_SCORED = ("option_underlying", "option_expiry", "option_put_call", "option_strike")
+
+
+@dataclass(frozen=True)
+class Opt:
+    """オプションの行の欄（書かれたまま。year は書かれていなければ None）"""
+
+    underlying: str
+    year: int | None
+    month: int
+    put_call: str  # put / call
+    strike: str
 
 
 @dataclass(frozen=True)
@@ -42,6 +59,7 @@ class Fill:
     order_type: str = "unknown"
     form: str = "fill"
     entry_price: str | None = None  # round_trip の建値（描くだけ）
+    option: Opt | None = None  # form = option の行の欄（#377）
 
 
 @dataclass(frozen=True)
@@ -75,6 +93,14 @@ def _many(n: int) -> tuple[Fill, ...]:
     return tuple(out)
 
 
+def _o(underlying, year, month, pc, strike, action, side, time, price, qty, pnl=None, **kw) -> Fill:
+    """オプションの約定の 1 行（銘柄の欄は原資産・限月・P / C・行使価格を書いた形）"""
+    when = f"{year}年{month:02d}月限" if year is not None else f"{month}月限"
+    symbol = f"{underlying} {when} {'P' if pc == 'put' else 'C'} {strike}"
+    return Fill(symbol, action, side, time, price, qty, pnl, form="option",
+                option=Opt(underlying, year, month, pc, strike), **kw)
+
+
 CASES: tuple[FillCase, ...] = (
     FillCase("f01.png", "ymd", (
         _f("架空先物A", "open", "buy", "2026-11-04T09:12", "38250", "2", fees=("110",)),
@@ -103,9 +129,9 @@ CASES: tuple[FillCase, ...] = (
         _f("架空指数C", "close", "buy", "2026-11-13T22:40", "44,180.5", "2", pnl="35,850", order_type="market"),
     ), order_type_column=True),
     FillCase("f05.png", "ymd", (
-        _f("架空指数A 12月限 P 37000", "open", "buy", "2026-11-17T09:05", "120", "1", form="option"),
+        _o("架空指数A", None, 12, "put", "37000", "open", "buy", "2026-11-17T09:05", "120", "1"),
         _f("架空先物A", "open", "buy", "2026-11-17T09:30", "38300", "1"),
-        _f("架空指数A 12月限 P 37000", "close", "sell", "2026-11-17T11:00", "95", "1", pnl="-25000", form="option"),
+        _o("架空指数A", None, 12, "put", "37000", "close", "sell", "2026-11-17T11:00", "95", "1", pnl="-25000"),
         _f("架空先物A", "close", "sell", "2026-11-17T11:15", "38360", "1", pnl="6000"),
     )),
     FillCase("f06.png", "ymd", (
@@ -116,6 +142,27 @@ CASES: tuple[FillCase, ...] = (
     )),
     FillCase("f07.png", "ymd", _many(32)),
     FillCase("f08.png", "not_fills", ()),
+    FillCase("f09.png", "ymd", (
+        _o("架空指数A", 2027, 1, "put", "36000", "open", "sell", "2026-12-01T10:00", "120", "2", fees=("250",)),
+        _o("架空指数A", 2027, 1, "put", "35000", "open", "buy", "2026-12-01T10:00", "60", "2", fees=("250",)),
+        _f("架空先物A", "open", "buy", "2026-12-02T09:15", "38100", "1", fees=("110",)),
+        _f("架空先物A", "close", "sell", "2026-12-02T13:40", "38160", "1", pnl="6000", fees=("110",)),
+        _o("架空指数A", 2027, 1, "call", "38000", "open", "sell", "2026-12-05T11:00", "80", "1", fees=("125",)),
+        _o("架空指数A", 2027, 1, "put", "36000", "close", "buy", "2026-12-10T14:00", "50", "2", pnl="140000",
+           fees=("250",)),
+        _o("架空指数A", 2027, 1, "put", "35000", "close", "sell", "2026-12-10T14:00", "20", "2", pnl="-80000",
+           fees=("250",)),
+        _o("架空指数A", 2027, 1, "call", "38000", "close", "buy", "2026-12-10T14:00", "30", "1", pnl="50000",
+           fees=("125",)),
+    )),
+    FillCase("f10.png", "ymd", (
+        _o("架空指数A", None, 1, "put", "35500", "open", "sell", "2026-12-14T09:30", "90", "1"),
+        _o("架空指数A", None, 1, "put", "35500", "close", "buy", "2026-12-28T10:00", "40", "1", pnl="50000"),
+        _o("架空指数A", None, 2, "put", "35000", "open", "sell", "2026-12-28T10:00", "85", "1"),
+        _o("架空指数A", None, 2, "call", "39500", "open", "buy", "2026-12-28T10:00", "5", "1"),
+        _o("架空指数A", None, 2, "call", "39500", "close", "sell", "2027-01-20T14:10", "0", "1", pnl="-5000"),
+        _o("架空指数A", None, 2, "put", "35000", "close", "buy", "2027-01-20T14:10", "25", "1", pnl="60000"),
+    )),
 )
 
 
@@ -127,8 +174,19 @@ def _num(s: str | None):
     return float(v) if "." in v else int(v)
 
 
-def answer_row(f: Fill, style: str) -> dict:
+def answer_option(o: Opt) -> dict:
+    """オプションの行の正解（送り口の検査済みの形 = ``result.check_option`` の出力と同じ鍵。値は書かれたまま）"""
     return {
+        "underlying": o.underlying,
+        "expiry_year": o.year,
+        "expiry_month": o.month,
+        "put_call": o.put_call,
+        "strike": _num(o.strike),
+    }
+
+
+def answer_row(f: Fill, style: str) -> dict:
+    out = {
         "symbol": f.symbol,
         "action": f.action,
         "side_written": f.side_written,
@@ -140,6 +198,9 @@ def answer_row(f: Fill, style: str) -> dict:
         "order_type": f.order_type,
         "form": f.form,
     }
+    if f.option is not None:
+        out["option"] = answer_option(f.option)
+    return out
 
 
 def answers() -> dict:

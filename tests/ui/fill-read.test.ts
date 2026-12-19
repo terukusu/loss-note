@@ -1,7 +1,7 @@
 // 約定の履歴の読み取りの応答の検査（ui/src/lib/fill-read.ts。Issue #364）。値はすべて架空
 import { describe, expect, it } from 'vitest';
 import { fillFailureOf, parseFillRead } from '../../ui/src/lib/fill-read';
-import { E1, fillJson } from './helpers/fill-rows';
+import { E1, fillJson, OPT_E1, optSpec } from './helpers/fill-rows';
 
 const body = (rows: unknown[], extra: Record<string, unknown> = {}) => ({
   kind: 'fills',
@@ -60,6 +60,50 @@ describe('parseFillRead', () => {
       orderType: 'unknown',
       form: 'fill',
     });
+  });
+
+  it('オプションの約定の行は option を写す・価格 0 を受ける・オプションでない行は option を持たない（#377 の AC-1）', () => {
+    const json = fillJson(optSpec(OPT_E1[2] as never));
+    const r = parseFillRead(body([{ ...json, price: 0 }, fillJson(E1[0] as never)]));
+    expect(r?.rows[0]?.form).toBe('option');
+    expect(r?.rows[0]?.price).toBe(0);
+    expect(r?.rows[0]?.option).toEqual({
+      underlying: 'XYZ',
+      expiry: '2027-01',
+      expiryYearInferred: false,
+      putCall: 'put',
+      strike: 36000,
+    });
+    expect(r?.rows[1]).not.toHaveProperty('option');
+    // 型違い・範囲の外は null（印は限月が読めたときだけ）・欄の無いオプションの行はすべて null
+    const bad = parseFillRead(
+      body([
+        {
+          ...json,
+          option: {
+            underlying: 1,
+            expiry: '2027-13',
+            expiryYearInferred: true,
+            putCall: 'P',
+            strike: -1,
+          },
+        },
+        { ...json, option: undefined },
+        { ...fillJson(E1[0] as never), price: 0, option: json.option },
+      ]),
+    );
+    const nulls = {
+      underlying: null,
+      expiry: null,
+      expiryYearInferred: false,
+      putCall: null,
+      strike: null,
+    };
+    expect(bad?.rows[0]?.option).toEqual(nulls);
+    expect(bad?.rows[1]?.option).toEqual(nulls);
+    // オプションでない行は価格 0 を捨て、option を写さない
+    expect(bad?.rows[2]?.price).toBeNull();
+    expect(bad?.rows[2]).not.toHaveProperty('option');
   });
 
   it('形の外れた応答は null（kind・rows・31 行・行が object でない）', () => {

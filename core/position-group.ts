@@ -5,7 +5,15 @@
 import { CALM, type EmotionTagId, normalizeEmotions } from './emotion-tags';
 import { type Judgment, judge, REASON_ORDER, type Reason } from './judge';
 import { isOverRisk, oneRYen, pnlYen, rMultiple } from './pnl';
-import { accountCurrencyOf, accountIdOf, type StoredTrade, toTradeInput } from './record';
+import {
+  type AnsweredTrade,
+  accountCurrencyOf,
+  accountIdOf,
+  isAnswered,
+  isPendingReview,
+  type StoredTrade,
+  toTradeInput,
+} from './record';
 import { normalizeReflection, type Reflection } from './reflection';
 import { type BreachKind, breachKindsOf, type ReviewItem } from './review';
 import {
@@ -26,6 +34,12 @@ export type MemberRole = 'main' | 'hedge';
 /** 計算に使う取引の欄（保存した取引のうち） */
 export type GroupTrade = Pick<
   StoredTrade,
+  'id' | 'createdAt' | 'record' | 'snapshot' | 'emotionTags' | 'reflection'
+>;
+
+/** 計算に使う答えのある取引（振り返り待ちでない。#363） */
+type AnsweredGroupTrade = Pick<
+  AnsweredTrade,
   'id' | 'createdAt' | 'record' | 'snapshot' | 'emotionTags' | 'reflection'
 >;
 
@@ -68,7 +82,9 @@ export type GroupProblem =
   | 'noHedge'
   | 'mainSideMixed'
   | 'hedgeSameSide'
-  | 'hasLegs';
+  | 'hasLegs'
+  /** メンバーに振り返り待ちの取引がある（#363。API は 409 で結ばせない。判定は本玉の LC で決まる） */
+  | 'pendingMember';
 
 /** 決済の部分（5.8 の 2）: 量・価格・時刻・注文の種類 */
 export interface GroupExitPart {
@@ -146,7 +162,7 @@ export type GroupEvaluation =
     };
 
 interface Resolved {
-  readonly trade: GroupTrade;
+  readonly trade: AnsweredGroupTrade;
   readonly role: MemberRole;
   readonly input: TradeInput;
   /** 乗数（snapshot） */
@@ -177,6 +193,9 @@ export function groupProblems(members: readonly GroupMember[]): GroupProblem[] {
     add('hedgeSameSide');
   }
   if (members.some((m) => m.trade?.record.legs !== undefined)) add('hasLegs');
+  if (members.some((m) => m.trade !== undefined && isPendingReview(m.trade.record))) {
+    add('pendingMember');
+  }
   return problems;
 }
 
@@ -501,7 +520,7 @@ export function evaluatePositionGroup(group: PositionGroupInput): GroupEvaluatio
   if (problems.length > 0) return { ok: false, problems };
 
   const resolved: Resolved[] = group.members.flatMap((m) =>
-    m.trade === undefined
+    m.trade === undefined || !isAnswered(m.trade)
       ? []
       : [
           {

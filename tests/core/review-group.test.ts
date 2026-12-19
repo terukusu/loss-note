@@ -2,14 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateTrade } from '../../core/evaluate';
 import type { GroupMember } from '../../core/position-group';
-import { type StoredTrade, toTradeInput } from '../../core/record';
+import { type AnsweredTrade, toTradeInput } from '../../core/record';
 import { type ReviewItem, reviewPeriod } from '../../core/review';
 import { groupTrades, type StoredPositionGroup } from '../../core/review-group';
 import { FIX, hedge, MIN, MON, main, tradeOf } from './helpers/group-builder';
 
 /** まとまりのメンバー → 保存した取引の形（版・更新の時刻を足す） */
-const stored = (m: GroupMember): StoredTrade =>
-  ({ schemaVersion: 1, updatedAt: m.trade?.createdAt ?? 0, ...m.trade }) as StoredTrade;
+const stored = (m: GroupMember): AnsweredTrade =>
+  ({ schemaVersion: 1, updatedAt: m.trade?.createdAt ?? 0, ...m.trade }) as AnsweredTrade;
 
 const groupOf = (
   id: string,
@@ -25,7 +25,7 @@ const groupOf = (
 });
 
 /** 単独の取引の集計の 1 件（画面の reviewItemOf と同じ写し方） */
-function itemOf(t: StoredTrade): ReviewItem {
+function itemOf(t: AnsweredTrade): ReviewItem {
   const ev = evaluateTrade(toTradeInput(t));
   return {
     id: t.id,
@@ -186,7 +186,7 @@ describe('groupTrades の性質', () => {
     const r = rng(2680);
     for (let n = 0; n < 60; n++) {
       const pairs = 1 + Math.floor(r() * 4);
-      const trades: StoredTrade[] = [];
+      const trades: AnsweredTrade[] = [];
       const groups: StoredPositionGroup[] = [];
       for (let k = 0; k < pairs; k++) {
         const f = main({ exitPrice: 37_500 + Math.round(r() * 1_500) }, `f${k}`);

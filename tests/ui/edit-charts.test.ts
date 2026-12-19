@@ -1,7 +1,7 @@
 // 編集の画面のチャートの変更と付属のチャート（Issue #89 の例 1〜11・AC-1〜AC-8・AC-10）。
 // 偽の記録の API（PUT の multipart・チャートの読み戻し・時間足の読み取りの台本）と偽の描き直しで流す。画像・値はすべて架空
 import { describe, expect, it } from 'vitest';
-import type { StoredTrade } from '../../core/record';
+import type { AnsweredTrade } from '../../core/record';
 import { CHART_READ_MARK } from '../../ui/src/lib/chart-read';
 import {
   CHART_MSG,
@@ -29,19 +29,19 @@ import { E2, L1, pngHead, stored, US30 } from './helpers/trade-examples';
 
 const PNG = { contentType: 'image/png' as const, size: 120 };
 /** G1: L1（A・−1.0R）に エントリー時・決済時とも 4 時間足のチャート */
-const G1: StoredTrade = stored(
+const G1: AnsweredTrade = stored(
   'g1',
   { ...L1.record, entryChartTimeframe: '4h', exitChartTimeframe: '4h' },
   { charts: { entry: PNG, exit: PNG } },
 );
 /** G2: L1 に エントリー時 4 時間足・決済時 日足のチャート（時間足を変えた・チャートから → B） */
-const G2: StoredTrade = stored(
+const G2: AnsweredTrade = stored(
   'g2',
   { ...L1.record, entryChartTimeframe: '4h', exitChartTimeframe: '1d' },
   { charts: { entry: PNG, exit: PNG } },
 );
 /** G3: L1 に付属のチャート 1 枚（日足・一言） */
-const G3: StoredTrade = stored(
+const G3: AnsweredTrade = stored(
   'g3',
   {
     ...L1.record,
@@ -56,11 +56,11 @@ const tf = (timeframe: string | null): ReadScript => ({
   status: 200,
   body: { kind: 'chart', timeframe },
 });
-const chartData = (t: StoredTrade) =>
+const chartData = (t: AnsweredTrade) =>
   Object.fromEntries(Object.keys(t.charts ?? {}).map((s) => [`${t.id}-${s}`, pngHead(1200, 800)]));
 
 async function opened(
-  t: StoredTrade,
+  t: AnsweredTrade,
   chartReads: readonly ReadScript[] = [],
   fail?: Record<string, number>,
   prepare: () => Promise<PrepareResult> = async () => ({
@@ -163,7 +163,7 @@ describe('編集の画面のチャート（Issue #89）', () => {
     await c.save();
     const put = writes(fake)[0];
     expect(put?.parts).toEqual(['record', 'removeChart']);
-    const saved = fake.trades.find((t) => t.id === 'g2') as StoredTrade;
+    const saved = fake.trades.find((t) => t.id === 'g2') as AnsweredTrade;
     expect(saved.charts).toEqual({ entry: PNG });
     expect(saved.record.exitChartTimeframe).toBeUndefined();
   });
@@ -178,7 +178,7 @@ describe('編集の画面のチャート（Issue #89）', () => {
     const body = writes(fake)[0]?.body as Record<string, unknown>;
     expect(body.exitChartTimeframe).toBe('1h');
     expect(body.entryChartTimeframe).toBeUndefined();
-    const saved = fake.trades.find((t) => t.id === 'e2') as StoredTrade;
+    const saved = fake.trades.find((t) => t.id === 'e2') as AnsweredTrade;
     expect(Object.keys(saved.charts ?? {})).toEqual(['exit']);
   });
 
@@ -568,7 +568,7 @@ describe('再レビュー後の修正（Issue #89 R1〜R5・デザインの再�
 
 /** 付属 5 枚（一言つき）の取引（#89 の 3 回目の再レビュー N1） */
 const SLOTS5 = ['x1', 'x2', 'x3', 'x4', 'x5'] as const;
-const FIVE_NOTES: StoredTrade = stored(
+const FIVE_NOTES: AnsweredTrade = stored(
   'g6',
   { ...L1.record, extraCharts: SLOTS5.map((s) => ({ slot: s, note: `資料 ${s}` })) },
   { charts: Object.fromEntries(SLOTS5.map((s) => [s, PNG])) },

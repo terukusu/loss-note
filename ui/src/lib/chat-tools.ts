@@ -278,12 +278,14 @@ export function periodOut(p: PeriodInput, range: ExitRangeOf): PeriodOut {
   };
 }
 
-function unitsOf(data: RangeData, env: ToolEnv, range: ExitRangeOf) {
+/** 期間の単位。振り返り待ち（#363）は集計（review_period）から外し、find_trades だけ一覧と同じに残す（pending: 'keep'） */
+function unitsOf(data: RangeData, env: ToolEnv, range: ExitRangeOf, pending?: 'keep') {
   return reviewUnits(data.trades, {
     hidden: env.hidden,
     range,
     groups: data.groups,
     groupMembers: data.groupMembers,
+    ...(pending === undefined ? {} : { pending }),
   });
 }
 
@@ -478,7 +480,7 @@ export function findTradesResult(
 ): FindTradesResult {
   const includeImports = p.include_imports === true;
   // 並びは一覧と同じ（まとまりの無い応答の単位は入力の順なので並べ直す）
-  const units = [...unitsOf(data, env, range)].sort(newestFirst);
+  const units = [...unitsOf(data, env, range, 'keep')].sort(newestFirst);
   const items = insightUnitItems(units);
   const want = p.instrument === undefined ? null : nameKey(p.instrument);
   const texts = want === null ? null : instrumentTexts(env.instruments);

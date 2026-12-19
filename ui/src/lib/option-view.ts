@@ -9,7 +9,7 @@ import type { OneRSource, OptionMaxLoss, PositionDirection } from '../../../core
 import { legPnlPrice } from '../../../core/option';
 import type { EntryGreeksFailure, GreekDirection } from '../../../core/option-greeks';
 import type { StoredTrade } from '../../../core/record';
-import { toTradeInput } from '../../../core/record';
+import { accountCurrencyOf } from '../../../core/record';
 import type { Leg, Side } from '../../../core/trade';
 import { formatAmount, formatMoney, formatPlain, formatPrice } from './format';
 import { LEG_SIDE_LABEL } from './legs-form';
@@ -108,14 +108,15 @@ export interface LegRowView {
 export function legRows(t: Pick<StoredTrade, 'record' | 'snapshot'>): readonly LegRowView[] {
   const legs = t.record.legs;
   if (legs === undefined) return [];
-  const input = toTradeInput(t);
-  const fx = input.instrument.priceInAccountCurrency ? 1 : input.exit?.fxRate;
+  // 為替と乗数は snapshot と事実の欄から（toTradeInput と同じ規則。振り返り待ちも同じに出す。#363）
+  const s = t.snapshot;
+  const sameCurrency =
+    s.instrument.priceCurrency !== null && s.instrument.priceCurrency === accountCurrencyOf(s);
+  const fx = sameCurrency ? 1 : t.record.exit.fxRate;
+  const multiplier = s.instrument.multiplier;
   const currency = t.snapshot.accountCurrency ?? 'JPY';
   return legs.map((l: Leg) => {
-    const pnl =
-      fx === undefined
-        ? '—'
-        : formatMoney(legPnlPrice(l, input.instrument.multiplier) * fx, currency);
+    const pnl = fx === undefined ? '—' : formatMoney(legPnlPrice(l, multiplier) * fx, currency);
     const side = LEG_SIDE_LABEL[l.side];
     const quantity = formatPlain(l.quantity);
     const strike = formatPrice(l.strike);

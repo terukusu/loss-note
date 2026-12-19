@@ -1,7 +1,7 @@
 // 記録する・直す画面のオプションのポジションの読み（#117。設計書 4.7・5.7・7.6・C47・C49・C50）と見せ方（option-view）。
 // 値・名前はすべて架空（架空の指数 XYZ のオプション・乗数 1,000・円の口座）
 import { describe, expect, it } from 'vitest';
-import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../core/record';
+import type { AccountRecord, AnsweredTrade, InstrumentRecord } from '../../core/record';
 import { draftFromStored, editContext, mergeEdit } from '../../ui/src/lib/edit-form';
 import { EMPTY_LEG, type LegDraft } from '../../ui/src/lib/legs-form';
 import {
@@ -333,7 +333,7 @@ describe('LC での損失の見込み（AC-8・K15・オーナーの決定 2026-
 });
 
 describe('直す画面（AC-9・KEEP-3）', () => {
-  const stored = (d: Draft): StoredTrade => {
+  const stored = (d: Draft): AnsweredTrade => {
     const r = readDraft(d, ctx());
     if (!r.body) throw new Error('本文が無い');
     return {
@@ -384,7 +384,7 @@ describe('直す画面（AC-9・KEEP-3）', () => {
     expect(merged.legs?.[1]?.exit.price).toBe(20);
   });
   it('足の無い前からのオプションの取引は足を読まない（今の形のまま。KEEP-3）', () => {
-    const legacy: StoredTrade = {
+    const legacy: AnsweredTrade = {
       ...stored(nakedWin),
       schemaVersion: 1,
       record: {
@@ -418,7 +418,7 @@ describe('直す画面（AC-9・KEEP-3）', () => {
 });
 
 describe('詳細と一覧（AC-10・AC-11）', () => {
-  const t: StoredTrade = {
+  const t: AnsweredTrade = {
     id: 'T1',
     schemaVersion: 2,
     createdAt: 1,

@@ -2,11 +2,14 @@
 // 共通: 銘柄 US30（価格の通貨 未設定・乗数 1・刻み 1）、円建て、手数料 0、3 つのタップは計画どおり（決めていた / そのまま / そのまま）。
 // 損益（円）は明細の値 = (決済 − イン) × 数量（S は符号が逆）。R = (決済 − イン) / (イン − LC)（S は符号が逆）、
 // 1R = |明細の損益| / |R|、リスク（%）= 1R / 写した資金 × 100（設計書 5.1）
-import type {
-  InstrumentRecord,
-  StoredTrade,
-  TradeRecord,
-  TradeSnapshot,
+import {
+  ANSWER_KEYS,
+  type AnsweredTrade,
+  type InstrumentRecord,
+  type PendingTradeRecord,
+  type StoredTrade,
+  type TradeRecord,
+  type TradeSnapshot,
 } from '../../../core/record';
 import { US30 } from './record-drafts';
 
@@ -50,8 +53,8 @@ const PLANNED_RECORD: TradeRecord = {
 export function stored(
   id: string,
   record: { readonly [K in keyof TradeRecord]?: TradeRecord[K] | undefined },
-  over: Partial<Omit<StoredTrade, 'record'>> = {},
-): StoredTrade {
+  over: Partial<Omit<AnsweredTrade, 'record'>> = {},
+): AnsweredTrade {
   return {
     id,
     schemaVersion: 1,
@@ -144,7 +147,7 @@ export const E2 = stored(
 );
 
 /** H1: 決済の時刻の違う 7 件（1 日ずつ。新しい方から 2 件目が危ない勝ち = L3 の形） */
-export const H1: readonly StoredTrade[] = Array.from({ length: 7 }, (_, i) => {
+export const H1: readonly AnsweredTrade[] = Array.from({ length: 7 }, (_, i) => {
   const time = T_1110 - i * DAY;
   if (i === 1) {
     return stored(`h${i}`, { ...L3.record, exit: { ...L3.record.exit, time } });
@@ -163,4 +166,15 @@ export function pngHead(w: number, h: number, extra = 0): Uint8Array {
   dv.setUint32(20, h);
   for (let i = 0; i < extra; i++) b[33 + i] = (i * 7) & 0xff;
   return b;
+}
+
+/**
+ * 答えのある取引 → 同じ事実の振り返り待ち（#363。答えの欄とエントリーの LC を外し、印 true・版 3）。ID は id（省けば同じ）
+ */
+export function pendingOf(t: StoredTrade, id: string = t.id): StoredTrade {
+  const out: Record<string, unknown> = { ...t.record };
+  for (const k of ANSWER_KEYS) delete out[k];
+  const entries = t.record.entries.map(({ lc: _lc, ...e }) => e);
+  const record = { ...out, entries, pendingReview: true } as unknown as PendingTradeRecord;
+  return { ...t, id, schemaVersion: 3, record };
 }

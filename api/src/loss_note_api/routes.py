@@ -30,6 +30,11 @@
 （決定 7 の (b)。足を知らない画面が足を落とさない）、前からの取引に足を追加する本文を 400 ``legacyTrade``
 にする。チャートの入口は ``legs`` を書き換えない。
 
+振り返り待ち（Issue #363・設計書 C104・ADR-0032）: ``record.pendingReview: true`` の決済済みの取引（答えの欄を
+持たない・``schemaVersion`` 3）。作るのは ``POST /api/trades`` だけ。直しは保存済みを同じトランザクションの中で見て、
+振り返り待ち × 本文 ``true`` = 事実の直し / × ``false`` = 埋める（印を外す）/ × 鍵なし = 409 ``pendingReviewMissing``、
+答えのある取引 × ``true`` = 400 ``reopen``。振り返り待ちの取引は両建てのメンバーにできない（409 ``pendingReview``）。
+
 心理のタグ（Issue #156・設計書 C55・ADR-0022）: 取引の文書の最上位の ``emotionTags``（``record`` の外）。書くのは
 ``PUT /api/trade-emotions`` 本文 ``{tradeIds, tags}`` だけで、集合を置き換える。取引の PUT・チャートの入口は文書を
 ``{**doc, ...}`` で組むのでタグを保つ（前の版の API も同じ作りなので、切り戻してもタグは消えない。版は上げない）。
@@ -104,6 +109,9 @@ STATEMENT_PROFILES_PATH = "/statement-profiles"
 UNKNOWN_SCHEMA_VERSION = "unknownSchemaVersion"
 # 足を持つ取引への legs の無い PUT の 409 の理由（#116。ADR-0020 の決定 7 の (b)）
 LEGS_MISSING = "legsMissing"
+# 振り返り待ちの取引への pendingReview の鍵の無い PUT の 409 の理由（#363・ADR-0032。振り返り待ちを知らない画面が
+# 答えを既定で埋めて保存するのを止める）
+PENDING_REVIEW_MISSING = "pendingReviewMissing"
 # 足を持てる銘柄の商品の形（ADR-0020 の決定 9。原資産 + オプション）
 LEGS_PRODUCT_FORM = "option"
 # 心理のタグの鍵（#156・ADR-0022。取引の文書の最上位 = record の外）
@@ -457,10 +465,20 @@ def make_blueprint(
         record, issues = schema.validate_trade(body)
         if record is None:
             return invalid(issues)
+        # 振り返り待ちの印（#363）: true = 振り返り待ちのまま事実を直す / false = 埋める /
+        # 鍵なし = 振り返り待ちを知らない本文
+        has_pending_key = isinstance(body, dict) and "pendingReview" in body
         chart_docs: dict[str, dict | None] = {slot: charts.chart_doc(data) for slot, data in images.items()}
         chart_docs.update({slot: None for slot in removes})
 
         def mutate(doc: dict, new_instrument: dict | None, new_account: dict | None) -> dict:
+            # 振り返り待ちの状態の移り（#363・ADR-0032）: 保存済みが振り返り待ちなら、鍵の無い本文は 409（振り返り待ちを
+            # 知らない画面が答えを既定で埋めない）。答えのある取引を振り返り待ちに戻す本文は 400（一方向）
+            if doc["record"].get("pendingReview") is True:
+                if not has_pending_key:
+                    raise Conflict(PENDING_REVIEW_MISSING)
+            elif record.get("pendingReview") is True:
+                raise InvalidRecord([{"field": "pendingReview", "kind": "reopen"}])
             # 足を落とさない守り（#116。ADR-0020 の決定 7 の (b)）: 保存済みに足がある取引へ legs の無い
             # 本文（足を知らない画面 = 切り戻した後・古いタブ・今の mergeEdit）は 409。前からの取引（足の
             # 無い取引）に足を追加するのは 400（記録し直す）。どちらも書き込みと同じトランザクションの中で見る
@@ -522,6 +540,8 @@ def make_blueprint(
             # （取引の ID・uid・本文は出さない）
             if e.reason == LEGS_MISSING:
                 log_event(event="trade_legs_missing")
+            elif e.reason == PENDING_REVIEW_MISSING:
+                log_event(event="trade_pending_review_missing")
             return error(409, "conflict", reason=e.reason)
         if doc is None:
             return error(404, "not_found")
@@ -688,9 +708,13 @@ def make_blueprint(
         return value, None
 
     def check_members(members: list[dict], trades: dict[str, dict], group_id: str | None) -> None:
-        # 1 つの取引は 1 つのまとまりにだけ（409）→ 形（足・向き。400）。どちらも書く前に同じトランザクションの中で見る
+        # 1 つの取引は 1 つのまとまりにだけ（409）→ 振り返り待ち（409）→ 形（足・向き。400）。どれも書く前に
+        # 同じトランザクションの中で見る
         if position_groups.in_other_group(members, trades, group_id):
             raise Conflict(position_groups.IN_OTHER_GROUP)
+        # 振り返り待ちの取引はメンバーにできない（#363。まとまりの判定は本玉の LC で決まる）
+        if position_groups.has_pending_member(members, trades):
+            raise Conflict(position_groups.PENDING_REVIEW)
         issues = position_groups.shape_issues(members, trades)
         if issues:
             raise InvalidRecord(issues)

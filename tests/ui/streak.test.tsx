@@ -2,7 +2,7 @@
 // （DOM を使わない）。値はすべて架空
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
-import type { StoredTrade } from '../../core/record';
+import type { AnsweredTrade } from '../../core/record';
 import { StreakSection } from '../../ui/src/components/StreakStrip';
 import { Link } from '../../ui/src/lib/router';
 import { STREAK_TITLE, STREAK_WINDOW, streakModel } from '../../ui/src/lib/streak';
@@ -51,7 +51,7 @@ const hasClass = (c: string) => (e: El) => cls(e).split(' ').includes(c);
 const noop = () => {};
 const NONE = new Set<string>();
 
-const ready = (trades: readonly StoredTrade[]): TradesState => ({
+const ready = (trades: readonly AnsweredTrade[]): TradesState => ({
   phase: 'ready',
   trades,
   instruments: INSTRUMENTS,

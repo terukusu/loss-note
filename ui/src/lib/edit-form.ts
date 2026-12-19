@@ -18,13 +18,14 @@
 //   意味を失うので保たない（keepOriginalFx = false）。損益・手数料・為替の空への戻しは edit-controller
 import type {
   AccountRecord,
+  AnsweredTrade,
   Fee,
   InstrumentRecord,
   StoredTrade,
   TradeRecord,
   TradeSnapshot,
 } from '../../../core/record';
-import { accountIdOf, feesTotalYen } from '../../../core/record';
+import { accountIdOf, feesTotalYen, isPendingReview } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { badgeModel } from './badge';
 import { CHART_SLOTS, CHART_TIMEFRAME_FIELD, type ChartSlot } from './charts';
@@ -51,15 +52,22 @@ import { quietR } from './risky-win';
 export const EDIT_BLOCKED =
   'エントリーが複数（またはエントリーごとの LC）の取引は、まだ編集できません。削除して、もう一度記録することはできます。';
 
-/** 直せない理由（直せるなら null） */
+/**
+ * 振り返り待ち（#363・C104）の取引は編集の画面で直させない（答えの欄を既定で埋めて保存させない。埋める画面は後の Issue の「振り返り待ちを埋める」）
+ */
+export const EDIT_PENDING =
+  '振り返り待ちの取引（LC と 2 つのタップをまだ入れていない取引）は、まだ編集できません。削除はできます。';
+
+/** 直せない理由（直せるなら null）。振り返り待ちはほかの理由より先 */
 export function editBlock(t: Pick<StoredTrade, 'record'>): string | null {
   const r = t.record;
+  if (isPendingReview(r)) return EDIT_PENDING;
   if (r.entries.length > 1 || r.entries[0].lc !== undefined) return EDIT_BLOCKED;
   return null;
 }
 
 /** 保存した取引 → 下書き（記録する画面と同じ形。数は指数表記にしない、時刻は端末の時間帯の分まで） */
-export function draftFromStored(t: StoredTrade, instruments: readonly InstrumentRecord[]): Draft {
+export function draftFromStored(t: AnsweredTrade, instruments: readonly InstrumentRecord[]): Draft {
   const r = t.record;
   const e = r.entries[0];
   const x = r.exit;
@@ -382,7 +390,7 @@ export function editFxOpts(read: DraftReading, ctx: DraftContext, initial: Draft
  * 比較のシート（#131。開いたときの下書きのまま）が同じものを使う
  */
 export function mergedOf(
-  trade: StoredTrade,
+  trade: AnsweredTrade,
   initial: Draft,
   draft: Draft,
   read: DraftReading,

@@ -10,8 +10,10 @@ import type { Grade, Judgment } from '../../../core/judge';
 import { type PositionDirection, positionDirection } from '../../../core/option';
 import {
   type AccountRecord,
+  type AnsweredTrade,
   accountCurrencyOf,
   type InstrumentRecord,
+  isAnswered,
   type StoredTrade,
   toTradeInput,
 } from '../../../core/record';
@@ -71,7 +73,8 @@ export function sideTextOf(
   /** 計算済みの向き（summarize の option.direction。渡せば Δ・ベガを出し直さない） */
   known?: PositionDirection,
 ): string {
-  if (t.record.legs !== undefined) {
+  // 振り返り待ち（#363）は答え（LC）が無いので、向きは保存した L / S
+  if (t.record.legs !== undefined && isAnswered(t)) {
     const d = known ?? positionDirection(toTradeInput(t));
     if (d !== undefined) return form === 'short' ? directionShort(d) : directionText(d);
   }
@@ -254,7 +257,7 @@ export function missingNotes(rows: readonly TradeRow[]): string[] {
 }
 
 /** 時間足を変えたかの表示（申告とチャートの時間足を並べ、判定に使った方に印。文言は reasons.ts と同じ） */
-export function timeframeChangeText(t: StoredTrade, judgment: Judgment | undefined): string {
+export function timeframeChangeText(t: AnsweredTrade, judgment: Judgment | undefined): string {
   const r = t.record;
   const tap = TIMEFRAME_CHANGE_TEXT[r.timeframeChange];
   const a = r.entryChartTimeframe;
@@ -311,7 +314,7 @@ const STOP_ORDER_TEXT = { placed: '置いた', notPlaced: '未設定', unanswere
 const GAP_SLIP_TEXT = { yes: 'はい', no: 'いいえ', unanswered: '' } as const;
 
 /** LC を動かしたかの答え（そのまま / 狭めた / 広げた（99.2）。L / S で同じ言葉。#56） */
-function lcMoveText(t: StoredTrade): string {
+function lcMoveText(t: AnsweredTrade): string {
   const m = t.record.lcMove;
   return m.kind === 'widened'
     ? `${lcMoveLabel(m.kind)}${m.after === undefined ? '' : `（${formatPrice(m.after)}）`}`
@@ -355,6 +358,8 @@ export function isMaxLossTrade(t: Pick<StoredTrade, 'record'>): boolean {
 }
 
 export function tapAnswers(t: StoredTrade, judgment?: Judgment): readonly TapAnswer[] {
+  // 振り返り待ち（#363）は答えが無い（札を出さない。見え方は後の Issue）
+  if (!isAnswered(t)) return [];
   const r = t.record;
   const out: TapAnswer[] = [];
   if (r.lc !== undefined || isMaxLossTrade(t)) {
@@ -417,6 +422,7 @@ export function tapAnswers(t: StoredTrade, judgment?: Judgment): readonly TapAns
  * エントリー時と決済時のチャートと時間足がそろっていなければ null
  */
 export function timeframeNote(t: StoredTrade): string | null {
+  if (!isAnswered(t)) return null;
   const r = t.record;
   const a = r.entryChartTimeframe;
   const b = r.exitChartTimeframe;
@@ -542,10 +548,14 @@ export function recordFields(
   }
   rows.push({ label: '決済の時刻', value: formatDateTime(x.time) });
   if (e.time !== undefined) rows.push({ label: 'エントリーの時刻', value: formatDateTime(e.time) });
-  rows.push({
-    label: legs ? 'LC（原資産）' : 'LC',
-    value: maxLoss ? '最大損失まで' : r.lc === undefined ? 'なし' : formatPrice(r.lc),
-  });
+  // 振り返り待ち（#363）は LC と答えの行を出さない（「なし」「そのまま」と読めないように。見え方は後の Issue）
+  const answered = isAnswered(t) ? t : undefined;
+  if (answered !== undefined) {
+    rows.push({
+      label: legs ? 'LC（原資産）' : 'LC',
+      value: maxLoss ? '最大損失まで' : r.lc === undefined ? 'なし' : formatPrice(r.lc),
+    });
+  }
   if (r.lcLossPlanYen !== undefined) {
     rows.push({ label: 'LC での損失の見込み', value: formatAmount(r.lcLossPlanYen, currency) });
   }
@@ -557,25 +567,28 @@ export function recordFields(
     rows.push({ label: '1R の決め方', value: ONE_R_SOURCE_LABEL[sum.option.oneRSource] });
   }
   if (r.brokenCondition) rows.push({ label: '根拠が崩れる条件', value: r.brokenCondition });
-  if (r.lc !== undefined || maxLoss) {
+  const ar = answered?.record;
+  if (ar !== undefined && (ar.lc !== undefined || maxLoss)) {
     rows.push({
       label: 'LC を入る前に決めていたか',
-      value: LC_DECIDED_TEXT[String(r.lcDecidedBeforeEntry) as 'true' | 'false'],
+      value: LC_DECIDED_TEXT[String(ar.lcDecidedBeforeEntry) as 'true' | 'false'],
     });
   }
-  if (r.lc !== undefined) {
-    rows.push({ label: 'LC を動かしたか', value: lcMoveText(t) });
+  if (answered !== undefined && ar !== undefined && ar.lc !== undefined) {
+    rows.push({ label: 'LC を動かしたか', value: lcMoveText(answered) });
     // 逆指値（置いた / 未設定 / 未回答は「—」。LC の価格のある取引だけ。C56・#165）
     // 取消の取引は「置いた → 取消」の 1 つの値にする（上の行の「取消」と並んで矛盾に見えない。#165 のデザインレビュー 6）
     rows.push({
       label: '逆指値',
       value:
-        r.lcMove.kind === 'cancelled'
+        ar.lcMove.kind === 'cancelled'
           ? `${STOP_ORDER_TEXT.placed} → ${lcMoveLabel('cancelled')}`
-          : STOP_ORDER_TEXT[r.stopOrderPlaced],
+          : STOP_ORDER_TEXT[ar.stopOrderPlaced],
     });
   }
-  rows.push({ label: '時間足を変えたか', value: timeframeChangeText(t, judgment) });
+  if (answered !== undefined) {
+    rows.push({ label: '時間足を変えたか', value: timeframeChangeText(answered, judgment) });
+  }
   if (r.statementPnlYen !== undefined) {
     rows.push({ label: '損益（明細の値）', value: formatMoney(r.statementPnlYen, currency) });
   }
@@ -587,7 +600,7 @@ export function recordFields(
       value: currency === 'JPY' ? `${formatNumber(total)}円` : `${formatNumber(total)} ${currency}`,
     });
   }
-  rows.push({ label: 'LC の根拠', value: LC_BASIS_TEXT[r.lcBasis] });
+  if (answered !== undefined) rows.push({ label: 'LC の根拠', value: LC_BASIS_TEXT[r.lcBasis] });
   rows.push({ label: '決済の理由', value: EXIT_REASON_TEXT[x.reason] });
   if (x.gapSlip !== 'unanswered') {
     rows.push({ label: '窓・滑りでしたか', value: GAP_SLIP_TEXT[x.gapSlip] });

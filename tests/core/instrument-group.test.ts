@@ -8,7 +8,7 @@ import {
   instrumentGroups,
   UNKNOWN_GROUP_LABEL,
 } from '../../core/instrument-group';
-import type { InstrumentRecord, ProductForm, StoredTrade } from '../../core/record';
+import type { AnsweredTrade, InstrumentRecord, ProductForm } from '../../core/record';
 import { toTradeInput } from '../../core/record';
 import { L1, stored } from '../ui/helpers/trade-examples';
 
@@ -119,7 +119,7 @@ describe('AC-2: オプションは先物とまとめず、オプションどう�
 });
 
 /** 取引（銘柄の ID だけを見る） */
-const trade = (id: string, instrumentId: string): StoredTrade =>
+const trade = (id: string, instrumentId: string): AnsweredTrade =>
   stored(id, { instrumentId }, { createdAt: 1_700_000_000_000 });
 
 describe('AC-3: 取引をまとまりに分けた件数', () => {

@@ -7,10 +7,10 @@
 import { describe, expect, it } from 'vitest';
 import type {
   AccountRecord,
+  AnsweredTrade,
   InstrumentBody,
   InstrumentRecord,
   SettingsBody,
-  StoredTrade,
   TradeRecord,
   TradeSnapshot,
 } from '../../core/record';
@@ -70,7 +70,7 @@ const INSTRUMENT: InstrumentRecord = {
 const settings: SettingsBody = { capitalYen: 1_000_000, riskTolerancePct: 1, performanceUnit: 'R' };
 const settingsNow: SettingsBody = { ...settings, capitalYen: 2_000_000 };
 
-function item(name: string, base: StoredTrade, actions: readonly DraftAction[]): Item {
+function item(name: string, base: AnsweredTrade, actions: readonly DraftAction[]): Item {
   const instrument = { ...INSTRUMENT, name: `架空指数${name}` };
   const snapshot: TradeSnapshot = {
     instrument: DEFAULT_INSTRUMENT,
@@ -79,7 +79,7 @@ function item(name: string, base: StoredTrade, actions: readonly DraftAction[]):
     accountCurrency: 'JPY',
   };
   const { charts: _none, ...rest } = base;
-  const trade: StoredTrade = {
+  const trade: AnsweredTrade = {
     ...rest,
     snapshot,
     record: { ...base.record, instrumentId: PLACEHOLDER },
@@ -149,7 +149,7 @@ const asRecord = (a: AccountSpec): AccountRecord =>
 
 function accountScene(
   name: string,
-  base: StoredTrade,
+  base: AnsweredTrade,
   recordedIn: AccountSpec['key'] | null,
   accounts: readonly AccountSpec[],
   accountsNow: readonly AccountSpec[],
@@ -170,7 +170,7 @@ function accountScene(
     instrumentId: PLACEHOLDER,
     ...(recordedIn === null ? {} : { accountId: recordedIn }),
   };
-  const trade: StoredTrade = { ...rest, snapshot, record: original };
+  const trade: AnsweredTrade = { ...rest, snapshot, record: original };
   const now = accountsNow.map(asRecord);
   const initial = draftFromStored(trade, [instrument]);
   let draft = initial;

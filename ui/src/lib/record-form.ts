@@ -49,6 +49,7 @@ import {
   accountCurrencyOf,
   DEFAULT_ACCOUNT_ID,
   DEFAULT_CURRENCY,
+  isPendingReview,
   toTradeInput,
 } from '../../../core/record';
 import { type NoLcRuler, noLcRulerOf, type Ruler, rulerOf } from '../../../core/ruler';
@@ -304,6 +305,11 @@ export interface Summary {
   readonly derivedFx?: number;
   /** オプションのポジション（足を持つ取引だけ。#117・5.7） */
   readonly option?: OptionSummary;
+  /**
+   * 振り返り待ち（#363・C104）: 答えの欄が無いので判定しない（判定・理由・R・1R・リスク・損益・物差し・数量の比・
+   * オプションの添えを出さない）。記録中の下書きが未完成の Verdict の pending とは別
+   */
+  readonly reviewPending?: true;
 }
 
 /** オプションのポジションの判定の枠・詳細に添えるもの（5.7・C47・C49・C50） */
@@ -544,7 +550,12 @@ export function lengthOf(s: string): number {
 }
 
 /** 保存した取引（またはその形に写した下書き）の判定・数 */
-export function summarize(stored: Pick<StoredTrade, 'record' | 'snapshot'>): Summary {
+export function summarize(trade: Pick<StoredTrade, 'record' | 'snapshot'>): Summary {
+  // 振り返り待ち（#363）は既定の答えで計算しない（C にも計画どおりにもしない。5.3）
+  if (isPendingReview(trade.record)) {
+    return { noLc: false, reviewPending: true, currency: accountCurrencyOf(trade.snapshot) };
+  }
+  const stored = { record: trade.record, snapshot: trade.snapshot };
   const input = toTradeInput(stored);
   // 「最大損失まで」（定まる）は LC の価格を置かない計画で、LC なしではない（C50）
   // オプションで LC を置かなくても見込みの 1R があれば R・リスクを出す（C49 の (1)）

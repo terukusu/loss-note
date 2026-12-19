@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
-import type { StoredTrade } from '../../core/record';
+import type { AnsweredTrade } from '../../core/record';
 import { RULER_MARKS } from '../../ui/src/components/Ruler';
 import { Verdict } from '../../ui/src/components/Verdict';
 import {
@@ -95,7 +95,7 @@ function childIndex(v: El, c: string): number {
   return v.children.findIndex((n) => typeof n !== 'string' && hasClass(c)(n));
 }
 
-function must(id: string): StoredTrade {
+function must(id: string): AnsweredTrade {
   const t = RULER_EXAMPLES[id];
   if (!t) throw new Error(id);
   return t;
@@ -105,7 +105,7 @@ function must(id: string): StoredTrade {
 
 const handle: PreviewHandle = { width: 320, height: 200, draw: noop, close: noop };
 
-function detailState(t: StoredTrade): DetailState {
+function detailState(t: AnsweredTrade): DetailState {
   return {
     phase: 'ready',
     trade: t,
@@ -120,7 +120,7 @@ function detailState(t: StoredTrade): DetailState {
   };
 }
 
-function detailTree(t: StoredTrade): Node[] {
+function detailTree(t: AnsweredTrade): Node[] {
   return expand(
     <TradeDetailView
       id={t.id}
@@ -167,7 +167,7 @@ const DRAFT_E2_BEFORE = draft({ side: 'L', entryPrice: '100.00', lc: '99.50', ex
 
 function savedFrom(d: Draft): RecordState {
   const read = readDraft(d, CAPITAL_1M);
-  const trade: StoredTrade = {
+  const trade: AnsweredTrade = {
     id: 'trade-ruler',
     schemaVersion: 1,
     createdAt: 1,
@@ -380,7 +380,7 @@ describe('AC-6: 記録する画面（判定の前 / 後 / 保存の後）', () =
 });
 
 describe('AC-7: 詳細の 決済までの行動の答え（判定の枠の中、理由の下の札。Phase 4b の指摘 6）', () => {
-  function taps(t: StoredTrade) {
+  function taps(t: AnsweredTrade) {
     const tree = detailTree(t);
     const v = verdictOf(tree);
     // 判定の枠の中、理由（あれば）の後に名前つきの一覧
@@ -589,11 +589,11 @@ describe('物差しの見出しと「i」（#57）', () => {
 // ---- #231（設計書 C66）: 詳細の主役の物差し・図の文法・LC なしと LC の価格の無いオプションの形 ----
 
 /** オプションのポジションの共有の fixture の P3（「最大損失まで」・足 2 本。値は架空） */
-function optionP3(): StoredTrade {
+function optionP3(): AnsweredTrade {
   const raw = JSON.parse(
     readFileSync(new URL('../fixtures/records/option-legs.json', import.meta.url), 'utf8'),
   ) as {
-    items: { name: string; record: StoredTrade['record']; snapshot: StoredTrade['snapshot'] }[];
+    items: { name: string; record: AnsweredTrade['record']; snapshot: AnsweredTrade['snapshot'] }[];
   };
   const p3 = raw.items.find((i) => i.name === 'P3');
   if (!p3) throw new Error('P3');
@@ -710,7 +710,7 @@ describe('#231 AC-6: 「最大損失まで」のオプションのポジショ�
   it('R の出ないオプションのポジション（P3 から「最大損失まで」を外した LC なし）は図を出さない（ルール 6）', () => {
     const p3 = optionP3();
     const { riskPlan: _r, ...record } = p3.record;
-    const t: StoredTrade = { ...p3, record };
+    const t: AnsweredTrade = { ...p3, record };
     const s = summarize(t);
     expect(s.r).toBeUndefined();
     expect(s.noLc).toBe(true);

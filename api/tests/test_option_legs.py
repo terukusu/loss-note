@@ -309,7 +309,8 @@ def test_other_users_trade_is_not_found(api):
 
 
 def test_version_of():
-    assert trade_version.SCHEMA_VERSION == 2
+    # 知る版は 3（#363 の振り返り待ち）。足を持つ文書は 2・足の無い文書は 1 のまま
+    assert trade_version.SCHEMA_VERSION == 3
     assert trade_version.version_of({"side": "L"}) == 1
     assert trade_version.version_of({"legs": [{}]}) == 2
 

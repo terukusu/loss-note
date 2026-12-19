@@ -2,7 +2,8 @@
 // 範囲の一覧の応答（範囲の中の取引 + 重なるまとまり positionGroups + 範囲の外のメンバー groupMembers）から、消した印を外し、
 // まとまりを core/review-group.ts の groupTrades で 1 件に組み、期間に入れるかを決済の時刻（まとまりはまとまりの決済の時刻）で決める。
 // 規律の集計（review-view.ts）・気づき（insight-view.ts）・期間の取引（review-trades.ts）が同じ単位を使う（定義を 3 か所に持たない）
-import type { StoredTrade } from '../../../core/record';
+// 振り返り待ち（#363・C104）の取引は判定しないので、既定で単位に入れない（取り込みの切り替えより前・includeImports によらない）
+import { isPendingReview, type StoredTrade } from '../../../core/record';
 import type { ReviewItem } from '../../../core/review';
 import { type GroupUnit, groupTrades, type StoredPositionGroup } from '../../../core/review-group';
 import { inRange } from './period';
@@ -53,28 +54,32 @@ export function newestFirst(a: ReviewUnit, b: ReviewUnit): number {
 
 /**
  * 期間の取引 → 集計の単位。range があれば範囲の外の単位を落とす（まとまりはまとまりの決済の時刻で）。
- * まとまりが無ければ入力の順の取引だけ（今と同じ）。あれば一覧の並びに並べる
+ * まとまりが無ければ入力の順の取引だけ（今と同じ）。あれば一覧の並びに並べる。
+ * 振り返り待ち（#363）の取引は落とす（pending: 'keep' のときだけ残す = AI に聞くの find_trades。一覧と同じに見える）。
+ * まとまりのメンバーに振り返り待ちがあれば core の groupProblems が崩れたまとまりにし、メンバーは単独に戻って落ちる
  */
 export function reviewUnits(
   trades: readonly StoredTrade[],
   opts: GroupSource & {
     readonly hidden: ReadonlySet<string>;
     readonly range?: { readonly from: number; readonly to: number } | undefined;
+    readonly pending?: 'keep';
   },
 ): ReviewUnit[] {
   const range = opts.range;
+  const counted = (t: StoredTrade) => opts.pending === 'keep' || !isPendingReview(t.record);
   const keep = (time: number) => range === undefined || inRange(time, range);
   const groups = opts.groups ?? [];
   if (groups.length === 0) {
     return visibleTrades(trades, opts.hidden)
-      .filter((t) => keep(t.record.exit.time))
+      .filter((t) => counted(t) && keep(t.record.exit.time))
       .map((trade) => ({ kind: 'trade', trade }));
   }
   // 範囲の外のメンバーは、まとまりを組むためだけに足す（単独に残っても範囲で落ちる）
   const all = [...trades, ...(opts.groupMembers ?? [])];
   const { units, singles } = groupTrades(all, groups, { excluded: opts.hidden });
   const out: ReviewUnit[] = [
-    ...singles.map((trade) => ({ kind: 'trade' as const, trade })),
+    ...singles.filter(counted).map((trade) => ({ kind: 'trade' as const, trade })),
     ...units.map((group) => ({ kind: 'group' as const, group })),
   ];
   return out.filter((u) => keep(unitExitTime(u))).sort(newestFirst);

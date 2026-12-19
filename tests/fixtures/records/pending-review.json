@@ -1,0 +1,869 @@
+{
+  "settings": {
+    "capitalYen": 1000000,
+    "riskTolerancePct": 1,
+    "performanceUnit": "R"
+  },
+  "pending": [
+    {
+      "name": "E1",
+      "instrument": {
+        "name": "架空指数PRV",
+        "underlying": "PRV",
+        "underlyingKind": "index",
+        "productForm": "spotCfd",
+        "priceCurrency": "JPY",
+        "multiplier": 1,
+        "quantityStep": 1
+      },
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true
+      },
+      "snapshot": {
+        "instrument": {
+          "multiplier": 1,
+          "quantityStep": 1,
+          "priceCurrency": "JPY",
+          "underlyingKind": "index",
+          "productForm": "spotCfd"
+        },
+        "capitalYen": 1000000,
+        "riskTolerancePct": 1,
+        "accountCurrency": "JPY"
+      }
+    },
+    {
+      "name": "E4",
+      "instrument": {
+        "name": "架空指数PRV",
+        "underlying": "PRV",
+        "underlyingKind": "index",
+        "productForm": "spotCfd",
+        "priceCurrency": "JPY",
+        "multiplier": 1,
+        "quantityStep": 1
+      },
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "S",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 200,
+            "quantity": 10
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 197,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true
+      },
+      "snapshot": {
+        "instrument": {
+          "multiplier": 1,
+          "quantityStep": 1,
+          "priceCurrency": "JPY",
+          "underlyingKind": "index",
+          "productForm": "spotCfd"
+        },
+        "capitalYen": 1000000,
+        "riskTolerancePct": 1,
+        "accountCurrency": "JPY"
+      }
+    },
+    {
+      "name": "E12",
+      "instrument": {
+        "name": "架空指数PRVオプション",
+        "underlying": "PRV",
+        "underlyingKind": "index",
+        "productForm": "option",
+        "priceCurrency": "JPY",
+        "multiplier": 1,
+        "quantityStep": 1
+      },
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 1
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 1100,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "fees": [],
+        "legs": [
+          {
+            "id": "l1",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1000,
+            "side": "buy",
+            "quantity": 1,
+            "entry": {
+              "price": 30
+            },
+            "exit": {
+              "price": 100,
+              "kind": "closed"
+            }
+          },
+          {
+            "id": "l2",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1100,
+            "side": "sell",
+            "quantity": 1,
+            "entry": {
+              "price": 10
+            },
+            "exit": {
+              "price": 40,
+              "kind": "closed"
+            }
+          }
+        ],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true
+      },
+      "snapshot": {
+        "instrument": {
+          "multiplier": 1,
+          "quantityStep": 1,
+          "priceCurrency": "JPY",
+          "underlyingKind": "index",
+          "productForm": "option"
+        },
+        "capitalYen": 1000000,
+        "riskTolerancePct": 1,
+        "accountCurrency": "JPY"
+      }
+    }
+  ],
+  "direct": [
+    {
+      "name": "E2",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lc": 99.5,
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": true,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT"
+      },
+      "expect": {
+        "grade": "A",
+        "reasons": ["asPlannedLc"],
+        "r": -1,
+        "oneR": 50
+      }
+    },
+    {
+      "name": "E3",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": false,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT"
+      },
+      "expect": {
+        "grade": "C",
+        "reasons": ["noLc", "riskNotChecked"],
+        "r": null,
+        "oneR": null
+      }
+    },
+    {
+      "name": "E5",
+      "of": "E4",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "S",
+        "lc": 201,
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": true,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 200,
+            "quantity": 10
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 197,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "fees": [],
+        "instrumentId": "INSTRUMENT"
+      },
+      "expect": {
+        "grade": "safeWin",
+        "reasons": [],
+        "r": 3,
+        "oneR": 10
+      }
+    },
+    {
+      "name": "E6",
+      "of": "E4",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "S",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": false,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 200,
+            "quantity": 10
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 197,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "fees": [],
+        "instrumentId": "INSTRUMENT"
+      },
+      "expect": {
+        "grade": "riskyWin",
+        "reasons": ["noLc", "riskNotChecked"],
+        "r": null,
+        "oneR": null
+      }
+    },
+    {
+      "name": "E12",
+      "of": "E12",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": true,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 1
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 1100,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "fees": [],
+        "legs": [
+          {
+            "id": "l1",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1000,
+            "side": "buy",
+            "quantity": 1,
+            "entry": {
+              "price": 30
+            },
+            "exit": {
+              "price": 100,
+              "kind": "closed"
+            }
+          },
+          {
+            "id": "l2",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1100,
+            "side": "sell",
+            "quantity": 1,
+            "entry": {
+              "price": 10
+            },
+            "exit": {
+              "price": 40,
+              "kind": "closed"
+            }
+          }
+        ],
+        "riskPlan": "maxLoss",
+        "instrumentId": "INSTRUMENT"
+      },
+      "expect": {
+        "grade": "safeWin",
+        "reasons": [],
+        "r": 2,
+        "oneR": 20
+      }
+    }
+  ],
+  "invalidCreate": [
+    {
+      "name": "lc",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true,
+        "lc": 99.5
+      },
+      "issue": {
+        "field": "lc",
+        "kind": "pendingAnswer"
+      }
+    },
+    {
+      "name": "lcDecidedBeforeEntry",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true,
+        "lcDecidedBeforeEntry": true
+      },
+      "issue": {
+        "field": "lcDecidedBeforeEntry",
+        "kind": "pendingAnswer"
+      }
+    },
+    {
+      "name": "lcMove",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true,
+        "lcMove": {
+          "kind": "none"
+        }
+      },
+      "issue": {
+        "field": "lcMove",
+        "kind": "pendingAnswer"
+      }
+    },
+    {
+      "name": "timeframeChange",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true,
+        "timeframeChange": "none"
+      },
+      "issue": {
+        "field": "timeframeChange",
+        "kind": "pendingAnswer"
+      }
+    },
+    {
+      "name": "brokenCondition",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true,
+        "brokenCondition": "架空の崩れの条件"
+      },
+      "issue": {
+        "field": "brokenCondition",
+        "kind": "pendingAnswer"
+      }
+    },
+    {
+      "name": "entryLc",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100,
+            "lc": 99.5
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true
+      },
+      "issue": {
+        "field": "entries[0].lc",
+        "kind": "pendingAnswer"
+      }
+    },
+    {
+      "name": "riskPlan",
+      "of": "E12",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 1
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 1100,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "fees": [],
+        "legs": [
+          {
+            "id": "l1",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1000,
+            "side": "buy",
+            "quantity": 1,
+            "entry": {
+              "price": 30
+            },
+            "exit": {
+              "price": 100,
+              "kind": "closed"
+            }
+          },
+          {
+            "id": "l2",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1100,
+            "side": "sell",
+            "quantity": 1,
+            "entry": {
+              "price": 10
+            },
+            "exit": {
+              "price": 40,
+              "kind": "closed"
+            }
+          }
+        ],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true,
+        "riskPlan": "maxLoss"
+      },
+      "issue": {
+        "field": "riskPlan",
+        "kind": "pendingAnswer"
+      }
+    },
+    {
+      "name": "lcLossPlanYen",
+      "of": "E12",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 1
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 1100,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "fees": [],
+        "legs": [
+          {
+            "id": "l1",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1000,
+            "side": "buy",
+            "quantity": 1,
+            "entry": {
+              "price": 30
+            },
+            "exit": {
+              "price": 100,
+              "kind": "closed"
+            }
+          },
+          {
+            "id": "l2",
+            "optionType": "C",
+            "contractMonth": "2027-03",
+            "strike": 1100,
+            "side": "sell",
+            "quantity": 1,
+            "entry": {
+              "price": 10
+            },
+            "exit": {
+              "price": 40,
+              "kind": "closed"
+            }
+          }
+        ],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": true,
+        "lcLossPlanYen": 20
+      },
+      "issue": {
+        "field": "lcLossPlanYen",
+        "kind": "pendingAnswer"
+      }
+    }
+  ],
+  "badFill": [
+    {
+      "name": "E8",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": false,
+        "lc": 99.5
+      },
+      "issue": {
+        "field": "lcMove",
+        "kind": "required"
+      }
+    },
+    {
+      "name": "E9",
+      "of": "E1",
+      "body": {
+        "status": "closed",
+        "source": "manual",
+        "side": "L",
+        "lc": 100,
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": true,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 100,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1799209800000,
+          "price": 99.5,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -50,
+        "fees": [],
+        "instrumentId": "INSTRUMENT",
+        "pendingReview": false
+      },
+      "issue": {
+        "field": "entries[0].lc",
+        "kind": "lcDirection"
+      }
+    }
+  ],
+  "factEdit": {
+    "of": "E1",
+    "body": {
+      "status": "closed",
+      "source": "manual",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 100,
+          "quantity": 100
+        }
+      ],
+      "exit": {
+        "time": 1799209800000,
+        "price": 99.4,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -50,
+      "fees": [],
+      "instrumentId": "INSTRUMENT",
+      "pendingReview": true
+    }
+  },
+  "noKey": {
+    "of": "E1",
+    "body": {
+      "status": "closed",
+      "source": "manual",
+      "side": "L",
+      "lc": 99.5,
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "lcDecidedBeforeEntry": true,
+      "lcMove": {
+        "kind": "none"
+      },
+      "timeframeChange": "none",
+      "entries": [
+        {
+          "price": 100,
+          "quantity": 100
+        }
+      ],
+      "exit": {
+        "time": 1799209800000,
+        "price": 99.5,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -50,
+      "fees": [],
+      "instrumentId": "INSTRUMENT"
+    }
+  }
+}

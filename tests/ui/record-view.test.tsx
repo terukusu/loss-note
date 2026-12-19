@@ -2,7 +2,7 @@
 // 要素の木に展開して見る（RecordView と部品は hook を持たない）。値はすべて架空
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
-import type { StoredTrade } from '../../core/record';
+import { type AnsweredTrade, isAnswered } from '../../core/record';
 import { LEG_ERROR_ID, LegList } from '../../ui/src/components/LegList';
 import { numberFieldKeyOf, unlockKeyOf } from '../../ui/src/components/NumberField';
 import { SummaryCard } from '../../ui/src/components/RecordParts';
@@ -1039,7 +1039,7 @@ describe('失敗の文言（AC-10）', () => {
 describe('保存の後', () => {
   function savedState(): RecordState {
     const read = readDraft(E1, NO_CAPITAL);
-    const trade: StoredTrade = {
+    const trade: AnsweredTrade = {
       id: 'trade-1',
       schemaVersion: 1,
       createdAt: 1,
@@ -1097,8 +1097,9 @@ describe('保存の後', () => {
   it('説明の 1 行の 4 桁以上の価格・数量は 3 桁区切り、小数は丸めない（#40 AC4。架空の値）', () => {
     const base = savedState();
     const saved = base.saved as NonNullable<RecordState['saved']>;
+    if (!isAnswered(saved.trade)) throw new Error('記録した取引は答えのある取引');
     const r = saved.trade.record;
-    const trade: StoredTrade = {
+    const trade: AnsweredTrade = {
       ...saved.trade,
       record: {
         ...r,
@@ -1807,7 +1808,7 @@ describe('チャートの枠（Issue #12）', () => {
 
   it('記録した後の表示に「チャート 2 枚も保存しました」（チャートの無い取引には出さない）', () => {
     const read = readDraft(E1, NO_CAPITAL);
-    const trade: StoredTrade = {
+    const trade: AnsweredTrade = {
       id: 'trade-1',
       schemaVersion: 1,
       createdAt: 1,
@@ -1825,7 +1826,7 @@ describe('チャートの枠（Issue #12）', () => {
       },
       record: { ...(read.body as NonNullable<typeof read.body>), instrumentId: 'inst-us30' },
     };
-    const saved = (t: StoredTrade) =>
+    const saved = (t: AnsweredTrade) =>
       text(
         view(
           stateFor(E1, NO_CAPITAL, {
@@ -2357,7 +2358,7 @@ describe('その場で足す（#47 U5〜U9・B5）', () => {
 describe('保存の後の知らせ（#47 U11）', () => {
   it('口座 2 つ以上で「口座 B に記録しました」、1 つで「記録しました」', () => {
     const read = readDraft(E11, CAPITAL_1M);
-    const trade: StoredTrade = {
+    const trade: AnsweredTrade = {
       id: 't1',
       schemaVersion: 1,
       createdAt: 1,

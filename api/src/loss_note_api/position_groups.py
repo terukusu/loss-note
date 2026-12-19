@@ -32,6 +32,8 @@ MAX_LIST = 1_000
 # 409 の理由
 IN_OTHER_GROUP = "inOtherGroup"
 IN_POSITION_GROUP = "inPositionGroup"
+# 振り返り待ちの取引をメンバーにする本文（#363・ADR-0032）
+PENDING_REVIEW = "pendingReview"
 
 
 class MemberSideChanged(Exception):
@@ -57,6 +59,11 @@ def member_times(record: dict) -> dict:
 
 def member_ids(group: dict) -> list[str]:
     return [m["tradeId"] for m in group.get("members") or []]
+
+
+def has_pending_member(members: list[dict], trades: dict[str, dict]) -> bool:
+    """メンバーに振り返り待ちの取引（``record.pendingReview: true``）があるか（#363。409）"""
+    return any(trades[m["tradeId"]]["record"].get("pendingReview") is True for m in members)
 
 
 def shape_issues(members: list[dict], trades: dict[str, dict]) -> list[dict]:

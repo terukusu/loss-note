@@ -1,13 +1,13 @@
 // 一覧・詳細・直すの controller（Issue #9 契約 U-1〜U-3・AC-2〜AC-4）。偽の API。値はすべて架空
 import { describe, expect, it } from 'vitest';
-import type { StoredTrade } from '../../core/record';
+import type { AnsweredTrade } from '../../core/record';
 import {
   createEditController,
   EDIT_LOAD_FAILED,
   EDIT_NETWORK_FAILED,
   EDIT_SAVE_FAILED,
 } from '../../ui/src/lib/edit-controller';
-import { EDIT_BLOCKED } from '../../ui/src/lib/edit-form';
+import { EDIT_BLOCKED, EDIT_PENDING } from '../../ui/src/lib/edit-form';
 import type { ImageType } from '../../ui/src/lib/image-limits';
 import { reasonText } from '../../ui/src/lib/reasons';
 import { summarize } from '../../ui/src/lib/record-form';
@@ -20,7 +20,19 @@ import {
 import { createTradesController, TRADES_LOAD_FAILED } from '../../ui/src/lib/trades-controller';
 import { account } from './helpers/accounts';
 import { createFakeApi } from './helpers/fake-api';
-import { CAPITAL_NOW, D1, D2, E1, E2, L1, L2, L3, pngHead, US30 } from './helpers/trade-examples';
+import {
+  CAPITAL_NOW,
+  D1,
+  D2,
+  E1,
+  E2,
+  L1,
+  L2,
+  L3,
+  pendingOf,
+  pngHead,
+  US30,
+} from './helpers/trade-examples';
 
 const ENTRY_BYTES = pngHead(320, 200, 11);
 const EXIT_BYTES = pngHead(640, 400, 17);
@@ -239,7 +251,7 @@ describe('直すの controller（AC-4）', () => {
     const after = c.getState();
     expect(after.phase).toBe('saved');
     expect(put(fake)).toHaveLength(1);
-    const saved = after.trade as StoredTrade;
+    const saved = after.trade as AnsweredTrade;
     expect(saved.snapshot).toEqual(E1.snapshot);
     const sum = summarize(saved);
     expect(sum.judgment?.grade).toBe('A');
@@ -264,7 +276,7 @@ describe('直すの controller（AC-4）', () => {
     const body = put(fake)[0]?.body as Record<string, unknown>;
     expect(body.entryChartTimeframe).toBeUndefined();
     expect(body.exitChartTimeframe).toBeUndefined();
-    expect(summarize(c.getState().trade as StoredTrade).judgment?.grade).toBe('A');
+    expect(summarize(c.getState().trade as AnsweredTrade).judgment?.grade).toBe('A');
   });
 
   it('銘柄を一覧に無い名前に変えると足してから PUT（snapshot の銘柄の値だけ写し直す）', async () => {
@@ -277,7 +289,7 @@ describe('直すの controller（AC-4）', () => {
       .filter((x) => x.method !== 'GET')
       .map((x) => `${x.method} ${x.path}`);
     expect(methods).toEqual(['POST /api/instruments', 'PUT /api/trades/e1']);
-    const saved = c.getState().trade as StoredTrade;
+    const saved = c.getState().trade as AnsweredTrade;
     expect(saved.record.instrumentId).toBe('inst-new-1');
     expect(saved.snapshot.capitalYen).toBe(E1.snapshot.capitalYen);
   });
@@ -321,8 +333,24 @@ describe('直すの controller（AC-4）', () => {
     }
   });
 
+  it('AC-8（#363 例 E16）: 振り返り待ちは blocked（EDIT_PENDING）・下書きを作らず、開いて閉じるまで PUT を送らない', async () => {
+    const pending = pendingOf(L1, 'p1');
+    const fake = createFakeApi({ trades: [pending], instruments: [US30] });
+    const c = createEditController({ api: fake.api, id: 'p1' });
+    await c.load();
+    expect(c.getState().phase).toBe('blocked');
+    expect(c.getState().block).toBe(EDIT_PENDING);
+    expect(c.getState().draft).toEqual(
+      createEditController({ api: fake.api, id: 'x' }).getState().draft,
+    );
+    c.update({ type: 'set', field: 'lc', value: '99.5' });
+    await c.save();
+    c.dispose();
+    expect(fake.calls.some((x) => x.method === 'PUT')).toBe(false);
+  });
+
   it('404 は notFound、建てが複数は blocked、読めないは決まった文言', async () => {
-    const multi: StoredTrade = {
+    const multi: AnsweredTrade = {
       ...L1,
       id: 'm1',
       record: { ...L1.record, entries: [L1.record.entries[0], L1.record.entries[0]] },
@@ -358,7 +386,7 @@ describe('直すの controller: 通貨の違う口座への付け替え（#47 PR
       statementPnlYen: -9_000,
       fees: [{ label: '手数料', amountYen: 100 }],
     },
-  } as StoredTrade;
+  } as AnsweredTrade;
   const accounts = [
     account('accA', '口座 A', 1_000_000),
     account('accB', '口座 B', 200_000),
@@ -388,7 +416,7 @@ describe('直すの controller: 通貨の違う口座への付け替え（#47 PR
     expect(body.statementPnlYen).toBeUndefined();
     expect(body.fees).toEqual([]);
     expect(body.accountId).toBe('accD');
-    const saved = c.getState().trade as StoredTrade;
+    const saved = c.getState().trade as AnsweredTrade;
     expect(saved.snapshot.accountCurrency).toBe('USD');
     expect(saved.snapshot.capitalYen).toBe(10_000);
   });
@@ -437,11 +465,11 @@ describe('直すの controller: 為替の欄（#47 PR-2）', () => {
       entries: [{ price: 100, quantity: 100 }],
       exit: { ...L1.record.exit, fxRate: 150 },
     },
-  } as StoredTrade;
+  } as AnsweredTrade;
 
   it('開くと為替の欄に 150。直すと本文の為替が変わる', async () => {
     const { statementPnlYen: _s, ...rec } = F1.record;
-    const t = { ...F1, record: rec } as StoredTrade;
+    const t = { ...F1, record: rec } as AnsweredTrade;
     const fake = createFakeApi({ trades: [t], instruments: [usd] });
     const c = createEditController({ api: fake.api, id: 'f1' });
     await c.load();
@@ -457,7 +485,7 @@ describe('直すの controller: 為替の欄（#47 PR-2）', () => {
 
   it('為替を空にして保存すると本文から外れる', async () => {
     const { statementPnlYen: _s, ...rec } = F1.record;
-    const t = { ...F1, record: rec } as StoredTrade;
+    const t = { ...F1, record: rec } as AnsweredTrade;
     const fake = createFakeApi({ trades: [t], instruments: [usd] });
     const c = createEditController({ api: fake.api, id: 'f1' });
     await c.load();
@@ -474,7 +502,7 @@ describe('直すの controller: 為替の欄（#47 PR-2）', () => {
       id: 'j1',
       snapshot: { ...L1.snapshot, instrument: { ...L1.snapshot.instrument, priceCurrency: 'JPY' } },
       record: { ...L1.record, instrumentId: jpy.id, exit: { ...L1.record.exit, fxRate: 1 } },
-    } as StoredTrade;
+    } as AnsweredTrade;
     const fake = createFakeApi({ trades: [t], instruments: [jpy] });
     const c = createEditController({ api: fake.api, id: 'j1' });
     await c.load();
@@ -504,7 +532,7 @@ describe('直すの controller: 通貨の組が変わったら為替を空にす
       entries: [{ price: 100, quantity: 100 }],
       exit: { ...rec.exit, fxRate: 150 },
     },
-  } as StoredTrade;
+  } as AnsweredTrade;
   const accounts = [
     account('accA', '口座 A', 1_000_000),
     account('accE', '口座 E', 10_000, 1, { currency: 'EUR' }),
@@ -588,7 +616,7 @@ describe('編集の画面の為替・損益の規則（#47 PR-2 の再レビュ�
       entries: [{ price: 100, quantity: 100 }],
       exit: { ...rec.exit, fxRate: 150 },
     },
-  } as StoredTrade;
+  } as AnsweredTrade;
   const accounts = [
     account('accA', '口座 A', 1_000_000),
     account('accE', '口座 E', 10_000, 1, { currency: 'EUR' }),
@@ -647,7 +675,7 @@ describe('編集の画面: 別の組で打った為替は、開いたときの�
         entries: [{ price: 100, quantity: 100 }],
         exit: { ...rec.exit, fxRate: 150 },
       },
-    } as StoredTrade;
+    } as AnsweredTrade;
     const fake = createFakeApi({
       trades: [T],
       instruments: [usd],

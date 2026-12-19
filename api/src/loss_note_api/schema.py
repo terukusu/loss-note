@@ -210,7 +210,13 @@ _TRADE_FIELDS = (
     "status", "source", "instrumentId", "accountId", "side", "contractMonth", "optionType", "strike", "timeframe", "lc",
     "brokenCondition", "lcBasis", "tp", "thesis", "entryEmotion", "stopOrderPlaced", "planFxRate", "plannedAt",
     "lcDecidedBeforeEntry", "lcMove", "timeframeChange", "entries", "exit", "statementPnlYen", "fees",
-    "entryChartTimeframe", "exitChartTimeframe", "extraCharts", "legs", "riskPlan", "lcLossPlanYen",
+    "entryChartTimeframe", "exitChartTimeframe", "extraCharts", "legs", "riskPlan", "lcLossPlanYen", "pendingReview",
+)  # fmt: skip
+# 振り返り待ち（#363・設計書 C104・ADR-0032）が持たない答えの欄（入る前に決めた LC・LC を入る前に決めていたか・
+# LC を動かしたか・時間足を変えたか と、LC に結び付く欄）。エントリーごとの LC（entries[].lc）も答え。
+# lcBasis・exit.reason・exit.gapSlip・stopOrderPlaced は答えに数えない（記録する画面で任意・既定を埋める）
+PENDING_ANSWER_FIELDS = (
+    "lc", "riskPlan", "lcDecidedBeforeEntry", "lcMove", "timeframeChange", "brokenCondition", "lcLossPlanYen",
 )  # fmt: skip
 # オプションのポジションの足（#116・設計書 4.7・C46。core/trade.ts の Leg と同じ形）
 MAX_LEGS = 10
@@ -241,6 +247,19 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
     if src is None:
         return None, c.issues
     out: dict = {}
+    # 振り返り待ち（#363）: true のときだけ保存する。false（埋める PUT の印）は出力から落とす
+    pending = c.field(src, "pendingReview", "", c.boolean) is True
+    if pending:
+        out["pendingReview"] = True
+
+    def answer(key: str, check: Callable[[Any, str], Any], *, required=False) -> Any:
+        # 振り返り待ちの本文は答えの欄を持たない（あれば 400 pendingAnswer。必須もしない）
+        if pending:
+            if key in src:
+                c.add(key, "pendingAnswer")
+                return INVALID
+            return MISSING
+        return c.field(src, key, "", check, required=required)
 
     def status(v: Any, path: str) -> Any:
         v = c.enum(STATUSES)(v, path)
@@ -265,8 +284,8 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
     _put(out, "optionType", c.field(src, "optionType", "", c.enum(OPTION_TYPES)))
     _put(out, "strike", c.field(src, "strike", "", c.positive))
     _put(out, "timeframe", c.field(src, "timeframe", "", c.enum(TIMEFRAMES)))
-    _put(out, "lc", c.field(src, "lc", "", c.number))
-    _put(out, "brokenCondition", c.field(src, "brokenCondition", "", c.text(200)))
+    _put(out, "lc", answer("lc", c.number))
+    _put(out, "brokenCondition", answer("brokenCondition", c.text(200)))
     _put(out, "lcBasis", c.field(src, "lcBasis", "", c.enum(LC_BASES)), "chart")
     _put(out, "tp", c.field(src, "tp", "", c.number))
     _put(out, "thesis", c.field(src, "thesis", "", c.text(2000, multiline=True)))
@@ -274,7 +293,7 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
     _put(out, "stopOrderPlaced", c.field(src, "stopOrderPlaced", "", c.enum(STOP_ORDER_PLACED)), "unanswered")
     _put(out, "planFxRate", c.field(src, "planFxRate", "", c.positive))
     _put(out, "plannedAt", c.field(src, "plannedAt", "", c.time))
-    _put(out, "lcDecidedBeforeEntry", c.field(src, "lcDecidedBeforeEntry", "", c.boolean, required=True))
+    _put(out, "lcDecidedBeforeEntry", answer("lcDecidedBeforeEntry", c.boolean, required=True))
 
     def lc_move(v: Any, path: str) -> Any:
         m = c.obj(v, path, ("kind", "after"))
@@ -292,8 +311,8 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
             return INVALID
         return res
 
-    _put(out, "lcMove", c.field(src, "lcMove", "", lc_move, required=True))
-    _put(out, "timeframeChange", c.field(src, "timeframeChange", "", c.enum(TIMEFRAME_CHANGES), required=True))
+    _put(out, "lcMove", answer("lcMove", lc_move, required=True))
+    _put(out, "timeframeChange", answer("timeframeChange", c.enum(TIMEFRAME_CHANGES), required=True))
 
     def entries(v: Any, path: str) -> Any:
         if not isinstance(v, list):
@@ -312,7 +331,10 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
             _put(row, "time", c.field(e, "time", p, c.time))
             _put(row, "price", c.field(e, "price", p, c.number, required=True))
             _put(row, "quantity", c.field(e, "quantity", p, c.positive, required=True))
-            _put(row, "lc", c.field(e, "lc", p, c.number))
+            if pending and "lc" in e:
+                c.add(f"{p}.lc", "pendingAnswer")
+            else:
+                _put(row, "lc", c.field(e, "lc", p, c.number))
             res.append(row)
         return res
 
@@ -458,8 +480,8 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
         return res
 
     _put(out, "legs", c.field(src, "legs", "", legs))
-    _put(out, "riskPlan", c.field(src, "riskPlan", "", c.enum(RISK_PLANS)))
-    _put(out, "lcLossPlanYen", c.field(src, "lcLossPlanYen", "", c.positive))
+    _put(out, "riskPlan", answer("riskPlan", c.enum(RISK_PLANS)))
+    _put(out, "lcLossPlanYen", answer("lcLossPlanYen", c.positive))
 
     if not c.issues:
         _check_legs(out, c)
@@ -531,7 +553,8 @@ def _check_lc_direction(t: dict, c: _Checker) -> None:
         ok = lc < e["price"] if is_long else lc > e["price"]
         if not ok:
             c.add(f"entries[{i}].lc", "lcDirection")
-    move = t["lcMove"]
+    # 振り返り待ち（#363）は LC を動かしたかを持たない
+    move = t.get("lcMove") or {"kind": "none"}
     if move["kind"] == "widened" and "after" in move and trade_lc is not None:
         after = move["after"]
         ok = after < trade_lc if is_long else after > trade_lc

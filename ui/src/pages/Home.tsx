@@ -9,7 +9,7 @@
 // 両建て（#268・6.5）: 直近の流れの 10 行に両建てのまとまりのメンバー（逆参照 positionGroupId）があるときだけ、その行の決済の時刻の
 // 範囲を範囲の入口で読み、まとまりと範囲の外のメンバーで 1 点にまとめる（無ければ要求を増やさない。読めなければ今の並び）
 import type { JSX } from 'preact';
-import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { InstrumentRecord, StoredTrade } from '../../../core/record';
 import { api, signOutActive } from '../auth/session';
 import { EmptyState } from '../components/EmptyState';
@@ -26,10 +26,11 @@ import { createReviewController, type ExitRange, type ReviewState } from '../lib
 import { type GroupSource, positionGroupIdOf } from '../lib/review-units';
 import { reviewModelFor } from '../lib/review-view';
 import { NavigatorContext } from '../lib/router';
-import { STREAK_WINDOW, streakModel } from '../lib/streak';
+import { streakModel, streakWindow } from '../lib/streak';
+import { fillStreakWindow } from '../lib/streak-fill';
 import { HOME_LIMIT } from '../lib/trade-pages';
-import { recentRows, sortTrades, visibleTrades } from '../lib/trade-view';
-import type { TradesState } from '../lib/trades-controller';
+import { recentRows, visibleTrades } from '../lib/trade-view';
+import type { TradesController, TradesState } from '../lib/trades-controller';
 import { LoadState, useTrades } from './Trades';
 
 export function Home() {
@@ -107,7 +108,7 @@ export function streakGroupRange(
   trades: readonly StoredTrade[],
   hidden: ReadonlySet<string>,
 ): ExitRange | null {
-  const window = sortTrades(visibleTrades(trades, hidden)).slice(0, STREAK_WINDOW);
+  const window = streakWindow(trades, hidden);
   if (!window.some((t) => positionGroupIdOf(t) !== undefined)) return null;
   const times = window.map((t) => t.record.exit.time);
   const to = Math.max(...times) + 1;
@@ -138,8 +139,27 @@ function useStreakGroups(state: TradesState, hidden: ReadonlySet<string>): Group
   };
 }
 
+/**
+ * 直近の流れの窓を振り返り待ち（#363）を除いた新しい 10 件にそろえる。読み込むたび（最初と ［再読み込み］）に 1 回、足りず続きが
+ * ある間だけ続きのページを読む（上限は streak-fill.ts の STREAK_FILL_PAGES）。まとまりの範囲（streakGroupRange）は読み足した後の
+ * state.trades の窓で決まる
+ */
+function useStreakFill(
+  state: TradesState,
+  controller: TradesController,
+  hidden: ReadonlySet<string>,
+) {
+  const ready = state.phase === 'ready';
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  useEffect(() => {
+    if (ready) void fillStreakWindow(controller, hiddenRef.current);
+  }, [controller, ready]);
+}
+
 function HomeScreen({ empty }: { readonly empty: JSX.Element }) {
   const { state, controller, hidden } = useTrades({ pageSize: HOME_LIMIT });
+  useStreakFill(state, controller, hidden);
   const month = useMonth(state.phase === 'ready' ? state.instruments : NO_INSTRUMENTS, hidden);
   const streakGroups = useStreakGroups(state, hidden);
   const kept = useContext(DraftsKeptContext);

@@ -5,7 +5,7 @@
 // リスク（%）= 20,000 / 資金 × 100（1,000,000 円 → 2.0%、500,000 円 → 4.0% = 過剰リスクの B）
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
-import type { InstrumentRecord, StoredTrade, TradeSnapshot } from '../../core/record';
+import type { AnsweredTrade, InstrumentRecord, TradeSnapshot } from '../../core/record';
 import { createEditController, EDIT_VALUES_CHANGED } from '../../ui/src/lib/edit-controller';
 import { type Summary, summarize } from '../../ui/src/lib/record-form';
 import {
@@ -84,7 +84,7 @@ const put = (fake: ReturnType<typeof createFakeApi>) =>
   fake.calls.filter((x) => x.method === 'PUT');
 
 async function open(
-  t: StoredTrade,
+  t: AnsweredTrade,
   capitalYen: number | null,
   instruments: readonly InstrumentRecord[] = [IDX],
 ) {
@@ -264,7 +264,7 @@ describe('controller: 選んだときだけ今の値で計算し、保存に ?sn
     await c.save();
     expect(c.getState().phase).toBe('saved');
     expect(put(fake).map((x) => x.path)).toEqual(['/api/trades/x1?snapshot=current']);
-    const saved = c.getState().trade as StoredTrade;
+    const saved = c.getState().trade as AnsweredTrade;
     expect(saved.snapshot.capitalYen).toBe(1_000_000);
     expect(saved.snapshot.instrument).toEqual(SNAP.instrument);
     expect(summarize(saved).riskPct).toBeCloseTo(2, 9);
@@ -283,7 +283,7 @@ describe('controller: 選んだときだけ今の値で計算し、保存に ?sn
     const { fake, c } = await open(X1, 500_000);
     await c.save();
     expect(put(fake).map((x) => x.path)).toEqual(['/api/trades/x1']);
-    expect((c.getState().trade as StoredTrade).snapshot).toEqual(SNAP);
+    expect((c.getState().trade as AnsweredTrade).snapshot).toEqual(SNAP);
   });
 
   it('E5: 選ぶ → 戻す → 保存 → クエリなし。戻すとプレビューも元の計算', async () => {
@@ -295,7 +295,7 @@ describe('controller: 選んだときだけ今の値で計算し、保存に ?sn
     expect(c.getState().preview).toEqual(first);
     await c.save();
     expect(put(fake).map((x) => x.path)).toEqual(['/api/trades/x1']);
-    expect((c.getState().trade as StoredTrade).snapshot.capitalYen).toBeNull();
+    expect((c.getState().trade as AnsweredTrade).snapshot.capitalYen).toBeNull();
   });
 
   it('E6: 違いが無ければ offer は null。選んでも保存にクエリを付けない', async () => {
@@ -313,7 +313,7 @@ describe('controller: 選んだときだけ今の値で計算し、保存に ?sn
     expect(c.getState().preview.riskPct).toBeCloseTo(0.2, 9);
     await c.save();
     expect(put(fake)[0]?.path).toBe('/api/trades/x7?snapshot=current');
-    const saved = c.getState().trade as StoredTrade;
+    const saved = c.getState().trade as AnsweredTrade;
     expect(saved.snapshot.instrument.multiplier).toBe(10);
     expect(summarize(saved).oneRYen).toBeCloseTo(2_000, 6);
   });
@@ -337,7 +337,7 @@ describe('controller: 選んだときだけ今の値で計算し、保存に ?sn
     // 確かめてもう一度押すと、その値で保存する
     await c.save();
     expect(c.getState().phase).toBe('saved');
-    expect((c.getState().trade as StoredTrade).snapshot.capitalYen).toBe(500_000);
+    expect((c.getState().trade as AnsweredTrade).snapshot.capitalYen).toBe(500_000);
   });
 
   it('#89 R3: 今の値が変わって保存を止めたときも、止めたチャートの時間足の読み取りを並べ直す', async () => {
@@ -694,7 +694,7 @@ describe('詳細の比較（#131）: detailOffer・?values=current', () => {
   });
 
   it('直せない取引（建てが 2 つ）は比べない', () => {
-    const multi: StoredTrade = {
+    const multi: AnsweredTrade = {
       ...X1,
       record: { ...X1.record, entries: [X1.record.entries[0], X1.record.entries[0]] },
     };
@@ -705,7 +705,7 @@ describe('詳細の比較（#131）: detailOffer・?values=current', () => {
     const withLegs = {
       ...X1,
       record: { ...X1.record, legs: [{}] },
-    } as unknown as StoredTrade;
+    } as unknown as AnsweredTrade;
     const accounts = [account('default', '口座 1', 1_000_000)];
     expect(detailOffer(X1, [IDX], accounts)).not.toBeNull();
     expect(detailOffer(withLegs, [IDX], accounts)).toBeNull();

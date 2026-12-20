@@ -5,11 +5,14 @@
 // - 形（FILL_CSV_FORMATS）: 必須の見出しの名前をすべて含む最初の行を見出しにし、列は名前で見つける（列の順・条件の行の数・
 //   ほかの列・末尾の空の列に頼らない）。形は一覧の順に試す。見出しの後の空の行（セルがすべて空）は飛ばす。データの行が 0 でも
 //   読めたファイル（失敗に数えない）
-// - 形を足すときは FILL_CSV_FORMATS に 1 つ足すだけ（組み方・確認の画面は変えない）
+// - 形を足すときは FILL_CSV_FORMATS に 1 つ足すだけ（組み方・確認の画面は変えない）。形は 2 つ: 先物・オプションの約定の履歴
+//   （fill-csv-derivatives.ts）と株の約定履歴（fill-csv-stock.ts。#393・C117）。必須の見出しが重ならないので取り違えない
+// - 形の rowOf が null を返す行は読まない行（株の約定履歴の投資信託の行）で、行に入れず取り込まないものにも数えない
 // - PDF（拡張子 .pdf。#391）: 5 MiB 超は読まずに tooLarge → fill-pdf.ts を遅れて読み込んで読む（パスワード付きは locked。
 //   unlock でパスワードを確かめる）→ 形に合わない・読まない作りは notClosedDealsPdf。PDF の部品は PDF を選んだときだけ読み込む
 import { decodeCsvText, parseCsv } from './csv';
 import { DERIVATIVES_FILLS } from './fill-csv-derivatives';
+import { STOCK_FILLS } from './fill-csv-stock';
 import type { PdfFileRead } from './fill-pdf';
 import type { FillRow } from './fill-read';
 
@@ -58,11 +61,11 @@ export interface FillCsvFormat {
   readonly required: readonly string[];
   /** 知っている列の名前（行の重なりの鍵に入れる列） */
   readonly columns: readonly string[];
-  /** 見出しの名前 → セルの値（無い列は空）→ 約定の 1 行 */
-  rowOf(cells: ReadonlyMap<string, string>): FillRow;
+  /** 見出しの名前 → セルの値（無い列は空）→ 約定の 1 行（null = 読まない行） */
+  rowOf(cells: ReadonlyMap<string, string>): FillRow | null;
 }
 
-export const FILL_CSV_FORMATS: readonly FillCsvFormat[] = [DERIVATIVES_FILLS];
+export const FILL_CSV_FORMATS: readonly FillCsvFormat[] = [DERIVATIVES_FILLS, STOCK_FILLS];
 
 const isEmptyRow = (cells: readonly string[]) => cells.every((c) => c.trim() === '');
 
@@ -89,7 +92,8 @@ export function readFillCsv(text: string):
       if (isEmptyRow(cells)) continue;
       const map = new Map<string, string>();
       for (const [n, i] of index) map.set(n, (cells[i] ?? '').trim());
-      rows.push(format.rowOf(map));
+      const row = format.rowOf(map);
+      if (row !== null) rows.push(row);
     }
     return { kind: 'fills', format: format.id, rows };
   }

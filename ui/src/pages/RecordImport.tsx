@@ -46,7 +46,9 @@ import {
   ASK_MULTIPLIER,
   additionHints,
   additionKindLine,
+  additionPlaceholders,
   additionsBadge,
+  additionsRowNote,
   additionsRowText,
   additionsSheetTitle,
   additionsStatus,
@@ -577,6 +579,7 @@ function ImportConfirm(p: RecordImportViewProps) {
     </button>
   ) : null;
   const addBadge = additionsBadge(adds);
+  const addNote = additionsRowNote(adds);
   /** 乗数待ちの銘柄の乗数の欄（シートを開いたら最初のその欄へ） */
   const askIdOf = (instrumentId: string): string | undefined => {
     const i = adds.readings.findIndex((r) => r.addition.id === instrumentId);
@@ -603,7 +606,10 @@ function ImportConfirm(p: RecordImportViewProps) {
                 )
               }
             >
-              <span class="fimport__addtext">{additionsRowText(adds.readings.length)}</span>
+              <span class="fimport__addtext">
+                {additionsRowText(adds.readings.length)}
+                {addNote ? <span class="fimport__addnote">{addNote}</span> : null}
+              </span>
               {addBadge ? (
                 <span class="badge badge--neutral fimport__fixable">{addBadge}</span>
               ) : null}
@@ -921,6 +927,7 @@ function AdditionsBody(
           const text = textOf(p.state.additionTexts, a.id);
           const nameId = `import-add-${i}-name`;
           const hints = additionHints(a, r, p.accountCurrency);
+          const holders = additionPlaceholders(a);
           return (
             <li key={a.id} class="fimport__add">
               <fieldset class="fimport__addset" aria-labelledby={nameId}>
@@ -942,6 +949,7 @@ function AdditionsBody(
                     value={text.multiplier}
                     inputMode="decimal"
                     describedBy={nameId}
+                    {...(holders.multiplier ? { placeholder: holders.multiplier } : {})}
                     {...(r.errors.multiplier
                       ? { error: r.errors.multiplier }
                       : hints.multiplier
@@ -957,6 +965,7 @@ function AdditionsBody(
                     maxLength={3}
                     autoCapitalize="characters"
                     list={IMPORT_CURRENCY_LIST_ID}
+                    {...(holders.priceCurrency ? { placeholder: holders.priceCurrency } : {})}
                     {...(r.errors.priceCurrency
                       ? { error: r.errors.priceCurrency }
                       : { hint: hints.priceCurrency })}

@@ -15,7 +15,9 @@ import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../f
  * 画面・違うパスワードの 1 行）→ 確認（差損益を読めなかった取引の 1 行）/ ［読まない］ → 「パスワードを入れていない PDF」。
  * 一覧に無い名前から足す銘柄（#390・C111。IM8）: 一覧に無い先物とオプションの名前 → 「追加する銘柄 N ›」とシート・乗数待ちの
  * ポジション → 乗数を入れて ［取り込む］ で銘柄を先に追加してから取引を保存。11 銘柄のシート（IM9）。
- * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空先物W・架空指数QRV・架空指数VQ）。PDF は合成のファイル tests/fixtures/pdf/ui-check-*.pdf
+ * 株の約定履歴の CSV（#393・C117。IM10）: 時刻の無い CSV → 行の時刻の欄は日付だけ「11/2 → 11/5」（時・分なし・同じ日は 1 つ・月の束）・追加する銘柄の
+ * シートの「空なら JPY」→ ［取り込む］ で日付だけの振り返り待ちを保存。
+ * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空先物W・架空指数QRV・架空指数VQ・架空株X）。PDF は合成のファイル tests/fixtures/pdf/ui-check-*.pdf
  * （tests/ui/ui-check-pdf-fixture.test.ts が作る。パスワード fake-ui-pw）。値はすべて架空
  */
 export const id = 'import';
@@ -199,7 +201,63 @@ const FILES_ADD_11 = () => {
   ];
 };
 
-/** 手順（IM1〜IM9） */
+/** 株の約定履歴の CSV（#393・C117。条件の行 → 見出し 14 列 → 1 行 = 1 約定・時刻なし。銘柄 架空株X・コード 9999。値は架空） */
+const STOCK_HEADERS = [
+  '約定日',
+  '銘柄',
+  '銘柄コード',
+  '市場',
+  '取引',
+  '期限',
+  '預り',
+  '課税',
+  '約定数量',
+  '約定単価',
+  '手数料/諸経費等',
+  '税額',
+  '受渡日',
+  '受渡金額/決済損益',
+];
+const stockRow = (day, kind, qty, price, fee = '--', amount = '--') => [
+  `2026/11/${day}`,
+  '架空株X',
+  '9999',
+  '東証',
+  kind,
+  '--',
+  '特定',
+  '--',
+  String(qty),
+  price.toLocaleString('en-US'),
+  fee,
+  '--',
+  `2026/11/${day}`,
+  amount,
+];
+const stockCsvFile = () => ({
+  name: 'stock.csv',
+  mimeType: 'text/csv',
+  buffer: Buffer.from(
+    `${[
+      ['約定履歴照会'],
+      ['対象期間', '2026/11/01', '～', '2026/11/30'],
+      STOCK_HEADERS,
+      stockRow('02', '信用新規買', 100, 1000, '-'),
+      stockRow('05', '信用返済売', 100, 950, '120', '-5,120'),
+      stockRow('10', '信用返済売', 100, 520, '50', '1,950'),
+      stockRow('10', '信用新規買', 100, 500, '-'),
+      stockRow('12', '信用新規買', 200, 1000, '-'),
+      stockRow('16', '現引', 200, 1000, '300', '-200,300'),
+      stockRow('24', '株式現物売', 200, 1100, '200', '219,800'),
+      stockRow('12', '投信金額買付', 1000, 10000, '0', '1,000'),
+    ]
+      .map((r) => r.map(q).join(','))
+      .join('\r\n')}\r\n`,
+    'utf8',
+  ),
+});
+
+/** 手順（IM1〜IM10） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq } = kit;
 
@@ -961,5 +1019,99 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（11 銘柄の行とシート・「乗数を入力 ›」から乗数の欄へ）・先物の 1 銘柄の塊の高さ ${[...new Set(heights)].join(' / ')}px`;
+  });
+
+  // IM10（#393 の AC-11 の取り込みの確認の行・AC-9・画面の契約）: 株の約定履歴の CSV（一覧に無い 架空株X）→ 取引 3 件の行の時刻の欄は
+  // 日付だけ（「11/2 → 11/5」・同じ日の「11/10」・月の束「2026年11月」・行のどの文字にも時・分なし）・投信の行は数えない・追加する銘柄のシートの
+  // 「空なら JPY」→ ［取り込む］ で銘柄を足してから日付だけの振り返り待ち 3 件を保存。4 つの窓 × ダーク / ライトで測って撮る
+  await check('IM10', async () => {
+    const seen = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        try {
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          await pickFiles(p, [stockCsvFile()]);
+          await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            '取り込む（3 件）',
+            `${tag} 取り込む数`,
+          );
+          const clocks = await p.locator('.fimport__clock').allTextContents();
+          expectEq(
+            clocks.map((x) => x.trim()).join(' | '),
+            '11/2 → 11/5 | 11/10 | 11/12 → 11/24',
+            `${tag} 行の時刻の欄は日付だけ（短い形・同じ日は 1 つ）`,
+          );
+          const titles = await p.locator('.fimport__daytitle').allTextContents();
+          expectEq(
+            titles.map((x) => x.trim()).join(' | '),
+            '2026年11月',
+            `${tag} 日付だけの取引は月の束`,
+          );
+          const note = ((await p.locator('.fimport__addnote').textContent()) ?? '').trim();
+          expectEq(note, '架空株X · そのまま追加', `${tag} 追加する銘柄の行の添え`);
+          const texts = await p
+            .locator('.fimport__row')
+            .evaluateAll((els) =>
+              els.map((e) => [
+                e.textContent ?? '',
+                e.querySelector('input')?.getAttribute('aria-label') ?? '',
+              ]),
+            );
+          const timed = texts.flat().filter((t) => /\d{1,2}:\d{2}/.test(t));
+          expectEq(timed.length, 0, `${tag} 行に時・分が無い（${timed.join(' / ')}）`);
+          expectEq(
+            await p.locator('#import-skip').count(),
+            0,
+            `${tag} 投信を取り込まないに数えない`,
+          );
+          await look(p, `${tag} 株の確認`, w, seen);
+          await buttonInWindow(p, tag);
+          await shot(p, 'import-stock-confirm', w, h, theme);
+          await p.locator('#import-additions').click();
+          const sheet = p.locator('dialog#import-additions-sheet[open]');
+          await sheet.waitFor({ timeout: 10000 });
+          const sheetText = (await sheet.textContent()) ?? '';
+          if (!sheetText.includes('空なら JPY') || !sheetText.includes('空なら 1'))
+            throw new Error(`${tag}: 追加する銘柄の添えが株の既定でない`);
+          expectEq(
+            JSON.stringify([
+              await sheet.locator('#import-add-0-mult').getAttribute('placeholder'),
+              await sheet.locator('#import-add-0-cur').getAttribute('placeholder'),
+            ]),
+            JSON.stringify(['1', 'JPY']),
+            `${tag} 欄の置き文字に既定値`,
+          );
+          await look(p, `${tag} 株の追加する銘柄のシート`, w, seen);
+          await shot(p, 'import-stock-additions', w, h, theme);
+          await p.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'detached', timeout: 10000 });
+          await p.locator(SUBMIT).click();
+          await p
+            .locator('#import-saved-title', { hasText: /3\s*件を振り返り待ちに保存しました/ })
+            .waitFor({ timeout: 20000 });
+          const adds = fake.writes.filter((x) => x.key === 'POST /api/instruments');
+          expectEq(adds.length, 1, `${tag} 銘柄の追加`);
+          expectEq(
+            JSON.stringify([adds[0]?.body.priceCurrency, adds[0]?.body.multiplier]),
+            JSON.stringify(['JPY', 1]),
+            `${tag} 株の既定で足す`,
+          );
+          expectEq(
+            fake.posts.filter((b) => b.exit?.dateOnly === true && b.entries?.[0]?.day).length,
+            3,
+            `${tag} 日付だけの本文`,
+          );
+          await look(p, `${tag} 株を保存した後`, w, seen);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（株の約定履歴の日付だけの行・時・分なし・投信を数えない・追加する銘柄のシートの株の既定・日付だけの振り返り待ち 3 件を保存）`;
   });
 }

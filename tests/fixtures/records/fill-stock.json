@@ -1,0 +1,106 @@
+{
+  "settings": {
+    "capitalYen": 1000000,
+    "riskTolerancePct": 1,
+    "performanceUnit": "R"
+  },
+  "addition": {
+    "name": "架空株X",
+    "underlying": "9999",
+    "underlyingKind": "stock",
+    "productForm": "spotCfd",
+    "multiplier": 1,
+    "priceCurrency": "JPY"
+  },
+  "bodies": [
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_X",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 1000,
+          "quantity": 100,
+          "day": "2026-11-02"
+        }
+      ],
+      "exit": {
+        "time": 1793890799999,
+        "dateOnly": true,
+        "price": 950,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -5120,
+      "fees": [
+        {
+          "amountYen": 120
+        }
+      ]
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_X",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 1000,
+          "quantity": 200,
+          "day": "2026-11-02"
+        }
+      ],
+      "exit": {
+        "time": 1794236399999,
+        "dateOnly": true,
+        "price": 1100,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "fees": [
+        {
+          "amountYen": 500
+        }
+      ]
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_X",
+      "side": "S",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 800,
+          "quantity": 100,
+          "day": "2026-11-02"
+        }
+      ],
+      "exit": {
+        "time": 1793977199999,
+        "dateOnly": true,
+        "price": 780,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 1900,
+      "fees": [
+        {
+          "amountYen": 100
+        }
+      ]
+    }
+  ]
+}

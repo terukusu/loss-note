@@ -882,7 +882,7 @@ describe('追加する銘柄の行とシート（#390）', () => {
   }
   const row = (tree: Node[]) => all(tree, (e) => e.props.id === IMPORT_ADDITIONS_ID)[0];
 
-  it('設定のカードの先頭に「追加する銘柄 2 ›」（札「乗数の入力 1」）・シートに 1 銘柄 1 塊（必須のオプションが先・置き文字なしで「空なら」の添え・通貨の候補）', () => {
+  it('設定のカードの先頭に「追加する銘柄 2 ›」（札「乗数の入力 1」）・シートに 1 銘柄 1 塊（必須のオプションが先・既定値の置き文字と「空なら」の添え・通貨の候補）', () => {
     const calls: unknown[][] = [];
     const tree = view(addState([...futZ, ...optZ]), {
       additionsOpen: true,
@@ -917,13 +917,9 @@ describe('追加する銘柄の行とシート（#390）', () => {
       additionInputId(1, 'multiplier'),
       additionInputId(1, 'priceCurrency'),
     ]);
-    // 置き文字を値の代わりに使わず、欄の下の添えで「空なら」（デザインレビュー 1・6）
-    expect(inputs.map((i) => i.props.placeholder)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]);
+    // 置き文字を値の代わりに使わず、欄の下の添えで「空なら」（デザインレビュー 1・6）。空のまま使う既定値が決まっている欄だけ
+    // 置き文字にも見せる（先物の乗数 = 1。添えは残す。#393 の PR-B のデザインレビュー 4）
+    expect(inputs.map((i) => i.props.placeholder)).toEqual([undefined, undefined, '1', undefined]);
     expect(all(sheet.children, (e) => e.props.class === 'field__hint').map(text)).toEqual([
       '入力が必要です',
       '空なら JPY',

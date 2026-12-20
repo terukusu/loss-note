@@ -11,7 +11,7 @@ const M = (h: number, m: number) => DAY0 + h * 60 + m;
 
 let seq = 0;
 function f(
-  action: 'open' | 'close',
+  action: Fill['action'],
   side: Side,
   quantity: number,
   price: number,
@@ -487,6 +487,147 @@ describe('性質（建玉の指定。#392）', () => {
 
   it('入力の並びを入れ替えても結果が同じ', () => {
     forAll(39202, 300, genLot, ({ fills }) => {
+      expect(matchFills([...fills].reverse())).toEqual(matchFills(fills));
+    });
+  });
+});
+
+describe('移す（現引。#393・設計書 C117）', () => {
+  // 列 m = 信用の買い・c = 現物の買い。日付だけなので分は日の 0 時（同じ日は同じ分）
+  const D = (d: number) => DAY0 + (d - 1) * 1440;
+  const move = (q: number, m: number, o: Partial<Fill> = {}) =>
+    f('move', 'L', q, 1000, m, { key: 'm', to: 'c', ...o });
+
+  it('例 #4: 新規 200（手数料 0）→ 現引 200（手数料 300）→ 現物売 200（手数料 200）→ 取引 1 件・手数料 500 = 0 + 300 + 200', () => {
+    const a = open('L', 200, 1000, D(2), { key: 'm', fee: 0 });
+    const mv = move(200, D(4), { fee: 300 });
+    const b = close('L', 200, 1100, D(9), { key: 'c', fee: 200 });
+    const r = matchFills([a, mv, b]);
+    expect(r.trades).toEqual([
+      {
+        key: 'c',
+        side: 'L',
+        close: b.ref,
+        entries: [{ ref: a.ref, quantity: 200, fee: 300 }],
+        quantity: 200,
+        fee: 500,
+      },
+    ]);
+    expect(r.held).toEqual([]);
+    expect(r.orphans).toEqual([]);
+  });
+
+  it('例 #5: 新規 200 → 現引 300（足りない）→ 現引は orphans・何も移さず新規 200 は保有中', () => {
+    const a = open('L', 200, 1000, D(2), { key: 'm' });
+    const mv = move(300, D(4));
+    const b = close('L', 200, 1100, D(9), { key: 'c' });
+    const r = matchFills([a, mv, b]);
+    expect(r.trades).toEqual([]);
+    expect(r.orphans).toEqual([mv.ref, b.ref]);
+    expect(r.held).toEqual([{ ref: a.ref, remaining: 200 }]);
+  });
+
+  it('2 つの新規から一部を移す: 手数料の割り振り（元の新規の分 + 現引の分。現引の最後の当ては残り）と残りの保有中', () => {
+    // 新規 100（手数料 90）・新規 100（手数料 30）→ 現引 150（手数料 100）→ 現物売 150（手数料 0）
+    const a = open('L', 100, 1000, D(2), { key: 'm', fee: 90 });
+    const a2 = open('L', 100, 1010, D(3), { key: 'm', fee: 30 });
+    const mv = move(150, D(4), { fee: 100 });
+    const b = close('L', 150, 1100, D(9), { key: 'c', fee: 0 });
+    const r = matchFills([a, a2, mv, b]);
+    // a: 90（全部）+ 100 × 100 / 150 = 156.67。a2: 30 × 50 / 100 = 15 + 現引の残り 33.33
+    const t = r.trades[0];
+    expect(t?.entries.map((e) => [e.ref, e.quantity])).toEqual([
+      [a.ref, 100],
+      [a2.ref, 50],
+    ]);
+    expect(t?.entries[0]?.fee).toBeCloseTo(90 + 100 * (100 / 150), 9);
+    expect(t?.entries[1]?.fee).toBeCloseTo(15 + (100 - 100 * (100 / 150)), 9);
+    expect(t?.fee).toBeCloseTo(90 + 15 + 100, 9);
+    // 信用の残り 50（a2）だけが保有中
+    expect(r.held).toEqual([{ ref: a2.ref, remaining: 50 }]);
+  });
+
+  it('同じ日は 新規 → 現引 → 決済（CSV の上からの順によらない）', () => {
+    const mv = move(100, D(2), { order: [0, 0] });
+    const b = close('L', 100, 1100, D(2), { key: 'c', order: [0, 1] });
+    const a = open('L', 100, 1000, D(2), { key: 'm', order: [0, 2] });
+    const r = matchFills([mv, b, a]);
+    expect(r.trades).toHaveLength(1);
+    expect(r.trades[0]?.entries).toEqual([{ ref: a.ref, quantity: 100, fee: null }]);
+    expect(r.orphans).toEqual([]);
+  });
+
+  it('移した新規は移す先の列の後ろ（先にあった現物の新規から決済に当たる）・どちらかの手数料が読めなければ null', () => {
+    const c0 = open('L', 100, 900, D(1), { key: 'c', fee: 10 });
+    const a = open('L', 100, 1000, D(2), { key: 'm', fee: null });
+    const mv = move(100, D(3), { fee: 50 });
+    const b = close('L', 100, 1100, D(9), { key: 'c', fee: 20 });
+    const r = matchFills([c0, a, mv, b]);
+    expect(r.trades[0]?.entries).toEqual([{ ref: c0.ref, quantity: 100, fee: 10 }]);
+    expect(r.trades[0]?.fee).toBe(30);
+    expect(r.held).toEqual([{ ref: a.ref, remaining: 100 }]);
+    // 現物の列に残ったのは移した新規（手数料 null）。次の決済の手数料は null
+    const b2 = close('L', 100, 1100, D(10), { key: 'c', fee: 20 });
+    const r2 = matchFills([c0, a, mv, b, b2]);
+    expect(r2.trades[1]?.entries).toEqual([{ ref: a.ref, quantity: 100, fee: null }]);
+    expect(r2.trades[1]?.fee).toBeNull();
+  });
+
+  /** 1 銘柄の信用の新規・現引・現物の新規・2 つの列の決済をでたらめに並べる */
+  const genMove = (r: Rng) => {
+    const fills: Fill[] = [];
+    const n = r.int(1, 12);
+    for (let i = 0; i < n; i++) {
+      const kind = r.pick(['mOpen', 'move', 'cOpen', 'mClose', 'cClose'] as const);
+      const day = r.int(1, 6);
+      const q = r.int(1, 4) * 100;
+      const fee = r.bool(0.1) ? null : r.int(0, 300);
+      const o: Partial<Fill> = { fee, order: [0, i] };
+      if (kind === 'mOpen') fills.push(open('L', q, 1000 + day, D(day), { ...o, key: 'm' }));
+      else if (kind === 'cOpen') fills.push(open('L', q, 900 + day, D(day), { ...o, key: 'c' }));
+      else if (kind === 'move') fills.push(move(q, D(day), o));
+      else fills.push(close('L', q, 1100, D(day), { ...o, key: kind === 'mClose' ? 'm' : 'c' }));
+    }
+    return { fills };
+  };
+
+  it('性質: 決済に当てた数量 + 保有中の残り = 新規の数量の和（移した分は二重に数えない）・決済と orphans で行を尽くす', () => {
+    forAll(39301, 500, genMove, ({ fills }) => {
+      const res = matchFills(fills);
+      const opens = fills.filter((x) => x.action === 'open');
+      const movedOk = fills.filter((x) => x.action === 'move' && !res.orphans.includes(x.ref));
+      const used = res.trades.reduce(
+        (s, t) => s + t.entries.reduce((a, e) => a + e.quantity, 0),
+        0,
+      );
+      const held = res.held.reduce((s, h) => s + h.remaining, 0);
+      expect(used + held).toBe(opens.reduce((s, o) => s + o.quantity, 0));
+      // 決済・移すの行はどれも 1 度だけ（取引か orphans か、移せた）
+      const closes = fills.filter((x) => x.action === 'close').map((x) => x.ref);
+      const done = [...res.trades.map((t) => t.close), ...res.orphans].sort((a, b) => a - b);
+      const all = [...closes, ...fills.filter((x) => x.action === 'move').map((x) => x.ref)];
+      expect(done.length + movedOk.length).toBe(all.length);
+      // 取引の数量 = 当てたエントリーの数量の和
+      for (const t of res.trades)
+        expect(t.entries.reduce((s, e) => s + e.quantity, 0)).toBe(t.quantity);
+    });
+  });
+
+  it('性質: 手数料がすべて読めるとき、取引の手数料の和は行の手数料の和を超えない（割り振りで増えない）', () => {
+    forAll(39302, 500, genMove, ({ fills }) => {
+      if (fills.some((x) => x.fee === null)) return;
+      const res = matchFills(fills);
+      const total = fills.reduce((s, x) => s + (x.fee as number), 0);
+      const charged = res.trades.reduce((s, t) => s + (t.fee as number), 0);
+      expect(charged).toBeLessThanOrEqual(total + 1e-6);
+      for (const t of res.trades) expect(t.fee as number).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  it('性質: 移すを含まない入力は 移す の列の鍵（to）を足しても結果が同じ・並びを入れ替えても同じ', () => {
+    forAll(39303, 300, genMove, ({ fills }) => {
+      const plain = fills.filter((x) => x.action !== 'move');
+      expect(matchFills(plain.map((x) => ({ ...x, to: 'zzz' })))).toEqual(matchFills(plain));
       expect(matchFills([...fills].reverse())).toEqual(matchFills(fills));
     });
   });

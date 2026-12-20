@@ -31,6 +31,7 @@ import {
   optSpec,
 } from './helpers/fill-rows';
 import { pngBytes } from './helpers/statement-rows';
+import { STOCK_EX1, stockCsv, stockFile } from './helpers/stock-csv';
 import { D1, INSTRUMENTS, L1, L2 } from './helpers/trade-examples';
 
 /** FillSpec の並び → 約定の履歴の CSV のファイル */
@@ -133,6 +134,16 @@ describe('CSV を読む（#392 の AC-2・AC-9〜AC-11）', () => {
     expect(c.getState().unread).toEqual([
       { reason: 'notFillCsv', files: [1], names: [lacking.name] },
     ]);
+  });
+
+  it('#393 の AC-10: 先物の約定の履歴と株の約定履歴（Shift_JIS）を 1 回に選ぶ → 読めなかったファイル 0・候補に両方', async () => {
+    const { c } = await opened();
+    await c.pick([csvOf(E1), stockFile(stockCsv(STOCK_EX1))]);
+    const s = c.getState();
+    expect(s.phase).toBe('confirm');
+    expect(s.unread).toEqual([]);
+    expect(s.model?.candidates).toHaveLength(2);
+    expect(s.model?.candidates.filter((x) => x.body.exit.dateOnly === true)).toHaveLength(1);
   });
 
   it('AC-11: #15 見出しだけの CSV → 候補 0・読めなかったファイルに数えない', async () => {

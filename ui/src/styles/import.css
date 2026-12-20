@@ -912,6 +912,27 @@
   min-width: 0;
 }
 
+/* 入れなくてよいときの添え（足す銘柄の名前 · そのまま追加。札の色は付けない。#393 の PR-B のデザインレビュー 5） */
+.fimport__addnote {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  overflow-wrap: anywhere;
+}
+
+/* 横の形は名前の右に並べて行を増やさない（6） */
+:root[data-form="landscape"] .fimport__addnote {
+  display: inline;
+  margin-inline-start: var(--sp-2);
+}
+
+/* 横の形: 件数のカードも設定のカードと同じ 8px の余白に詰める（#393 の PR-B のデザインレビュー 6） */
+:root[data-form="landscape"] .fimport__summary {
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+}
+
 .fimport__addrow .icon {
   flex: none;
   width: 18px;

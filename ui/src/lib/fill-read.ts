@@ -5,6 +5,8 @@
 // - CSV から読んだ行は csv（行の鍵・取引日・決済の行が指す建玉・1 件にまとめる鍵）を持つ（#392）
 // - 決済済み取引の PDF の行（#391）は 1 行に建てと決済の両方を持つ（form = roundTrip・action = close・time / price = 決済）。
 //   deal（取引番号・建ての時刻と価格）を持ち、組み方は新規と決済の突き合わせに入れずに 1 行を 1 取引にする
+// - 株の約定履歴の CSV の行（#393・設計書 C117）は stock（銘柄コード・預り・信用 / 現物・現引か・約定日）を持ち、時刻を持たない
+//   （time = null）。組み方は fill-import-stock.ts の日付だけの道（先物の道に入れない）
 import type { Side } from '../../../core/trade';
 import type { ReadTime } from './statement-fill';
 
@@ -48,6 +50,23 @@ export interface FillDeal {
   readonly pnlUnread?: true;
 }
 
+/**
+ * 株の約定履歴の CSV の行だけの欄（#393・C117）。読めない欄は null。現引（transfer）は信用の買いの建玉を現物の買いへ移す行
+ * （action = close・side = L・account = margin。組み方が「移す」にする）
+ */
+export interface FillStock {
+  /** 銘柄コード（NFKC・前後の空白を外す） */
+  readonly code: string | null;
+  /** 預り（特定・NISA など。書かれたまま） */
+  readonly custody: string | null;
+  /** 信用（margin）か現物（cash）か */
+  readonly account: 'margin' | 'cash';
+  /** 現引の行 */
+  readonly transfer: boolean;
+  /** 約定日（YYYY-MM-DD・日本時間） */
+  readonly day: string | null;
+}
+
 /** 約定の 1 行 */
 export interface FillRow {
   readonly symbol: string | null;
@@ -68,4 +87,6 @@ export interface FillRow {
   readonly csv?: FillCsvExtra;
   /** 決済済み取引の PDF の行だけ（#391。form = roundTrip） */
   readonly deal?: FillDeal;
+  /** 株の約定履歴の CSV の行だけ（#393） */
+  readonly stock?: FillStock;
 }

@@ -354,7 +354,7 @@ describe('AC-9: 読めなかったファイル（例 #16）', () => {
   });
 });
 
-describe('パスワード付きの PDF の読み（AC-7 の読みの層。聞く画面は後の段）', () => {
+describe('パスワード付きの PDF の読み（AC-7 の読みの層）', () => {
   it('locked → 違えば wrong・正しければ読む・所有者のパスワードでも読む', async () => {
     const file = await pdf([deal()], 'locked.pdf', 'fake-secret');
     const r = await readFillFile(file);
@@ -370,23 +370,7 @@ describe('パスワード付きの PDF の読み（AC-7 の読みの層。聞く
     const r = await readFillFile(await pdf([deal()], 'open.pdf', ''));
     expect(r.kind).toBe('fills');
   });
-
-  it('画面の聞く段が無い間は、パスワード付きの PDF を「パスワードを入れていない PDF」にする', async () => {
-    const fake = createFakeApi({
-      instruments: [...INSTRUMENTS],
-      accounts: [defaultAccount(1_000_000)],
-    });
-    const c = createImportController({
-      api: fake.api,
-      zoneMemory: { read: () => 'jst', write: () => {} },
-    });
-    await c.load();
-    await c.pick([await pdf([deal()], 'locked.pdf', 'fake-secret'), await pdf([EX2], 'open.pdf')]);
-    const s = c.getState();
-    expect(s.unread).toEqual([{ reason: 'pdfNoPassword', files: [1], names: ['locked.pdf'] }]);
-    expect(s.unread.map(unreadText)).toEqual(['パスワードを入れていない PDF（locked.pdf） 1 件']);
-    expect(s.model?.candidates).toHaveLength(1);
-  });
+  // 聞く段（1 回だけ聞く・違えば聞き直す・聞くのをやめる）は fill-import-controller-pdf.test.ts（AC-7）
 });
 
 describe('AC-10: 例 #17・#18', () => {

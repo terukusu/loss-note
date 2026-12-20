@@ -1,11 +1,12 @@
 // 約定の履歴から取り込む（/record/import。#364・設計書 7.5・9.2・C107）: 記録する画面の 1 段目の ［約定の履歴から取り込む］
-// から開く全画面のシート。約定の履歴の CSV を選ぶ（#392。画面の中で読み、送らない）→ 確かめ（読めなかったファイル・取り込まない
-// もの・口座・時間帯・取り込む取引の一覧）→ ［取り込む（N 件）］ → 保存の後（振り返り待ちで保存した数と ［答えを入れる］）。
+// から開く全画面のシート。約定の履歴の CSV・決済済み取引の PDF を選ぶ（#392・#391。画面の中で読み、送らない。パスワード付きの
+// PDF は下のシートでパスワードを 1 回だけ聞く）→ 確かめ（読めなかったファイル・取り込まないもの・口座・時間帯・取り込む取引の
+// 一覧）→ ［取り込む（N 件）］ → 保存の後（振り返り待ちで保存した数と ［答えを入れる］）。
 // 通信と状態は lib/fill-import-controller.ts、組み方は lib/fill-import.ts（純関数）、文は lib/fill-import-view.ts。
 // RecordImportView は hook を持たない（controller は書きかけの置き場 = drafts.ts の種類 import に預ける）
 import '../styles/record.css';
 import '../styles/import.css';
-import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, signOutActive } from '../auth/session';
 import { AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
@@ -31,6 +32,7 @@ import {
   candidateCount,
   candidateLines,
   confirmSummary,
+  emptyAsksPassword,
   emptyReasonText,
   emptyShowsSkipRow,
   failedText,
@@ -38,6 +40,7 @@ import {
   fixableText,
   IMPORT_DRAFT_NOTE,
   IMPORT_EMPTY,
+  IMPORT_PASSWORD,
   IMPORT_PICK,
   IMPORT_PICK_INFO,
   IMPORT_TITLE,
@@ -46,13 +49,19 @@ import {
   legsSheetTitle,
   mergeLabel,
   nextPositionLine,
+  PASSWORD_REASONS,
   PNL_UNKNOWN,
+  PNL_UNREAD_BADGE,
+  PNL_UNREAD_DETAIL,
   POSITION_ACTIONS,
+  passwordDismiss,
+  pnlUnreadText,
   positionEditText,
   positionLegLine,
   positionLines,
   primaryOf,
   recordedText,
+  restoredText,
   retryText,
   SAVE_FAILURE_TEXT,
   SAVED_ACTIONS,
@@ -83,16 +92,24 @@ const IMPORT_CONFIRM_ID = 'import-confirm-title';
 const IMPORT_PICK_TITLE_ID = 'import-pick-title';
 const IMPORT_SKIP_ID = 'import-skip';
 export const IMPORT_SKIP_SHEET_ID = 'import-skip-sheet';
+/** パスワード付きの PDF のパスワードを聞くシートと欄（#391 の R2） */
+export const IMPORT_PASSWORD_SHEET_ID = 'import-password-sheet';
+export const IMPORT_PASSWORD_INPUT_ID = 'import-password';
+const IMPORT_PASSWORD_ERROR_ID = 'import-password-error';
+/** 取り込まないもののシートの ［パスワードを入れる］ */
+export const IMPORT_ASK_ID = 'import-ask-password';
 /** オプションのポジションの足のシート（#377 の R7） */
 export const IMPORT_LEGS_SHEET_ID = 'import-legs-sheet';
 /** 足のシートを開くボタンの ID（閉じたら戻す先） */
 const legsButtonId = (id: string) => `${id}-legs`;
 
 /**
- * ファイルの欄が受ける種類（CSV だけ。#392 の R1）。Android の Chrome は accept を MIME に直して絞り込み、端末によっては CSV が
- * text/comma-separated-values・application/vnd.ms-excel になるので足す（読む側は拡張子 .csv で確かめる = readFillFile の notCsv）
+ * ファイルの欄が受ける種類（CSV と PDF。#392・#391 の R1）。Android の Chrome は accept を MIME に直して絞り込み、端末によっては
+ * CSV が text/comma-separated-values・application/vnd.ms-excel になるので足す（読む側は拡張子 .csv / .pdf で確かめる =
+ * readFillFile の notCsv）
  */
-export const IMPORT_ACCEPT = '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel';
+export const IMPORT_ACCEPT =
+  '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel,.pdf,application/pdf';
 
 function focusLater(id: string) {
   requestAnimationFrame(() => document.getElementById(id)?.focus());
@@ -137,6 +154,18 @@ export function RecordImport() {
   // 組み直して開いていたポジションが無くなったら閉じる（時間帯を替えた・入れた）
   const legsShown =
     legsOf !== null && state.model?.positions.some((c) => c.id === legsOf) ? legsOf : null;
+  // パスワードを聞く間は欄へ（開いたとき・違うパスワードで聞き直したとき。開き直している間は欄を押せない）
+  const pwReady = state.phase === 'password' && state.password?.busy === false;
+  useEffect(() => {
+    if (pwReady) focusLater(IMPORT_PASSWORD_INPUT_ID);
+  }, [pwReady]);
+  /** 聞き直しをどこから開いたか（読まないで戻るフォーカスの先） */
+  const askedFrom = useRef<'empty' | 'problems' | null>(null);
+  /** パスワードの欄を文字で見せているか（シートを閉じたら伏せに戻す。値は欄の DOM だけ） */
+  const [pwShown, setPwShown] = useState(false);
+  useEffect(() => {
+    if (state.phase !== 'password') setPwShown(false);
+  }, [state.phase]);
   useEffect(() => {
     const off = controller.subscribe(setState);
     if (!restored) void controller.load();
@@ -151,7 +180,7 @@ export function RecordImport() {
     <RecordImportView
       state={state}
       onPick={(files) => {
-        // 確認・0 件の画面の ［別の CSV を選ぶ］ から選び直すと、読む間は選ぶ画面に替わり押したボタンが消える。フォーカスを
+        // 確認・0 件の画面の ［別のファイルを選ぶ］ から選び直すと、読む間は選ぶ画面に替わり押したボタンが消える。フォーカスを
         // 選ぶ画面の見出しへ移して body に落とさない（#392 のレビュー N7）
         const from = controller.getState().phase;
         const done = controller.pick(files);
@@ -159,6 +188,26 @@ export function RecordImport() {
           focusLater(IMPORT_PICK_TITLE_ID);
         void done.then(() => focusLater(IMPORT_CONFIRM_ID));
       }}
+      onPassword={(pw) => {
+        askedFrom.current = null;
+        void controller.submitPassword(pw).then(() => {
+          if (controller.getState().phase === 'confirm') focusLater(IMPORT_CONFIRM_ID);
+        });
+      }}
+      onSkipPassword={() => {
+        // 0 件の画面の ［パスワードを入れる］ から聞き直して読まないなら、その主のボタンへ戻す（続けて押せる。再レビュー R3）
+        const back = askedFrom.current === 'empty' ? IMPORT_SUBMIT_ID : IMPORT_CONFIRM_ID;
+        askedFrom.current = null;
+        void controller.skipPassword().then(() => focusLater(back));
+      }}
+      onAskPassword={(from) => {
+        askedFrom.current = from;
+        // 取り込まないもののシートから押したら、そのシートを閉じてからパスワードのシートを開く（重ねない）
+        setProblemsOpen(false);
+        controller.askPassword();
+      }}
+      pwShown={pwShown}
+      onPwShown={setPwShown}
       onZone={(id) => void controller.setZone(id)}
       onAccount={(id) => controller.setAccount(id)}
       onToggle={(id) => controller.toggle(id)}
@@ -193,6 +242,15 @@ export function RecordImport() {
 export interface RecordImportViewProps {
   readonly state: ImportState;
   readonly onPick: (files: File[]) => void;
+  /** パスワードのシートの ［読む］（欄の値。#391） */
+  readonly onPassword?: (password: string) => void;
+  /** パスワードのシートの ［読まない］・✕・Esc・戻る */
+  readonly onSkipPassword?: () => void;
+  /** 確認の段・0 件の空の状態の ［パスワードを入れる］（読まなかった PDF を聞き直す） */
+  readonly onAskPassword?: (from: 'empty' | 'problems') => void;
+  /** パスワードの欄を文字で見せているか（hook の層が持つ）と切り替え */
+  readonly pwShown?: boolean;
+  readonly onPwShown?: (shown: boolean) => void;
   readonly onZone: (id: TzId) => void;
   readonly onAccount: (id: string) => void;
   readonly onToggle: (id: string) => void;
@@ -231,6 +289,8 @@ export function RecordImportView(p: RecordImportViewProps) {
             : { cancelHref: '/record' })}
       />
       <ImportBody {...p} />
+      {/* パスワードのシートは段によらず同じ所に置き、開閉は open だけで決める */}
+      <PasswordSheet {...p} />
     </>
   );
 }
@@ -263,6 +323,9 @@ function ImportBody(p: RecordImportViewProps) {
     case 'pick':
     case 'reading':
       return <ImportPick {...p} />;
+    case 'password':
+      // 1 周目は選ぶ画面の上、確認の段から聞き直すときは確認の画面の上に開く
+      return state.model === null ? <ImportPick {...p} /> : <ImportConfirm {...p} />;
     case 'saved':
       return <ImportSaved {...p} />;
     default:
@@ -271,7 +334,15 @@ function ImportBody(p: RecordImportViewProps) {
 }
 
 function ImportPick(p: RecordImportViewProps) {
-  const reading = p.state.phase === 'reading';
+  const asking = p.state.phase === 'password';
+  const reading = p.state.phase === 'reading' || asking;
+  const status = asking
+    ? p.state.password?.busy
+      ? IMPORT_PICK.reading
+      : IMPORT_PICK.password
+    : reading
+      ? IMPORT_PICK.reading
+      : '';
   return (
     <div class="record record--one fimport">
       <section class="rin fimport__pick" aria-labelledby="import-pick-title" aria-busy={reading}>
@@ -315,13 +386,105 @@ function ImportPick(p: RecordImportViewProps) {
               </div>
               {/* 読み上げの領域は先に置く（読み込み中だけ見える 1 行） */}
               <p class={reading ? 'fimport__status' : 'fimport__status sr-only'} role="status">
-                {reading ? IMPORT_PICK.reading : ''}
+                {status}
               </p>
             </div>
           </div>
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * パスワード付きの PDF のパスワードを聞く下のシート（#391 の R2）。欄は uncontrolled（値は欄の DOM だけ。Preact の状態にも
+ * 持たない）で、送ったら空にする。✕・Esc・戻る = ［読まない］。後ろの暗い面を押しても閉じない（誤って触ってパスワード付きの
+ * PDF を読まないにしない。レビュー N2）。違えば誤りの 1 行を欄のすぐ下に出す（フォーカスは hook の層が欄へ）。欄の右の目の
+ * ボタンで文字を見せる（打ち違いを確かめる。デザインレビュー 4）
+ */
+function PasswordSheet(p: RecordImportViewProps) {
+  const pw = p.state.phase === 'password' ? p.state.password : undefined;
+  const busy = pw?.busy === true;
+  const wrong = pw?.wrong === true;
+  return (
+    <Sheet
+      id={IMPORT_PASSWORD_SHEET_ID}
+      open={pw !== undefined}
+      kind="form"
+      title={IMPORT_PASSWORD.title}
+      onDismiss={(reason) => {
+        if (passwordDismiss(reason) === 'skip') p.onSkipPassword?.();
+      }}
+    >
+      {pw ? (
+        <form
+          class="fimport__pwform"
+          noValidate
+          aria-label={IMPORT_PASSWORD.title}
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            if (busy) return;
+            const input = ev.currentTarget.elements.namedItem(
+              IMPORT_PASSWORD_INPUT_ID,
+            ) as HTMLInputElement | null;
+            if (input === null || typeof input.value !== 'string') return;
+            const value = input.value;
+            input.value = '';
+            p.onPassword?.(value);
+          }}
+        >
+          <p class="fimport__pwlead">{IMPORT_PASSWORD.lead(pw.names)}</p>
+          <div class={wrong ? 'field field--error' : 'field'}>
+            <div class="field__head">
+              <label class="field__label" for={IMPORT_PASSWORD_INPUT_ID}>
+                {IMPORT_PASSWORD.label}
+              </label>
+            </div>
+            <div class="numfield textfield fimport__pwfield">
+              <input
+                id={IMPORT_PASSWORD_INPUT_ID}
+                name={IMPORT_PASSWORD_INPUT_ID}
+                class="numfield__input textfield__input"
+                type={p.pwShown ? 'text' : 'password'}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellcheck={false}
+                // 文字で見せる間も、キーボードの直しと学習の候補に入れない（#391 の再レビュー R2）
+                autoCorrect="off"
+                enterKeyHint="go"
+                disabled={busy}
+                aria-invalid={wrong ? 'true' : undefined}
+                aria-describedby={wrong ? IMPORT_PASSWORD_ERROR_ID : undefined}
+              />
+              <button
+                type="button"
+                class="iconbtn fimport__pwshow"
+                aria-label={IMPORT_PASSWORD.show}
+                aria-pressed={p.pwShown === true}
+                aria-controls={IMPORT_PASSWORD_INPUT_ID}
+                disabled={busy}
+                onClick={() => p.onPwShown?.(p.pwShown !== true)}
+              >
+                <Icon name={p.pwShown ? 'eyeOff' : 'eye'} />
+              </button>
+            </div>
+            {wrong ? (
+              <p id={IMPORT_PASSWORD_ERROR_ID} class="field__error" role="alert">
+                {IMPORT_PASSWORD.wrong}
+              </p>
+            ) : null}
+          </div>
+          <div class="fimport__pwactions">
+            <Button type="submit" block disabled={busy}>
+              {busy ? IMPORT_PASSWORD.busy : IMPORT_PASSWORD.submit}
+            </Button>
+            <Button variant="secondary" block disabled={busy} onClick={() => p.onSkipPassword?.()}>
+              {IMPORT_PASSWORD.skip}
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </Sheet>
   );
 }
 
@@ -338,6 +501,11 @@ function ImportConfirm(p: RecordImportViewProps) {
   const empty = model !== null && candidateCount(model) === 0 && !state.checking;
   // 直せる理由（銘柄が一覧に無い）があるときだけ札を付けて重さを上げる（#392 のデザインレビュー 5）
   const fixable = fixableCount(model);
+  // 決済済み取引の PDF で差損益を読めなかった取引（#391。明細の損益なしで取り込む。選んでいる候補だけ = 取り込む件数と合わせる）
+  const restored = restoredText(state.restored);
+  const pnlUnread = pnlUnreadText(
+    (model?.candidates ?? []).filter((c) => !state.excluded.has(c.id)),
+  );
   const skipRow = summary.skip ? (
     <button
       type="button"
@@ -397,7 +565,7 @@ function ImportConfirm(p: RecordImportViewProps) {
       title={SKIP_SHEET_TITLE}
       onDismiss={() => p.onProblems?.(false)}
     >
-      <Problems state={state} />
+      <Problems {...p} />
     </Sheet>
   );
   const legsPosition = model?.positions.find((c) => c.id === p.legsOpen) ?? null;
@@ -420,6 +588,8 @@ function ImportConfirm(p: RecordImportViewProps) {
   );
   if (empty) {
     const reason = emptyReasonText(state);
+    // 取り込めない理由がパスワードの PDF だけなら、主のボタンは聞き直し（別のファイルを選ぶは 2 番目。デザインレビュー 1）
+    const asks = emptyAsksPassword(state) && p.onAskPassword !== undefined;
     return (
       <div class="record record--one fimport">
         <div class="record__fields fimport__body">
@@ -436,7 +606,7 @@ function ImportConfirm(p: RecordImportViewProps) {
               <wbr />
               {IMPORT_EMPTY.titleTail}
             </h2>
-            {reason ? <p class="fimport__donedesc">{reason}</p> : null}
+            {reason ? <p class="fimport__donedesc">{nowrapParens(reason)}</p> : null}
             {state.error ? (
               <p class="fimport__error" role="alert">
                 {state.error}
@@ -446,7 +616,22 @@ function ImportConfirm(p: RecordImportViewProps) {
           </div>
         </div>
         <div class="record__submit record__submit--bar fimport__savedbar">
-          <PickButton {...p} id={IMPORT_SUBMIT_ID} label={IMPORT_EMPTY.pickAgain} />
+          {asks ? (
+            <Button
+              id={IMPORT_SUBMIT_ID}
+              block
+              icon="lock"
+              onClick={() => p.onAskPassword?.('empty')}
+            >
+              {IMPORT_PASSWORD.again}
+            </Button>
+          ) : null}
+          <PickButton
+            {...p}
+            id={asks ? 'import-pick-again' : IMPORT_SUBMIT_ID}
+            label={IMPORT_EMPTY.pickAgain}
+            {...(asks ? { variant: 'secondary' as const } : {})}
+          />
           <Button
             variant="secondary"
             block
@@ -470,6 +655,11 @@ function ImportConfirm(p: RecordImportViewProps) {
               <span class="fimport__titletext">を取り込みます</span>
             </h2>
             {skipRow}
+            {pnlUnread ? <p class="fimport__note">{pnlUnread}</p> : null}
+            {/* 聞き直しで保てなかった印・直しの知らせ（#391 の再レビュー R1）。読み上げの領域は常に置く */}
+            <p class={restored ? 'fimport__restored' : 'fimport__restored sr-only'} role="status">
+              {restored ?? ''}
+            </p>
           </section>
           {settings}
         </div>
@@ -538,7 +728,7 @@ function ImportConfirm(p: RecordImportViewProps) {
                           {on ? <path class="fimport__box-check" d="M5.5 10.5l3 3L14.8 7" /> : null}
                         </svg>
                         <span class="sr-only" id={`${c.id}-detail`}>
-                          {v.detail}
+                          {c.pnlUnread ? `${v.detail} · ${PNL_UNREAD_DETAIL}` : v.detail}
                         </span>
                         <span class="fimport__rowtext" aria-hidden="true">
                           <span class="fimport__rowhead">
@@ -549,7 +739,12 @@ function ImportConfirm(p: RecordImportViewProps) {
                           <span class="fimport__rowsub num">{v.sub}</span>
                         </span>
                         <span class="fimport__pnl" aria-hidden="true">
-                          {c.view.pnl === null ? (
+                          {c.pnlUnread ? (
+                            // 差損益を読めなかった行は「—」（判定なしと読み違える）でなく札（要約の 1 行と結ぶ。デザインレビュー 2）
+                            <span class="badge badge--pending fimport__pnlbadge">
+                              {PNL_UNREAD_BADGE}
+                            </span>
+                          ) : c.view.pnl === null ? (
                             '—'
                           ) : (
                             <MoneyNum value={c.view.pnl} currency={c.view.currency} />
@@ -727,11 +922,21 @@ function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCa
   );
 }
 
-/** 選ぶボタン（ファイルの選択を包んだ label。0 件の画面の ［別の CSV を選ぶ］） */
-function PickButton(p: RecordImportViewProps & { readonly id: string; readonly label: string }) {
+/** 選ぶボタン（ファイルの選択を包んだ label。0 件の画面の ［別のファイルを選ぶ］） */
+function PickButton(
+  p: RecordImportViewProps & {
+    readonly id: string;
+    readonly label: string;
+    readonly variant?: 'primary' | 'secondary';
+  },
+) {
   const inputId = `${p.id}-file`;
   return (
-    <label class="btn btn--primary btn--block statement__file" id={p.id} for={inputId}>
+    <label
+      class={`btn btn--${p.variant ?? 'primary'} btn--block statement__file`}
+      id={p.id}
+      for={inputId}
+    >
       <Icon name="file" />
       <span>{p.label}</span>
       <input
@@ -751,12 +956,31 @@ function PickButton(p: RecordImportViewProps & { readonly id: string; readonly l
   );
 }
 
+/** 括弧の塊（「（決済の約定が無い新規）」）を折らない塊にする（360 で括弧の中で折れない。デザインレビュー 6） */
+function nowrapParens(text: string) {
+  return text.split(/(（[^）]*）)/).map((part, i) =>
+    part.startsWith('（') ? (
+      <span key={i} class="fimport__nowrap">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
+
 /** 読めなかったファイル・取り込まないもの（下のシートの中身） */
-function Problems({ state }: { readonly state: ImportState }) {
+function Problems(p: RecordImportViewProps) {
+  const { state } = p;
   const skipped = state.model?.skipped ?? [];
+  // パスワードの PDF の最初の行にだけ ［パスワードを入れる］（同じ PDF の聞き直し。デザインレビュー 1）
+  const askAt =
+    (state.askAgain ?? 0) > 0 && p.onAskPassword
+      ? state.unread.findIndex((g) => PASSWORD_REASONS.includes(g.reason))
+      : -1;
   return (
     <ul class="fimport__reasons">
-      {state.unread.map((g) => {
+      {state.unread.map((g, i) => {
         // 取り込まない理由の行と同じ形（名前・括弧の中 = ファイルの名前・右の数。#392 のデザインレビュー 6）
         const v = unreadLine(g);
         return (
@@ -766,6 +990,16 @@ function Problems({ state }: { readonly state: ImportState }) {
               {v.detail ? <span class="fimport__reasondetail">（{v.detail}）</span> : null}
             </span>
             <span class="fimport__reasoncount num">{v.count}</span>
+            {i === askAt ? (
+              <Button
+                variant="tonal"
+                class="fimport__reasonact"
+                id={IMPORT_ASK_ID}
+                onClick={() => p.onAskPassword?.('problems')}
+              >
+                {IMPORT_PASSWORD.again}
+              </Button>
+            ) : null}
           </li>
         );
       })}

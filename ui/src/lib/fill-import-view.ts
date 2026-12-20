@@ -1,6 +1,6 @@
 // 約定の履歴から取り込む画面（/record/import。#364・設計書 7.5・9.2・C107）の文と形の純関数。DOM・通信なし。
 // - 取り込まないものは理由ごとの件数（黙って捨てない）。行の単位: 取引に組んだもの = 件、組めなかった行 = 行
-// - 読めなかったファイル（#392 から入力は約定の履歴の CSV）は理由ごとの件数と、何番目か
+// - 読めなかったファイル（#392 から入力は約定の履歴の CSV、#391 から決済済み取引の PDF も）は理由ごとの件数と、何番目か
 // - 取り込む取引の 1 行: 銘柄 · L / S（エントリーが 2 つ以上なら札「エントリー N」）・決済の時刻（日本時間）・イン → 決済 ·
 //   数量・損益（口座の通貨）
 // - オプションのポジションの 1 行（#377 の R7）: 銘柄（1 行で省略）・エントリーの時刻 → 決済の時点（満期は日付だけ）· 足 N 本 ›・
@@ -15,6 +15,7 @@ import type { PositionLegView, PositionView } from './fill-import-option';
 import { formatMoney, formatPlain, formatPrice, formatQuantity } from './format';
 import { LEG_SIDE_LABEL } from './legs-form';
 import type { DraftField } from './record-form';
+import type { SheetDismiss } from './sheet';
 import { jstText } from './statement-tz';
 
 export const IMPORT_TITLE = '約定の履歴から取り込む';
@@ -27,19 +28,67 @@ export const IMPORT_ENTRY = {
 } as const;
 
 export const IMPORT_PICK = {
-  title: '約定の履歴の CSV を選ぶ',
-  /** 見出しを折る所（「約定の履歴の / CSV を選ぶ」。360 で「CSV を / 選ぶ」と割らない。#392 のデザインレビュー 1） */
-  titleHead: '約定の履歴の ',
-  titleTail: 'CSV を選ぶ',
-  hint: '証券会社の約定の履歴から書き出した CSV',
-  button: 'CSV を選ぶ',
+  title: '約定の履歴を選ぶ',
+  /** 見出しを折る所（「約定の履歴を / 選ぶ」。360 で語の途中で割らない。#392 のデザインレビュー 1） */
+  titleHead: '約定の履歴を',
+  titleTail: '選ぶ',
+  hint: '約定の履歴の CSV か、決済済み取引の PDF',
+  button: 'ファイルを選ぶ',
   /** 読み込み中の 1 行（role=status） */
-  reading: 'CSV を読んでいます…',
+  reading: 'ファイルを読んでいます…',
+  /** パスワードを聞いている間の 1 行（#391） */
+  password: 'パスワードを待っています',
 } as const;
 
-/** 選ぶ画面の「i」の中身（CSV の扱いと組み方。#392） */
+/** 選ぶ画面の「i」の中身（CSV と PDF の扱いと組み方。#392・#391） */
 export const IMPORT_PICK_INFO =
-  'CSV はこの端末の中で読み、ファイルは送りません。1 回に 30 ファイルまで選べます。決済の行に書かれた建玉（新規建日・新規建単価）の新規の約定に当てて取引に組みます。1 つの決済の約定が建玉ごとに分かれた行は 1 件にまとめます。取り込んだ取引は振り返り待ちで保存し、LC・一言・2 つのタップは後から 1 件ずつ入れます。';
+  'ファイルはこの端末の中で読み、送りません。1 回に 30 ファイルまで選べ、CSV と PDF を混ぜても選べます。約定の履歴の CSV は、決済の行に書かれた建玉（新規建日・新規建単価）の新規の約定に当てて取引に組み、1 つの決済の約定が建玉ごとに分かれた行は 1 件にまとめます。決済済み取引の PDF は 1 行を 1 件の取引にし、GMT の日時を日本時間に直します。パスワード付きの PDF はパスワードを聞き、その回の読みにだけ使います（保存・送信しません）。取り込んだ取引は振り返り待ちで保存し、LC・一言・2 つのタップは後から 1 件ずつ入れます。';
+
+/** パスワード付きの PDF を読む前に聞くシート（#391 の R2） */
+export const IMPORT_PASSWORD = {
+  title: 'PDF のパスワード',
+  label: 'パスワード',
+  /** 頭の 1 文（どの PDF か。1 件ならファイルの名前、2 件以上は先頭の名前と「ほか N 件」。#391 のデザインレビュー 3） */
+  lead: (names: readonly string[]) => {
+    const first = names[0] ?? '';
+    const which = names.length <= 1 ? `「${first}」` : `「${first}」ほか ${names.length - 1} 件`;
+    return `${which}にパスワードがかかっています。この回の読みにだけ使い、保存・送信しません。`;
+  },
+  wrong: 'パスワードが違います',
+  submit: '読む',
+  /** 開き直している間の ［読む］ の文字（遅い端末でも押したことが分かる） */
+  busy: '読んでいます…',
+  skip: '読まない',
+  /** 欄の右の表示の切り替え（読み上げの名前。押した状態は aria-pressed。#391 のデザインレビュー 4） */
+  show: 'パスワードを表示',
+  /** 確認の段・0 件の空の状態から聞き直す（#391 のデザインレビュー 1） */
+  again: 'パスワードを入れる',
+} as const;
+
+/**
+ * パスワードのシートの閉じたい（Sheet の onDismiss の理由）→ ［読まない］ と同じにするか。後ろの暗い面を押しても閉じない
+ * （誤って触ってパスワード付きの PDF を読まないにしない。✕・Esc・戻る・close watcher は ［読まない］。レビュー N2）
+ */
+export function passwordDismiss(reason: SheetDismiss): 'skip' | 'stay' {
+  return reason === 'backdrop' ? 'stay' : 'skip';
+}
+
+/** 確認の段・0 件の空の状態でパスワードを聞き直せる理由（パスワードを入れていない・開かなかった PDF） */
+export const PASSWORD_REASONS: readonly FileReadFailure[] = ['pdfNoPassword', 'pdfWrongPassword'];
+
+/**
+ * 0 件の空の状態の主のボタンを ［パスワードを入れる］ にするか（聞き直せて、取り込めない理由がパスワードの PDF だけ
+ * のとき。#391 のデザインレビュー 1）
+ */
+export function emptyAsksPassword(p: {
+  readonly askAgain?: number;
+  readonly model: ImportModel | null;
+  readonly unread: readonly UnreadGroup[];
+}): boolean {
+  if ((p.askAgain ?? 0) === 0) return false;
+  if ((p.model?.skipped.length ?? 0) > 0) return false;
+  return p.unread.length > 0 && p.unread.every((g) => PASSWORD_REASONS.includes(g.reason));
+}
 
 /** 取り込まない理由の名前 */
 export const SKIP_NAME: Readonly<Record<SkipKind, string>> = {
@@ -490,7 +539,7 @@ export const IMPORT_EMPTY = {
   /** 見出しを折る所（「取り込める取引は / ありません」。360 で語の途中で折らない） */
   titleHead: '取り込める取引は',
   titleTail: 'ありません',
-  pickAgain: '別の CSV を選ぶ',
+  pickAgain: '別のファイルを選ぶ',
   close: '閉じる',
 } as const;
 
@@ -530,7 +579,9 @@ export function emptyReasonText(p: {
   ].sort((a, b) => b.n - a.n);
   const one = parts[0];
   if (one === undefined) return null;
-  if (parts.length === 1) return `${one.name}が ${one.count}ありました`;
+  // 英字で終わる名前（「…PDF」）は和文との間を空ける（ほかの文の「PDF の」とそろえる。#391 のデザインレビュー 6）
+  if (parts.length === 1)
+    return `${one.name}${/[A-Za-z0-9]$/.test(one.name) ? ' ' : ''}が ${one.count}ありました`;
   const head = parts
     .slice(0, 2)
     .map((x) => `${x.name} ${x.count}`)
@@ -553,9 +604,29 @@ export const SAVED_ACTIONS = {
  * 「差損益を読めなかった取引 2 件 · 明細の損益なしで取り込みます」
  */
 export function pnlUnreadText(candidates: readonly { readonly pnlUnread?: true }[]): string | null {
+  // 数えるのは呼ぶ側が渡した候補（確認の画面は選んでいる候補だけ = 取り込む件数と合わせる。レビュー N6）
   const n = candidates.filter((c) => c.pnlUnread).length;
   return n === 0 ? null : `差損益を読めなかった取引 ${n} 件 · 明細の損益なしで取り込みます`;
 }
+
+/**
+ * 聞き直して開けた PDF を足して組み直したときに、保てなかった印・直しの知らせ（#391 の再レビュー R1。どちらも 0 なら null）。
+ * 「PDF を読んだので、取り込まないにした取引 1 件の選択を元に戻しました」
+ */
+export function restoredText(
+  r: { readonly excluded: number; readonly edits: number } | undefined,
+): string | null {
+  if (r === undefined) return null;
+  const parts = [
+    r.excluded > 0 ? `取り込まないにした取引 ${r.excluded} 件の選択` : null,
+    r.edits > 0 ? `ポジションの分け方 ${r.edits} 件` : null,
+  ].filter((x) => x !== null);
+  return parts.length === 0 ? null : `PDF を読んだので、${parts.join('と')}を元に戻しました`;
+}
+
+/** 差損益を読めなかった取引の行の右の札（「—」の代わり。要約の 1 行と目で結ぶ。#391 のデザインレビュー 2）と読み上げの添え */
+export const PNL_UNREAD_BADGE = '損益なし';
+export const PNL_UNREAD_DETAIL = '差損益を読めませんでした';
 
 /** 保存できなかった件があるときの主のボタン（「もう一度（1 件）」） */
 export function retryText(n: number): string {
@@ -563,4 +634,4 @@ export function retryText(n: number): string {
 }
 
 /** 書きかけの知らせの頭（drafts.ts） */
-export const IMPORT_DRAFT_NOTE = (files: number) => `CSV ${files} ファイル`;
+export const IMPORT_DRAFT_NOTE = (files: number) => `${files} ファイル`;

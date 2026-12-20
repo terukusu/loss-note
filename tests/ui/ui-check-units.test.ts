@@ -173,6 +173,13 @@ describe('約定の履歴から取り込む画面の単位（#364）', () => {
     expect(unitsForChanges(['ui/src/lib/fill-import.ts']).units).toEqual(['import', 'forms']);
     expect(unitsForChanges(['core/fill-match.ts']).units).toEqual(['import', 'forms']);
     expect(unitsForChanges(['ui/src/styles/import.css']).units).toEqual(['import', 'forms']);
+    // 決済済み取引の PDF の読みと画面の検査の PDF（#391）
+    expect(unitsForChanges(['ui/src/lib/fill-pdf.ts']).units).toEqual(['import', 'forms']);
+    expect(unitsForChanges(['ui/src/lib/pdf-parse.ts']).units).toEqual(['import', 'forms']);
+    expect(unitsForChanges(['tests/fixtures/pdf/ui-check-locked.pdf']).units).toEqual([
+      'import',
+      'forms',
+    ]);
     expect(unitsForChanges(['ui/src/pages/Record.tsx']).units).toContain('import');
     expect(unitsForChanges(['scripts/ui-check/screens/import.mjs']).units).toEqual(['import']);
   });

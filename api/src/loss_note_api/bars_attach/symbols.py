@@ -5,7 +5,10 @@
   （最終取引日の夜間・SQ の日に建てた取引は次の月。SQ の前日が休日で最終取引日が早まる月は足が無く、付けない側に倒れる）
 - 足を持つ取引（オプション）で原資産が日経 225 は、足の限月のうち SQ の日が最も早い月の同じ記号（週次の限月
   YYYY-MM-DD は、その日以後に SQ の日が来る最初の月）
-- ほかの銘柄は手元の対応表（銘柄の ID → 記号。``data/local/`` にだけ置く）。無ければ ``noSymbol``
+- ほかの銘柄は手元の対応表（銘柄の ID → 記号。``data/local/`` にだけ置く）
+- 対応表に無い株（原資産の種類が株式・価格の通貨が JPY・原資産が銘柄コード ``[0-9][0-9A-Z]{3}``・商品の形が
+  オプションでない）は東証の ``TSE:`` + 銘柄コード（#393・C118。対応表が先 = 自動の記号を手で上書きできる）。
+  どれでもなければ ``noSymbol``。株の検査の緩め・広い窓は、この自動の記号に決まった取引だけ（``auto_stock``）
 - 期近のつなぎ（``1!``）は使わない（乗り換えで価格が跳ぶ。ADR-0035）
 """
 
@@ -31,6 +34,8 @@ NIKKEI225_ALIASES = (
 )
 MONTH_CODES = "FGHJKMNQUVXZ"
 MINI_PREFIX = "OSE:NK225M"
+TSE_PREFIX = "TSE:"
+_TSE_CODE = re.compile(r"^[0-9][0-9A-Z]{3}\Z")
 JST = timezone(timedelta(hours=9))
 _CONTRACT_MONTH = re.compile(r"^([0-9]{4})-([0-9]{1,2})(?:-([0-9]{1,2}))?$")
 _ID_STRIP = re.compile(r"[\s\-_/・.]")
@@ -124,6 +129,53 @@ def product_form(trade: dict, instrument: dict | None) -> str | None:
     return snap or (instrument or {}).get("productForm")
 
 
+def _snapshot_or_instrument(trade: dict, instrument: dict | None, key: str):
+    snap = ((trade.get("snapshot") or {}).get("instrument") or {}).get(key)
+    return snap or (instrument or {}).get(key) or None
+
+
+def price_currency_of(trade: dict, instrument: dict | None) -> str | None:
+    """銘柄の価格の通貨（取引の snapshot が先・無ければ銘柄の文書）"""
+    return _snapshot_or_instrument(trade, instrument, "priceCurrency")
+
+
+def underlying_kind_of(trade: dict, instrument: dict | None) -> str | None:
+    """原資産の種類（取引の snapshot が先・無ければ銘柄の文書）"""
+    return _snapshot_or_instrument(trade, instrument, "underlyingKind")
+
+
+def is_stock(trade: dict, instrument: dict | None) -> bool:
+    """原資産の種類が株式の取引か（#393・C118）"""
+    return underlying_kind_of(trade, instrument) == "stock"
+
+
+def stock_symbol(trade: dict, instrument: dict | None) -> str | None:
+    """株の記号 ``TSE:`` + 銘柄コード（原資産の前後の空白を外して大文字）。株式・JPY・銘柄コードの形でなければ None。
+    原資産は銘柄の文書にしか無い（snapshot に写さない）ので、銘柄が無ければ None"""
+    if instrument is None or not is_stock(trade, instrument) or product_form(trade, instrument) == "option":
+        return None
+    cur = price_currency_of(trade, instrument)
+    if not isinstance(cur, str) or cur.upper() != "JPY":
+        return None
+    code = instrument.get("underlying")
+    code = code.strip().upper() if isinstance(code, str) else ""
+    return TSE_PREFIX + code if _TSE_CODE.match(code) else None
+
+
+def auto_stock(trade: dict, instrument: dict | None, table: dict[str, str]) -> bool:
+    """記号が自動の株の記号（``TSE:`` + 銘柄コード）に決まった取引か。対応表から来た記号・ほかの規則の記号は False。
+    検査（含む足の無い点を見ない）と取得の窓（立会の時間の分だけ広げる）が同じこの判断を使う（#393・C118）"""
+    stock = stock_symbol(trade, instrument)
+    if stock is None or _table_symbol(trade, table) is not None:
+        return False
+    return symbol_of(trade, instrument, table) == (stock, None)
+
+
+def _table_symbol(trade: dict, table: dict[str, str]) -> str | None:
+    sym = table.get((trade.get("record") or {}).get("instrumentId") or "")
+    return sym.strip() if isinstance(sym, str) and sym.strip() else None
+
+
 def symbol_of(trade: dict, instrument: dict | None, table: dict[str, str]) -> tuple[str | None, str | None]:
     """取引の文書（record・snapshot）と銘柄 → (記号, None) か (None, "noSymbol")"""
     record = trade.get("record") or {}
@@ -144,7 +196,10 @@ def symbol_of(trade: dict, instrument: dict | None, table: dict[str, str]) -> tu
         if not times:
             return None, "noSymbol"
         return mini_symbol(*first_sq_month_after(min(times))), None
-    sym = table.get(record.get("instrumentId") or "")
-    if isinstance(sym, str) and sym.strip():
-        return sym.strip(), None
+    sym = _table_symbol(trade, table)
+    if sym is not None:
+        return sym, None
+    stock = stock_symbol(trade, instrument)
+    if stock is not None:
+        return stock, None
     return None, "noSymbol"

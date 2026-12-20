@@ -5,6 +5,9 @@
 - (記号, 時間足) の組ごとに、対象の全取引の範囲を覆う 1 回の取得（列の形・8,000 本）。窓は
   最も早いエントリー − 200 本 − 1 日 〜 最も遅い決済 + 50 本 + 1 日（日付は UTC）。取り込んだページで
   エントリーの足の前 200 本が無く、古い側が残っていれば ``next_date_to`` で次のページ
+- 記号が自動の株の記号（``symbols.auto_stock``。検査と同じ決め方）の取引は、窓を
+  エントリー − 200 本 × 5 − 7 日 〜 決済 + 50 本 × 5 + 7 日 に広げる
+  （#393・C118。5 = 24 時間 ÷ 東証の立会 5 時間の切り上げ・7 日 = 土日と年末年始の休み）
 - 取り込んだページで古い側が尽きてもエントリーの足の前 50 本が無ければ、1 段長い足へ（1d でも無ければ ``noBars``）
 """
 
@@ -17,6 +20,8 @@ from loss_note_api.bars_attach import slicing, symbols, timeframes
 COUNT = 8000
 FORMAT = "columns"
 _DAY_MS = 86_400_000
+STOCK_SESSION_FACTOR = 5
+STOCK_MARGIN_MS = 7 * _DAY_MS
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,7 @@ class Resolution:
     timeframe: str | None
     status: str  # "ready" / "fetch"（まだ取っていない）/ "page"（次のページ）/ 理由（noSymbol・noBars）
     date_to: str | None = None
+    stock: bool = False  # 自動の株の記号（symbols.auto_stock。窓を広げる・検査で含む足の無い点を見ない）
 
 
 @dataclass
@@ -102,22 +108,23 @@ def resolve(doc: dict, instrument: dict | None, table: dict[str, str], groups: d
     symbol, reason = symbols.symbol_of(doc, instrument, table)
     if symbol is None:
         return Resolution(None, None, reason or "noSymbol")
+    stock = symbols.auto_stock(doc, instrument, table)
     entry = first_entry_time(record)
     tf: str | None = timeframes.choose(record)
     while tf is not None:
         g = groups.get(group_key(symbol, tf))
         if g is None:
-            return Resolution(symbol, tf, "fetch")
+            return Resolution(symbol, tf, "fetch", stock=stock)
         before = slicing.bars_before(g.rows, entry) if g.rows else 0
         exhausted = g.exhausted or (group_key(symbol, tf) + (g.next_date_to,)) in stuck
         if g.rows and slicing.index_at_or_before(g.rows, entry) is not None and (
             before >= slicing.BEFORE or (exhausted and before >= slicing.MIN_BEFORE)
         ):
-            return Resolution(symbol, tf, "ready")
+            return Resolution(symbol, tf, "ready", stock=stock)
         if not exhausted:
-            return Resolution(symbol, tf, "page", g.next_date_to)
+            return Resolution(symbol, tf, "page", g.next_date_to, stock=stock)
         tf = timeframes.step_up(tf)
-    return Resolution(symbol, None, "noBars")
+    return Resolution(symbol, None, "noBars", stock=stock)
 
 
 def page_history(history: list[dict], resolutions: dict[str, Resolution], pages_count: int) -> list[dict]:
@@ -155,8 +162,12 @@ def requests(items: list[tuple[str, dict]], resolutions: dict[str, Resolution]) 
         entry = first_entry_time(record)
         exit_ = (record.get("exit") or {}).get("time")
         exit_ = exit_ if isinstance(exit_, int) else entry
-        lo = entry - slicing.BEFORE * step - _DAY_MS
-        hi = max(exit_, entry) + slicing.AFTER * step + _DAY_MS
+        if r.stock:
+            lo = entry - slicing.BEFORE * step * STOCK_SESSION_FACTOR - STOCK_MARGIN_MS
+            hi = max(exit_, entry) + slicing.AFTER * step * STOCK_SESSION_FACTOR + STOCK_MARGIN_MS
+        else:
+            lo = entry - slicing.BEFORE * step - _DAY_MS
+            hi = max(exit_, entry) + slicing.AFTER * step + _DAY_MS
         key = (r.symbol, r.timeframe, r.date_to if r.status == "page" else None)
         w = windows.setdefault(key, [lo, hi])
         w[0], w[1] = min(w[0], lo), max(w[1], hi)

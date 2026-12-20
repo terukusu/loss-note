@@ -4,6 +4,8 @@
 計算（記号・時間足・切り出し・検査・対象）は I/O の無い純関数（``symbols``・``timeframes``・``ohlcv``・``slicing``・
 ``checks``・``plan``・``attach`` の ``decide``）。I/O は ``__main__``（CLI・ファイル・gcloud・Firestore）と
 ``identity`` の差し込みだけ。書くのは API と同じ ``bars_write.put``（検査・範囲・1 トランザクション）。
+株の取引（東証の ``TSE:`` + 銘柄コード）と日付だけの決済（決済の点を見ない・保有は決済の日の 15:30 まで）は
+#393・C118。
 
 理由の名前（報告に件数だけを出す）:
 - ``noSymbol`` 記号が決まらない・``noBars`` 足が取れない・``priceMismatch`` 価格が合わない・

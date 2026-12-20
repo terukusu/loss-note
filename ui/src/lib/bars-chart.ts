@@ -4,6 +4,7 @@
 // - 印の足（開始がその時刻以前で最も遅い足）・押した足の安値 / 高値（R4）・見え方（1 本 8px・初めの位置・縦の目盛り・時刻の目盛り）
 // - 読み上げの文と文言
 // 価格は足の価格のまま（換算・丸めをしない）、時刻はエポックからのミリ秒、位置は CSS の px。時刻の表示は端末の時間帯（datetime.ts と同じ）
+import { jstTimeOf } from '../../../core/date-only';
 import { type BarsSummary, isPendingReview, type StoredTrade } from '../../../core/record';
 import { type Side, TIMEFRAMES, type Timeframe } from '../../../core/trade';
 import { fromLocalInput } from './datetime';
@@ -159,7 +160,7 @@ const numOf = (raw: string): number | undefined => {
 export function draftFacts(s: {
   readonly draft: Draft;
   readonly initial: Draft;
-  readonly read: Pick<DraftReading, 'fixedEntries' | 'option'>;
+  readonly read: Pick<DraftReading, 'fixedEntries' | 'option' | 'dayFields'>;
   readonly trade: Pick<StoredTrade, 'record'> | null;
 }): DraftFacts {
   const { draft: d, initial, read, trade } = s;
@@ -183,10 +184,16 @@ export function draftFacts(s: {
           };
         })(),
       ];
+  // 日付だけの決済（#393・C118）: 時・分が空なら決済の印を描かない（日の終わりは作った時刻）。入れたらその日付の日本時間の時刻
+  const exitDay = read.dayFields?.exit;
   const exitTime =
-    d.exitTime === initial.exitTime && saved !== undefined
-      ? saved.exit.time
-      : fromLocalInput(d.exitTime);
+    exitDay !== undefined
+      ? jstTimeOf(exitDay, (d.exitClock ?? '').trim())
+      : d.exitTime === initial.exitTime && saved !== undefined
+        ? saved.exit.dateOnly === true
+          ? undefined
+          : saved.exit.time
+        : fromLocalInput(d.exitTime);
   const exitPrice = numOf(d.exitPrice);
   const lc = d.lcNone || d.lcMaxLoss ? undefined : numOf(d.lc);
   return {
@@ -220,7 +227,8 @@ export function storedFacts(trade: Pick<StoredTrade, 'record'>): DraftFacts {
   };
   return {
     entries: r.entries.map(pointOf),
-    exit: pointOf(r.exit),
+    // 日付だけの決済（#393・C118）は時刻を持たない = 決済の印を描かない（日の終わりは作った時刻。価格の札も出さない）
+    exit: r.exit.dateOnly === true ? {} : pointOf(r.exit),
     side: r.side ?? null,
     option: r.legs !== undefined,
     lc: finite(lc) ?? null,

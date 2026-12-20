@@ -274,7 +274,9 @@ def cmd_ingest(a, deps: Deps) -> int:
 def _print_report(deps: Deps, report: dict, dry_run: bool) -> None:
     head = "dry-run" if dry_run else "書いた"
     reasons = "・".join(f"{k} {v}" for k, v in report["reasons"].items())
-    deps.out(f"{head}: 対象 {report['targets']} 件・付ける {report['attached']} 件・付けない（{reasons}）")
+    # 照らした点が 0 = 通貨のほかは照らさずに付ける取引（#393・C118）
+    deps.out(f"{head}: 対象 {report['targets']} 件・付ける {report['attached']} 件・付けない（{reasons}）"
+             f"・うち照らした点が 0 の取引 {report.get('unchecked', 0)} 件")  # fmt: skip
     tfs = "・".join(f"{k} {v}" for k, v in report["timeframes"].items()) or "なし"
     deps.out(f"時間足: {tfs}・和の検算 {'合う' if report['sumOk'] else '合わない'}")
 

@@ -319,7 +319,10 @@ export const CHANGE_RULES = [
   // 振り返り待ちに答えを入れる（#370・C106）: 1 件の画面・列・ホームの行・詳細の ［答えを入れる］
   [/TradeAnswer|answer-queue/, () => ['answer', 'home', 'detail', 'forms']],
   // 足のデータから描いたチャート（#386・C112）: 答えの画面の LC の枠の後ろ（T-A11）と横・広いの 2 列
-  [/BarsChart|bars-(chart|controller)\.ts$|bars\.css$/, () => ['answer', 'forms']],
+  [
+    /BarsChart|bars-(chart|controller)\.ts$|bars\.css$/,
+    () => ['answer', 'detail', 'edit', 'forms'],
+  ],
   // 判定のピクトグラム・答えの札の絵（#68・C97）: 詳細の D68・判定のカード（記録する・編集の判定のシート）
   [/GradePicto|pictogram/, () => ['detail', 'edit', 'record']],
   // 空の状態の絵（#351・C101）: ホームの最初の記録・取引 0 件・振り返り 0 件・見つからない（詳細）と、部品の見本（殻）

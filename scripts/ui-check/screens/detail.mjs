@@ -13,12 +13,16 @@ import {
   waitReady,
 } from '../base.mjs';
 import {
+  ANSWERED_WITH_BARS,
   exampleTrade,
   FAKE_OPT_QRV,
   FAKE_US30,
   fakeTrade,
   GROUP_TRADES,
   GROUP_X_G2,
+  installFakeApi,
+  PENDING_BARS_DOC,
+  PENDING_BARS_ENTRY_INDEX,
   PENDING_MANY_ENTRIES,
   PENDING_NO_UNDERLYING,
   PENDING_TRADES,
@@ -43,7 +47,8 @@ import {
 
 /**
  * 画面の検査の単位「取引の詳細」: 詳細（物差し・口座 2 つ・外貨建て・心理・Good / More・チャート 7 枚）と、
- * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・判定のピクトグラム D68・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326
+ * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・判定のピクトグラム D68・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326・
+ * 当時の足（見るだけ）T-D4
  */
 export const id = 'detail';
 export const title = '取引の詳細';
@@ -61,9 +66,11 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D68・D131・R231） */
+/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D68・D131・R231・BK326・T-D4） */
 export async function flows(kit) {
   const {
+    browser,
+    signedIn,
     base,
     check,
     expectEq,
@@ -1366,5 +1373,205 @@ export async function flows(kit) {
       await c.close();
     }
     return 'a → g → a で積まない・a の窓の位置が戻る、b の ［まとまりを見る］ で操作のシートを閉じて g に戻る、戻る 2 回で一覧';
+  });
+
+  // T-D4（#387・設計書 C113・AC-8 の自動の部分・KEEP-7）: 足のデータ（5 分足 120 本）を付けた答えのある取引（tx-bars）の詳細。
+  // 当時の足はチャートの並びの後ろ・「なぜ」の前、押せることの 1 行・‹ › なし、押すとその足を選んで見出しの行に時刻と OHLC（LC・
+  // 取引は変わらない・書く要求 0 件）、Enter で何も起きない（URL は詳細のまま）、窓の横スクロール 0・入れ物を右端まで動かすと最後の
+  // 足、縦 360 は 1 画面目に当時の足の見出しの行が下のタブより上・スクショの無い取引はチャートの並びが 1 行「スクショなし」・初めの見え方にイン と
+  // 決済・価格の帯の札（LC・イン・決済）が重ならない・時刻の帯の札が図の中（#387 のデザインレビュー）。360×780・844×390（分割の右）・1440×900 × ダーク / ライト。
+  // 足のある取引はこの手順の文脈だけに入れる（ほかの手順の件数を変えない）。--shots は detail-bars・detail-bars-picked（押した後）
+  await check('T-D4', async () => {
+    const seen = [];
+    const bars = PENDING_BARS_DOC.bars;
+    const lookOf = (p, out) => async (what, w) => {
+      await settle(p);
+      const m = await measure(p, w <= 390, TAP);
+      const bad = [
+        ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+        ...m.small.map((x) => `当たり<44 ${x}`),
+        ...m.clipped.map((x) => `はみ出し ${x}`),
+      ];
+      if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+      out.push(what);
+    };
+    const shotOf = (p) => async (slug, w, h, theme) => {
+      if (!opts.shots) return;
+      await settle(p);
+      await p.screenshot({
+        path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`),
+        fullPage: w < 1024 && w < h,
+      });
+    };
+    for (const [w, h] of [
+      [360, 780],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+          hasTouch: w < 1024,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c, {
+          trades: [...REVIEW_S1, ANSWERED_WITH_BARS],
+          bars: { 'tx-bars': PENDING_BARS_DOC },
+        });
+        const p = await c.newPage();
+        const errors = [];
+        const writes = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        p.on('request', (r) => {
+          if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(r.method());
+        });
+        const tag = `${w}×${h} ${theme}`;
+        try {
+          await p.goto(`${base}/trades/tx-bars`);
+          await waitDetail(p);
+          await p.locator('#detail-bars-surface').waitFor({ timeout: 15000 });
+          await settle(p);
+          // 並び: チャートの並び → 当時の足 → 「なぜ」のカード（判定のカードとチャートの間には無い）
+          const order = await p.evaluate(() =>
+            [...document.querySelectorAll('main .verdict, main .dcharts, #detail-bars, main .dwhy')]
+              .map((e) =>
+                e.id === 'detail-bars'
+                  ? 'bars'
+                  : e.classList.contains('dcharts')
+                    ? 'charts'
+                    : e.classList.contains('dwhy')
+                      ? 'why'
+                      : 'verdict',
+              )
+              .filter((x, i, a) => a.indexOf(x) === i),
+          );
+          expectEq(order.join(','), 'verdict,charts,bars,why', `${tag} 並び`);
+          expectEq(
+            await p.locator('#detail-bars .bars__pickrow').count(),
+            0,
+            `${tag} 押せる 1 行なし`,
+          );
+          expectEq(
+            await p.locator('#detail-bars-prev, #detail-bars-next').count(),
+            0,
+            `${tag} ‹ › なし`,
+          );
+          const label = (await p.locator('#detail-bars-surface').getAttribute('aria-label')) ?? '';
+          expectEq(label.includes('LC'), false, `${tag} 名前に LC を言わない`);
+          // スクショの無い取引: チャートの並びは 1 行「スクショなし」（空の 2 枠を描かない。#387 のデザインレビュー）
+          expectEq(
+            await p.locator('main .dcharts__nonerow').count(),
+            1,
+            `${tag} スクショなしの 1 行`,
+          );
+          expectEq(await p.locator('main .dchart--none').count(), 0, `${tag} 空の枠なし`);
+          if (w < 600) {
+            // 縦: 1 画面目（スクロールの前）に当時の足の見出しの行が下のタブより上
+            const g = await p.evaluate(() => ({
+              bars: Math.round(
+                document.querySelector('#detail-bars .bars__head')?.getBoundingClientRect()
+                  .bottom ?? 1e9,
+              ),
+              nav: Math.round(
+                document.querySelector('.appnav')?.getBoundingClientRect().top ??
+                  window.innerHeight,
+              ),
+            }));
+            if (g.bars > g.nav)
+              throw new Error(
+                `${tag}: 当時の足の見出しの行の下端 ${g.bars}px が下のタブ ${g.nav}px より下`,
+              );
+          }
+          // 初めの見え方: イン と決済の足が両方とも窓の中・価格の帯の札（LC・イン・決済）が重ならない・時刻の帯の札が図の中
+          const look = await p.evaluate(() => {
+            const el = document.getElementById('detail-bars-surface');
+            const box = el.getBoundingClientRect();
+            const viewW = el.clientWidth - 52;
+            const seenAt = (i) => {
+              const x = i * 8 + 4 - el.scrollLeft;
+              return x >= 0 && x <= viewW;
+            };
+            const idx = (k) =>
+              Number(
+                document
+                  .querySelector(`#detail-bars [data-mark="${k}"]`)
+                  ?.getAttribute('data-index'),
+              );
+            const ys = [...document.querySelectorAll('#detail-bars .bars__tag')]
+              .map((g) => Number(g.getAttribute('data-tag-y')))
+              .sort((a, b) => a - b);
+            const gaps = ys.slice(1).map((y, i) => y - ys[i]);
+            const out = [...document.querySelectorAll('#detail-bars .bars__mtagbg')].filter((r) => {
+              const b = r.getBoundingClientRect();
+              return b.left < box.left - 0.5 || b.right > box.left + viewW + 0.5;
+            }).length;
+            return {
+              entry: seenAt(idx('entry')),
+              exit: seenAt(idx('exit')),
+              tags: ys.length,
+              minGap: gaps.length ? Math.min(...gaps) : 99,
+              exitTag: document.querySelectorAll('#detail-bars .bars__tag--exit').length,
+              out,
+            };
+          });
+          expectEq(look.entry && look.exit, true, `${tag} 初めの見え方にイン と決済`);
+          expectEq(look.exitTag, 1, `${tag} 決済の札`);
+          expectEq(look.tags, 3, `${tag} 価格の帯の札 3 枚`);
+          if (look.minGap < 18)
+            throw new Error(`${tag}: 価格の帯の札が重なる（間 ${look.minGap}px）`);
+          expectEq(look.out, 0, `${tag} 時刻の帯の札が図の外`);
+          await p.locator('#detail-bars').scrollIntoViewIfNeeded();
+          await lookOf(p, seen)(`${tag} 開いた所`, w);
+          await shotOf(p)('detail-bars', w, h, theme);
+          // 押す: エントリーの 5 本前の足を選んで見出しの行に時刻と OHLC（LC は保存した値のまま・書く要求なし）
+          const left = await p.evaluate(
+            () => document.getElementById('detail-bars-surface').scrollLeft,
+          );
+          const k = PENDING_BARS_ENTRY_INDEX - 5;
+          await p
+            .locator('#detail-bars-surface')
+            .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+          await expectPollAsync(
+            async () => (await p.locator(`#detail-bars [data-selected="${k}"]`).count()) === 1,
+            `${tag} 押した足を選ぶ`,
+          );
+          await shotOf(p)('detail-bars-picked', w, h, theme);
+          const readout = await p.locator('#detail-bars .bars__readout').textContent();
+          expectEq(
+            (readout ?? '').includes(`L ${bars[k].low}`),
+            true,
+            `${tag} 見出しの行の読み出し（${readout}）`,
+          );
+          expectEq(
+            (await p.locator('#detail-bars .bars__lc, #detail-bars .bars__lclabel').count()) > 0,
+            true,
+            `${tag} 保存した LC`,
+          );
+          // Enter で何も起きない（詳細のまま・書く要求なし）
+          await p.locator('#detail-bars-surface').focus();
+          await p.keyboard.press('Enter');
+          await settle(p);
+          expectEq(new URL(p.url()).pathname, '/trades/tx-bars', `${tag} Enter の後も詳細`);
+          // 右端まで動かす → 最後の足が見える（窓の横スクロールは 0 のまま）
+          await p.evaluate(() => {
+            const el = document.getElementById('detail-bars-surface');
+            el.scrollLeft = el.scrollWidth;
+          });
+          await expectPollAsync(
+            async () =>
+              (await p.locator(`#detail-bars g[data-bar="${bars.length - 1}"]`).count()) === 1,
+            `${tag} 右端で最後の足`,
+          );
+          await lookOf(p, seen)(`${tag} 右端`, w);
+          expectEq(writes.length, 0, `${tag} 書く要求`);
+          expectEq(fake.barsGets.includes('tx-bars'), true, `${tag} 足を読んだ`);
+          expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足はチャートの並びの後ろ・「なぜ」の前・押せる 1 行と ‹ › なし・押すと足を選んで読み出し・Enter で何も起きない・書く要求 0・右端で最後の足・スクショなしの 1 行・初めの見え方にイン と決済・価格の帯の札 3 枚が重ならない・時刻の札が図の中・縦は 1 画面目に当時の足の見出し`;
   });
 }

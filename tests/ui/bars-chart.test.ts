@@ -2,12 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import { TIMEFRAMES, type Timeframe } from '../../core/trade';
 import {
+  AXIS_TAG_HALF,
   BAR_MS,
   BAR_PITCH,
   BARS_FAILED,
   BARS_OUT_OF_RANGE,
   BARS_UI_START,
   type Bar,
+  type BarsInput,
   type BarsView,
   barAtX,
   barIndexAt,
@@ -15,15 +17,21 @@ import {
   barsAvailability,
   barsChartModel,
   barsHint,
+  barsLoadTarget,
   barsReadout,
   barsStep,
   barsSubLine,
   barsViewOf,
   barTimeLabel,
+  clampTagX,
   type DraftFacts,
+  detailBarsTrade,
   draftFacts,
+  editBarsTrade,
+  firstEntryTime,
   freshAnnounce,
   initialScroll,
+  initialScrollSpan,
   lcActionOf,
   lcPlacement,
   markGlyphDir,
@@ -37,10 +45,14 @@ import {
   plotHOf,
   priceScale,
   priceTicks,
+  SPAN_MARGIN_BARS,
   scrollToShow,
   shownPriceTicks,
   shownTimeTicks,
+  stackTagYs,
   stepSelection,
+  storedFacts,
+  TAG_GAP,
   TIME_LABEL_HALF,
   timeTicks,
   visibleRange,
@@ -48,7 +60,16 @@ import {
 import { toLocalInput } from '../../ui/src/lib/datetime';
 import { EMPTY_DRAFT } from '../../ui/src/lib/record-form';
 import { forAll } from '../core/helpers/prng';
-import { at, B, BARS_DOC, BARS_SUMMARY } from './helpers/bars-examples';
+import {
+  answeredPlain,
+  at,
+  B,
+  BARS_DOC,
+  BARS_SUMMARY,
+  optionAnswered,
+  optionPending,
+  plainPending,
+} from './helpers/bars-examples';
 
 const fs = (
   globalThis as unknown as {
@@ -701,5 +722,328 @@ describe('デザインレビューの直し（純関数）', () => {
   it('図の高さ → 足を描く高さ（200 → 164・280 → 244）', () => {
     expect(plotHOf(200)).toBe(PLOT_H);
     expect(plotHOf(280)).toBe(244);
+  });
+});
+
+describe('詳細の事実（storedFacts。#387・C113）', () => {
+  it('V1: 答えのある L → エントリー・決済の時刻と価格・向き・LC 100', () => {
+    expect(storedFacts(answeredPlain('v1'))).toEqual({
+      entries: [{ time: at(9, 12), price: 100.6 }],
+      exit: { time: at(9, 22), price: 100.3 },
+      side: 'L',
+      option: false,
+      lc: 100,
+    });
+  });
+
+  it('V5: 振り返り待ち → LC の線なし（印は同じ）', () => {
+    const f = storedFacts(plainPending('v5'));
+    expect(f.lc).toBeNull();
+    expect(f.entries).toEqual([{ time: at(9, 12), price: 100.6 }]);
+    expect(f.exit).toEqual({ time: at(9, 22), price: 100.3 });
+  });
+
+  it('C108 の振り返り待ち（足を持つ・原資産の価格なし）→ 価格なし・向き null・option', () => {
+    expect(storedFacts(optionPending('p'))).toEqual({
+      entries: [{ time: at(9, 12) }],
+      exit: { time: at(9, 22) },
+      side: null,
+      option: true,
+      lc: null,
+    });
+  });
+
+  it('V6: 「LC なし」→ null / 足を持つ取引の「最大損失まで」→ null / 広げた（後 98.5）→ 99.0 だけ', () => {
+    expect(storedFacts(answeredPlain('a', { lc: null })).lc).toBeNull();
+    const opt = storedFacts(optionAnswered('b'));
+    expect(opt.lc).toBeNull();
+    expect(opt.option).toBe(true);
+    expect(opt.entries).toEqual([{ time: at(9, 12), price: 100.4 }]);
+    expect(
+      storedFacts(answeredPlain('c', { lc: 99.0, lcMove: { kind: 'widened', after: 98.5 } })).lc,
+    ).toBe(99);
+  });
+
+  it('エントリー 2 つ → 2 つとも写す（最初のエントリーは早いほう）', () => {
+    const f = storedFacts(
+      answeredPlain('m', {
+        entries: [
+          { price: 100.6, quantity: 1, time: at(9, 12) },
+          { price: 100.8, quantity: 1, time: at(9, 3) },
+        ],
+      }),
+    );
+    expect(f.entries).toEqual([
+      { time: at(9, 12), price: 100.6 },
+      { time: at(9, 3), price: 100.8 },
+    ]);
+    expect(firstEntryTime(f)).toBe(at(9, 3));
+  });
+
+  it('性質: 最初のエントリー = 記録の時刻の最小・LC = 「最大損失まで」なら null でなければ record.lc ?? null・NaN を出さない', () => {
+    forAll(
+      387,
+      300,
+      (r) => {
+        const n = r.int(1, 4);
+        const entries = Array.from({ length: n }, () => ({
+          price: Math.round(r.next() * 20_000) / 100,
+          quantity: r.int(1, 5),
+          ...(r.bool(0.8) ? { time: at(9, 0) + r.int(0, 600) * 60_000 } : {}),
+        }));
+        const lc = r.bool(0.3) ? null : Math.round(r.next() * 20_000) / 100;
+        const base = answeredPlain('x', { side: r.pick(['L', 'S'] as const), lc, entries });
+        const maxLoss = r.bool(0.2);
+        const { lc: _lc, ...rest } = base.record;
+        const t = maxLoss
+          ? { ...base, record: { ...rest, riskPlan: 'maxLoss' as const } as typeof base.record }
+          : base;
+        return { t, entries, lc, maxLoss };
+      },
+      ({ t, entries, lc, maxLoss }) => {
+        const f = storedFacts(t);
+        const times = entries.flatMap((e) => (e.time === undefined ? [] : [e.time]));
+        expect(firstEntryTime(f)).toBe(times.length ? Math.min(...times) : undefined);
+        expect(f.lc).toBe(maxLoss ? null : lc);
+        for (const v of [
+          f.lc,
+          f.exit.price,
+          f.exit.time,
+          ...f.entries.flatMap((e) => [e.price, e.time]),
+        ])
+          if (v !== null && v !== undefined) expect(Number.isFinite(v)).toBe(true);
+        expect(f.entries).toHaveLength(entries.length);
+      },
+    );
+  });
+});
+
+describe('読むか（barsLoadTarget。#387）', () => {
+  it('要約あり → 取引の ID / なし・形の誤り・取引なし → null', () => {
+    expect(barsLoadTarget(answeredPlain('v1'))).toBe('v1');
+    expect(barsLoadTarget(answeredPlain('v2', { summary: null }))).toBeNull();
+    expect(
+      barsLoadTarget({ ...answeredPlain('v3'), bars: { timeframe: '7m' } as never }),
+    ).toBeNull();
+    expect(barsLoadTarget(null)).toBeNull();
+  });
+});
+
+describe('見るだけ（barsStep の pick: false。#387・C113）', () => {
+  const data = parseBarsResponse(BARS_DOC);
+  if (!data) throw new Error('読めない');
+  const view = barsViewOf(
+    BARS_SUMMARY,
+    { phase: 'ready', id: 'x', data },
+    facts({ lc: 100 }),
+  ) as Extract<BarsView, { kind: 'chart' }>;
+  const VIEW = { pick: false } as const;
+
+  it('V7: 押す（b1）→ b1 を選んで読み上げ・LC は変えない。フォーカス → ← 2 回で b3 → b1。Enter・‹ › は何もしない', () => {
+    const tap = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, view, VIEW);
+    expect(tap.action).toBeNull();
+    expect(tap.ui).toEqual({ selected: 0, announce: '09:00 · 高値 100.4 · 安値 99.8' });
+    let r = barsStep(BARS_UI_START, { type: 'focus' }, view, VIEW);
+    expect(r.ui.selected).toBe(2);
+    r = barsStep(r.ui, { type: 'key', key: 'ArrowLeft' }, view, VIEW);
+    r = barsStep(r.ui, { type: 'key', key: 'ArrowLeft' }, view, VIEW);
+    expect(r.ui).toEqual({ selected: 0, announce: '09:00 · 高値 100.4 · 安値 99.8' });
+    expect(r.action).toBeNull();
+    const enter = barsStep(r.ui, { type: 'key', key: 'Enter' }, view, VIEW);
+    expect(enter).toEqual({ ui: r.ui, action: null });
+    const nudge = barsStep(r.ui, { type: 'nudge', dir: 1 }, view, VIEW);
+    expect(nudge).toEqual({ ui: r.ui, action: null });
+  });
+
+  it('性質: どの入力の列でも action は null・Enter / ‹ › の前後で ui が同じ・← → の移りは pick: true と同じ足', () => {
+    forAll(
+      3871,
+      300,
+      (r) =>
+        Array.from(
+          { length: r.int(1, 12) },
+          (): BarsInput =>
+            r.pick([
+              { type: 'focus' },
+              { type: 'key', key: 'ArrowLeft' },
+              { type: 'key', key: 'ArrowRight' },
+              { type: 'key', key: 'Enter' },
+              { type: 'nudge', dir: -1 },
+              { type: 'nudge', dir: 1 },
+              { type: 'pick', index: r.int(0, B.length - 1) },
+            ] as const),
+        ),
+      (inputs) => {
+        let ui = BARS_UI_START;
+        for (const input of inputs) {
+          const r = barsStep(ui, input, view, VIEW);
+          expect(r.action).toBeNull();
+          if (input.type === 'nudge' || (input.type === 'key' && input.key === 'Enter'))
+            expect(r.ui).toBe(ui);
+          if (input.type === 'key' && input.key !== 'Enter')
+            expect(r.ui.selected).toBe(barsStep(ui, input, view).ui.selected);
+          if (input.type === 'pick') expect(r.ui.selected).toBe(input.index);
+          ui = r.ui;
+        }
+      },
+    );
+  });
+
+  it('既定（pick: true）は今のまま（Enter で LC）', () => {
+    const r = barsStep({ selected: 0, announce: '' }, { type: 'key', key: 'Enter' }, view);
+    expect(r.action).toEqual({ type: 'set', field: 'lc', value: '99.8' });
+  });
+});
+
+describe('画面ごとの足に渡す取引（detailBarsTrade・editBarsTrade。レビューの直し）', () => {
+  it('詳細は ready の取引だけ、編集は blocked なら null', () => {
+    const t = { id: 'x' };
+    expect(detailBarsTrade({ phase: 'ready', trade: t })).toBe(t);
+    for (const phase of ['loading', 'notFound', 'loadFailed'])
+      expect(detailBarsTrade({ phase }), phase).toBeNull();
+    expect(editBarsTrade({ phase: 'blocked', trade: t })).toBeNull();
+    for (const phase of ['editing', 'saving', 'saved', 'loading'])
+      expect(editBarsTrade({ phase, trade: t }), phase).toBe(t);
+    expect(editBarsTrade({ phase: 'loading', trade: null })).toBeNull();
+  });
+});
+
+describe('価格の帯の札を重ならないように（stackTagYs。#387 のデザインレビュー）', () => {
+  it('札の間は札の高さ + 2（AXIS_TAG_HALF から）', () => {
+    expect(TAG_GAP).toBe(AXIS_TAG_HALF * 2 + 2);
+  });
+
+  it('近いイン と LC: LC は線の位置のまま、イン を離す方向へ（イン が上なら上へ）', () => {
+    const m = stackTagYs(
+      [
+        { key: 'lc', y: 100, fixed: true },
+        { key: 'entry', y: 95 },
+      ],
+      8,
+      192,
+    );
+    expect(m.get('lc')).toBe(100);
+    expect(m.get('entry')).toBe(100 - TAG_GAP);
+    const below = stackTagYs(
+      [
+        { key: 'lc', y: 100, fixed: true },
+        { key: 'entry', y: 104 },
+      ],
+      8,
+      192,
+    );
+    expect(below.get('entry')).toBe(100 + TAG_GAP);
+  });
+
+  it('離れていれば動かさない', () => {
+    const m = stackTagYs(
+      [
+        { key: 'lc', y: 150, fixed: true },
+        { key: 'entry', y: 60 },
+        { key: 'exit', y: 100 },
+      ],
+      8,
+      192,
+    );
+    expect([m.get('lc'), m.get('entry'), m.get('exit')]).toEqual([150, 60, 100]);
+  });
+
+  it('LC が下の端の札で イン も下の端 → イン は LC の上へ回す', () => {
+    const m = stackTagYs(
+      [
+        { key: 'lc', y: 186, fixed: true },
+        { key: 'entry', y: 190 },
+      ],
+      8,
+      192,
+    );
+    expect(m.get('lc')).toBe(186);
+    expect(m.get('entry')).toBe(186 - TAG_GAP);
+  });
+
+  it('性質: 0〜3 枚（LC は 0〜1 枚）・差 0〜16px の札どうしも重ならず、LC は動かず、範囲の中', () => {
+    forAll(
+      38701,
+      300,
+      (r) => {
+        const base = 30 + r.next() * 140;
+        const withLc = r.int(0, 1) === 1;
+        const k = r.int(1, 2);
+        const tags: { key: string; y: number; fixed?: boolean }[] = [
+          ...(withLc ? [{ key: 'lc', y: base, fixed: true }] : []),
+          ...Array.from({ length: k }, (_, i) => ({
+            key: `t${i}`,
+            y: base + (r.next() * 32 - 16),
+          })),
+        ];
+        return tags;
+      },
+      (tags) => {
+        const m = stackTagYs(tags, 8, 192);
+        const ys = [...m.values()].sort((a, b) => a - b);
+        for (let i = 1; i < ys.length; i++)
+          expect((ys[i] as number) - (ys[i - 1] as number)).toBeGreaterThanOrEqual(TAG_GAP - 1e-9);
+        for (const y of ys) {
+          expect(y).toBeGreaterThanOrEqual(8);
+          expect(y).toBeLessThanOrEqual(192);
+        }
+        const lc = tags.find((t) => t.fixed);
+        if (lc) expect(m.get('lc')).toBe(lc.y);
+      },
+    );
+  });
+});
+
+describe('見るだけの初めの位置（initialScrollSpan。#387 のデザインレビュー）', () => {
+  const visible = (s: number, w: number, i: number) => {
+    const x = i * BAR_PITCH + BAR_PITCH / 2 - s;
+    return x >= 0 && x <= w;
+  };
+
+  it('イン〜決済が窓に収まれば、区間の中心を窓の中心へ（両方が見える）', () => {
+    const s = initialScrollSpan(60, 70, 120, 308);
+    expect(visible(s, 308, 60)).toBe(true);
+    expect(visible(s, 308, 70)).toBe(true);
+    const mid = ((60 - SPAN_MARGIN_BARS + 70 + SPAN_MARGIN_BARS + 1) / 2) * BAR_PITCH;
+    expect(Math.abs(s + 308 / 2 - mid)).toBeLessThanOrEqual(1);
+  });
+
+  it('収まらなければ、決済の足（と右の余白 3 本）を窓の右端へ', () => {
+    const s = initialScrollSpan(10, 100, 120, 308);
+    expect(visible(s, 308, 100)).toBe(true);
+    expect(s).toBe((100 + SPAN_MARGIN_BARS + 1) * BAR_PITCH - 308);
+  });
+
+  it('決済が無い → エントリーを左から 70%（initialScroll と同じ）', () => {
+    expect(initialScrollSpan(60, null, 120, 308)).toBe(initialScroll(60, 120, 308));
+  });
+
+  it('性質: 位置は 0〜右端の間で、決済の足はいつも窓の中', () => {
+    forAll(
+      38702,
+      300,
+      (r) => {
+        const n = r.int(5, 600);
+        const entry = r.int(0, n - 1);
+        const exit = r.int(entry, n - 1);
+        return { n, entry, exit, w: r.int(120, 1300) };
+      },
+      ({ n, entry, exit, w }) => {
+        const s = initialScrollSpan(entry, exit, n, w);
+        expect(s).toBeGreaterThanOrEqual(0);
+        expect(s).toBeLessThanOrEqual(Math.max(0, n * BAR_PITCH - w));
+        if (n * BAR_PITCH > w) expect(visible(s, w, exit)).toBe(true);
+      },
+    );
+  });
+});
+
+describe('時刻の帯の札を窓の中へ（clampTagX）', () => {
+  it('右端・左端の札は窓の中へ寄せ、見えていない印はそのまま', () => {
+    expect(clampTagX(305, 15, 0, 308)).toBe(293);
+    expect(clampTagX(4, 15, 0, 308)).toBe(15);
+    expect(clampTagX(150, 15, 0, 308)).toBe(150);
+    expect(clampTagX(500, 15, 0, 308)).toBe(500);
+    expect(clampTagX(805, 15, 500, 308)).toBe(793);
   });
 });

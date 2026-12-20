@@ -4,7 +4,7 @@
 // - 印の足（開始がその時刻以前で最も遅い足）・押した足の安値 / 高値（R4）・見え方（1 本 8px・初めの位置・縦の目盛り・時刻の目盛り）
 // - 読み上げの文と文言
 // 価格は足の価格のまま（換算・丸めをしない）、時刻はエポックからのミリ秒、位置は CSS の px。時刻の表示は端末の時間帯（datetime.ts と同じ）
-import type { BarsSummary, StoredTrade } from '../../../core/record';
+import { type BarsSummary, isPendingReview, type StoredTrade } from '../../../core/record';
 import { type Side, TIMEFRAMES, type Timeframe } from '../../../core/trade';
 import { fromLocalInput } from './datetime';
 import { formatPlain } from './format';
@@ -57,6 +57,9 @@ export const BARS_LOADING = '足のデータを読み込んでいます…';
 /** 押す面の読み上げの名前 */
 export const BARS_SURFACE_LABEL =
   '当時の足のチャート。← → で足を選び、Enter で安値か高値を LC に入れます';
+/** 見るだけの押す面の読み上げの名前（取引の詳細。LC に入れることを言わない。#387・C113） */
+export const BARS_VIEW_SURFACE_LABEL =
+  '当時の足のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます';
 /** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
 export const BARS_PREV_LABEL = '前の足を LC に入れる';
 export const BARS_NEXT_LABEL = '次の足を LC に入れる';
@@ -196,6 +199,56 @@ export function draftFacts(s: {
     option: read.option !== undefined,
     lc: lc ?? null,
   };
+}
+
+/**
+ * 保存した記録 → 描くのに要る事実（取引の詳細。#387・C113）: エントリー・決済は保存した時刻と価格（価格の無い振り返り待ち = C108
+ * は価格なし）、向きは保存した向き（無ければ null）、LC の線は保存した LC の価格だけ（振り返り待ち・「LC なし」= 鍵なし・
+ * 「最大損失まで」は null。LC を広げた後の値 lcMove.after は描かない）
+ */
+export function storedFacts(trade: Pick<StoredTrade, 'record'>): DraftFacts {
+  const r = trade.record;
+  const lc = isPendingReview(r) || r.riskPlan === 'maxLoss' ? undefined : r.lc;
+  const finite = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v : undefined);
+  const pointOf = (p: { readonly time?: number; readonly price?: number }) => {
+    const time = p.time;
+    const price = finite(p.price);
+    return {
+      ...(time === undefined || !Number.isFinite(time) ? {} : { time }),
+      ...(price === undefined ? {} : { price }),
+    };
+  };
+  return {
+    entries: r.entries.map(pointOf),
+    exit: pointOf(r.exit),
+    side: r.side ?? null,
+    option: r.legs !== undefined,
+    lc: finite(lc) ?? null,
+  };
+}
+
+/** 足を読むか（取引の詳細・編集・答えの画面の hook の層）: 要約の形が正しい取引だけ、その ID。無ければ null（足の入口へ要求しない） */
+export function barsLoadTarget(trade: Pick<StoredTrade, 'id' | 'bars'> | null): string | null {
+  return trade !== null && parseBarsSummary(trade) !== null ? trade.id : null;
+}
+
+/** 取引の詳細で当時の足に渡す取引（読めた取引だけ。読み込み中・見つからない = null = 読まない） */
+export function detailBarsTrade<T>(state: {
+  readonly phase: string;
+  readonly trade?: T;
+}): T | null {
+  return state.phase === 'ready' && state.trade !== undefined ? state.trade : null;
+}
+
+/**
+ * 編集の画面で当時の足に渡す取引: 直せない取引（blocked = 振り返り待ちは答えの画面へ置き換える・ほかは理由の 1 行の画面）は
+ * null（足を読まない）
+ */
+export function editBarsTrade<T>(state: {
+  readonly phase: string;
+  readonly trade: T | null;
+}): T | null {
+  return state.phase === 'blocked' ? null : state.trade;
 }
 
 /** 最初のエントリーの時刻（時刻のあるエントリーの最小。無ければ undefined） */
@@ -354,6 +407,86 @@ export function initialScroll(entryIndex: number, n: number, width: number): num
   const max = Math.max(0, plotWidthOf(n) - width);
   const s = Math.round(entryIndex * BAR_PITCH + BAR_PITCH / 2 - width * 0.7);
   return Math.min(max, Math.max(0, s));
+}
+
+/**
+ * 見るだけ（取引の詳細。#387 のデザインレビュー）の初めのスクロールの位置: イン〜決済の区間と左右 3 本の余白が窓に収まれば区間の
+ * 中心を窓の中心へ、収まらなければ決済の足（と右の余白 3 本）を窓の右端へ寄せる。決済が無ければ initialScroll（エントリーを左から
+ * 70%）。端で切る
+ */
+export const SPAN_MARGIN_BARS = 3;
+export function initialScrollSpan(
+  entryIndex: number,
+  exitIndex: number | null,
+  n: number,
+  width: number,
+): number {
+  if (exitIndex === null || exitIndex < entryIndex) return initialScroll(entryIndex, n, width);
+  const from = entryIndex - SPAN_MARGIN_BARS;
+  const to = exitIndex + SPAN_MARGIN_BARS + 1;
+  const max = Math.max(0, plotWidthOf(n) - width);
+  const s =
+    (to - from) * BAR_PITCH > width
+      ? to * BAR_PITCH - width
+      : Math.round(((from + to) / 2) * BAR_PITCH - width / 2);
+  return Math.min(max, Math.max(0, s));
+}
+
+/**
+ * 時刻の帯の札の x（入れ物の中身の座標）: 見えている印の札を、見える幅 [scroll + 半分, scroll + width − 半分] に収める（端で切れない）。
+ * 見えていない印はそのまま
+ */
+export function clampTagX(x: number, halfW: number, scroll: number, width: number): number {
+  if (x < scroll || x > scroll + width) return x;
+  const lo = scroll + halfW;
+  const hi = scroll + width - halfW;
+  if (lo > hi) return x;
+  return Math.min(hi, Math.max(lo, x));
+}
+
+/** 価格の帯の札の 1 枚（fixed = 動かさない札 = LC。動かすのはイン・決済） */
+export interface AxisTagPos {
+  readonly key: string;
+  readonly y: number;
+  readonly fixed?: boolean;
+}
+
+/** 札どうしの最小の間（px。札の高さ + 2） */
+export const TAG_GAP = 18; // AXIS_TAG_HALF（8）× 2 + 2（定義が後ろにあるので値で持つ。テストが突き合わせる）
+
+/**
+ * 価格の帯の札を重ならないようにずらす（#387 のデザインレビュー）: 札は y の順のまま、隣との差が gap 以上になるよう動かせる札
+ * （イン・決済）を離す方向へ押す。動かさない札（fixed = LC。1 枚まで）は線の位置のままで、その上の札は上へ・下の札は下へ押す。
+ * [lo, hi] を越えた札は反対の端の側（いちばん上 / 下の札の外）へ回す。返すのは key → ずらした後の y
+ */
+export function stackTagYs(
+  tags: readonly AxisTagPos[],
+  lo: number,
+  hi: number,
+  gap: number = TAG_GAP,
+): ReadonlyMap<string, number> {
+  const clamp = (y: number) => Math.min(hi, Math.max(lo, y));
+  const order = [...tags]
+    .map((t) => ({ ...t, y: clamp(t.y) }))
+    .sort((a, b) => a.y - b.y || (a.fixed ? -1 : b.fixed ? 1 : 0));
+  const f = order.findIndex((t) => t.fixed === true);
+  const ys = order.map((t) => t.y);
+  const at = (i: number) => ys[i] as number;
+  if (f >= 0) {
+    for (let i = f - 1; i >= 0; i--) ys[i] = Math.min(at(i), at(i + 1) - gap);
+    for (let i = f + 1; i < ys.length; i++) ys[i] = Math.max(at(i), at(i - 1) + gap);
+    // 端を越えた動かせる札は、反対の側の外へ回す（LC が端の札のとき）
+    for (let i = ys.length - 1; i > f; i--) if (at(i) > hi) ys[i] = Math.min(...ys) - gap;
+    for (let i = 0; i < f; i++) if (at(i) < lo) ys[i] = Math.max(...ys) + gap;
+    return new Map(order.map((t, i) => [t.key, clamp(at(i))]));
+  }
+  for (let i = 1; i < ys.length; i++) ys[i] = Math.max(at(i), at(i - 1) + gap);
+  const last = ys.length - 1;
+  if (last >= 0 && at(last) > hi) {
+    ys[last] = hi;
+    for (let i = last - 1; i >= 0; i--) ys[i] = Math.min(at(i), at(i + 1) - gap);
+  }
+  return new Map(order.map((t, i) => [t.key, at(i)]));
 }
 
 /** 見えている足の範囲（両端を含む。width は足の見える幅） */
@@ -669,12 +802,15 @@ export type BarsInput =
 /**
  * 選ぶ足の移り（R4・R5）: フォーカスで最初のエントリーの足を選ぶ（読み上げない）、← / → で 1 本ずつ動かして「時刻 · 高値 · 安値」を
  * 読み上げる（LC は変えない）、Enter（と Space）・押すで LC の欄に入れて「〈時刻〉 の足の安値 99.8 を LC に入れました」。
- * action は LC の欄を書き換える操作（無ければ null）
+ * action は LC の欄を書き換える操作（無ければ null）。
+ * opts.pick = false（見るだけ = 取引の詳細。#387・C113）: action はいつも null。押すはその足を選んで「時刻 · 高値 · 安値」を読み上げる
+ * （見出しの行に時刻と OHLC を出す = 指で読む道）、‹ › と Enter（と Space）は何もしない（ui も変えない）。focus と ← → は同じ
  */
 export function barsStep(
   ui: BarsUi,
   input: BarsInput,
   view: Extract<BarsView, { readonly kind: 'chart' }>,
+  opts: { readonly pick?: boolean } = {},
 ): { readonly ui: BarsUi; readonly action: DraftAction | null } {
   const { data, model, facts } = view;
   const n = data.bars.length;
@@ -683,6 +819,19 @@ export function barsStep(
     barTimeLabel((data.bars[i] as Bar).time, data.timeframe, firstEntryTime(facts));
   if (input.type === 'focus') {
     return { ui: ui.selected === null ? { ...ui, selected: start } : ui, action: null };
+  }
+  if (opts.pick === false && input.type !== 'key') {
+    if (input.type === 'nudge') return { ui, action: null };
+    const at = Math.min(n - 1, Math.max(0, input.index));
+    const bar = data.bars[at];
+    if (!bar) return { ui, action: null };
+    return {
+      ui: { selected: at, announce: freshAnnounce(ui.announce, barsAnnounce.move(bar, label(at))) },
+      action: null,
+    };
+  }
+  if (opts.pick === false && input.type === 'key' && input.key === 'Enter') {
+    return { ui, action: null };
   }
   const pickAt =
     input.type === 'pick'

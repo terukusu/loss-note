@@ -1,4 +1,22 @@
-import { expectPollAsync, waitDetail, waitReady } from '../base.mjs';
+import { join } from 'node:path';
+import {
+  expectPollAsync,
+  measure,
+  opts,
+  settle,
+  setupContext,
+  TAP,
+  THEMES,
+  waitDetail,
+  waitReady,
+} from '../base.mjs';
+import {
+  ANSWERED_WITH_BARS,
+  installFakeApi,
+  PENDING_BARS_DOC,
+  PENDING_BARS_ENTRY_INDEX,
+  REVIEW_S1,
+} from '../fixtures.mjs';
 import { accountsGroup, chartsGroup, fxGroup, pagesGroup, zoomPagesGroup } from '../groups.mjs';
 import {
   CHART_MARKER,
@@ -14,7 +32,7 @@ import {
 } from '../helpers.mjs';
 
 /**
- * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E10
+ * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E11（当時の足で LC。#387）
  */
 export const id = 'edit';
 export const title = '取引の編集';
@@ -32,9 +50,11 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7・T-E8・T-E9・T-E10） */
+/** 手順（T-E1・T-E2・T-E3・T-E4・T-E5・T-E6・T-E7・T-E8・T-E9・T-E10・T-E11） */
 export async function flows(kit) {
   const {
+    browser,
+    signedIn,
     base,
     check,
     expectEq,
@@ -649,5 +669,99 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
+  });
+
+  // T-E11（#387・設計書 C113・AC-8 の自動の部分・KEEP-7）: 足のデータを付けた答えのある取引（tx-bars）の編集を「計画と実行を編集」
+  // （?part=plan）で開く。計画の見出し → 当時の足（押せることの 1 行つき）→ LC の欄の順、足を押すと LC の欄にその安値、押す面に
+  // フォーカスして Enter で選んでいる足の安値が入り保存しない（URL は編集のまま・PUT 0 件）、窓の横スクロール 0、足の入口へ書かない。
+  // 360×780・844×390・1440×900 × ダーク / ライト。足のある取引はこの手順の文脈だけに入れる。--shots は edit-bars
+  await check('T-E11', async () => {
+    const seen = [];
+    const bars = PENDING_BARS_DOC.bars;
+    for (const [w, h] of [
+      [360, 780],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+          hasTouch: w < 1024,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c, {
+          trades: [...REVIEW_S1, ANSWERED_WITH_BARS],
+          bars: { 'tx-bars': PENDING_BARS_DOC },
+        });
+        const p = await c.newPage();
+        const errors = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        const tag = `${w}×${h} ${theme}`;
+        const look = async (what) => {
+          await settle(p);
+          const m = await measure(p, w <= 390, TAP);
+          const bad = [
+            ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+            ...m.small.map((x) => `当たり<44 ${x}`),
+            ...m.clipped.map((x) => `はみ出し ${x}`),
+          ];
+          if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+          seen.push(what);
+        };
+        try {
+          await p.goto(`${base}/trades/tx-bars/edit?part=plan`);
+          await p.locator('#edit-submit').waitFor({ timeout: 15000 });
+          await p.locator('#edit-bars-surface').waitFor({ timeout: 15000 });
+          await settle(p);
+          const order = await p.evaluate(() => {
+            const sec = document.querySelector('section.record__lc');
+            return sec
+              ? [...sec.querySelectorAll('#edit-plan-title, #edit-bars, #record-lc')].map(
+                  (e) => e.id,
+                )
+              : [];
+          });
+          expectEq(order.join(','), 'edit-plan-title,edit-bars,record-lc', `${tag} 並び`);
+          expectEq(await p.locator('#edit-bars .bars__pickrow').count(), 1, `${tag} 押せる 1 行`);
+          await look(`${tag} 開いた所`);
+          if (opts.shots) {
+            await p.screenshot({
+              path: join(opts.shots, `${w}x${h}-${theme}-edit-bars.png`),
+              fullPage: w < 1024 && w < h,
+            });
+          }
+          // 押す: エントリーの 5 本前の足 → LC の欄にその安値
+          const left = await p.evaluate(
+            () => document.getElementById('edit-bars-surface').scrollLeft,
+          );
+          const k = PENDING_BARS_ENTRY_INDEX - 5;
+          await p
+            .locator('#edit-bars-surface')
+            .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+          await expectPollAsync(
+            async () => (await p.locator('#record-lc').inputValue()) === String(bars[k].low),
+            `${tag} 押した足の安値が LC の欄に`,
+          );
+          await look(`${tag} 押した後`);
+          // キー: ← で 1 本前 → Enter でその足の安値（フォームを送らない）
+          await p.locator('#edit-bars-surface').focus();
+          await p.keyboard.press('ArrowLeft');
+          await p.keyboard.press('Enter');
+          await expectPollAsync(
+            async () => (await p.locator('#record-lc').inputValue()) === String(bars[k - 1].low),
+            `${tag} Enter で選んだ足の安値`,
+          );
+          await settle(p);
+          expectEq(new URL(p.url()).pathname, '/trades/tx-bars/edit', `${tag} Enter の後も編集`);
+          expectEq(fake.puts.length, 0, `${tag} 保存の要求`);
+          expectEq(fake.barsGets.includes('tx-bars'), true, `${tag} 足を読んだ`);
+          expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。計画の見出し → 当時の足 → LC の欄・押した足の安値が LC の欄に・Enter で選んだ足の安値（保存しない・編集のまま）・足の入口へ書かない`;
   });
 }

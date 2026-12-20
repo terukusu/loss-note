@@ -1,4 +1,4 @@
-/* 足のデータから描いたチャート（振り返り待ちの答えの画面。#386・設計書 C112。部品 components/BarsChart.tsx が読み込む）。
+/* 足のデータから描いたチャート（振り返り待ちの答えの画面・取引の詳細・編集。#386・#387・設計書 C112・C113。部品 components/BarsChart.tsx が読み込む）。
    色はトークンの役割だけ（判定の段の色を使わない）: 陽線 = 輪郭、陰線 = 塗り（色だけに頼らない）、印と LC の線 = アクセント */
 
 .bars {
@@ -13,6 +13,17 @@
   --bars-h: 280px;
 }
 
+/* 図のカード: 見出しの行（題・時間足・出どころ）と図を 1 枚の面に（ほかの部分のカードと同じ組み。#387 のデザインレビュー） */
+.bars__card {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-card);
+}
+
 .bars__head {
   display: flex;
   flex-wrap: wrap;
@@ -23,15 +34,18 @@
 
 .bars__title {
   margin: 0;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-md);
   font-weight: var(--fw-bold);
-  color: var(--ink-3);
+  color: var(--ink);
 }
 
-.bars__sub {
-  margin: 0;
+/* 出どころ（記号 · TradingView）と指した足の読み出しは右寄せの注記（狭い幅では 2 行目） */
+.bars__sub,
+.bars__readout {
+  margin: 0 0 0 auto;
   font-size: var(--fs-xs);
   color: var(--ink-3);
+  text-align: end;
 }
 
 /* 見出しの横の時間足の札 */
@@ -42,12 +56,6 @@
   font-size: var(--fs-xs);
   color: var(--ink-2);
   white-space: nowrap;
-}
-
-/* マウスで指した足の読み出し（広い形。添えの位置に替わる） */
-.bars__readout {
-  font-size: var(--fs-xs);
-  color: var(--ink-3);
 }
 
 /* 押せることの 1 行（押した後は状態の文）と、押した後の ‹ › （隣の足を LC に）。高さは当たりの 44px で固定（押しても下が動かない） */
@@ -83,6 +91,12 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--s1);
+}
+
+/* カードの中の図は枠を持たない（面はカードと同じ） */
+.bars__card .bars__frame {
+  border: 0;
+  border-radius: 0;
 }
 
 .bars__frame--skel {
@@ -236,4 +250,28 @@
 
 .bars__tag--entry .bars__tagtext {
   fill: var(--ink-2);
+}
+
+/* 決済の札（取引の詳細だけ）: 中立の線・地は面のまま（藍の LC を主に保つ） */
+.bars__tag--exit .bars__tagbg {
+  fill: var(--s1);
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.bars__tag--exit .bars__tagtext {
+  fill: var(--ink-2);
+}
+
+/* 重ならないようにずらした札から価格の位置への細い引き出し線 */
+.bars__tagleader {
+  fill: none;
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+/* 見るだけ（取引の詳細。#387・C113）: LC に入れないので押せる見た目を出さない（押す・← → は足を選んで見出しの行に時刻と OHLC） */
+.bars--view .bars__scroll {
+  cursor: default;
 }

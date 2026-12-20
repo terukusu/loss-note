@@ -653,7 +653,7 @@ describe('AC-6 キーと読み上げ（K1・K2）', () => {
   });
 });
 
-describe('KEEP-2 記録する画面・取引の詳細・編集の画面は足を読まず、描かない（#387 まで）', () => {
+describe('KEEP-2 記録する画面・すべての欄・総評は足を読まず、描かない（#387）', () => {
   const answered = { ...stored('k2', { statementPnlYen: -5_000 }), bars: BARS_SUMMARY };
 
   it('3 つの画面の controller は足の要約のある取引でも足の入口へ要求を送らない', async () => {
@@ -687,7 +687,7 @@ describe('KEEP-2 記録する画面・取引の詳細・編集の画面は足を
     expect(fake.calls.filter((x) => x.path.includes('/bars'))).toEqual([]);
   });
 
-  it('描いたチャートの部品と足の controller を読み込むのは答えの画面だけ', () => {
+  it('描いたチャートの部品と足の controller を読み込むのは答えの画面・取引の詳細・編集の画面だけ（#387）', () => {
     const node = (
       globalThis as unknown as {
         process: {
@@ -708,7 +708,12 @@ describe('KEEP-2 記録する画面・取引の詳細・編集の画面は足を
         ),
       )
       .sort();
-    expect(users).toEqual(['components/BarsChart.tsx', 'pages/TradeAnswer.tsx']);
+    expect(users).toEqual([
+      'components/BarsChart.tsx',
+      'pages/TradeAnswer.tsx',
+      'pages/TradeDetail.tsx',
+      'pages/TradeEdit.tsx',
+    ]);
   });
 });
 

@@ -1,7 +1,8 @@
 // 取引を編集（Issue #9 契約 U-3。設計書 C36・4 章の冒頭・7.5・9.2。#131 で記録する画面と同じ全画面のシートの形にした）:
 // 上の帯は左上の ✕（キャンセル）と題「どの取引か」（#280）。中身は記録する画面（#130）と同じ部品（components/RecordParts.tsx）で、
 // 要約（4 行。#282）+ ［編集］（取引のシート。段なし = 「ほかの欄」は無く、損益・手数料はこのシートの決済の時刻の後。#282・C83）・
-// 足を持つ取引は足のカード（行を押すと並列のシート「足 N」。#281・C83）・計画（LC・一言・LC の根拠）・実行（決済までの行動の
+// 足を持つ取引は足のカード（行を押すと並列のシート「足 N」。#281・C83）・計画（足の要約のある取引は見出しの後に当時の足 = 押すと
+// その足の安値 / 高値が LC の欄へ。#387・C113。LC・一言・LC の根拠）・実行（決済までの行動の
 // タップ・決済の理由）・チャートの小さな 2 枠（チャートのシート）、
 // 下の帯に判定の 1 行（押すと判定のシート）と ［保存］。記録したときの値と今の値（#31）は 1 行「今の値と比べる」→ 比較のシート
 // （2 択「計算に使う値」）。詳細の比較のシートの ［編集で今の値にする］ から来たとき（?values=current）は、読み込んだ後に
@@ -23,6 +24,7 @@ import type { Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
+import { BarsChart, type BarsChartProps, useBarsChart } from '../components/BarsChart';
 import { BatchReadSheet } from '../components/BatchRead';
 import { Button, RowLink } from '../components/Button';
 import { addExtraId, ChartPanel, chartBoxId, restoreId } from '../components/ChartPanel';
@@ -60,6 +62,7 @@ import {
 } from '../components/TradeFields';
 import { Verdict } from '../components/Verdict';
 import { accountChoiceKind, findAccount, selectedAccountId, switchHint } from '../lib/accounts';
+import { draftFacts, editBarsTrade } from '../lib/bars-chart';
 import { chartNoticeOf } from '../lib/chart-batch';
 import { chartChangeCount, keptReadingSlots, keptReadingText } from '../lib/chart-slots';
 import {
@@ -296,6 +299,13 @@ function TradeEditScreen({
   useEffect(() => {
     if (redirect !== null) nav?.push(redirect, { replace: true });
   }, [redirect, nav]);
+  // 当時の足（#387・C113）: 足の要約のある取引だけ読む（直せない取引 = 振り返り待ちは答えの画面へ置き換える・ほかは理由の 1 行
+  // なので読まない）。押した足の値は手で打ったのと同じ道で LC の欄へ
+  const bars = useBarsChart(editBarsTrade(state), draftFacts(state), {
+    api,
+    onLc: (action) => controller.update(action),
+    prefix: 'edit',
+  });
   useEffect(() => {
     const before = prev.current;
     prev.current = state.phase;
@@ -341,6 +351,7 @@ function TradeEditScreen({
       twoCol={isSplitForm(form)}
       id={id}
       state={state}
+      {...(bars ? { bars } : {})}
       {...(aiMarks ? { aiMarks } : {})}
       sheet={sheet}
       onSheet={onSheet}
@@ -486,6 +497,8 @@ export interface TradeEditViewProps {
   readonly twoCol?: boolean;
   readonly id: string;
   readonly state: EditState;
+  /** 当時の足（#387・C113。計画の見出しの後。足の要約の無い取引・省けば出さない） */
+  readonly bars?: Omit<BarsChartProps, 'disabled'>;
   /** 欄の印「AI の案」（会話の案を押して入れた欄。#306。省けば無い） */
   readonly aiMarks?: Marks;
   readonly hidden: ReadonlySet<string>;
@@ -800,6 +813,8 @@ function TradeEditBody(p: TradeEditViewProps) {
           <PartTitle id={EDIT_PLAN_TITLE_ID} visible>
             {EDIT_PART_TITLE.plan}
           </PartTitle>
+          {/* 当時の足（#387・C113）: 見てから選ぶ順に、押して入る LC の欄のすぐ前（答えの画面と同じ部品・同じ規則） */}
+          {p.bars ? <BarsChart {...p.bars} disabled={saving} /> : null}
           <LcFields {...fields} />
           {/* LC の根拠（「ほかの欄」から移した。#282・C83） */}
           <LcBasisField {...fields} />

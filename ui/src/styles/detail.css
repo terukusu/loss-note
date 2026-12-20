@@ -97,6 +97,25 @@
   margin-top: calc(var(--sp-2) * -1);
 }
 
+/* 当時の足を描く取引でスクショが無いときの 1 行（空の 2 枠の代わり。#387 のデザインレビュー）: 高さは当たりの 44px、右に ［編集］ */
+.dcharts__nonerow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: var(--tap);
+  padding: 0 var(--sp-1) 0 var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-card);
+}
+
+.dcharts__nonetext {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
 .dcharts__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -371,4 +390,9 @@
 .pendingcard__act {
   display: flex;
   padding: var(--sp-4) var(--sp-5) var(--sp-4);
+}
+
+/* チャートの並び（最後の行の ［編集］）と当時の足のカードの間は 20px（［編集］ がどちらの部分のものかを分ける。#387 のデザインレビュー） */
+.dcharts + .bars {
+  margin-top: var(--sp-1);
 }

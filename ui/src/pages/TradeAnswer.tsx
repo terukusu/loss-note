@@ -67,6 +67,7 @@ import {
   remainingOf,
 } from '../lib/answer-queue';
 import { createQueueController, type QueueState } from '../lib/answer-queue-controller';
+import { draftFacts } from '../lib/bars-chart';
 import { chartNoticeOf } from '../lib/chart-batch';
 import { type AnySlot, CHART_TIMEFRAME_FIELD, type ExtraSlot, isMainSlot } from '../lib/charts';
 import { FillHostContext } from '../lib/chat-context';
@@ -389,7 +390,11 @@ function TradeAnswerScreen({
 
   const factPnl = answerFactPnl(controller);
   // 足のデータから描いたチャート（#386・C112）: 要約のある取引だけ読む。押した足の値は手で打ったのと同じ道で LC の欄へ
-  const bars = useBarsChart(state, { api, onLc: (action) => controller.update(action) });
+  const bars = useBarsChart(state.trade, draftFacts(state), {
+    api,
+    onLc: (action) => controller.update(action),
+    prefix: 'answer',
+  });
 
   const onSheet = (next: AnswerSheet | null) => {
     const closedLeg =

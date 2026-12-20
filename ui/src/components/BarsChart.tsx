@@ -1,13 +1,17 @@
-// 足のデータから描いたチャート（振り返り待ちの答えの画面の LC の枠の後ろ。#386・設計書 C112）。ローソク足・エントリーと決済の印・
+// 足のデータから描いたチャート（振り返り待ちの答えの画面の LC の枠の後ろ。#386・設計書 C112。取引の詳細 = 見るだけ・
+// 編集の計画の見出しの後 = 押して LC。#387・C113）。ローソク足・エントリーと決済の印・
 // LC の横線・価格と時刻の目盛り。横に動くのはチャートの入れ物の中だけ（ブラウザの横スクロールに任せる。押すは click = 払った後には
 // 発火しない）。足を押す・← → で選んで Enter / Space で、その足の安値 / 高値を LC の欄に入れる（手で打ったのと同じ道）。
 // スクショのチャートの 2 枠とは別の見出し「足のデータから描いたチャート」と添え（時間足 · 記号 · 出どころ）で分ける（R2）。
 // 描くのは見えている足 ± 20 本だけ。位置は SVG の属性だけで決める（style 属性を使わない = CSP）。
 // BarsChartView は hook を持たない。足の読み込み・選ぶ足・読み上げは useBarsChart（画面の hook の層。足の本体は bars-controller.ts の
-// 記憶の中だけ）、スクロールの位置と入れ物の幅は BarsChart（この部品の中だけ = 払う間に答えの画面の全体を描き直さない）が持つ
+// 記憶の中だけ）、スクロールの位置と入れ物の幅は BarsChart（この部品の中だけ = 払う間に答えの画面の全体を描き直さない）が持つ。
+// mode = 'view'（取引の詳細）: 押せることの 1 行・‹ › を出さず、押す・← → は足を選んで見出しの行に時刻と OHLC（LC に入れない）、
+// Enter / Space は扱わない。id は画面ごとの接頭辞（barsIds。分割で一覧と詳細が並んでも重ならない）
 import '../styles/bars.css';
 import type { JSX, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { StoredTrade } from '../../../core/record';
 import {
   AXIS_TAG_HALF,
   AXIS_W,
@@ -20,20 +24,24 @@ import {
   BARS_SURFACE_LABEL,
   BARS_TITLE,
   BARS_UI_START,
+  BARS_VIEW_SURFACE_LABEL,
   type BarsInput,
   type BarsUi,
   type BarsView,
   barAtX,
   barsHint,
+  barsLoadTarget,
   barsReadout,
   barsStep,
   barsViewOf,
   barTimeLabel,
   CHART_H,
+  clampTagX,
   DRAW_MARGIN,
-  draftFacts,
+  type DraftFacts,
   firstEntryTime,
   initialScroll,
+  initialScrollSpan,
   lcPlacement,
   MARK_TAG,
   markGlyphDir,
@@ -48,30 +56,51 @@ import {
   scrollToShow,
   shownPriceTicks,
   shownTimeTicks,
+  stackTagYs,
   stepSelection,
   viewWidthOf,
   visibleRange,
   yOf,
 } from '../lib/bars-chart';
 import { type BarsState, createBarsController } from '../lib/bars-controller';
-import type { EditState } from '../lib/edit-controller';
 import { formatPlain } from '../lib/format';
 import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
 import { IconButton } from './Button';
 
-export const BARS_SECTION_ID = 'answer-bars';
-export const BARS_TITLE_ID = 'answer-bars-title';
-export const BARS_SURFACE_ID = 'answer-bars-surface';
-export const BARS_STATUS_ID = 'answer-bars-status';
-export const BARS_PREV_ID = 'answer-bars-prev';
-export const BARS_NEXT_ID = 'answer-bars-next';
+/** 置く画面（id の接頭辞。#387） */
+export type BarsPrefix = 'answer' | 'detail' | 'edit';
+
+/** 画面ごとの id（`answer-bars`・`detail-bars`・`edit-bars` と、その見出し・押す面・状態の文・‹ ›） */
+export function barsIds(prefix: BarsPrefix) {
+  const base = `${prefix}-bars`;
+  return {
+    section: base,
+    title: `${base}-title`,
+    surface: `${base}-surface`,
+    status: `${base}-status`,
+    prev: `${base}-prev`,
+    next: `${base}-next`,
+  } as const;
+}
+
+const ANSWER_IDS = barsIds('answer');
+export const BARS_SECTION_ID = ANSWER_IDS.section;
+export const BARS_TITLE_ID = ANSWER_IDS.title;
+export const BARS_SURFACE_ID = ANSWER_IDS.surface;
+export const BARS_STATUS_ID = ANSWER_IDS.status;
+export const BARS_PREV_ID = ANSWER_IDS.prev;
+export const BARS_NEXT_ID = ANSWER_IDS.next;
 
 /** 測る前の入れ物の幅（px。幅 360 の窓の中身の幅に近い値） */
 const DEFAULT_WIDTH = 320;
 
 export interface BarsChartViewProps {
   readonly view: BarsView;
+  /** pick = 押して LC（答え・編集。既定）/ view = 見るだけ（取引の詳細。#387） */
+  readonly mode?: 'pick' | 'view';
+  /** id の接頭辞（既定 answer） */
+  readonly prefix?: BarsPrefix;
   /** 選んでいる足と読み上げの文 */
   readonly ui: BarsUi;
   /** チャートの入れ物の横のスクロールの位置と幅・高さ（px。BarsChart が測る。高さは無ければ CHART_H） */
@@ -98,10 +127,18 @@ const KEYS: Readonly<Record<string, 'ArrowLeft' | 'ArrowRight' | 'Enter'>> = {
 /** 当時の足のチャート（hook を持たない） */
 export function BarsChartView(p: BarsChartViewProps) {
   const v = p.view;
+  const ids = barsIds(p.prefix ?? 'answer');
+  const viewOnly = p.mode === 'view';
   const [tf, ...meta] = v.sub;
   const chart = v.kind === 'chart' ? v : null;
   const sel = p.ui.selected;
-  const hover = chart && p.hover !== undefined && p.hover !== null ? p.hover : null;
+  // 見出しの行の読み出し: マウスで指した足（優先）。見るだけでは、押した・← → で選んだ足も（指・キーで読む道。#387）
+  const hover =
+    chart && p.hover !== undefined && p.hover !== null
+      ? p.hover
+      : chart && viewOnly && sel !== null && p.ui.announce !== ''
+        ? sel
+        : null;
   const hoverBar = hover !== null ? chart?.data.bars[hover] : undefined;
   const label = (i: number) =>
     chart
@@ -114,65 +151,76 @@ export function BarsChartView(p: BarsChartViewProps) {
   // 押した後（選んだ足があり、読み上げの文がある）は ‹ › で隣の足へ（端では同じ足のまま。押せなくはしない = 理由の要る disabled を作らない）
   const picked = chart !== null && sel !== null && p.ui.announce !== '';
   return (
-    <section class="bars" id={BARS_SECTION_ID} aria-labelledby={BARS_TITLE_ID}>
-      <div class="bars__head">
-        <h2 class="bars__title" id={BARS_TITLE_ID}>
-          {BARS_TITLE}
-        </h2>
-        {tf ? <span class="bars__tf">{tf}</span> : null}
-        {hoverBar && hover !== null ? (
-          <span class="bars__readout num">{barsReadout(hoverBar, label(hover))}</span>
-        ) : meta.length > 0 ? (
-          <p class="bars__sub">
-            {meta.map((s, i) => (
-              // 添えの並びは固定（記号と出どころが同じ文字でも key が重ならない）
-              <span key={i} class="bars__subpart">
-                {i > 0 ? ' · ' : ''}
-                {s}
-              </span>
-            ))}
-          </p>
-        ) : null}
-      </div>
-      {v.kind === 'loading' ? (
-        <div class="bars__frame bars__frame--skel">
-          <p class="bars__loading" role="status">
-            {BARS_LOADING}
-          </p>
+    <section
+      class={viewOnly ? 'bars bars--view' : 'bars'}
+      id={ids.section}
+      aria-labelledby={ids.title}
+    >
+      {/* 見出しの行は図のカードの中の上端（ほかの部分と同じ組み）。押せることの 1 行はカードの下 = LC の欄の直前（#387 のデザインレビュー） */}
+      <div class="bars__card">
+        <div class="bars__head">
+          <h2 class="bars__title" id={ids.title}>
+            {BARS_TITLE}
+          </h2>
+          {tf ? <span class="bars__tf">{tf}</span> : null}
+          {hoverBar && hover !== null ? (
+            <span class="bars__readout num">{barsReadout(hoverBar, label(hover))}</span>
+          ) : meta.length > 0 ? (
+            <p class="bars__sub">
+              {meta.map((s, i) => (
+                // 添えの並びは固定（記号と出どころが同じ文字でも key が重ならない）
+                <span key={i} class="bars__subpart">
+                  {i > 0 ? ' · ' : ''}
+                  {s}
+                </span>
+              ))}
+            </p>
+          ) : null}
         </div>
-      ) : v.kind === 'message' ? (
-        <p class="field__hint bars__message" role="status">
-          {v.text}
+        {v.kind === 'loading' ? (
+          <div class="bars__frame bars__frame--skel">
+            <p class="bars__loading" role="status">
+              {BARS_LOADING}
+            </p>
+          </div>
+        ) : v.kind === 'message' ? (
+          <p class="field__hint bars__message" role="status">
+            {v.text}
+          </p>
+        ) : (
+          <BarsSurface {...p} view={v} />
+        )}
+      </div>
+      {v.kind !== 'chart' ? null : viewOnly ? (
+        <p class="sr-only" id={ids.status} role="status">
+          {p.ui.announce}
         </p>
       ) : (
-        <>
-          <div class="bars__pickrow">
-            {picked ? (
-              <IconButton
-                id={BARS_PREV_ID}
-                icon="back"
-                label={BARS_PREV_LABEL}
-                class="bars__nudge"
-                disabled={p.disabled}
-                onClick={() => p.onInput({ type: 'nudge', dir: -1 })}
-              />
-            ) : null}
-            <p class="field__hint bars__hint" id={BARS_STATUS_ID} role="status">
-              {p.ui.announce !== '' ? p.ui.announce : barsHint(v.facts)}
-            </p>
-            {picked ? (
-              <IconButton
-                id={BARS_NEXT_ID}
-                icon="chevron"
-                label={BARS_NEXT_LABEL}
-                class="bars__nudge"
-                disabled={p.disabled}
-                onClick={() => p.onInput({ type: 'nudge', dir: 1 })}
-              />
-            ) : null}
-          </div>
-          <BarsSurface {...p} view={v} />
-        </>
+        <div class="bars__pickrow">
+          {picked ? (
+            <IconButton
+              id={ids.prev}
+              icon="back"
+              label={BARS_PREV_LABEL}
+              class="bars__nudge"
+              disabled={p.disabled}
+              onClick={() => p.onInput({ type: 'nudge', dir: -1 })}
+            />
+          ) : null}
+          <p class="field__hint bars__hint" id={ids.status} role="status">
+            {p.ui.announce !== '' ? p.ui.announce : barsHint(v.facts)}
+          </p>
+          {picked ? (
+            <IconButton
+              id={ids.next}
+              icon="chevron"
+              label={BARS_NEXT_LABEL}
+              class="bars__nudge"
+              disabled={p.disabled}
+              onClick={() => p.onInput({ type: 'nudge', dir: 1 })}
+            />
+          ) : null}
+        </div>
       )}
     </section>
   );
@@ -205,7 +253,23 @@ function BarsSurface(
     entryPrice !== undefined && entryPrice >= scale.min && entryPrice <= scale.max
       ? y(entryPrice)
       : null;
-  const tagYs = [...(lcAt ? [lcAt.y] : []), ...(entryTagY !== null ? [entryTagY] : [])];
+  // 見るだけ（取引の詳細）は決済の価格にも札（計画と実行を帯で比べる。#387 のデザインレビュー）
+  const exitPrice = p.mode === 'view' ? model.exit?.price : undefined;
+  const exitTagY =
+    exitPrice !== undefined && exitPrice >= scale.min && exitPrice <= scale.max
+      ? y(exitPrice)
+      : null;
+  // 札は重ならないようにずらす（LC は線の位置のまま。イン・決済を離す）。ずらした札は細い引き出し線で価格の位置を指す
+  const stacked = stackTagYs(
+    [
+      ...(lcAt ? [{ key: 'lc', y: lcAt.y, fixed: true }] : []),
+      ...(entryTagY !== null ? [{ key: 'entry', y: entryTagY }] : []),
+      ...(exitTagY !== null ? [{ key: 'exit', y: exitTagY }] : []),
+    ],
+    AXIS_TAG_HALF,
+    baseY - AXIS_TAG_HALF,
+  );
+  const tagYs = [...stacked.values()];
   const ticks = shownPriceTicks(priceTicks(scale.min, scale.max), y, tagYs);
   const gridTicks = priceTicks(scale.min, scale.max);
   const cx = (i: number) => i * BAR_PITCH + BAR_PITCH / 2;
@@ -273,23 +337,39 @@ function BarsSurface(
       <g key={`t-${kind}-${k}`} class={`bars__mtag bars__mtag--${kind}`}>
         <rect
           class="bars__mtagbg"
-          x={cx(m.index) - w / 2}
+          x={clampTagX(cx(m.index), w / 2, p.scroll, viewW) - w / 2}
           y={timeY - AXIS_TAG_HALF}
           width={w}
           height={AXIS_TAG_HALF * 2}
           rx={4}
         />
-        <text class="bars__mtagtext" x={cx(m.index)} y={timeY} dy="0.35em" text-anchor="middle">
+        <text
+          class="bars__mtagtext"
+          x={clampTagX(cx(m.index), w / 2, p.scroll, viewW)}
+          y={timeY}
+          dy="0.35em"
+          text-anchor="middle"
+        >
           {text}
         </text>
       </g>
     );
   });
-  const axisTag = (cls: string, y0: number, text: string, extra: Record<string, unknown> = {}) => {
+  const axisTag = (
+    cls: string,
+    at: number,
+    key: string,
+    text: string,
+    extra: Record<string, unknown> = {},
+  ) => {
     const w = axisTagWidth(text);
     const x0 = width - 2 - w;
+    const y0 = stacked.get(key) ?? at;
     return (
-      <g class={`bars__tag ${cls}`} {...extra}>
+      <g class={`bars__tag ${cls}`} data-tag-y={y0} {...extra}>
+        {Math.abs(y0 - at) >= 0.5 ? (
+          <path class="bars__tagleader" d={`M${x0 - 6} ${at}L${x0} ${y0}`} />
+        ) : null}
         <rect
           class="bars__tagbg"
           x={x0}
@@ -306,18 +386,20 @@ function BarsSurface(
   };
   const sel = p.ui.selected;
   const hover = p.hover ?? null;
+  const ids = barsIds(p.prefix ?? 'answer');
+  const viewOnly = p.mode === 'view';
   return (
     <div class="bars__frame">
       {/* biome-ignore lint/a11y/useSemanticElements: 欄の束（fieldset）ではなく、足を選ぶ 1 つの押す面の名前づけ */}
       <div
         class="bars__scroll"
-        id={BARS_SURFACE_ID}
+        id={ids.surface}
         {...(p.scrollRef ? { ref: p.scrollRef } : {})}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: 足を ← → で選び Enter で LC に入れる押す面（R5）
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: 足を ← → で選び Enter で LC に入れる押す面（R5。取引の詳細の見るだけは ← → で選んで読むだけ）
         tabIndex={0}
         role="group"
-        aria-label={BARS_SURFACE_LABEL}
-        aria-describedby={BARS_STATUS_ID}
+        aria-label={viewOnly ? BARS_VIEW_SURFACE_LABEL : BARS_SURFACE_LABEL}
+        aria-describedby={ids.status}
         aria-disabled={p.disabled === true ? 'true' : undefined}
         data-count={n}
         onFocus={() => p.onInput({ type: 'focus' })}
@@ -347,7 +429,10 @@ function BarsSurface(
         onKeyDown={(ev) => {
           const key = KEYS[ev.key];
           if (!key || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+          // 見るだけは ← → だけ: Enter は既定の動きのまま（何も入らない）、Space は窓の縦のスクロールだけ止めて何もしない
+          if (viewOnly && ev.key === 'Enter') return;
           ev.preventDefault();
+          if (viewOnly && key === 'Enter') return;
           if (p.disabled) return;
           p.onInput({ type: 'key', key });
         }}
@@ -437,12 +522,26 @@ function BarsSurface(
           </text>
         ))}
         {entryTagY !== null && entryPrice !== undefined
-          ? axisTag('bars__tag--entry', entryTagY, `${MARK_TAG.entry} ${formatPlain(entryPrice)}`)
+          ? axisTag(
+              'bars__tag--entry',
+              entryTagY,
+              'entry',
+              `${MARK_TAG.entry} ${formatPlain(entryPrice)}`,
+            )
+          : null}
+        {exitTagY !== null && exitPrice !== undefined
+          ? axisTag(
+              'bars__tag--exit',
+              exitTagY,
+              'exit',
+              `${MARK_TAG.exit} ${formatPlain(exitPrice)}`,
+            )
           : null}
         {lcAt !== null
           ? axisTag(
               'bars__tag--lc bars__lclabel',
               lcAt.y,
+              'lc',
               lcAt.kind === 'line'
                 ? `LC ${formatPlain(model.lc as number)}`
                 : `LC ${formatPlain(model.lc as number)} ${lcAt.side === 'above' ? '↑' : '↓'}`,
@@ -455,11 +554,14 @@ function BarsSurface(
 }
 
 /** 画面の hook の層が渡すもの（スクロールの位置・幅は BarsChart の中で持つ） */
-export type BarsChartProps = Pick<BarsChartViewProps, 'view' | 'ui' | 'disabled' | 'onInput'>;
+export type BarsChartProps = Pick<
+  BarsChartViewProps,
+  'view' | 'mode' | 'prefix' | 'ui' | 'disabled' | 'onInput'
+>;
 
 /**
  * スクロールの位置と入れ物の幅を持つ部品（払う間の描き直しはこの部品の中だけ・1 フレームに 1 回）。描き始めた（読み終えた・範囲の
- * 中に戻った・別の足を読んだ）ときだけ、最初のエントリーの足を窓の左から 70% の所へ寄せる（描いている間にエントリーの時刻を範囲の中で
+ * 中に戻った・別の足を読んだ）ときだけ、最初のエントリーの足を窓の左から 70% の所へ（見るだけはイン〜決済の区間へ）寄せる（描いている間にエントリーの時刻を範囲の中で
  * 直しても寄せ直さない = 本人が払って見ている位置を動かさない）。キー・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす
  */
 export function BarsChart(p: BarsChartProps) {
@@ -467,6 +569,12 @@ export function BarsChart(p: BarsChartProps) {
   const data = chart?.data ?? null;
   const n = data?.bars.length ?? 0;
   const entryIndex = chart?.model.entryIndex ?? 0;
+  const exitIndex = chart?.model.exit?.index ?? null;
+  // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）、見るだけはイン〜決済の区間（#387 のデザインレビュー）
+  const startAt = (viewW: number) =>
+    p.mode === 'view'
+      ? initialScrollSpan(entryIndex, exitIndex, n, viewW)
+      : initialScroll(entryIndex, n, viewW);
   const [scroll, setScroll] = useState<number | null>(null);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
@@ -484,7 +592,7 @@ export function BarsChart(p: BarsChartProps) {
     setWidth(w);
     // 高さは入れ物の中身の高さ（広い形は CSS の --bars-h = 280px。横のスクロールバーの分を除く = 時刻の帯が隠れない）
     setHeight(el.clientHeight);
-    el.scrollLeft = initialScroll(entryIndex, n, viewWidthOf(w));
+    el.scrollLeft = startAt(viewWidthOf(w));
     setScroll(el.scrollLeft);
   }, [data]);
   useEffect(() => {
@@ -504,7 +612,7 @@ export function BarsChart(p: BarsChartProps) {
   return (
     <BarsChartView
       {...p}
-      scroll={scroll ?? initialScroll(entryIndex, n, viewWidthOf(w))}
+      scroll={scroll ?? startAt(viewWidthOf(w))}
       width={width}
       height={height}
       hover={hover}
@@ -539,14 +647,20 @@ export function BarsChart(p: BarsChartProps) {
 }
 
 /**
- * 画面の hook の層: 足の要約のある取引を開いたときだけ足を読み（bars-controller.ts）、選ぶ足と読み上げを記憶に持つ。押した値は
- * onLc（LC の欄を書き換える操作）へ。要約の無い取引は null（部品ごと出さない）
+ * 画面の hook の層: 足の要約のある取引を開いたときだけ足を読み（bars-controller.ts。読むかは barsLoadTarget）、選ぶ足と読み上げを
+ * 記憶に持つ。押した値は onLc（LC の欄を書き換える操作）へ。onLc が無い = 見るだけ（取引の詳細。#387）。要約の無い取引は null
+ * （部品ごと出さない）。facts = 描く事実（答え・編集 = 今の下書きの draftFacts、詳細 = 保存した記録の storedFacts）
  */
 export function useBarsChart(
-  state: EditState,
-  deps: { readonly api: ApiFn; readonly onLc: (action: DraftAction) => void },
+  trade: StoredTrade | null,
+  facts: DraftFacts,
+  deps: {
+    readonly api: ApiFn;
+    readonly onLc?: (action: DraftAction) => void;
+    readonly prefix: BarsPrefix;
+  },
 ): Omit<BarsChartProps, 'disabled'> | null {
-  const { api, onLc } = deps;
+  const { api, onLc, prefix } = deps;
   const controller = useMemo(() => createBarsController({ request: createRequest(api) }), [api]);
   const [load, setLoad] = useState<BarsState>(controller.getState());
   useEffect(() => {
@@ -556,12 +670,12 @@ export function useBarsChart(
       controller.dispose();
     };
   }, [controller]);
-  const summary = parseBarsSummary(state.trade);
-  const tradeId = state.trade?.id ?? null;
-  const has = summary !== null;
+  const summary = parseBarsSummary(trade);
+  const target = barsLoadTarget(trade);
+  const tradeId = trade?.id ?? null;
   useEffect(() => {
-    if (has && tradeId !== null) void controller.load(tradeId);
-  }, [controller, has, tradeId]);
+    if (target !== null) void controller.load(target);
+  }, [controller, target]);
 
   const [ui, setUi] = useState<BarsUi>(BARS_UI_START);
   // 別の取引を開いた: 選ぶ足を初めに戻す（スクロールは BarsChart が読んだ足ごとに寄せ直す）
@@ -571,16 +685,19 @@ export function useBarsChart(
 
   const current =
     load.phase !== 'idle' && load.id === tradeId ? load : ({ phase: 'idle' } as const);
-  const view = barsViewOf(summary, current, draftFacts(state));
+  const view = barsViewOf(summary, current, facts);
   if (view === null) return null;
+  const mode = onLc ? 'pick' : 'view';
   return {
     view,
+    mode,
+    prefix,
     ui,
     onInput: (input) => {
       if (view.kind !== 'chart') return;
-      const r = barsStep(ui, input, view);
+      const r = barsStep(ui, input, view, { pick: mode === 'pick' });
       setUi(r.ui);
-      if (r.action) onLc(r.action);
+      if (r.action) onLc?.(r.action);
     },
   };
 }

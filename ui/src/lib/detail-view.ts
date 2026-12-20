@@ -285,3 +285,14 @@ export const DETAIL_PART_EDIT = {
 export function partEditLabel(label: string, draft: boolean): string {
   return draft ? `${label}（${DRAFT_DOT_TEXT}）` : label;
 }
+
+/** 詳細のチャートの並びを 1 行に縮めたときの文（#387 のデザインレビュー） */
+export const CHARTS_NONE_TEXT = 'スクショなし';
+
+/**
+ * 詳細のチャートの並びを 1 行「スクショなし」に縮めるか（#387 のデザインレビュー）: 当時の足を描く取引で、スクショが 1 枚も無いとき
+ * だけ。空の枠 2 枚が 1 画面目を占めて、見る物のある当時の足を押し下げない。スクショが 1 枚でもあれば今のまま（2 枠）
+ */
+export function chartsCompact(slots: readonly ChartSlotView[], hasBars: boolean): boolean {
+  return hasBars && slots.every((c) => !c.has);
+}

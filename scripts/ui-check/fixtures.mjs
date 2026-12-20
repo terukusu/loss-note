@@ -509,6 +509,29 @@ export const PENDING_WITH_BARS = (() => {
     },
   };
 })();
+/**
+ * 足のデータを付けた答えのある取引（#387・設計書 C113 の T-D4・T-E11）: PENDING_WITH_BARS と同じ足の時刻・同じイン・決済で、
+ * LC はエントリーの足の前 20 本の安値の最小 − 0.05（崩れと見た足の安値の少し下。架空の値）。詳細・編集の単位の文脈だけに入れる
+ */
+export const ANSWERED_WITH_BARS = (() => {
+  const bars = PENDING_BARS_DOC.bars;
+  const low = Math.min(
+    ...bars.slice(PENDING_BARS_ENTRY_INDEX - 20, PENDING_BARS_ENTRY_INDEX).map((b) => b.low),
+  );
+  const { record, bars: summary } = PENDING_WITH_BARS;
+  const t = exampleTrade(
+    'tx-bars',
+    1700000004006,
+    {
+      entries: record.entries,
+      exit: record.exit,
+      lc: Math.round((low - 0.05) * 100) / 100,
+      statementPnlYen: undefined,
+    },
+    { snapshot: { ...SNAP, instrument: { ...SNAP.instrument, priceCurrency: 'JPY' } } },
+  );
+  return { ...t, bars: summary };
+})();
 /** 架空のオプションの銘柄（#377。乗数 1,000・円建て） */
 export const FAKE_OPT_QRV = {
   ...FAKE_US30,

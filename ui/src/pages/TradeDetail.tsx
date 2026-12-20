@@ -2,6 +2,7 @@
 // - 取引のタブの次の画面。上の帯に「‹ 前の画面」・題（銘柄 · L / S）・［編集］・「…」（操作のシート: 今の値と比べる・削除）
 // - 1 画面目に判定のカード（バッジ・LC の物差し〔主役。崩れの文の後・数の前。#231・C66〕・R・リスク・損益・理由・3 つのタップの答えの札）とチャート 2 枚を横に並べる
 //   （押すと全画面で見る層）。追加のチャート（#89）は 2 枚の下に同じ形で並べる
+// - 足の要約のある取引はチャートの並びの後ろに当時の足（見るだけ。#387・C113。components/BarsChart.tsx の mode 'view'）
 // - チャートの下に「なぜ」のカード 1 枚（題は判定の段・心理 → Good / More → 総評。#248・C69）
 // - 「すべての欄」「総評」は次の画面（押せる行。その場で開かない。総評の行は「なぜ」のカードの最後）
 // - 比較のシートは見るだけ。［編集で今の値にする］ で編集を「今の値」を選んだ状態で開く（写し直すのは編集の保存のとき。#31 の P4）
@@ -24,6 +25,7 @@ import {
 } from '../../../core/reflection';
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
+import { BarsChart, type BarsChartProps, useBarsChart } from '../components/BarsChart';
 import { Button, IconButton, RowLink } from '../components/Button';
 import { EXTRA_TITLE } from '../components/ChartPanel';
 import { useEmotionChoices } from '../components/EmotionChoices';
@@ -40,14 +42,17 @@ import { Verdict } from '../components/Verdict';
 import { hasManyAccounts, tradeAccountName, verdictAsideText } from '../lib/accounts';
 import { answerHref } from '../lib/answer-queue';
 import { APP_NAME } from '../lib/app-name';
+import { type DraftFacts, detailBarsTrade, storedFacts } from '../lib/bars-chart';
 import { type AnySlot, isMainSlot } from '../lib/charts';
 import { INTERVIEW_BUTTON, interviewGrade } from '../lib/chat';
 import { ChatContext } from '../lib/chat-context';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
 import {
   ACTIONS_LABEL,
+  CHARTS_NONE_TEXT,
   chartCaption,
   chartCaptionParts,
+  chartsCompact,
   commentHref,
   DELETE_LABEL,
   DELETE_NOTE,
@@ -126,6 +131,9 @@ import {
   timeframeNote,
 } from '../lib/trade-view';
 import { LoadState } from './Trades';
+
+/** 取引が読めるまでの描く事実（取引が無ければ要約も無いので描かない） */
+const NO_FACTS: DraftFacts = { entries: [], exit: {}, side: null, option: false, lc: null };
 
 /** 「この取引は見つかりません」と一覧へのリンク（詳細・直すで同じ。V4・KEEP-3） */
 export function notFoundState(): JSX.Element {
@@ -264,6 +272,12 @@ function TradeDetailScreen({
     }
     setSheet(next);
   };
+  // 当時の足（#387・C113）: 足の要約のある取引だけ読み、見るだけ（onLc なし）。描く事実は保存した記録
+  const shown = detailBarsTrade(state);
+  const bars = useBarsChart(shown, shown ? storedFacts(shown) : NO_FACTS, {
+    api,
+    prefix: 'detail',
+  });
   // AI に聞くの会話のシート（#305 の ［この取引を振り返る］。殻に 1 つ。無い = テスト・部品だけの描画）
   const chatHost = useContext(ChatContext);
   // 取引が読めたら、タブ・履歴の名前も見出しと同じにする
@@ -289,6 +303,7 @@ function TradeDetailScreen({
           : backTargetOf(nav, '/trades', (t) => chatHost?.canReturn(t) ?? false)
       }
       state={state}
+      {...(bars ? { bars } : {})}
       sheet={sheet}
       onSheet={onSheet}
       {...(emotionState ? { emotion: emotionState } : {})}
@@ -406,6 +421,8 @@ export interface TradeDetailViewProps {
   /** 上の帯の「‹ 前の画面」（省けば「‹ 取引」で一覧へのリンク。null = 置かない = 分割の右。#135） */
   readonly back?: BackTarget | null;
   readonly state: DetailState;
+  /** 当時の足（#387・C113。見るだけ。足の要約の無い取引・省けば出さない） */
+  readonly bars?: Omit<BarsChartProps, 'disabled'>;
   readonly hidden: ReadonlySet<string>;
   readonly notFound: JSX.Element;
   readonly onDelete: () => void;
@@ -647,6 +664,9 @@ function DetailBody(p: TradeDetailViewProps) {
         />
       ) : null}
       <ChartsView {...p} />
+      {/* 当時の足（#387・C113）: スクショのチャートの並びの後ろ・「なぜ」の前（1 画面目の判定のカードとチャート 2 枚には足さない）。
+          見るだけ（押す・← → は足を選んで見出しの行に時刻と OHLC。LC に入れない） */}
+      {p.bars ? <BarsChart {...p.bars} /> : null}
       {/* なぜの段（#248・C69）: 心理 → Good / More → 総評を 1 枚のカードに。判定のカードとチャート 2 枚を最初の画面に収める
           （#131 の D131）ため、チャートの下に置く */}
       <DetailWhy {...p} />
@@ -766,6 +786,23 @@ function ChartsView(p: TradeDetailViewProps) {
   // 直せる取引は、チャートの並びの最後の行の右に ［編集］（編集の画面のチャートのカードへ。#283）。1 画面目に判定とチャートを
   // 収める（#131 の D131）ため、チャートの上には行を足さない
   const editable = editBlock(state.trade) === null;
+  const edit = editable ? (
+    <PartEdit id={state.trade.id} edit={DETAIL_PART_EDIT.charts} draft={p.editDraft === true} />
+  ) : null;
+  // 当時の足を描く取引でスクショが 1 枚も無ければ、空の 2 枠を 1 行に縮めて当時の足を 1 画面目へ（#387 のデザインレビュー）
+  if (chartsCompact(all, p.bars !== undefined)) {
+    return (
+      <section class="dcharts dcharts--none" aria-labelledby="detail-charts-title">
+        <h2 class="sr-only" id="detail-charts-title">
+          チャート
+        </h2>
+        <div class="dcharts__nonerow">
+          <p class="dcharts__nonetext">{CHARTS_NONE_TEXT}</p>
+          {edit}
+        </div>
+      </section>
+    );
+  }
   return (
     <section class="dcharts" aria-labelledby="detail-charts-title">
       <h2 class="sr-only" id="detail-charts-title">
@@ -778,15 +815,7 @@ function ChartsView(p: TradeDetailViewProps) {
           <div class="dcharts__grid">{extras.map(tile)}</div>
         </>
       ) : null}
-      {editable ? (
-        <div class="dcharts__edit">
-          <PartEdit
-            id={state.trade.id}
-            edit={DETAIL_PART_EDIT.charts}
-            draft={p.editDraft === true}
-          />
-        </div>
-      ) : null}
+      {edit ? <div class="dcharts__edit">{edit}</div> : null}
     </section>
   );
 }

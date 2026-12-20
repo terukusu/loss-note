@@ -2,9 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import { buildImport } from '../../ui/src/lib/fill-import';
 import {
+  additionHints,
+  additionKindLine,
+  additionsBadge,
+  additionsRowText,
+  additionsSheetTitle,
+  additionsStatus,
   candidateLines,
   clockSpan,
   confirmSummary,
+  currencyChoices,
   emptyReasonText,
   emptyShowsSkipRow,
   failedText,
@@ -22,6 +29,7 @@ import {
   positionLines,
   primaryOf,
   retryText,
+  SAVE_FAILURE_TEXT,
   savedText,
   savingText,
   showSplit,
@@ -329,5 +337,92 @@ describe('オプションのポジションの文', () => {
       mergeTooMany: '合わせると足が 11 本以上になります',
       undo: '元に戻す',
     });
+  });
+});
+
+describe('追加する銘柄の様子と主のボタン（#390 の E5・E7）', () => {
+  const pair = (sym: string, h: number) => [
+    { kind: 'openBuy' as const, at: `${h}:00`, price: 100, qty: 1, symbol: sym },
+    { kind: 'closeSell' as const, at: `${h}:30`, price: 101, qty: 1, symbol: sym, pnl: 1 },
+  ];
+  const model = buildImport({
+    images: [{ rows: [...pair('先物Z', 9), ...pair('指数CFD-A', 10)].map(fill) }],
+    zone: 'jst',
+    instruments: [],
+    accounts: [defaultAccount(1_000_000)],
+    accountId: 'default',
+    saved: [],
+  });
+  const [z, cfd] = model.additions;
+  const t = (multiplier: string, priceCurrency: string) => ({ multiplier, priceCurrency });
+
+  it('誤りなし → 止めない・札なし', () => {
+    const s = additionsStatus(model, new Set(), {}, 'JPY');
+    expect(s.blocked).toBeNull();
+    expect(additionsBadge(s)).toBeNull();
+    expect(primaryOf({ model, selected: 2, checking: false, additions: s }).blocked).toBeNull();
+  });
+
+  it('価格の通貨だけ → 「乗数を入力してください」、形の誤りが混ざれば「追加する銘柄の欄を直してください」・札「直す N」', () => {
+    const one = additionsStatus(model, new Set(), { [z?.id as string]: t('', 'USD') }, 'JPY');
+    expect(one.blocked).toBe('乗数を入力してください');
+    expect(additionsBadge(one)).toBe('直す 1');
+    expect(primaryOf({ model, selected: 2, checking: false, additions: one }).blocked).toBe(
+      '乗数を入力してください',
+    );
+    const two = additionsStatus(
+      model,
+      new Set(),
+      { [z?.id as string]: t('', 'USD'), [cfd?.id as string]: t('x', '') },
+      'JPY',
+    );
+    expect(two.blocked).toBe('追加する銘柄の欄を直してください');
+    expect(additionsBadge(two)).toBe('直す 2');
+  });
+
+  it('F3: 候補をすべて取り込まないにした銘柄は数えない（行の N・シート・札・押せない理由のどれにも入れない）', () => {
+    const s = additionsStatus(
+      model,
+      new Set(z?.candidates ?? []),
+      { [z?.id as string]: t('', 'USD') },
+      'JPY',
+    );
+    expect(s.readings.map((r) => r.addition.name)).toEqual([cfd?.name]);
+    expect(s.blocked).toBeNull();
+    expect(additionsBadge(s)).toBeNull();
+  });
+
+  it('行の文・シートの題・当てた値の 1 行', () => {
+    expect(additionsRowText(2)).toBe('追加する銘柄 2');
+    expect(additionsSheetTitle(2)).toBe('追加する銘柄（2）');
+    expect(z && additionKindLine(z)).toBe('先物 · その他');
+    expect(cfd && additionKindLine(cfd)).toBe('現物・CFD · その他');
+    expect(SAVE_FAILURE_TEXT.instrument).toBe('銘柄を追加できませんでした');
+  });
+});
+
+describe('追加する銘柄の欄の添えと通貨の候補（#390 のデザインレビュー 1・5・6）', () => {
+  const fut = { create: { productForm: 'future' as const, underlyingKind: 'other' as const } };
+  const opt = { create: { productForm: 'option' as const, underlyingKind: 'other' as const } };
+  it('空ならどうなるかを添えに。オプションの乗数は待つ間だけ「入力が必要です」', () => {
+    expect(additionHints(fut, { awaiting: false }, 'JPY')).toEqual({
+      multiplier: '空なら 1',
+      priceCurrency: '空なら 未設定',
+    });
+    expect(additionHints(opt, { awaiting: true }, 'USD')).toEqual({
+      multiplier: '入力が必要です',
+      priceCurrency: '空なら USD',
+    });
+    expect(additionHints(opt, { awaiting: false }, 'JPY').multiplier).toBeNull();
+  });
+  it('通貨の候補は口座の通貨・一覧の価格の通貨・JPY・USD を重ねずに出た順', () => {
+    expect(
+      currencyChoices('USD', [
+        { priceCurrency: 'EUR' },
+        { priceCurrency: null },
+        {},
+        { priceCurrency: 'USD' },
+      ]),
+    ).toEqual(['USD', 'EUR', 'JPY']);
   });
 });

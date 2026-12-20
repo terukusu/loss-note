@@ -7,12 +7,24 @@
 //   損益。向きと原資産の価格は出さない。足の一覧は下のシート（題の下にどのポジションか・足ごとに建てた / 決済した時刻と価格・
 //   2 本目からの ［分ける］（その足だけを別のポジションにする）と、同じ銘柄の次のポジションを ［次のポジションをここに入れる］。
 //   分けた・入れた後は知らせの 1 行と ［元に戻す］）
+// - 追加する銘柄（#390・C111）: 設定のカードの行「追加する銘柄 N ›」（乗数待ち・誤りの札）と下のシート（1 銘柄 1 塊 = 名前・
+//   当てた値・乗数 | 価格の通貨の欄）。乗数待ちのオプションのポジションの行は押せず「乗数を入力すると取り込めます」
 import type { AccountRecord } from '../../../core/record';
 import { LONG_NAME_WIDTH, nameWidth } from './accounts';
 import type { FileReadFailure } from './fill-csv';
 import type { AnyCandidate, CandidateView, ImportModel, SkipItem, SkipKind } from './fill-import';
+import { importList, isAwaiting } from './fill-import';
+import {
+  ADDITION_MSG,
+  type AdditionReading,
+  type AdditionText,
+  type InstrumentAddition,
+  readAddition,
+  textOf,
+} from './fill-import-additions';
 import type { PositionLegView, PositionView } from './fill-import-option';
 import { formatMoney, formatPlain, formatPrice, formatQuantity } from './format';
+import { PRODUCT_FORM_LABEL, UNDERLYING_KIND_LABEL } from './instrument-labels';
 import { LEG_SIDE_LABEL } from './legs-form';
 import type { DraftField } from './record-form';
 import type { SheetDismiss } from './sheet';
@@ -395,18 +407,154 @@ export function candidateCount(model: ImportModel | null): number {
   return model === null ? 0 : model.candidates.length + model.positions.length;
 }
 
-/** 主のボタンの文と押せない理由 */
+/** 主のボタンの文と押せない理由（additions = 追加する銘柄の様子。省けば見ない） */
 export function primaryOf(p: {
   readonly model: ImportModel | null;
   readonly selected: number;
   readonly checking: boolean;
+  readonly additions?: AdditionsStatus;
 }): { readonly label: string; readonly blocked: string | null } {
   const label = `取り込む（${p.selected} 件）`;
   if (p.checking) return { label, blocked: '記録済みの取引を確認しています' };
   if (p.model === null || candidateCount(p.model) === 0)
     return { label, blocked: '取り込む取引がありません' };
-  if (p.selected === 0) return { label, blocked: '取り込む取引を選んでください' };
+  const a = p.additions;
+  if (a && a.blocked !== null) return { label, blocked: a.blocked };
+  if (p.selected === 0)
+    return {
+      label,
+      blocked:
+        a && a.waiting > 0 ? ADDITION_MSG.multiplierRequired : '取り込む取引を選んでください',
+    };
   return { label, blocked: null };
+}
+
+/** 追加する銘柄の行の文（「追加する銘柄 2」）とシートの題 */
+export const additionsRowText = (n: number): string => `追加する銘柄 ${n}`;
+export const additionsSheetTitle = (n: number): string => `追加する銘柄（${n}）`;
+
+/** 追加する銘柄の当てた値の 1 行（「先物 · その他」） */
+export function additionKindLine(a: Pick<InstrumentAddition, 'create'>): string {
+  return `${PRODUCT_FORM_LABEL[a.create.productForm]} · ${UNDERLYING_KIND_LABEL[a.create.underlyingKind]}`;
+}
+
+/** 欄の名前（見える文字）と読み上げの名前（「先物Z の乗数」） */
+export const ADDITION_FIELD = { multiplier: '乗数', priceCurrency: '価格の通貨' } as const;
+export const additionFieldLabel = (name: string, field: keyof typeof ADDITION_FIELD): string =>
+  `${name} の${ADDITION_FIELD[field]}`;
+
+/**
+ * 追加する銘柄の欄の下の添え（空のままならどうなるか。置き文字を値の代わりに使わない。#390 のデザインレビュー 1・6）。
+ * 乗数: 空なら 1（オプションは乗数待ちの間「入力が必要です」・入れたら添えなし）、価格の通貨: 空なら 未設定（オプションは口座の通貨）
+ */
+export const ADDITION_REQUIRED = '入力が必要です';
+export function additionHints(
+  a: Pick<InstrumentAddition, 'create'>,
+  r: Pick<AdditionReading, 'awaiting'>,
+  accountCurrency: string,
+): { readonly multiplier: string | null; readonly priceCurrency: string } {
+  const option = a.create.productForm === 'option';
+  return {
+    multiplier: option ? (r.awaiting ? ADDITION_REQUIRED : null) : '空なら 1',
+    priceCurrency: `空なら ${option ? accountCurrency : '未設定'}`,
+  };
+}
+
+/** 乗数待ちの銘柄の札（名前の横） */
+export const ADDITION_REQUIRED_BADGE = '必須';
+/** 乗数待ちのポジションの行の押せる口（押すと追加する銘柄のシートのその欄へ） */
+export const ASK_MULTIPLIER = '乗数を入力';
+export const askMultiplierLabel = (name: string) => `${name}の乗数を入力`;
+
+/** 価格の通貨の欄の候補（口座の通貨・一覧の銘柄の価格の通貨・JPY・USD。重ねない・出た順） */
+export function currencyChoices(
+  accountCurrency: string,
+  instruments: readonly { readonly priceCurrency?: string | null }[],
+): string[] {
+  const out: string[] = [];
+  for (const c of [accountCurrency, ...instruments.map((i) => i.priceCurrency), 'JPY', 'USD'])
+    if (typeof c === 'string' && c !== '' && !out.includes(c)) out.push(c);
+  return out;
+}
+
+/** 追加する銘柄のシートの「i」の中身 */
+export const ADDITIONS_INFO =
+  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数・価格の通貨が空のままなら乗数 1・価格の通貨 未設定で追加し、明細の損益の無い取引の損益と 1R は、価格の通貨を入力するまで表示されません。オプションは乗数を入力するまで取り込めません。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
+
+/** 追加する銘柄の様子（行の札・主のボタンの押せない理由） */
+export interface AdditionsStatus {
+  /** 銘柄ごとの読み（model.additions と同じ並び） */
+  readonly readings: readonly {
+    readonly addition: InstrumentAddition;
+    readonly reading: AdditionReading;
+  }[];
+  /** 欄の誤りのある銘柄の数 */
+  readonly errors: number;
+  /** 乗数を待っている銘柄の数（取り込まないにしていない候補のある銘柄） */
+  readonly waiting: number;
+  /** 主のボタンを止める理由（取り込まないにしていない候補のある銘柄の誤り。無ければ null） */
+  readonly blocked: string | null;
+}
+
+/**
+ * 追加する銘柄の様子。止めるのは、取り込まないにしていない候補のある銘柄に誤りがあるとき（価格の通貨だけ = 「乗数を入れて
+ * ください」、ほかの形の誤り = 「追加する銘柄の欄を直してください」）
+ */
+export function additionsStatus(
+  model: ImportModel | null,
+  excluded: ReadonlySet<string>,
+  texts: Readonly<Record<string, AdditionText>>,
+  accountCurrency: string,
+): AdditionsStatus {
+  // 取り込む候補のある銘柄だけを数えて並べる（候補をすべて取り込まないにした銘柄は追加しない = 行の N・シートに出さない。
+  // 乗数待ちの候補は押せないので、取り込まないの印があっても数える = 乗数の欄を残す。#390 のレビュー F3）
+  const awaiting = new Set(
+    (model === null ? [] : importList(model)).filter(isAwaiting).map((c) => c.id),
+  );
+  // 並びは乗数が必須のオプションを先に（そのほかは出た順）。値で並べ替えると打っている間に欄が動くので、形だけで決める
+  // （#390 のデザインレビュー 2）
+  const readings = (model?.additions ?? [])
+    .filter((a) => a.candidates.some((id) => !excluded.has(id) || awaiting.has(id)))
+    .map((a, i) => ({ a, i }))
+    .sort(
+      (x, y) =>
+        Number(y.a.create.productForm === 'option') - Number(x.a.create.productForm === 'option') ||
+        x.i - y.i,
+    )
+    .map((x) => x.a)
+    .map((addition) => ({
+      addition,
+      reading: readAddition(addition, textOf(texts, addition.id), accountCurrency),
+    }));
+  const live = readings;
+  const bad = live.filter(
+    (r) =>
+      r.reading.errors.multiplier !== undefined || r.reading.errors.priceCurrency !== undefined,
+  );
+  const onlyRequired = bad.every(
+    (r) =>
+      r.reading.errors.multiplier === ADDITION_MSG.multiplierRequired &&
+      r.reading.errors.priceCurrency === undefined,
+  );
+  const blocked =
+    bad.length === 0
+      ? null
+      : onlyRequired
+        ? ADDITION_MSG.multiplierRequired
+        : '追加する銘柄の欄を直してください';
+  return {
+    readings,
+    errors: readings.filter((r) => !r.reading.ready && !r.reading.awaiting).length,
+    waiting: live.filter((r) => r.reading.awaiting).length,
+    blocked,
+  };
+}
+
+/** 追加する銘柄の行の札（誤り → 乗数待ちの順に 1 つ。「直す 1」/「乗数の入力 1」。無ければ null） */
+export function additionsBadge(s: AdditionsStatus): string | null {
+  if (s.errors > 0) return `直す ${s.errors}`;
+  if (s.waiting > 0) return `乗数の入力 ${s.waiting}`;
+  return null;
 }
 
 /** 保存中の主のボタンの文 */
@@ -429,13 +577,16 @@ export function savedPartText(n: number): string {
   return `${n} 件は振り返り待ちに保存しました`;
 }
 
-/** 保存できなかった理由（request.ts の失敗の種類と、ログイン切れで送らなかった分） */
-export type SaveFailure = 'auth' | 'network' | 'other' | 'stopped';
+/**
+ * 保存できなかった理由（request.ts の失敗の種類と、ログイン切れで送らなかった分・使う銘柄を足せなかった分 instrument。#390）
+ */
+export type SaveFailure = 'auth' | 'network' | 'other' | 'stopped' | 'instrument';
 export const SAVE_FAILURE_TEXT: Readonly<Record<SaveFailure, string>> = {
   auth: 'ログインが切れました',
   network: '通信できませんでした',
   other: '保存を受け付けませんでした',
   stopped: 'ログインが切れたため送っていません',
+  instrument: '銘柄を追加できませんでした',
 };
 
 export function failedText(n: number): string {

@@ -230,8 +230,8 @@ function readName(
   return { ok: true, value: name };
 }
 
-/** 正の数（乗数・数量の刻み） */
-function readPositive(raw: string): ReadResult<number> {
+/** 正の数（乗数・数量の刻み。約定の履歴から取り込むときに足す銘柄の乗数も読む = fill-import-additions.ts。#390） */
+export function readPositive(raw: string): ReadResult<number> {
   const p = parseNum(raw);
   if (!p.ok) return { ok: false, error: SETTINGS_MSG.notNumber };
   if (Math.abs(p.value) > MAX_ABS) return { ok: false, error: SETTINGS_MSG.tooLarge };

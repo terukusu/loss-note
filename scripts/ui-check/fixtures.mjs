@@ -1878,11 +1878,13 @@ export async function installFakeApi(context, opts = {}) {
       const inst = {
         id: `inst-${++seq}`,
         name: body.name.trim(),
-        underlyingKind: 'other',
-        productForm: 'spotCfd',
-        priceCurrency: null,
-        multiplier: 1,
-        quantityStep: 1,
+        // 本文にある欄は本物と同じく受ける（無ければ既定。一覧に無い名前から足す銘柄の乗数・価格の通貨・商品の形。#390）
+        ...(typeof body.underlying === 'string' ? { underlying: body.underlying } : {}),
+        underlyingKind: body.underlyingKind ?? 'other',
+        productForm: body.productForm ?? 'spotCfd',
+        priceCurrency: body.priceCurrency ?? null,
+        multiplier: body.multiplier ?? 1,
+        quantityStep: body.quantityStep ?? 1,
         createdAt: clock,
         updatedAt: clock,
       };

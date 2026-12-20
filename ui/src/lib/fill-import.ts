@@ -15,6 +15,11 @@
 // - 決済済み取引の PDF の行（row.deal。#391）: 新規と決済の突き合わせに入れず、1 行を 1 件の取引（エントリー 1 つ・決済 1 つ）に
 //   する。同じ回の行の中で取引番号が同じ行は 1 件（組める行を優先し、その中で先に出た行）。銘柄・向き・数量・2 つの時刻のどれかが読めなければ組めない行、
 //   本文と検査は先物の取引と同じ（tradeBody。決済の時刻（分）がエントリーの時刻（分）より前なら決済の時刻の誤り）
+// - 一覧に無い名前（#390・C111）: 記録する画面と同じ当て方（guessInstrument）が「足す」なら、仮の銘柄（fill-import-additions.ts の
+//   pendingInstrumentOf。ID = 「new:」+ 名前の同一視）を当てる銘柄の並び（known）に足して組む。後の行は今と同じ当て方でその仮の
+//   銘柄に当たる（同じ名前・限月を外した名前 = 限月ごとの列）ので、保存の直前に本当の銘柄を足してから組み直しても、候補の ID・
+//   本文（銘柄の ID を除く）・理由の件数が同じ。当てない名前・足せない名前（API の名前の検査に通らない）は今と同じ「銘柄が一覧に無い」。
+//   足す銘柄は ImportModel.additions（使う候補のある銘柄だけ・出た順）
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
 import { guessInstrument, yearMonthOf } from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
@@ -27,6 +32,14 @@ import {
 } from '../../../core/record';
 import type { Leg, Side } from '../../../core/trade';
 import { toLocalInput } from './datetime';
+import {
+  type AdditionCreate,
+  type AdditionValue,
+  addableName,
+  type InstrumentAddition,
+  pendingIdOf,
+  pendingInstrumentOf,
+} from './fill-import-additions';
 import {
   buildOptionImport,
   csvLotOf,
@@ -118,6 +131,28 @@ export interface ImportModel {
   readonly needsZone: boolean;
   /** 組んだ取引（記録済みを含む）の決済の時刻の範囲（記録済みを読む範囲。無ければ null） */
   readonly exitSpan: { readonly min: number; readonly max: number } | null;
+  /** 一覧に無い名前から足す銘柄（使う候補のある銘柄だけ・出た順。#390） */
+  readonly additions: readonly InstrumentAddition[];
+}
+
+/** 取り込む口座の通貨（記録する画面と同じ snapshotOf の決め方。足すオプションの銘柄の価格の通貨の既定。#390） */
+export function importAccountCurrency(
+  accounts: readonly AccountRecord[],
+  accountId: string,
+): string {
+  return accountCurrencyOf(snapshotOf({ instruments: [], accounts }, undefined, accountId));
+}
+
+/** 乗数を待っている候補か（足すオプションの銘柄の乗数が空。取り込む数に入れず、押せない。#390 の R4） */
+export const isAwaiting = (c: AnyCandidate): boolean =>
+  c.kind === 'position' && c.awaiting === 'multiplier';
+
+/** 取り込む候補（一覧の並びのうち、取り込まないにしていない・乗数を待っていない候補。画面の件数と保存が共有する） */
+export function selectedCandidates(
+  model: Pick<ImportModel, 'candidates' | 'positions'> | null,
+  excluded: ReadonlySet<string>,
+): AnyCandidate[] {
+  return importList(model).filter((c) => !excluded.has(c.id) && !isAwaiting(c));
 }
 
 /**
@@ -145,6 +180,8 @@ export interface BuildInput {
   readonly saved: readonly Pick<StoredTrade, 'record'>[];
   /** オプションのポジションのまとめ方を直す操作（#377 の R7。無ければ組んだまま） */
   readonly edits?: readonly PositionEdit[];
+  /** 足す銘柄に入れた乗数・価格の通貨（仮の銘柄の ID → 値。無い鍵は空と同じ。#390） */
+  readonly additionValues?: Readonly<Record<string, AdditionValue>>;
 }
 
 const MINUTE = 60_000;
@@ -309,6 +346,39 @@ export function buildImport(input: BuildInput): ImportModel {
   );
   const rows = dedupeFills(timed, (x) => overlapKey(x.row, x.ms));
 
+  // 当てる銘柄の並び（一覧 + 足す仮の銘柄。足した順）。仮の銘柄の当てた欄（#390）
+  const values = input.additionValues ?? {};
+  const accountCurrency = importAccountCurrency(accounts, accountId);
+  const known: InstrumentRecord[] = [...instruments];
+  const pending = new Map<
+    string,
+    { readonly name: string; readonly create: AdditionCreate; readonly sendCreate: boolean }
+  >();
+  /** 銘柄の当て方（記録する画面と同じ。限月の年は約定の月から）。足すなら仮の銘柄を known に足して当てる */
+  const matchOf = (
+    symbol: string,
+    ms: number,
+  ): { readonly instrument: InstrumentRecord | undefined; readonly contractMonth?: string } => {
+    const g = guessInstrument(symbol, known, yearMonthOf(toLocalInput(ms)));
+    if (g?.kind === 'exact') return { instrument: g.instrument };
+    if (g?.kind === 'month') return { instrument: g.instrument, contractMonth: g.contractMonth };
+    if (g?.kind === 'new' && addableName(g.name, g.create.underlying)) {
+      const inst = pendingInstrumentOf(
+        g.name,
+        g.create,
+        values[pendingIdOf(g.name)],
+        accountCurrency,
+      );
+      known.push(inst);
+      pending.set(inst.id, { name: inst.name, create: g.create, sendCreate: g.guessed });
+      return {
+        instrument: inst,
+        ...(g.contractMonth === undefined ? {} : { contractMonth: g.contractMonth }),
+      };
+    }
+    return { instrument: undefined };
+  };
+
   const counts: Record<SkipKind, number> = {
     held: 0,
     orphanClose: 0,
@@ -340,16 +410,15 @@ export function buildImport(input: BuildInput): ImportModel {
     else if (row.symbol === null || row.side === null || row.quantity === null || x.ms === null)
       counts.unplaceable++;
     else {
-      // 銘柄の当て方は記録する画面と同じ（同じ名前か、末尾の限月を外した名前。限月の年は約定の月から）
-      const g = guessInstrument(row.symbol, instruments, yearMonthOf(toLocalInput(x.ms)));
-      const instrument = g?.kind === 'exact' || g?.kind === 'month' ? g.instrument : undefined;
+      // 銘柄の当て方は記録する画面と同じ（同じ名前か、末尾の限月を外した名前。限月の年は約定の月から。足す名前は仮の銘柄）
+      const m = matchOf(row.symbol, x.ms);
       placed.push({
         row,
         image,
         index,
         ms: x.ms,
-        instrument,
-        ...(g?.kind === 'month' ? { contractMonth: g.contractMonth } : {}),
+        instrument: m.instrument,
+        ...(m.contractMonth === undefined ? {} : { contractMonth: m.contractMonth }),
       });
     }
   }
@@ -400,7 +469,7 @@ export function buildImport(input: BuildInput): ImportModel {
     }
     min = min === null ? close.ms : Math.min(min, close.ms);
     max = max === null ? close.ms : Math.max(max, close.ms);
-    const built = bodyOf(t, close, placed, { instruments, accounts, accountId }, bundlePnl);
+    const built = bodyOf(t, close, placed, { instruments: known, accounts, accountId }, bundlePnl);
     if (built.errors.length > 0) {
       counts.invalid++;
       for (const f of built.errors) invalidFields.add(f);
@@ -437,8 +506,8 @@ export function buildImport(input: BuildInput): ImportModel {
       counts.unplaceable++;
       continue;
     }
-    const g = guessInstrument(row.symbol, instruments, yearMonthOf(toLocalInput(exitMs)));
-    const instrument = g?.kind === 'exact' || g?.kind === 'month' ? g.instrument : undefined;
+    const g = matchOf(row.symbol, exitMs);
+    const instrument = g.instrument;
     if (instrument === undefined) {
       counts.unlisted++;
       if (!unlistedNames.includes(row.symbol)) unlistedNames.push(row.symbol);
@@ -449,7 +518,7 @@ export function buildImport(input: BuildInput): ImportModel {
     const built = tradeBody(
       {
         instrument,
-        ...(g?.kind === 'month' ? { contractMonth: g.contractMonth } : {}),
+        ...(g.contractMonth === undefined ? {} : { contractMonth: g.contractMonth }),
         side: row.side,
         entries: [{ price: deal.entry.price, quantity: row.quantity, time: entryMs }],
         exit: { time: exitMs, price: row.price, orderType: row.orderType },
@@ -458,7 +527,7 @@ export function buildImport(input: BuildInput): ImportModel {
         pnl: row.pnl,
         pnlCurrency: row.pnlCurrency,
       },
-      { instruments, accounts, accountId },
+      { instruments: known, accounts, accountId },
     );
     if (built.errors.length > 0) {
       counts.invalid++;
@@ -487,12 +556,15 @@ export function buildImport(input: BuildInput): ImportModel {
   const opt = buildOptionImport({
     rows: optionRows,
     rangeEnd,
-    instruments,
+    instruments: known,
     accounts,
     accountId,
     recorded,
     edits: input.edits ?? [],
+    additionValues: values,
+    accountCurrency,
   });
+  for (const a of opt.additions) pending.set(a.id, a);
   for (const [k, n] of Object.entries(opt.counts)) counts[k as SkipKind] += n;
   for (const name of opt.unlistedNames) if (!unlistedNames.includes(name)) unlistedNames.push(name);
   for (const f of opt.invalidFields) invalidFields.add(f);
@@ -511,12 +583,20 @@ export function buildImport(input: BuildInput): ImportModel {
       skipped.push({ kind, count, fields: CHECK_FIELDS.filter((f) => invalidFields.has(f)) });
     else skipped.push({ kind, count });
   }
+  // 足す銘柄（使う候補のある銘柄だけ。並びは出た順・候補は一覧の並び）
+  const list = importList({ candidates, positions: opt.candidates });
+  const additions: InstrumentAddition[] = [];
+  for (const [id, a] of pending) {
+    const used = list.filter((c) => c.instrumentId === id).map((c) => c.id);
+    if (used.length > 0) additions.push({ id, ...a, candidates: used });
+  }
   return {
     candidates,
     positions: opt.candidates,
     skipped,
     needsZone,
     exitSpan: min === null || max === null ? null : { min, max },
+    additions,
   };
 }
 

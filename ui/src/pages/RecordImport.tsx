@@ -2,6 +2,7 @@
 // から開く全画面のシート。約定の履歴の CSV・決済済み取引の PDF を選ぶ（#392・#391。画面の中で読み、送らない。パスワード付きの
 // PDF は下のシートでパスワードを 1 回だけ聞く）→ 確かめ（読めなかったファイル・取り込まないもの・口座・時間帯・取り込む取引の
 // 一覧）→ ［取り込む（N 件）］ → 保存の後（振り返り待ちで保存した数と ［答えを入れる］）。
+// 一覧に無い名前から足す銘柄（#390）は設定のカードの行「追加する銘柄 N ›」と下のシート（乗数・価格の通貨の欄）。
 // 通信と状態は lib/fill-import-controller.ts、組み方は lib/fill-import.ts（純関数）、文は lib/fill-import-view.ts。
 // RecordImportView は hook を持たない（controller は書きかけの置き場 = drafts.ts の種類 import に預ける）
 import '../styles/record.css';
@@ -15,12 +16,21 @@ import { EmptyArt } from '../components/EmptyArt';
 import { Icon } from '../components/Icon';
 import { InfoTip } from '../components/InfoTip';
 import { MoneyNum, SplitNum } from '../components/Num';
+import { NumberField } from '../components/NumberField';
 import { CsvArt } from '../components/RecordArt';
 import { Sheet } from '../components/Sheet';
+import { TextField } from '../components/TextField';
 import { IMPORT_KEY } from '../lib/drafts';
 import { DraftsContext } from '../lib/drafts-context';
+import { enterChain, enterPropsOf } from '../lib/enter-chain';
 import type { AnyCandidate } from '../lib/fill-import';
-import { importList } from '../lib/fill-import';
+import {
+  importAccountCurrency,
+  importList,
+  isAwaiting,
+  selectedCandidates,
+} from '../lib/fill-import';
+import { ADDITION_MSG, type AdditionText, textOf } from '../lib/fill-import-additions';
 import {
   createImportController,
   type ImportController,
@@ -29,9 +39,22 @@ import {
 } from '../lib/fill-import-controller';
 import type { PositionCandidate } from '../lib/fill-import-option';
 import {
+  ADDITION_FIELD,
+  ADDITION_REQUIRED_BADGE,
+  ADDITIONS_INFO,
+  type AdditionsStatus,
+  ASK_MULTIPLIER,
+  additionHints,
+  additionKindLine,
+  additionsBadge,
+  additionsRowText,
+  additionsSheetTitle,
+  additionsStatus,
+  askMultiplierLabel,
   candidateCount,
   candidateLines,
   confirmSummary,
+  currencyChoices,
   emptyAsksPassword,
   emptyReasonText,
   emptyShowsSkipRow,
@@ -100,6 +123,14 @@ const IMPORT_PASSWORD_ERROR_ID = 'import-password-error';
 export const IMPORT_ASK_ID = 'import-ask-password';
 /** オプションのポジションの足のシート（#377 の R7） */
 export const IMPORT_LEGS_SHEET_ID = 'import-legs-sheet';
+/** 追加する銘柄の行とシート（#390） */
+export const IMPORT_ADDITIONS_ID = 'import-additions';
+export const IMPORT_ADDITIONS_SHEET_ID = 'import-additions-sheet';
+/** 追加する銘柄の欄の ID（i 番目の銘柄・欄） */
+export const additionInputId = (i: number, field: keyof AdditionText) =>
+  `import-add-${i}-${field === 'multiplier' ? 'mult' : 'cur'}`;
+/** 価格の通貨の候補の datalist（#390 のデザインレビュー 5） */
+const IMPORT_CURRENCY_LIST_ID = 'import-add-currencies';
 /** 足のシートを開くボタンの ID（閉じたら戻す先） */
 const legsButtonId = (id: string) => `${id}-legs`;
 
@@ -144,11 +175,20 @@ export function RecordImport() {
   const [problemsOpen, setProblemsOpen] = useState(false);
   /** 足のシートを開いているポジションの ID（#377） */
   const [legsOf, setLegsOf] = useState<string | null>(null);
-  // 取り込まないもの・足のシートは確認の間だけ（保存・選び替えで閉じる）
+  /** 追加する銘柄のシートが開いているか（#390） */
+  const [additionsOpen, setAdditionsOpen] = useState(false);
+  /** 開いたときにフォーカスする欄（乗数待ちの乗数の欄。無ければシートの見出し。#390 のデザインレビュー 2・3） */
+  const [additionsFocus, setAdditionsFocus] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    // シートが開いて見出しへフォーカスを移した後（部品の layout effect の後）に欄へ
+    if (additionsOpen && additionsFocus) focusLater(additionsFocus.id);
+  }, [additionsOpen, additionsFocus]);
+  // 取り込まないもの・足・追加する銘柄のシートは確認の間だけ（保存・選び替えで閉じる）
   useEffect(() => {
     if (state.phase !== 'confirm') {
       setProblemsOpen(false);
       setLegsOf(null);
+      setAdditionsOpen(false);
     }
   }, [state.phase]);
   // 組み直して開いていたポジションが無くなったら閉じる（時間帯を替えた・入れた）
@@ -220,6 +260,12 @@ export function RecordImport() {
         controller.dismissEdit();
         setLegsOf(id);
       }}
+      additionsOpen={additionsOpen && state.phase === 'confirm'}
+      onAdditions={(open, focus) => {
+        setAdditionsFocus(open && focus ? { id: focus } : null);
+        setAdditionsOpen(open);
+      }}
+      onAddition={(id, field, text) => controller.setAddition(id, field, text)}
       onSplit={(position, leg) => controller.split(position, leg)}
       onMerge={(position) => controller.merge(position)}
       onUndoEdit={() => controller.undoEdit()}
@@ -272,6 +318,11 @@ export interface RecordImportViewProps {
   readonly onMerge?: (position: string) => void;
   /** 直前の分ける・入れるを取り消す */
   readonly onUndoEdit?: () => void;
+  /** 追加する銘柄のシートが開いているか（hook の層が持つ。#390）と開閉・欄の入力 */
+  readonly additionsOpen?: boolean;
+  /** focus = 開いた後にフォーカスする欄の ID（省けば見出し） */
+  readonly onAdditions?: (open: boolean, focus?: string) => void;
+  readonly onAddition?: (id: string, field: keyof AdditionText, text: string) => void;
 }
 
 /** 取り込む画面（hook を持たない） */
@@ -492,9 +543,13 @@ function ImportConfirm(p: RecordImportViewProps) {
   const { state } = p;
   const model = state.model;
   const candidates: readonly AnyCandidate[] = importList(model);
-  const selected = candidates.filter((c) => !state.excluded.has(c.id)).length;
+  // 取り込む数は乗数を待っている候補を数えない（#390 の R4）
+  const selected = selectedCandidates(model, state.excluded).length;
+  const selectable = candidates.filter((c) => !isAwaiting(c)).length;
   const saving = state.phase === 'saving';
-  const primary = primaryOf({ model, selected, checking: state.checking });
+  const accountCurrency = importAccountCurrency(state.accounts, state.accountId);
+  const adds = additionsStatus(model, state.excluded, state.additionTexts, accountCurrency);
+  const primary = primaryOf({ model, selected, checking: state.checking, additions: adds });
   const blockedId = 'import-blocked';
   const skipTotal = skipTotalOf(state);
   const summary = confirmSummary(selected, skipTotal);
@@ -521,9 +576,41 @@ function ImportConfirm(p: RecordImportViewProps) {
       <Icon name="chevron" />
     </button>
   ) : null;
+  const addBadge = additionsBadge(adds);
+  /** 乗数待ちの銘柄の乗数の欄（シートを開いたら最初のその欄へ） */
+  const askIdOf = (instrumentId: string): string | undefined => {
+    const i = adds.readings.findIndex((r) => r.addition.id === instrumentId);
+    return i >= 0 && adds.readings[i]?.reading.awaiting
+      ? additionInputId(i, 'multiplier')
+      : undefined;
+  };
+  const firstAsk = adds.readings.findIndex((r) => r.reading.awaiting);
   const settings =
-    state.accounts.length >= 2 || model?.needsZone ? (
+    state.accounts.length >= 2 || model?.needsZone || adds.readings.length > 0 ? (
       <section class="fimport__settings" aria-label="取り込みの設定">
+        {adds.readings.length > 0 ? (
+          <div class="fimport__setrow">
+            <button
+              type="button"
+              class="fimport__addrow"
+              id={IMPORT_ADDITIONS_ID}
+              aria-haspopup="dialog"
+              disabled={saving}
+              onClick={() =>
+                p.onAdditions?.(
+                  true,
+                  firstAsk >= 0 ? additionInputId(firstAsk, 'multiplier') : undefined,
+                )
+              }
+            >
+              <span class="fimport__addtext">{additionsRowText(adds.readings.length)}</span>
+              {addBadge ? (
+                <span class="badge badge--neutral fimport__fixable">{addBadge}</span>
+              ) : null}
+              <Icon name="chevron" />
+            </button>
+          </div>
+        ) : null}
         {state.accounts.length >= 2 ? (
           <div class="fimport__setrow">
             <AccountField
@@ -568,6 +655,18 @@ function ImportConfirm(p: RecordImportViewProps) {
       <Problems {...p} />
     </Sheet>
   );
+  const additionsSheet =
+    adds.readings.length > 0 ? (
+      <Sheet
+        id={IMPORT_ADDITIONS_SHEET_ID}
+        open={p.additionsOpen === true}
+        kind="form"
+        title={additionsSheetTitle(adds.readings.length)}
+        onDismiss={() => p.onAdditions?.(false)}
+      >
+        <AdditionsBody {...p} status={adds} accountCurrency={accountCurrency} />
+      </Sheet>
+    ) : null;
   const legsPosition = model?.positions.find((c) => c.id === p.legsOpen) ?? null;
   const legsSheet = (
     <Sheet
@@ -644,7 +743,7 @@ function ImportConfirm(p: RecordImportViewProps) {
       </div>
     );
   }
-  const allOn = selected === candidates.length;
+  const allOn = selectable > 0 && selected === selectable;
   return (
     <div class="record record--one fimport">
       <div class="record__fields fimport__body">
@@ -695,7 +794,15 @@ function ImportConfirm(p: RecordImportViewProps) {
               <ul class="fimport__rows">
                 {day.items.map((c) => {
                   if (c.kind === 'position') {
-                    return <PositionRow key={c.id} {...p} c={c} saving={saving} />;
+                    return (
+                      <PositionRow
+                        key={c.id}
+                        {...p}
+                        c={c}
+                        saving={saving}
+                        askId={askIdOf(c.instrumentId)}
+                      />
+                    );
                   }
                   const v = candidateLines(c.view);
                   const on = !state.excluded.has(c.id);
@@ -779,6 +886,94 @@ function ImportConfirm(p: RecordImportViewProps) {
       </div>
       {sheet}
       {legsSheet}
+      {additionsSheet}
+    </div>
+  );
+}
+
+/**
+ * 追加する銘柄のシートの中身（#390）: 添えの「i」・1 銘柄 1 塊（名前・当てた値・乗数 | 価格の通貨の欄と欄の下の誤り・オプションの
+ * 乗数待ちの 1 行）・下の ［閉じる］。打った値はそのまま controller へ（保存のボタンは無い。閉じても値は残る）
+ */
+function AdditionsBody(
+  p: RecordImportViewProps & { readonly status: AdditionsStatus; readonly accountCurrency: string },
+) {
+  const { readings } = p.status;
+  const chain = enterChain(
+    readings.flatMap((_, i) => [
+      additionInputId(i, 'multiplier'),
+      additionInputId(i, 'priceCurrency'),
+    ]),
+  );
+  return (
+    <div class="fimport__adds">
+      <p class="fimport__addlead">
+        <span>取り込むときに銘柄の一覧へ追加します</span>
+        <InfoTip label="追加する銘柄" body={ADDITIONS_INFO} id="import-add-info" />
+      </p>
+      <datalist id={IMPORT_CURRENCY_LIST_ID}>
+        {currencyChoices(p.accountCurrency, p.state.instruments).map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
+      <ul class="fimport__addlist">
+        {readings.map(({ addition: a, reading: r }, i) => {
+          const text = textOf(p.state.additionTexts, a.id);
+          const nameId = `import-add-${i}-name`;
+          const hints = additionHints(a, r, p.accountCurrency);
+          return (
+            <li key={a.id} class="fimport__add">
+              <fieldset class="fimport__addset" aria-labelledby={nameId}>
+                <p class="fimport__addhead">
+                  <span class="fimport__addname" id={nameId}>
+                    {a.name}
+                  </span>
+                  {r.awaiting ? (
+                    <span class="badge badge--neutral fimport__addreq">
+                      {ADDITION_REQUIRED_BADGE}
+                    </span>
+                  ) : null}
+                  <span class="fimport__addkind">{additionKindLine(a)}</span>
+                </p>
+                <div class="fimport__addfields">
+                  <NumberField
+                    id={additionInputId(i, 'multiplier')}
+                    label={ADDITION_FIELD.multiplier}
+                    value={text.multiplier}
+                    inputMode="decimal"
+                    describedBy={nameId}
+                    {...(r.errors.multiplier
+                      ? { error: r.errors.multiplier }
+                      : hints.multiplier
+                        ? { hint: hints.multiplier }
+                        : {})}
+                    {...enterPropsOf(chain, additionInputId(i, 'multiplier'))}
+                    onInput={(v) => p.onAddition?.(a.id, 'multiplier', v)}
+                  />
+                  <TextField
+                    id={additionInputId(i, 'priceCurrency')}
+                    label={ADDITION_FIELD.priceCurrency}
+                    value={text.priceCurrency}
+                    maxLength={3}
+                    autoCapitalize="characters"
+                    list={IMPORT_CURRENCY_LIST_ID}
+                    {...(r.errors.priceCurrency
+                      ? { error: r.errors.priceCurrency }
+                      : { hint: hints.priceCurrency })}
+                    {...enterPropsOf(chain, additionInputId(i, 'priceCurrency'))}
+                    onInput={(v) => p.onAddition?.(a.id, 'priceCurrency', v)}
+                  />
+                </div>
+              </fieldset>
+            </li>
+          );
+        })}
+      </ul>
+      <div class="fimport__addbar">
+        <Button variant="secondary" block onClick={() => p.onAdditions?.(false)}>
+          閉じる
+        </Button>
+      </div>
     </div>
   );
 }
@@ -798,11 +993,32 @@ function CheckBox({ on }: { readonly on: boolean }) {
  * 外）。取引の行と同じ骨（#392 の PR-2 のデザインレビュー 1）
  */
 function PositionRow(
-  p: RecordImportViewProps & { readonly c: PositionCandidate; readonly saving: boolean },
+  p: RecordImportViewProps & {
+    readonly c: PositionCandidate;
+    readonly saving: boolean;
+    /** 乗数待ちのとき、追加する銘柄のシートで入れる乗数の欄の ID（#390 のデザインレビュー 3） */
+    readonly askId?: string | undefined;
+  },
 ) {
   const { c } = p;
   const v = positionLines(c.view);
-  const on = !p.state.excluded.has(c.id);
+  // 足すオプションの銘柄の乗数を待っている間は選ぶ印を外した形で押せない（#390 の R4。取り込まないの印はそのまま保つ）
+  const awaiting = isAwaiting(c);
+  const on = !p.state.excluded.has(c.id) && !awaiting;
+  const legsButton = (
+    <button
+      type="button"
+      class="fimport__legs"
+      id={legsButtonId(c.id)}
+      aria-haspopup="dialog"
+      aria-label={v.legsLabel}
+      disabled={p.saving}
+      onClick={() => p.onLegs?.(c.id)}
+    >
+      <span>{v.legsButton}</span>
+      <Icon name="chevron" />
+    </button>
+  );
   return (
     <li class={`fimport__item fimport__pos${on ? '' : ' fimport__pos--off'}`}>
       <label class={`fimport__row fimport__row--pos${on ? '' : ' fimport__row--off'}`}>
@@ -810,14 +1026,14 @@ function PositionRow(
           type="checkbox"
           class="fimport__check"
           checked={on}
-          disabled={p.saving}
+          disabled={p.saving || awaiting}
           aria-label={v.label}
           aria-describedby={`${c.id}-detail`}
           onChange={() => p.onToggle(c.id)}
         />
         <CheckBox on={on} />
         <span class="sr-only" id={`${c.id}-detail`}>
-          {v.detail}
+          {awaiting ? `${v.detail} · ${ADDITION_MSG.awaiting}` : v.detail}
         </span>
         <span class="fimport__rowtext" aria-hidden="true">
           <span class="fimport__rowhead">
@@ -830,18 +1046,26 @@ function PositionRow(
         </span>
       </label>
       {/* 2 行目 = 細目の口: 足の一覧を開くボタン（label の外・当たり 44px。文字の始まりにそろえる。取引の行の 2 行目と同じ場所） */}
-      <button
-        type="button"
-        class="fimport__legs"
-        id={legsButtonId(c.id)}
-        aria-haspopup="dialog"
-        aria-label={v.legsLabel}
-        disabled={p.saving}
-        onClick={() => p.onLegs?.(c.id)}
-      >
-        <span>{v.legsButton}</span>
-        <Icon name="chevron" />
-      </button>
+      {awaiting && p.askId ? (
+        // 乗数待ちは 2 行目に押せる口「乗数を入力 ›」を足す（追加する銘柄のシートのその乗数の欄へ。理由の文は読み上げの説明に
+        // 残す。同じ行に並べて当たりを重ねない。#390 のデザインレビュー 3）
+        <div class="fimport__posacts">
+          {legsButton}
+          <button
+            type="button"
+            class="fimport__legs fimport__askmult"
+            aria-haspopup="dialog"
+            aria-label={askMultiplierLabel(v.head)}
+            disabled={p.saving}
+            onClick={() => p.onAdditions?.(true, p.askId)}
+          >
+            <span>{ASK_MULTIPLIER}</span>
+            <Icon name="chevron" />
+          </button>
+        </div>
+      ) : (
+        legsButton
+      )}
     </li>
   );
 }

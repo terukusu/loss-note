@@ -10,6 +10,7 @@ import {
   type ImportModel,
   importList,
   recordedKeyOf,
+  selectedCandidates,
 } from '../../ui/src/lib/fill-import';
 import type { PositionCandidate, PositionEdit } from '../../ui/src/lib/fill-import-option';
 import { account, defaultAccount } from './helpers/accounts';
@@ -19,6 +20,7 @@ import {
   fill,
   OPT_E1,
   OPT_INSTRUMENTS,
+  OPT_XYZ,
   type OptSpec,
   optSpec,
 } from './helpers/fill-rows';
@@ -374,19 +376,35 @@ describe('AC-4: 取り込まないポジション（例 E9〜E15）', () => {
     expect(build(rows.slice(0, 20)).positions[0]?.body.legs).toHaveLength(10);
   });
 
-  it('E14: オプションの形の銘柄に当たらない原資産 ABC → 銘柄が一覧に無い 1（ABC）', () => {
+  it('E14: オプションの形の銘柄に当たらない原資産 ABC → #390 から「ABCオプション」を足す乗数待ちのポジション 1。その名前がオプションでない形で一覧にあれば銘柄が一覧に無い 1（ABC）', () => {
     const m = build(OPT_E1.map((r) => ({ ...r, underlying: 'ABC' })));
-    expect(m.positions).toEqual([]);
-    expect(m.skipped).toEqual([{ kind: 'unlisted', count: 1, names: ['ABC'] }]);
+    expect(only(m)).toMatchObject({ instrumentId: 'new:abcオプション', awaiting: 'multiplier' });
+    expect(m.skipped).toEqual([]);
+    const cfd = {
+      ...OPT_XYZ,
+      id: 'i-abc',
+      name: 'ABCオプション',
+      productForm: 'spotCfd' as const,
+    };
+    const listed = build(
+      OPT_E1.map((r) => ({ ...r, underlying: 'ABC' })),
+      { instruments: [...OPT_INSTRUMENTS, cfd] },
+    );
+    expect(listed.positions).toEqual([]);
+    expect(listed.additions).toEqual([]);
+    expect(listed.skipped).toEqual([{ kind: 'unlisted', count: 1, names: ['ABC'] }]);
   });
 
   it('銘柄の当て方は明細と同じ（原資産 +「オプション」・末尾の OP の印）。先物の銘柄には当てない', () => {
     expect(only(build(OPT_E1.map((r) => ({ ...r, underlying: 'XYZOP' })))).instrumentId).toBe(
       'i-xyzop',
     );
-    // 原資産が無ければ銘柄の名前で当てる（「先物A」はオプションの形でないので一覧に無い）
+    // 原資産が無ければ銘柄の名前で当てる（「先物A」はオプションの形でないので当てず、#390 から「先物Aオプション」を足す）
     const m = build(OPT_E1.map((r) => ({ ...r, underlying: '先物A' })));
-    expect(m.skipped).toEqual([{ kind: 'unlisted', count: 1, names: ['先物A'] }]);
+    expect(only(m).instrumentId).toBe('new:先物aオプション');
+    expect(m.additions.map((a) => [a.name, a.create.productForm])).toEqual([
+      ['先物Aオプション', 'option'],
+    ]);
   });
 
   it('E15: 同じ足の集合の取引が保存済み → 記録済み 1。保存済みの足に時刻が無ければ比べない', () => {
@@ -559,5 +577,53 @@ describe('AC-7: 口座の通貨（例 E19）', () => {
     const noFee = only(build(OPT_E1.map((r, i) => (i === 0 ? { ...r, fee: null } : r))));
     expect(noFee.body).not.toHaveProperty('statementPnlYen');
     expect(noFee.body.fees).toEqual([]);
+  });
+});
+
+describe('#390 の E7: どのオプションの銘柄にも当たらない原資産（銘柄の一覧は空）', () => {
+  const rows: OptSpec[] = [
+    { at: '2026-12-01 10:00', kind: 'openBuy', underlying: '指数Z', strike: 100, qty: 1, price: 5 },
+    {
+      at: '2026-12-02 10:00',
+      kind: 'closeSell',
+      underlying: '指数Z',
+      strike: 100,
+      qty: 1,
+      price: 7,
+      pnl: 2000,
+    },
+  ];
+
+  it('乗数が空の間は乗数待ち（取り込む数に入れない・損益を出さない）。追加する銘柄「指数Zオプション」（オプション）', () => {
+    const m = build(rows, { instruments: [] });
+    const p = only(m);
+    expect(p.awaiting).toBe('multiplier');
+    expect(p.instrumentId).toBe('new:指数zオプション');
+    expect(p.view.pnl).toBeNull();
+    expect(p.view.name).toBe('指数Zオプション');
+    expect(m.additions).toEqual([
+      {
+        id: 'new:指数zオプション',
+        name: '指数Zオプション',
+        create: { underlying: '指数Z', underlyingKind: 'other', productForm: 'option' },
+        sendCreate: true,
+        candidates: [p.id],
+      },
+    ]);
+    expect(selectedCandidates(m, new Set())).toEqual([]);
+    expect(m.skipped).toEqual([]);
+  });
+
+  it('乗数 1000 を入れると数に入り、本文は乗数待ちのときと同じ', () => {
+    const waiting = only(build(rows, { instruments: [] }));
+    const m = build(rows, {
+      instruments: [],
+      additionValues: { 'new:指数zオプション': { multiplier: 1000, priceCurrency: null } },
+    });
+    const p = only(m);
+    expect(p.awaiting).toBeUndefined();
+    expect(p.view.pnl).toBe(2000);
+    expect(p.body).toEqual(waiting.body);
+    expect(selectedCandidates(m, new Set()).map((c) => c.id)).toEqual([p.id]);
   });
 });

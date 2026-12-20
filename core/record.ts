@@ -44,8 +44,20 @@ export interface Fee {
   readonly amountYen: number;
 }
 
+/**
+ * 保存したエントリー: 計算の入力のエントリーに、日付だけのエントリーの日付 day（#393・C115。YYYY-MM-DD・日本時間。
+ * time と同時に持たない。足を持つ取引は持たない）を足したもの。計算は day を読まない（core/date-only.ts）
+ */
+export type RecordEntry = Entry & { readonly day?: string };
+
 export interface RecordExit {
+  /** 日付だけの決済（dateOnly）では、その日の日本時間の終わり（翌日 0 時の 1 ms 前。#393・C115） */
   readonly time: number;
+  /**
+   * 日付だけの決済の印（#393・C115。true のときだけ保存する。足を持つ取引は持たない）。日付だけの取引を直す PUT の
+   * 本文は true / false のどちらかを必ず送る（鍵が無いと API が 409 dateOnlyMissing）
+   */
+  readonly dateOnly?: true;
   readonly price: number;
   readonly fxRate?: number;
   readonly orderType: ExitOrderType;
@@ -82,7 +94,7 @@ export interface TradeRecord {
   readonly lcDecidedBeforeEntry: boolean;
   readonly lcMove: LcMove;
   readonly timeframeChange: TimeframeChange;
-  readonly entries: readonly [Entry, ...Entry[]];
+  readonly entries: readonly [RecordEntry, ...RecordEntry[]];
   readonly exit: RecordExit;
   readonly statementPnlYen?: number;
   readonly fees: readonly Fee[];
@@ -127,7 +139,7 @@ export type AnswerKey = (typeof ANSWER_KEYS)[number];
  * 振り返り待ちのエントリー（LC を持たない）。足を持つ取引は建てたときの原資産（price）を持たないことがある
  * （#377・C108。足の無い振り返り待ちは API が必須にする）
  */
-export type PendingEntry = Omit<Entry, 'lc' | 'price'> & {
+export type PendingEntry = Omit<RecordEntry, 'lc' | 'price'> & {
   readonly price?: number;
   readonly lc?: never;
 };

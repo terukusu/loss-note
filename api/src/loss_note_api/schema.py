@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Callable
 from typing import Any
 
-from loss_note_api import bars, emotion_tags, notes, position_groups, reflection
+from loss_note_api import bars, date_only, emotion_tags, notes, position_groups, reflection
 
 MAX_ABS = 1e12
 MAX_TIME_MS = 4_102_444_800_000  # 2100-01-01T00:00:00Z
@@ -251,8 +251,9 @@ _PRE_LEG_FIELDS = ("contractMonth", "optionType", "strike")
 EXTRA_CHART_SLOTS = ("x1", "x2", "x3", "x4", "x5")
 EXTRA_CHART_NOTE_MAX = 40
 _EXTRA_CHART_FIELDS = ("slot", "timeframe", "note")
-_ENTRY_FIELDS = ("time", "price", "quantity", "lc")
-_EXIT_FIELDS = ("time", "price", "fxRate", "orderType", "reason", "gapSlip", "emotion", "review")
+# day = 日付だけのエントリー（#393・C115。time と排他）、dateOnly = 日付だけの決済（time はその日の日本時間の終わり）
+_ENTRY_FIELDS = ("time", "day", "price", "quantity", "lc")
+_EXIT_FIELDS = ("time", "dateOnly", "price", "fxRate", "orderType", "reason", "gapSlip", "emotion", "review")
 _FEE_FIELDS = ("label", "amountYen")
 
 
@@ -332,6 +333,16 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
     _put(out, "lcMove", answer("lcMove", lc_move, required=True))
     _put(out, "timeframeChange", answer("timeframeChange", c.enum(TIMEFRAME_CHANGES), required=True))
 
+    def day(v: Any, path: str) -> Any:
+        # 日付だけのエントリー（#393・C115）: YYYY-MM-DD の暦にある日（日本時間）・2000〜2099 年
+        if not date_only.is_day_format(v):
+            c.add(path, "format")
+            return INVALID
+        if not date_only.is_day(v):
+            c.add(path, "range")
+            return INVALID
+        return v
+
     def entries(v: Any, path: str) -> Any:
         if not isinstance(v, list):
             c.add(path, "type")
@@ -347,6 +358,10 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
                 continue
             row: dict = {}
             _put(row, "time", c.field(e, "time", p, c.time))
+            if "time" in e and "day" in e:
+                c.add(f"{p}.day", "withTime")
+            else:
+                _put(row, "day", c.field(e, "day", p, day))
             _put(row, "price", c.field(e, "price", p, c.number, required=facts_required))
             _put(row, "quantity", c.field(e, "quantity", p, c.positive, required=True))
             if pending and "lc" in e:
@@ -364,6 +379,9 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
             return INVALID
         res: dict = {}
         _put(res, "time", c.field(x, "time", path, c.time, required=True))
+        # 日付だけの決済（#393・C115）: true のときだけ保存する（false は印を外す本文。出力から落とす）
+        if c.field(x, "dateOnly", path, c.boolean) is True:
+            res["dateOnly"] = True
         _put(res, "price", c.field(x, "price", path, c.number, required=facts_required))
         _put(res, "fxRate", c.field(x, "fxRate", path, c.positive))
         _put(res, "orderType", c.field(x, "orderType", path, c.enum(ORDER_TYPES)), "unknown")
@@ -504,6 +522,8 @@ def validate_trade(body: Any) -> tuple[dict | None, list[Issue]]:
     if not c.issues:
         _check_legs(out, c)
     if not c.issues:
+        _check_date_only(out, c)
+    if not c.issues:
         _check_lc_direction(out, c)
     if c.issues:
         return None, c.issues
@@ -557,6 +577,27 @@ def _check_legs(t: dict, c: _Checker) -> None:
         opened, closed = lg["entry"].get("time"), lg["exit"].get("time")
         if opened is not None and closed is not None and closed < opened:
             c.add(f"legs[{i}].exit.time", "legTimeOrder")
+
+
+def _check_date_only(t: dict, c: _Checker) -> None:
+    """日付だけの時刻の欄同士の検査（#393・設計書 C115・4.2）。足を持つ取引は持てない（足の時刻はポジションの範囲で
+    見る = C54）。日付だけの決済の時刻はその日の日本時間の終わり。日付だけのエントリーの日は決済の日（日本時間）より
+    後にできない（決済が日付だけでなくても見る）"""
+    entries, exit_ = t["entries"], t["exit"]
+    if "legs" in t:
+        for i, e in enumerate(entries):
+            if "day" in e:
+                c.add(f"entries[{i}].day", "withLegs")
+        if exit_.get("dateOnly") is True:
+            c.add("exit.dateOnly", "withLegs")
+        return
+    if exit_.get("dateOnly") is True and not date_only.is_day_end(exit_["time"]):
+        c.add("exit.time", "dayEnd")
+    exit_day = date_only.jst_day_of(exit_["time"])
+    for i, e in enumerate(entries):
+        # どちらも YYYY-MM-DD なので文字の順 = 日付の順
+        if "day" in e and e["day"] > exit_day:
+            c.add(f"entries[{i}].day", "afterExit")
 
 
 def _check_lc_direction(t: dict, c: _Checker) -> None:

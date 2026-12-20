@@ -63,6 +63,12 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 足の文書 ``users/{uid}/bars/{tradeId}`` と取引の文書の最上位の要約 ``bars``（``record`` の外。版は上げない）を
 1 トランザクションで書き、取引の応答（取引 1 件・一覧・書き出し）は要約があるときだけ ``bars`` を返す。取引の DELETE は
 足の文書も同じトランザクションで消す。足だけを外す入口は無い。判定・R・集計は足を使わない。
+
+日付だけの時刻（Issue #393・設計書 C115・4.2）: エントリーの ``day``（``time`` の代わり）と決済の ``dateOnly: true``
+（``time`` はその日の日本時間の終わり）。検査は ``schema.validate_trade``。直しは保存済みが日付だけ（決済の印か
+``day`` のエントリー）で本文の決済に ``dateOnly`` の鍵が無ければ 409 ``dateOnlyMissing``（日付だけを知らない画面が
+日の終わりを本物の時刻にしない・エントリーの日付を落とさない）。日付だけの取引は両建てのメンバーにできない（400）。
+版は上げない。
 """
 
 from collections.abc import Callable
@@ -79,6 +85,7 @@ from loss_note_api import (
     chart_read,
     charts,
     chat,
+    date_only,
     emotion_tags,
     export,
     fill_read,
@@ -123,6 +130,9 @@ LEGS_MISSING = "legsMissing"
 # 振り返り待ちの取引への pendingReview の鍵の無い PUT の 409 の理由（#363・ADR-0032。振り返り待ちを知らない画面が
 # 答えを既定で埋めて保存するのを止める）
 PENDING_REVIEW_MISSING = "pendingReviewMissing"
+# 日付だけの時刻（#393・C115）を持つ取引への、決済に dateOnly の鍵の無い PUT の 409 の理由（日付だけを知らない画面
+# = 切り戻した後・古いタブが、日の終わりを本物の時刻にし、エントリーの日付を落として保存するのを止める）
+DATE_ONLY_MISSING = "dateOnlyMissing"
 # 足を持てる銘柄の商品の形（ADR-0020 の決定 9。原資産 + オプション）
 LEGS_PRODUCT_FORM = "option"
 # 心理のタグの鍵（#156・ADR-0022。取引の文書の最上位 = record の外）
@@ -507,6 +517,9 @@ def make_blueprint(
         # 振り返り待ちの印（#363）: true = 振り返り待ちのまま事実を直す / false = 埋める /
         # 鍵なし = 振り返り待ちを知らない本文
         has_pending_key = isinstance(body, dict) and "pendingReview" in body
+        # 日付だけの印（#393）: 鍵の有無は生の本文で見る（false は検査の後の record に残らない）
+        body_exit = body.get("exit") if isinstance(body, dict) else None
+        has_date_only_key = isinstance(body_exit, dict) and "dateOnly" in body_exit
         chart_docs: dict[str, dict | None] = {slot: charts.chart_doc(data) for slot, data in images.items()}
         chart_docs.update({slot: None for slot in removes})
 
@@ -529,6 +542,10 @@ def make_blueprint(
                 raise Conflict(LEGS_MISSING)
             if not stored_legs and "legs" in record:
                 raise InvalidRecord([{"field": "legs", "kind": "legacyTrade"}])
+            # 日付だけの時刻を落とさない守り（#393・C115）: 保存済みが日付だけ（決済の印か日付のエントリー）なら、決済に
+            # dateOnly の鍵（true / false）の無い本文は 409。日付だけを知る画面は鍵を必ず送る
+            if date_only.has_date_only(doc["record"]) and not has_date_only_key:
+                raise Conflict(DATE_ONLY_MISSING)
             # チャートの時間足・付属の並びは、直した後にチャートがある枠にだけ（トランザクションの中で見る。R4）
             slots = (set(doc.get("charts") or {}) - removes) | set(images)
             checked = charts.kept_extras(record, doc["record"], slots)
@@ -575,7 +592,7 @@ def make_blueprint(
             return invalid(e.issues)
         except UnknownSchemaVersion:
             return unknown_version()
-        except position_groups.MemberSideChanged:
+        except (position_groups.MemberSideChanged, position_groups.MemberDateOnly):
             return error(409, "conflict", reason=position_groups.IN_POSITION_GROUP)
         except Conflict as e:
             # 足を知らない画面（切り戻し・古いタブ）の保存を止めた回数を数えられるよう、決まった語だけをログに出す
@@ -586,6 +603,8 @@ def make_blueprint(
                 log_event(event="trade_pending_review_missing")
             elif e.reason == NOT_PENDING:
                 log_event(event="trade_not_pending")
+            elif e.reason == DATE_ONLY_MISSING:
+                log_event(event="trade_date_only_missing")
             return error(409, "conflict", reason=e.reason)
         if doc is None:
             return error(404, "not_found")
@@ -789,10 +808,15 @@ def make_blueprint(
         return value, None
 
     def check_members(members: list[dict], trades: dict[str, dict], group_id: str | None) -> None:
-        # 1 つの取引は 1 つのまとまりにだけ（409）→ 振り返り待ち（409）→ 形（足・向き。400）。どれも書く前に
-        # 同じトランザクションの中で見る
+        # 1 つの取引は 1 つのまとまりにだけ（409）→ 日付だけの時刻（400）→ 振り返り待ち（409）→ 形（足・向き。400）。
+        # どれも書く前に同じトランザクションの中で見る
         if position_groups.in_other_group(members, trades, group_id):
             raise Conflict(position_groups.IN_OTHER_GROUP)
+        # 日付だけの時刻（#393・C115）を持つ取引はメンバーにできない（固定の時点を時刻で決める = 5.8）。時刻を入れるまで
+        # 外れない形の誤りなので、答えを入れれば外れる振り返り待ちの 409 より先に出す
+        date_issues = position_groups.date_only_issues(members, trades)
+        if date_issues:
+            raise InvalidRecord(date_issues)
         # 振り返り待ちの取引はメンバーにできない（#363。まとまりの判定は本玉の LC で決まる）
         if position_groups.has_pending_member(members, trades):
             raise Conflict(position_groups.PENDING_REVIEW)

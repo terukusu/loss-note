@@ -6,12 +6,17 @@
 //   ほかの列・末尾の空の列に頼らない）。形は一覧の順に試す。見出しの後の空の行（セルがすべて空）は飛ばす。データの行が 0 でも
 //   読めたファイル（失敗に数えない）
 // - 形を足すときは FILL_CSV_FORMATS に 1 つ足すだけ（組み方・確認の画面は変えない）
+// - PDF（拡張子 .pdf。#391）: 5 MiB 超は読まずに tooLarge → fill-pdf.ts を遅れて読み込んで読む（パスワード付きは locked。
+//   unlock でパスワードを確かめる）→ 形に合わない・読まない作りは notClosedDealsPdf。PDF の部品は PDF を選んだときだけ読み込む
 import { decodeCsvText, parseCsv } from './csv';
 import { DERIVATIVES_FILLS } from './fill-csv-derivatives';
+import type { PdfFileRead } from './fill-pdf';
 import type { FillRow } from './fill-read';
 
 /** 1 ファイルの大きさの上限（1 MiB。超えたら読まない） */
 export const FILL_CSV_MAX_BYTES = 1_048_576;
+/** PDF の 1 ファイルの大きさの上限（5 MiB。#391 の R1） */
+export const FILL_PDF_MAX_BYTES = 5 * 1_048_576;
 
 /** 選んだファイル（File が満たす） */
 export interface PickedFile {
@@ -20,12 +25,31 @@ export interface PickedFile {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
-/** 読めなかったファイルの理由（overCap = 1 回の上限を超えて読まなかった） */
-export type FileReadFailure = 'notCsv' | 'tooLarge' | 'notFillCsv' | 'unreadable' | 'overCap';
+/**
+ * 読めなかったファイルの理由（overCap = 1 回の上限を超えて読まなかった。notCsv = 対応していない形式（名前は前のまま）。
+ * notClosedDealsPdf・pdfWrongPassword・pdfNoPassword は PDF（#391））
+ */
+export type FileReadFailure =
+  | 'notCsv'
+  | 'tooLarge'
+  | 'notFillCsv'
+  | 'notClosedDealsPdf'
+  | 'pdfWrongPassword'
+  | 'pdfNoPassword'
+  | 'unreadable'
+  | 'overCap';
 
 export type FileRead =
   | { readonly kind: 'fills'; readonly rows: readonly FillRow[] }
-  | { readonly kind: 'failed'; readonly reason: Exclude<FileReadFailure, 'overCap'> };
+  | {
+      /** パスワード付きの PDF（#391。unlock で開いて読む・違えば 'wrong'） */
+      readonly kind: 'locked';
+      unlock(password: string): Promise<FileRead | 'wrong'>;
+    }
+  | {
+      readonly kind: 'failed';
+      readonly reason: Exclude<FileReadFailure, 'overCap' | 'pdfWrongPassword' | 'pdfNoPassword'>;
+    };
 
 /** CSV の形 1 つ */
 export interface FillCsvFormat {
@@ -72,8 +96,34 @@ export function readFillCsv(text: string):
   return { kind: 'notFillCsv' };
 }
 
-/** ファイル 1 つを読む（拡張子 → 大きさ → 読み込み → 文字コード → 見出し） */
+const fromPdf = (r: PdfFileRead): FileRead => {
+  if (r.kind !== 'locked') return r;
+  return {
+    kind: 'locked',
+    async unlock(password) {
+      const out = await r.unlock(password);
+      return out === 'wrong' ? out : fromPdf(out);
+    },
+  };
+};
+
+/** PDF のファイル 1 つを読む（大きさ → 読み込み → fill-pdf.ts） */
+async function readPdfFile(file: PickedFile): Promise<FileRead> {
+  if (file.size > FILL_PDF_MAX_BYTES) return { kind: 'failed', reason: 'tooLarge' };
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return { kind: 'failed', reason: 'unreadable' };
+  }
+  if (bytes.byteLength > FILL_PDF_MAX_BYTES) return { kind: 'failed', reason: 'tooLarge' };
+  const { readFillPdf } = await import('./fill-pdf');
+  return fromPdf(await readFillPdf(bytes));
+}
+
+/** ファイル 1 つを読む（拡張子 → 大きさ → 読み込み → 文字コード → 見出し。PDF は readPdfFile） */
 export async function readFillFile(file: PickedFile): Promise<FileRead> {
+  if (/\.pdf$/i.test(file.name)) return readPdfFile(file);
   if (!/\.csv$/i.test(file.name)) return { kind: 'failed', reason: 'notCsv' };
   if (file.size > FILL_CSV_MAX_BYTES) return { kind: 'failed', reason: 'tooLarge' };
   let bytes: Uint8Array;

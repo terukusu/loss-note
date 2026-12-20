@@ -1,0 +1,160 @@
+{
+  "settings": {
+    "capitalYen": 1000000,
+    "riskTolerancePct": 1,
+    "performanceUnit": "R"
+  },
+  "instruments": {
+    "INSTRUMENT_IDX": {
+      "name": "架空指数A",
+      "underlyingKind": "index",
+      "productForm": "spotCfd",
+      "priceCurrency": "JPY",
+      "multiplier": 1,
+      "quantityStep": 0.01
+    },
+    "INSTRUMENT_FX": {
+      "name": "架空ドル/円",
+      "underlyingKind": "fx",
+      "productForm": "spotCfd",
+      "priceCurrency": "JPY",
+      "multiplier": 1,
+      "quantityStep": 0.01
+    },
+    "INSTRUMENT_COIN": {
+      "name": "架空コイン",
+      "underlyingKind": "crypto",
+      "productForm": "spotCfd",
+      "priceCurrency": "JPY",
+      "multiplier": 1,
+      "quantityStep": 0.01
+    }
+  },
+  "pdf": [
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_IDX",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 30000,
+          "quantity": 2,
+          "time": 1796260500000
+        }
+      ],
+      "exit": {
+        "time": 1796265600000,
+        "price": 30100,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 200,
+      "fees": []
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_IDX",
+      "side": "S",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 30000,
+          "quantity": 1,
+          "time": 1796274000000
+        }
+      ],
+      "exit": {
+        "time": 1796275800000,
+        "price": 29950,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 50,
+      "fees": []
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_IDX",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 30000,
+          "quantity": 2,
+          "time": 1796260500000
+        }
+      ],
+      "exit": {
+        "time": 1796352000000,
+        "price": 30100,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -12345.67,
+      "fees": []
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_FX",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 150.123,
+          "quantity": 10000,
+          "time": 1796260500000
+        }
+      ],
+      "exit": {
+        "time": 1796438400000,
+        "price": 150.456,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 3330,
+      "fees": []
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_COIN",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 9000000,
+          "quantity": 0.05,
+          "time": 1796260500000
+        }
+      ],
+      "exit": {
+        "time": 1796524800000,
+        "price": 9100000,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 5000,
+      "fees": []
+    }
+  ]
+}

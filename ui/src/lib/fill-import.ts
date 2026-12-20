@@ -12,6 +12,9 @@
 //   銘柄・取引・約定価格が同じ先物の決済の行（建玉ごとに分かれた行）は 1 件の取引にまとめる（R7。エントリーは新規の行ごとに
 //   合わせて新規の時刻の順・数量 = 和・明細の損益 = 決済損益の和・手数料 = 取引の手数料の和。1 つでも値なしなら入れない）。
 //   オプションの CSV の行（form = option）も同じく建玉の指定で足に組む（fill-import-option.ts。足 1 本 = 当てた 1 組）
+// - 決済済み取引の PDF の行（row.deal。#391）: 新規と決済の突き合わせに入れず、1 行を 1 件の取引（エントリー 1 つ・決済 1 つ）に
+//   する。同じ回の行の中で取引番号が同じ行は 1 件（組める行を優先し、その中で先に出た行）。銘柄・向き・数量・2 つの時刻のどれかが読めなければ組めない行、
+//   本文と検査は先物の取引と同じ（tradeBody。決済の時刻（分）がエントリーの時刻（分）より前なら決済の時刻の誤り）
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
 import { guessInstrument, yearMonthOf } from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
@@ -32,7 +35,7 @@ import {
   type PositionCandidate,
   type PositionEdit,
 } from './fill-import-option';
-import type { FillRow } from './fill-read';
+import type { FillOrderType, FillRow } from './fill-read';
 import { nameKey } from './instrument-name';
 import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
 import { pnlFillOf } from './statement-account';
@@ -98,6 +101,8 @@ export interface ImportCandidate {
   readonly instrumentId: string;
   readonly body: PendingTradeRecord;
   readonly view: CandidateView;
+  /** 決済済み取引の PDF の差損益を読めなかった（明細の損益を入れていない。#391） */
+  readonly pnlUnread?: true;
 }
 
 /** 取り込む候補: 先物などの取引（#364）かオプションのポジション（#377） */
@@ -147,7 +152,10 @@ const minuteOf = (ms: number) => Math.floor(ms / MINUTE);
 
 /** 行の時刻（epoch ms）。時間帯が読めなければ選んだ時間帯で読む。夏時間の切り替えで無い・暦に無い時刻は null */
 export function rowEpoch(row: FillRow, zone: TzId): number | null {
-  const t = row.time;
+  return timeEpoch(row.time, zone);
+}
+
+function timeEpoch(t: FillRow['time'], zone: TzId): number | null {
   if (t === null) return null;
   if (t.epochMs !== null) return t.epochMs;
   const r = wallToEpoch(t.written, zone);
@@ -248,13 +256,42 @@ const optionLegReadable = (r: FillRow): boolean =>
   r.option.strike !== null;
 
 /** 誤りを確かめる欄（取引の欄の検査。LC と 2 つのタップを除く。並びは画面の順。足 = オプションのポジション） */
-const CHECK_FIELDS: readonly DraftField[] = ['legs', 'entryPrice', 'exitPrice', 'pnlYen', 'feeYen'];
+const CHECK_FIELDS: readonly DraftField[] = [
+  'legs',
+  'entryPrice',
+  'exitPrice',
+  'exitTime',
+  'pnlYen',
+  'feeYen',
+];
 
 export function buildImport(input: BuildInput): ImportModel {
   const { zone, instruments, accounts, accountId } = input;
+  // 決済済み取引の PDF の行（#391）を分ける（同じ取引番号の行は 1 件。組める行（銘柄・向き・数量・2 つの時刻が読めた行）が
+  // あればその最初の行、無ければ最初の行。R6）
+  const dealGroups = new Map<string, { row: FillRow; image: number; index: number }[]>();
+  input.images.forEach((img, image) => {
+    img.rows.forEach((row, index) => {
+      if (row.deal === undefined) return;
+      const g = dealGroups.get(row.deal.id);
+      if (g) g.push({ row, image, index });
+      else dealGroups.set(row.deal.id, [{ row, image, index }]);
+    });
+  });
+  const dealPlaceable = (row: FillRow) =>
+    row.symbol !== null &&
+    row.side !== null &&
+    row.quantity !== null &&
+    timeEpoch(row.time, zone) !== null &&
+    timeEpoch(row.deal?.entry.time ?? null, zone) !== null;
+  const deals = [...dealGroups.values()].map(
+    (g) => g.find((d) => dealPlaceable(d.row)) ?? (g[0] as (typeof g)[number]),
+  );
   // 時刻を当て、重なりを除く
   const timed = input.images.map((img) =>
-    img.rows.map((row) => ({ row, ms: rowEpoch(row, zone) })),
+    img.rows
+      .filter((row) => row.deal === undefined)
+      .map((row) => ({ row, ms: rowEpoch(row, zone) })),
   );
   // 時間帯の選択は組む行（ふつうの約定と、限月・P / C・行使価格の読めたオプションの約定で、新規 / 決済・銘柄・向き・数量が
   // 読めた行）の時刻が読めないときだけ出す
@@ -385,6 +422,67 @@ export function buildImport(input: BuildInput): ImportModel {
       view: built.view as CandidateView,
     });
   }
+  // 決済済み取引の PDF の行（#391）: 1 行 = 1 取引
+  for (const { row, image, index } of deals) {
+    const deal = row.deal as NonNullable<FillRow['deal']>;
+    const exitMs = timeEpoch(row.time, zone);
+    const entryMs = timeEpoch(deal.entry.time, zone);
+    if (
+      row.symbol === null ||
+      row.side === null ||
+      row.quantity === null ||
+      exitMs === null ||
+      entryMs === null
+    ) {
+      counts.unplaceable++;
+      continue;
+    }
+    const g = guessInstrument(row.symbol, instruments, yearMonthOf(toLocalInput(exitMs)));
+    const instrument = g?.kind === 'exact' || g?.kind === 'month' ? g.instrument : undefined;
+    if (instrument === undefined) {
+      counts.unlisted++;
+      if (!unlistedNames.includes(row.symbol)) unlistedNames.push(row.symbol);
+      continue;
+    }
+    min = min === null ? exitMs : Math.min(min, exitMs);
+    max = max === null ? exitMs : Math.max(max, exitMs);
+    const built = tradeBody(
+      {
+        instrument,
+        ...(g?.kind === 'month' ? { contractMonth: g.contractMonth } : {}),
+        side: row.side,
+        entries: [{ price: deal.entry.price, quantity: row.quantity, time: entryMs }],
+        exit: { time: exitMs, price: row.price, orderType: row.orderType },
+        quantity: row.quantity,
+        fee: row.feesTotal,
+        pnl: row.pnl,
+        pnlCurrency: row.pnlCurrency,
+      },
+      { instruments, accounts, accountId },
+    );
+    if (built.errors.length > 0) {
+      counts.invalid++;
+      for (const f of built.errors) invalidFields.add(f);
+      continue;
+    }
+    const body = built.body as PendingTradeRecord;
+    const key = recordedKeyOf(body as Parameters<typeof recordedKeyOf>[0]);
+    const left = key === null ? 0 : (recorded.get(key) ?? 0);
+    if (key !== null && left > 0) {
+      recorded.set(key, left - 1);
+      counts.recorded++;
+      continue;
+    }
+    candidates.push({
+      kind: 'trade',
+      // CSV の行の ID（deal の行を除いた後の番号）と重ならない印 d
+      id: `fill-${image}-d${index}`,
+      instrumentId: instrument.id,
+      body,
+      view: built.view as CandidateView,
+      ...(deal.pnlUnread ? { pnlUnread: true as const } : {}),
+    });
+  }
   // オプションのポジション（記録済みの件数の残りを先物と分け合う。鍵の形が違うので混ざらない）
   const opt = buildOptionImport({
     rows: optionRows,
@@ -481,61 +579,104 @@ function bundleTrades(
   });
 }
 
-/**
- * 取引 1 件の本文と見え方。欄の検査は記録する画面の readDraft と同じ規則（価格 > 0・|x| ≤ 1e12・手数料 ≥ 0。数量・時刻は
- * 組めない行で除いてある）。誤りがあれば errors（欄）だけ
- */
+/** 取引 1 件の素（組んだ取引・決済済み取引の PDF の 1 行から写す） */
+interface TradeFacts {
+  readonly instrument: InstrumentRecord;
+  readonly contractMonth?: string;
+  readonly side: Side;
+  readonly entries: readonly {
+    readonly price: number | null;
+    readonly quantity: number;
+    readonly time: number;
+  }[];
+  readonly exit: {
+    readonly time: number;
+    readonly price: number | null;
+    readonly orderType: FillOrderType;
+  };
+  /** 数量の和 */
+  readonly quantity: number;
+  /** 手数料（行の通貨） */
+  readonly fee: number | null;
+  /** 明細の損益（行の通貨） */
+  readonly pnl: number | null;
+  readonly pnlCurrency: string;
+}
+
+interface BodyCtx {
+  readonly instruments: readonly InstrumentRecord[];
+  readonly accounts: readonly AccountRecord[];
+  readonly accountId: string;
+}
+
+/** 組んだ取引 → 取引の素 → 本文と見え方 */
 function bodyOf(
   t: MatchedTrade,
   close: Placed,
   placed: readonly Placed[],
-  ctx: {
-    readonly instruments: readonly InstrumentRecord[];
-    readonly accounts: readonly AccountRecord[];
-    readonly accountId: string;
-  },
+  ctx: BodyCtx,
   /** 明細の損益（決済の行の損益。まとめた取引は和） */
   rowPnl: number | null,
+) {
+  return tradeBody(
+    {
+      instrument: close.instrument as InstrumentRecord,
+      ...(close.contractMonth === undefined ? {} : { contractMonth: close.contractMonth }),
+      side: t.side,
+      entries: t.entries.map((e) => {
+        const p = placed[e.ref] as Placed;
+        return { price: p.row.price, quantity: e.quantity, time: p.ms };
+      }),
+      exit: { time: close.ms, price: close.row.price, orderType: close.row.orderType },
+      quantity: t.quantity,
+      fee: t.fee,
+      pnl: rowPnl,
+      pnlCurrency: close.row.pnlCurrency,
+    },
+    ctx,
+  );
+}
+
+/**
+ * 取引 1 件の本文と見え方。欄の検査は記録する画面の readDraft と同じ規則（価格 > 0・|x| ≤ 1e12・手数料 ≥ 0・決済の時刻（分）が
+ * いちばん遅いエントリーの時刻（分）より前でない。数量・時刻は組めない行で除いてある）。誤りがあれば errors（欄）だけ
+ */
+function tradeBody(
+  f: TradeFacts,
+  ctx: BodyCtx,
 ): {
   readonly errors: DraftField[];
   readonly body?: PendingTradeRecord;
   readonly view?: CandidateView;
 } {
-  const instrument = close.instrument as InstrumentRecord;
+  const instrument = f.instrument;
   const errors: DraftField[] = [];
-  const entries = t.entries.map((e) => {
-    const p = placed[e.ref] as Placed;
-    return { price: p.row.price, quantity: e.quantity, time: p.ms };
-  });
+  const entries = f.entries;
   if (entries.some((e) => !validPrice(e.price))) errors.push('entryPrice');
-  const exitPrice = close.row.price;
+  const exitPrice = f.exit.price;
   if (!validPrice(exitPrice)) errors.push('exitPrice');
+  if (entries.some((e) => minuteOf(f.exit.time) < minuteOf(e.time))) errors.push('exitTime');
   const snapshot = snapshotOf(
     { instruments: ctx.instruments, accounts: ctx.accounts },
     instrument,
     ctx.accountId,
   );
   const accountCurrency = accountCurrencyOf(snapshot);
-  const money = pnlFillOf(
-    close.row.pnlCurrency,
-    accountCurrency,
-    '',
-    instrument.priceCurrency,
-  ).fills;
-  const pnl = money ? rowPnl : null;
-  const fee = money ? t.fee : null;
+  const money = pnlFillOf(f.pnlCurrency, accountCurrency, '', instrument.priceCurrency).fills;
+  const pnl = money ? f.pnl : null;
+  const fee = money ? f.fee : null;
   if (pnl !== null && Math.abs(pnl) > MAX_ABS) errors.push('pnlYen');
   if (fee !== null && (fee < 0 || fee > MAX_ABS)) errors.push('feeYen');
   if (errors.length > 0) return { errors };
-  const stop = close.row.orderType === 'stop';
+  const stop = f.exit.orderType === 'stop';
   const body: PendingTradeRecord = {
     status: 'closed',
     source: 'statement',
     pendingReview: true,
     instrumentId: instrument.id,
     ...(ctx.accounts.length >= 2 ? { accountId: ctx.accountId } : {}),
-    side: t.side,
-    ...(close.contractMonth === undefined ? {} : { contractMonth: close.contractMonth }),
+    side: f.side,
+    ...(f.contractMonth === undefined ? {} : { contractMonth: f.contractMonth }),
     lcBasis: 'chart',
     stopOrderPlaced: stop ? 'placed' : 'unanswered',
     entries: entries.map((e) => ({
@@ -547,9 +688,9 @@ function bodyOf(
       ...{ price: number; quantity: number; time: number }[],
     ],
     exit: {
-      time: close.ms,
+      time: f.exit.time,
       price: exitPrice as number,
-      orderType: close.row.orderType,
+      orderType: f.exit.orderType,
       reason: stop ? 'lc' : 'other',
       gapSlip: 'unanswered',
     },
@@ -562,7 +703,7 @@ function bodyOf(
     body,
     view: {
       name: instrument.name,
-      side: t.side,
+      side: f.side,
       // 先物の取引の本文は価格を必ず持つ（足を持つ振り返り待ちだけが省ける。#377）
       entries: body.entries.map((e) => ({
         price: e.price as number,
@@ -570,7 +711,7 @@ function bodyOf(
         time: e.time as number,
       })),
       exit: { price: exitPrice as number, time: body.exit.time },
-      quantity: t.quantity,
+      quantity: f.quantity,
       pnl: shown,
       currency: accountCurrency,
       entryCount: body.entries.length,

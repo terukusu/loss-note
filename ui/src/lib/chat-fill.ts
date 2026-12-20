@@ -111,6 +111,9 @@ export function applicable(field: SuggestField, read: DraftReading): boolean {
     (field === 'entryPrice' || field === 'quantity' || field === 'entryTime')
   )
     return false;
+  // 日付だけだった欄（#393・C116）: 時刻の案は日時の値で、日付を打ち直させない（時・分の欄だけ）ので案にしない
+  if (field === 'entryTime' && read.dayFields?.entries.some((d) => d !== undefined)) return false;
+  if (field === 'exitTime' && read.dayFields?.exit !== undefined) return false;
   if (field === 'fxRate') return read.currency?.fxShown === true;
   return true;
 }

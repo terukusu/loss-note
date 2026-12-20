@@ -18,12 +18,15 @@
 // - 為替（#47 PR-2）: 為替の欄が出ている取引（価格の通貨 ≠ 口座の通貨）では下書きの値が正（空 = 外す）、出ていない取引では
 //   元の exit.fxRate を保つ（mergeEdit の fxShown）。ただし通貨の組（価格の通貨 / 口座の通貨）が開いたときと違えば、元の為替は
 //   意味を失うので保たない（keepOriginalFx = false）。損益・手数料・為替の空への戻しは edit-controller
+
+import { dayEndOf, entryAfterExit, hasDateOnly, jstTimeOf } from '../../../core/date-only';
 import type {
   AccountRecord,
   AnsweredTrade,
   Fee,
   InstrumentRecord,
   PendingTradeRecord,
+  RecordEntry,
   StoredRecord,
   StoredTrade,
   TradeRecord,
@@ -35,9 +38,10 @@ import {
   isPendingReview,
   lacksUnderlyingPrice,
 } from '../../../core/record';
-import type { Entry, Timeframe } from '../../../core/trade';
+import type { Timeframe } from '../../../core/trade';
 import { badgeModel } from './badge';
 import { CHART_SLOTS, CHART_TIMEFRAME_FIELD, type ChartSlot } from './charts';
+import { type DayFields, dayFieldsOf } from './date-only-view';
 import { toLocalInput } from './datetime';
 import { formatPlain, formatR } from './format';
 import { findInstrument } from './instrument-name';
@@ -92,8 +96,10 @@ export function factsDraftOf(r: StoredRecord, instruments: readonly InstrumentRe
     exitPrice: x.price === undefined ? '' : formatPlain(x.price),
     quantity: formatPlain(e.quantity),
     fxRate: x.fxRate === undefined ? '' : formatPlain(x.fxRate),
-    exitTime: toLocalInput(x.time),
+    // 日付だけの欄（#393・C116）は時刻の欄を空にし、時・分の欄（entryClocks・exitClock）を空で持つ（日の終わりを下書きに置かない）
+    exitTime: x.dateOnly === true ? '' : toLocalInput(x.time),
     entryTime: e.time === undefined ? '' : toLocalInput(e.time),
+    ...(hasDateOnly(r) ? { entryClocks: r.entries.map(() => ''), exitClock: '' } : {}),
     pnlYen: r.statementPnlYen === undefined ? '' : formatPlain(r.statementPnlYen),
     feeYen: r.fees.length === 0 ? '' : formatPlain(feesTotalYen(r.fees)),
     lcBasis: r.lcBasis,
@@ -166,6 +172,11 @@ export function editContext(
   instruments: readonly InstrumentRecord[],
   accounts: readonly AccountRecord[] = [],
   charts?: { readonly entry: boolean; readonly exit: boolean },
+  /**
+   * 日付だけだった欄（#393・C116）。省けば保存済みから決める。答え・編集の controller は開いたときの値を渡し続ける（［時刻だけ先に保存］ の
+   * 後に保存済みが時刻つきになっても、同じ画面の欄の形を変えない）
+   */
+  days: DayFields | undefined = dayFieldsOf(t.record),
 ): DraftContext {
   const fixed = fixedEntriesFrom(t.record);
   return {
@@ -185,6 +196,7 @@ export function editContext(
     ...(lacksUnderlyingPrice(t.record) ? { underlyingAsk: true } : {}),
     // エントリーが 2 つ以上（足なし）の取引（#378・C106）: 保存済みのエントリーで読む（イン・数量・時刻を下書きの欄から読まない）
     ...(fixed === undefined ? {} : { entries: fixed }),
+    ...(days === undefined ? {} : { dayFields: days }),
   };
 }
 
@@ -192,13 +204,15 @@ export function editContext(
  * 読みの文脈に渡す保存済みのエントリー（#378）: エントリーが 2 つ以上で足の無い取引だけ（足を持つ取引のエントリーは 1 つ = 原資産）。
  * 足の無い振り返り待ちのエントリーは価格を持つ（API の facts_required）
  */
-export function fixedEntriesFrom(r: StoredRecord): readonly Entry[] | undefined {
+export function fixedEntriesFrom(r: StoredRecord): readonly RecordEntry[] | undefined {
   if (r.legs !== undefined || r.entries.length < 2) return undefined;
   if (!r.entries.every((e) => typeof e.price === 'number')) return undefined;
   return r.entries.map((e) => ({
     price: e.price as number,
     quantity: e.quantity,
     ...(e.time === undefined ? {} : { time: e.time }),
+    // 日付だけのエントリー（#393・C116）は日付を保つ
+    ...(e.day === undefined ? {} : { day: e.day }),
   }));
 }
 
@@ -250,6 +264,8 @@ export interface MergeOpts {
   readonly keepOriginalFx?: boolean;
   /** 明細から追加した足の手数料（#263・C82。readDraft の option.addedFees） */
   readonly addedFees?: number;
+  /** 開いたときに日付だけだった欄（#393・C116。読みの文脈の dayFields）。その欄だけ本文の時刻・日付を使う */
+  readonly dayFields?: DayFields;
 }
 
 /** 答えの 3 つ（LC を入る前に決めていたか・LC を動かしたか・窓・滑りの答え）。mergeEdit は触っていなければ元の値を保つ */
@@ -280,6 +296,21 @@ function mergeRecord(
   const be = body.entries[0];
   const keepEntryTime = draft.entryTime === initial.entryTime && e0.time !== undefined;
   const keepExitTime = draft.exitTime === initial.exitTime;
+  // 日付だけだった欄（#393・C116）は本文（readDraft が時・分から読んだ時刻か、日付だけのまま）の値を使う
+  const days = opts.dayFields;
+  const when = (e: RecordEntry) => ({
+    ...(e.time === undefined ? {} : { time: e.time }),
+    ...(e.day === undefined ? {} : { day: e.day }),
+  });
+  const dayExit = days?.exit !== undefined;
+  // 日付だけだった決済に時・分を入れた（#393・C116）: 決済の時・分は分までなので、保存済みの時刻のまま残すエントリーと同じ分なら
+  // そのエントリーの時刻にそろえる（readDraft の分の比べ・timesOnlyRecord と同じ規則。#378）
+  const keptTime = original.entries.length < 2 && keepEntryTime && days?.entries[0] === undefined;
+  const exitTimeOf = (t: number): number => {
+    if (!dayExit || body.exit.dateOnly === true || !keptTime) return t;
+    const kept = e0.time as number;
+    return kept > t && Math.floor(kept / 60_000) * 60_000 <= t ? kept : t;
+  };
   const keepFees = draft.feeYen === initial.feeYen;
   return {
     ...pick(original, KEPT_KEYS),
@@ -302,21 +333,36 @@ function mergeRecord(
     // エントリーが 2 つ以上の取引（#378）: 保存済みのエントリーのまま（数・価格・数量・時刻。答えの画面では直せない）
     entries:
       original.entries.length >= 2
-        ? (original.entries as TradeRecord['entries'])
+        ? days === undefined
+          ? (original.entries as TradeRecord['entries'])
+          : // 日付だけだった位置だけ本文の時刻・日付に替える（ほかは保存済みのまま）
+            (original.entries.map((e, i) => {
+              const b = body.entries[i];
+              if (days.entries[i] === undefined || b === undefined) return e;
+              const { time: _t, day: _d, ...rest } = e;
+              return { ...rest, ...when(b) };
+            }) as unknown as TradeRecord['entries'])
         : [
             {
               price: be.price,
               quantity: be.quantity,
-              ...(keepEntryTime
-                ? { time: e0.time as number }
-                : be.time === undefined
-                  ? {}
-                  : { time: be.time }),
+              ...(days?.entries[0] !== undefined
+                ? when(be)
+                : keepEntryTime
+                  ? { time: e0.time as number }
+                  : be.time === undefined
+                    ? {}
+                    : { time: be.time }),
             },
           ],
     exit: {
       ...pick(original.exit, KEPT_EXIT_KEYS),
-      time: keepExitTime ? original.exit.time : body.exit.time,
+      time: dayExit
+        ? exitTimeOf(body.exit.time)
+        : keepExitTime
+          ? original.exit.time
+          : body.exit.time,
+      ...(dayExit && body.exit.dateOnly === true ? { dateOnly: true as const } : {}),
       price: body.exit.price,
       ...(fxRate === undefined ? {} : { fxRate }),
       orderType: body.exit.orderType,
@@ -489,6 +535,7 @@ export function editFxOpts(read: DraftReading, ctx: DraftContext, initial: Draft
     fxShown: fxVisibleOf(editSnapshot(read, ctx, draft)),
     keepOriginalFx: !fxStale(fxPairOf(initial, ctx), fxPairOf(draft, ctx)),
     ...(read.option?.addedFees === undefined ? {} : { addedFees: read.option.addedFees }),
+    ...(ctx.dayFields === undefined ? {} : { dayFields: ctx.dayFields }),
   };
 }
 
@@ -535,4 +582,72 @@ export function answerMergedOf(
         instrumentId,
         editFxOpts(read, ctx, initial, draft),
       );
+}
+
+/** 送る記録の決済（日付だけの印を true / false で必ず持つ形。#393・C116） */
+export type SentExit<X> = Omit<X, 'dateOnly'> & { readonly dateOnly?: boolean };
+export type SentRecord<R extends { readonly exit: unknown }> = Omit<R, 'exit'> & {
+  readonly exit: SentExit<R['exit']>;
+};
+
+/**
+ * PUT で送る記録（#393・C116）: 開いたときに日付だけの欄があった取引は、決済に dateOnly の鍵を必ず置く（日付だけのまま = true、
+ * 時・分を入れた・もとから時刻の決済 = false。鍵が無いと API が 409 dateOnlyMissing）。dateOnly: false と日の終わりの時刻の組は
+ * 作らない（false は本物の時刻の決済だけ）。日付だけの欄の無い取引は記録のまま（本文の形を変えない = KEEP-2）
+ */
+export function sentRecord<R extends { readonly exit: { readonly dateOnly?: true } }>(
+  record: R,
+  days: DayFields | undefined,
+): R | SentRecord<R> {
+  if (days === undefined) return record;
+  return { ...record, exit: { ...record.exit, dateOnly: record.exit.dateOnly === true } };
+}
+
+/**
+ * ［時刻だけ先に保存］ の記録（#393・C116。答えの画面だけ）: 保存済みの振り返り待ちに、日付だけだった欄の時・分だけを写す（答えの欄は
+ * 持たない・ほかの事実は保存済みのまま = 取引の欄のシートで直した値は送らない）。時・分が空の欄は日付だけのまま。時・分が読めない・
+ * 時刻の順が逆なら無し（readDraft が同じ欄に誤りを出す）。送るときは sentRecord を通す
+ */
+export function timesOnlyRecord(
+  saved: PendingTradeRecord,
+  draft: Pick<Draft, 'entryClocks' | 'exitClock'>,
+  days: DayFields,
+): PendingTradeRecord | undefined {
+  type PEntry = PendingTradeRecord['entries'][number];
+  let bad = false;
+  const entries = saved.entries.map((e, i): PEntry => {
+    const day = days.entries[i];
+    if (day === undefined) return e;
+    const { time: _t, day: _d, ...rest } = e;
+    const clock = (draft.entryClocks?.[i] ?? '').trim();
+    if (clock === '') return { ...rest, day };
+    const t = jstTimeOf(day, clock);
+    if (t === undefined) bad = true;
+    return t === undefined ? { ...rest, day } : { ...rest, time: t };
+  }) as unknown as PendingTradeRecord['entries'];
+  const { dateOnly: _x, ...exitRest } = saved.exit;
+  let exit: PendingTradeRecord['exit'] = saved.exit;
+  if (days.exit !== undefined) {
+    const clock = (draft.exitClock ?? '').trim();
+    const end = dayEndOf(days.exit);
+    const t = clock === '' ? end : jstTimeOf(days.exit, clock);
+    if (t === undefined) return undefined;
+    exit = clock === '' ? { ...exitRest, time: t, dateOnly: true } : { ...exitRest, time: t };
+  }
+  if (bad) return undefined;
+  // 決済の時刻が分までなので、いちばん遅い時刻のエントリーと同じ分ならそろえる（readDraft の規則（#378）と同じ）
+  if (exit.dateOnly !== true) {
+    const times = entries.flatMap((e) => (e.time === undefined ? [] : [e.time]));
+    const latest = times.length === 0 ? undefined : Math.max(...times);
+    if (
+      latest !== undefined &&
+      latest > exit.time &&
+      Math.floor(latest / 60_000) * 60_000 <= exit.time
+    ) {
+      exit = { ...exit, time: latest };
+    }
+  }
+  const point = { time: exit.time, dateOnly: exit.dateOnly === true };
+  if (entries.some((e) => entryAfterExit(e, point))) return undefined;
+  return { ...saved, entries, exit, pendingReview: true };
 }

@@ -5,6 +5,7 @@
 // - 崩れたまとまり（メンバーの取引が無い・メンバーの逆参照がこのまとまりを指していない・役割の組が崩れた）は判定に使わず、
 //   メンバーを単独の取引として判定する（4.8）
 
+import { hasDateOnly } from '../../../core/date-only';
 import type { EmotionTagId } from '../../../core/emotion-tags';
 import type { Judgment } from '../../../core/judge';
 import {
@@ -423,6 +424,8 @@ export function groupWhy(members: readonly { readonly trade: StoredTrade }[]): {
  */
 export function linkable(t: StoredTrade, editing?: string): boolean {
   if (t.record.legs !== undefined || isPendingReview(t.record)) return false;
+  // 日付だけの時刻（#393・C115）の取引はメンバーにできない（API は 400。固定の時点を時刻で決めるため）
+  if (hasDateOnly(t.record)) return false;
   return t.positionGroupId === undefined || t.positionGroupId === editing;
 }
 

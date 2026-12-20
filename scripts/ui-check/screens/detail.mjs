@@ -14,6 +14,9 @@ import {
 } from '../base.mjs';
 import {
   ANSWERED_WITH_BARS,
+  DAY_ONLY_ANSWERED,
+  DAY_ONLY_HALF,
+  DAY_ONLY_PENDING,
   exampleTrade,
   FAKE_OPT_QRV,
   FAKE_US30,
@@ -1573,5 +1576,73 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足はチャートの並びの後ろ・「なぜ」の前・押せる 1 行と ‹ › なし・押すと足を選んで読み出し・Enter で何も起きない・書く要求 0・右端で最後の足・スクショなしの 1 行・初めの見え方にイン と決済・価格の帯の札 3 枚が重ならない・時刻の札が図の中・縦は 1 画面目に当時の足の見出し`;
+  });
+
+  // D393（#393 PR-C・設計書 C116・AC-11）: 日付だけの取引の詳細。上の帯は「決済 2026/11/05」だけ（保有の時間・時・分なし）、
+  // 「すべての欄」の時刻は「2026/11/05 · 時刻なし」、振り返り待ち（px-day）も同じ上の帯。
+  // 360×780・844×390・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0。--shots は detail-dayonly・detail-dayonly-fields
+  await check('D393', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+          hasTouch: w < 1024,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c, {
+          trades: [...REVIEW_S1, DAY_ONLY_ANSWERED, DAY_ONLY_PENDING, DAY_ONLY_HALF],
+        });
+        const p = await c.newPage();
+        const errors = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        const tag = `${w}×${h} ${theme}`;
+        const look = async (what) => {
+          await settle(p);
+          const m = await measure(p, w <= 390, TAP);
+          const bad = [
+            ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+            ...m.small.map((x) => `当たり<44 ${x}`),
+            ...m.clipped.map((x) => `はみ出し ${x}`),
+          ];
+          if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+          seen.push(what);
+        };
+        const shot = async (slug) => {
+          if (!opts.shots) return;
+          await settle(p);
+          await p.screenshot({
+            path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`),
+            fullPage: w < 1024 && w < h,
+          });
+        };
+        try {
+          for (const id of ['t-day', 'px-day', 'px-dayh']) {
+            await p.goto(`${base}/trades/${id}`);
+            await waitDetail(p);
+            const sub = ((await p.locator('.detail__when').first().textContent()) ?? '').trim();
+            expectEq(sub, '決済 2026/11/05', `${tag} ${id} の上の帯`);
+            await look(`${tag} ${id} 詳細`);
+            await shot(`detail-dayonly-${id}`);
+          }
+          await p.goto(`${base}/trades/t-day/fields`);
+          await p.locator('.fields__row').first().waitFor({ timeout: 15000 });
+          const rows = (await p.locator('main').textContent()) ?? '';
+          for (const want of ['2026/11/05 · 時刻なし', '2026/11/02 · 時刻なし'])
+            if (!rows.includes(want)) throw new Error(`${tag} すべての欄: ${want}`);
+          await look(`${tag} すべての欄`);
+          await shot('detail-dayonly-fields');
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+          void fake;
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。上の帯は「決済 2026/11/05」だけ・すべての欄は「· 時刻なし」`;
   });
 }

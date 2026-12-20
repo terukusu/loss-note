@@ -14,10 +14,13 @@ import {
   ACC_LONG,
   ACC_ONE,
   CUT_ALLOWED,
+  DAY_ONLY_ANSWERED,
+  DAY_ONLY_PENDING,
   EXAMPLE_TRADES,
   FAKE_LONG,
   installFakeApi,
   LV_NOTE,
+  REVIEW_S1,
   TX_L1,
   TX_L2,
   TX_L3,
@@ -816,5 +819,68 @@ export async function flows(kit) {
       await c.close();
     }
     return '[元に戻す] で DELETE を送らず、同じ ID が一覧に戻り、詳細に B と 2 枚のチャート';
+  });
+
+  // L393（#393 PR-C・設計書 C116・AC-11）: 日付だけの取引（t-day = 答えあり・px-day = 振り返り待ち）の一覧の行は日付だけ（「11/5」・
+  // 時・分なし・dateTime は日付）。360×780・844×390・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0。--shots は trades-dayonly
+  await check('L393', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+          hasTouch: w < 1024,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c, {
+          trades: [...REVIEW_S1, DAY_ONLY_ANSWERED, DAY_ONLY_PENDING],
+        });
+        const p = await c.newPage();
+        const errors = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        const tag = `${w}×${h} ${theme}`;
+        const look = async (what) => {
+          await settle(p);
+          const m = await measure(p, w <= 390, TAP);
+          const bad = [
+            ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+            ...m.small.map((x) => `当たり<44 ${x}`),
+            ...m.clipped.map((x) => `はみ出し ${x}`),
+          ];
+          if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+          seen.push(what);
+        };
+        const shot = async (slug) => {
+          if (!opts.shots) return;
+          await settle(p);
+          await p.screenshot({
+            path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`),
+            fullPage: w < 1024 && w < h,
+          });
+        };
+        try {
+          await p.goto(`${base}/trades`);
+          await waitReady(p, '取引');
+          for (const id of ['t-day', 'px-day']) {
+            const when = p.locator(`a.traderow[href="/trades/${id}"] .traderow__when`).first();
+            await when.waitFor({ timeout: 15000 });
+            expectEq(((await when.textContent()) ?? '').trim(), '11/5', `${tag} ${id} の日付`);
+            expectEq(await when.getAttribute('datetime'), '2026-11-05', `${tag} ${id} の dateTime`);
+          }
+          await p.locator('a.traderow[href="/trades/t-day"]').scrollIntoViewIfNeeded();
+          await look(`${tag} 一覧`);
+          await shot('trades-dayonly');
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+          void fake;
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。日付だけの行は「11/5」（答えあり・振り返り待ち）`;
   });
 }

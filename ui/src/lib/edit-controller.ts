@@ -78,6 +78,7 @@ import {
   tradeFormData,
 } from './charts';
 import { accountCurrencyIn } from './currency';
+import { clocksOf, type DayFields, dayFieldsOf, type SavedClocks } from './date-only-view';
 import {
   answerMergedOf,
   draftFromPending,
@@ -93,6 +94,8 @@ import {
   mergeEdit,
   type OrphanTimeframe,
   orphanTimeframes,
+  sentRecord,
+  timesOnlyRecord,
 } from './edit-form';
 import type { ImageType } from './image-limits';
 import { resolveInstrument } from './instrument-resolve';
@@ -178,6 +181,9 @@ export const ANSWER_TAKEN = 'この取引はほかの画面で答えが入りま
 export const ANSWER_DELETED = 'この取引は削除されています。';
 /** 埋める PUT の前提のクエリ（#370。API の routes.py の EXPECT_PENDING） */
 export const EXPECT_PENDING_QUERY = '?expect=pending';
+/** ［時刻だけ先に保存］ の通信の失敗（#393・C116） */
+export const TIMES_SAVE_FAILED =
+  '時刻を保存できませんでした。入力内容は残っています。時刻だけ先に保存をもう一度押してください。';
 
 /** controller の形: 'edit' = 答えのある取引の編集（既定）/ 'answer' = 振り返り待ちに答えを入れる（#370） */
 export type EditMode = 'edit' | 'answer';
@@ -240,6 +246,17 @@ export interface EditState {
    * 残っている明細だけ = statement-shots.ts の statementShots）。開き直し・離れたら捨てる
    */
   readonly sheetPreviews?: readonly SheetPreview[];
+  /**
+   * 開いたときに日付だけだった欄（#393・C116。開いた後は変えない）。画面は答えの画面の「時刻」の段・編集の画面の取引の欄のシートの
+   * 時・分の欄をこの欄だけに置く
+   */
+  readonly dayFields?: DayFields;
+  /** 保存済みの時・分（開いたとき = 空、［時刻だけ先に保存］ の後 = 保存した値）。［時刻だけ先に保存］ はこれと違う間だけ出す */
+  readonly savedClocks?: SavedClocks;
+  /** ［時刻だけ先に保存］ を送っている */
+  readonly timesSaving?: true;
+  /** ［時刻だけ先に保存］ が保存できた（「時刻を保存しました」。次に時・分を変えたら消す） */
+  readonly timesSaved?: true;
 }
 
 export interface EditController {
@@ -257,6 +274,11 @@ export interface EditController {
   /** 計算に使う値: true = 今の値、false = 記録したとき（#31。違いが無ければ何もしない） */
   setRefresh(on: boolean): void;
   save(): Promise<void>;
+  /**
+   * ［時刻だけ先に保存］（#393・C116。答えの形だけ）: 日付だけだった欄の時・分だけを写した振り返り待ちの記録を ?expect=pending で PUT する
+   * （答えの欄は送らない）。下書きはそのまま
+   */
+  saveTimes(): Promise<void>;
   /** チャートを枠に入れる（描き直してプレビュー・時間足の読み取り。送るのは [保存する]。#89） */
   setChart(slot: AnySlot, file: Blob): Promise<void>;
   /**
@@ -367,6 +389,15 @@ export function createEditController(deps: {
   let disposed = false;
   /** この編集で本人が触った欄（#263 の R5「触っていなければ」） */
   let touched = new Set<DraftField>();
+  /** 開いたときに日付だけだった欄（#393・C116。開くたびに決め、開いている間は変えない） */
+  let openedDays: DayFields | undefined;
+  /** 読みの文脈（開いたときの日付だけの欄を渡し続ける） */
+  const ctxOf = (
+    trade: StoredTrade,
+    instruments: readonly InstrumentRecord[],
+    accounts: readonly AccountRecord[],
+    charts?: { readonly entry: boolean; readonly exit: boolean },
+  ) => editContext(trade, instruments, accounts, charts, openedDays);
   /** ［明細から追加］ の世代（新しい読み取り・やめた・開き直し・保存・離れるで進め、古い応答を捨てる） */
   let legGen = 0;
   let legAbort: AbortController | null = null;
@@ -419,7 +450,7 @@ export function createEditController(deps: {
     draft0: Draft,
     initial: Draft,
   ): DraftContext => ({
-    ...editContext(trade, instruments, accounts, {
+    ...ctxOf(trade, instruments, accounts, {
       entry: slots.has('entry'),
       exit: slots.has('exit'),
     }),
@@ -608,7 +639,8 @@ export function createEditController(deps: {
       legSheets = 0;
       sheetShots.clear();
       syncShots();
-      fxBasis = fxPairOf(initial, editContext(trade, inst.items, accounts));
+      openedDays = dayFieldsOf(trade.record);
+      fxBasis = fxPairOf(initial, ctxOf(trade, inst.items, accounts));
       fxAutoCleared = false;
       // 保存済みのチャートは読み戻すまで「読み込んでいます」（チャートはある = 判定・時間足の欄はそのまま）
       slots.clear();
@@ -619,6 +651,13 @@ export function createEditController(deps: {
       slots.init(extrasFromRecord(trade.record.extraCharts).filter((e) => slots.has(e.slot)));
       state = { ...state, trade, charts: slots.view().charts, extras: slots.view().extras };
       const next = withDraft(trade, inst.items, accounts, initial, initial, false);
+      const { dayFields: _d, savedClocks: _c, timesSaving: _s, timesSaved: _v, ...rest } = state;
+      state = {
+        ...rest,
+        ...(openedDays === undefined
+          ? {}
+          : { dayFields: openedDays, savedClocks: clocksOf(initial) }),
+      };
       set({
         phase: 'editing',
         trade,
@@ -728,7 +767,7 @@ export function createEditController(deps: {
       );
       // 足した銘柄は保存に失敗しても一覧に残す（次に押したときに同じ名前を足し直さない）
       if (inst.instruments !== state.instruments) set({ instruments: inst.instruments });
-      const ctx = editContext(trade, state.instruments, state.accounts);
+      const ctx = ctxOf(trade, state.instruments, state.accounts);
       const opts = editFxOpts(read, ctx, initial, draft);
       const record0: TradeRecord = answerMode
         ? mergeAnswer(pendingTrade(trade).record, initial, draft, body, inst.id, opts)
@@ -740,7 +779,11 @@ export function createEditController(deps: {
           ? withoutStaleFx(record0, editSnapshot(read, ctx, draft), offer.snapshot)
           : record0;
       const extraCharts = extrasBody(slots.view().extras, (x) => slots.has(x));
-      const record: TradeRecord = { ...merged, ...(extraCharts ? { extraCharts } : {}) };
+      // 開いたときに日付だけの欄があった取引は決済に dateOnly の鍵を必ず置く（#393・C116）
+      const record = sentRecord(
+        { ...merged, ...(extraCharts ? { extraCharts } : {}) } as TradeRecord,
+        openedDays,
+      );
       // チャートの変更があれば取引と一緒に 1 要求（multipart。API が 1 トランザクションで書く）。無ければ今の JSON
       const changes = chartChanges(trade);
       const path = `${tradePath(deps.id)}${refresh ? RESNAPSHOT_QUERY : ''}${answerMode ? EXPECT_PENDING_QUERY : ''}`;
@@ -814,6 +857,60 @@ export function createEditController(deps: {
   };
 
   const editing = () => state.phase === 'editing' && state.trade !== null;
+
+  /** ［時刻だけ先に保存］ を送っている要求（二重に送らない） */
+  let timesInflight: Promise<void> | null = null;
+  const doSaveTimes = async () => {
+    const trade = state.trade;
+    const days = openedDays;
+    if (!answerMode || state.phase !== 'editing' || trade === null || days === undefined) return;
+    if (state.read.errors.entryTime !== undefined || state.read.errors.exitTime !== undefined) {
+      return;
+    }
+    const record = timesOnlyRecord(pendingTrade(trade).record, state.draft, days);
+    if (record === undefined) return;
+    const clocks = clocksOf(state.draft);
+    const my = gen;
+    set({ timesSaving: true, error: null });
+    const done = (patch: Partial<EditState>) => {
+      const { timesSaving: _s, ...rest } = state;
+      state = rest;
+      set(patch);
+    };
+    try {
+      const res = await request(`${tradePath(deps.id)}${EXPECT_PENDING_QUERY}`, {
+        method: 'PUT',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(sentRecord(record, days)),
+      });
+      if (disposed || my !== gen) return;
+      // ［保存］ と同じ（#370 の X1・X2）: 消えた・ほかの画面で答えが入った取引は理由の 1 行と ［次へ］
+      if (res.status === 404) {
+        done({ phase: 'blocked', block: ANSWER_DELETED, error: null });
+        return;
+      }
+      if (res.status === 409 && (await conflictReason(res)) === 'notPending') {
+        done({ phase: 'blocked', block: ANSWER_TAKEN, error: null });
+        return;
+      }
+      const saved = await getJson<StoredTrade>(res, 200);
+      if (disposed || my !== gen) return;
+      // 保存済みを差し替える（下書き・欄の形はそのまま = 開いたときの日付だけの欄で読み続ける）
+      const next = withDraft(
+        saved,
+        state.instruments,
+        state.accounts,
+        state.draft,
+        state.initial,
+        state.refresh,
+      );
+      done({ trade: saved, ...next, savedClocks: clocks, timesSaved: true, error: null });
+    } catch (e) {
+      if (disposed || my !== gen) return;
+      const kind = kindOf(e);
+      done({ error: kind === 'auth' ? AUTH_EXPIRED : TIMES_SAVE_FAILED, errorKind: kind });
+    }
+  };
 
   /** 下書きを置き直す（withDraft を通す） */
   const redraw = (draft: Draft, patch: Partial<EditState> = {}) => {
@@ -1323,6 +1420,15 @@ export function createEditController(deps: {
     update(action) {
       const trade = state.trade;
       if (state.phase !== 'editing' || trade === null) return;
+      // 時・分を変えたら「時刻を保存しました」を消す（#393・C116）
+      if (
+        state.timesSaved &&
+        action.type === 'set' &&
+        (action.field === 'entryClocks' || action.field === 'exitClock')
+      ) {
+        const { timesSaved: _v, ...rest } = state;
+        state = rest;
+      }
       // チャートの時間足を利用者が選んだ: 後で届く読み取りで上書きせず、読み取りの印と知らせを消す（#27）
       if (action.type === 'set') {
         for (const slot of ['entry', 'exit'] as const) {
@@ -1364,7 +1470,7 @@ export function createEditController(deps: {
       // 為替: 意味を失う移り（口座の通貨が変わる・決まった価格の通貨どうしが違う。fxStale）なら空にし、開いたときの組へ
       // 戻したら開いたときの値に戻す（為替は組に縛られた値。#47 PR-2 のレビュー block）。銘柄の名前を打っている途中
       // （一覧に当たらない）では空にしない（再レビュー 2）
-      const ctx = editContext(trade, state.instruments, state.accounts);
+      const ctx = ctxOf(trade, state.instruments, state.accounts);
       const now = fxPairOf(draft, ctx);
       const initialPair = fxPairOf(state.initial, ctx);
       if (action.type === 'set' && action.field === 'fxRate') {
@@ -1416,7 +1522,17 @@ export function createEditController(deps: {
       );
       set({ ...next, refresh: on, error: null });
     },
+    saveTimes() {
+      if (timesInflight) return timesInflight;
+      if (inflight) return inflight;
+      const p = doSaveTimes().finally(() => {
+        timesInflight = null;
+      });
+      timesInflight = p;
+      return p;
+    },
     save() {
+      if (timesInflight) return timesInflight;
       if (inflight) return inflight;
       const p = doSave().finally(() => {
         inflight = null;

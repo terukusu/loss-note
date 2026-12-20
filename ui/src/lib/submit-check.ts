@@ -25,7 +25,13 @@ export interface Problem {
   readonly kind: ProblemKind;
   /** 足の欄のときの足の並びの番号（0 から。「足 2」の未入力・足の誤り） */
   readonly leg?: number;
+  /** 日付だけだったエントリーの時・分の誤りの位置（#393・C116。2 つ目から = 欄の id は record-entry-time-<i>） */
+  readonly at?: number;
 }
+
+/** 日付だけだったエントリーの時・分の欄の id（#393・C116。1 つ目は record-entry-time のまま） */
+export const ENTRY_CLOCK_ID = (i: number) =>
+  i === 0 ? 'record-entry-time' : `record-entry-time-${i}`;
 
 /**
  * 欄の置き場: main = 取引の欄のシート、more = 同じシートの次の段（ほかの欄。記録する画面だけ）、tz = タイムゾーンのシート、
@@ -242,6 +248,11 @@ export interface CheckOptions {
    * 3 つの置き場は page（シートを開かずにその欄へ）
    */
   readonly pricesOnPage?: boolean;
+  /**
+   * 日付だけだった時刻の時・分の欄が画面の「時刻」の段にある（答えの画面で日付だけの欄のある振り返り待ち。#393・C116）。
+   * 日付だけだった側（エントリー / 決済）の時刻の置き場だけ page。もとから時刻の欄は取引の欄のシートのまま
+   */
+  readonly timesOnPage?: { readonly entry: boolean; readonly exit: boolean };
 }
 
 /** pricesOnPage のとき画面に置く欄 */
@@ -259,6 +270,8 @@ const SPLIT_PLACE: Readonly<Partial<Record<CheckField, FixPlace>>> = {
 export function placeOf(field: CheckField, opts: CheckOptions = {}): FixPlace | null {
   if (field === 'tz') return 'tz';
   if (opts.pricesOnPage && PRICE_FIELDS.includes(field)) return 'page';
+  if (field === 'entryTime' && opts.timesOnPage?.entry) return 'page';
+  if (field === 'exitTime' && opts.timesOnPage?.exit) return 'page';
   const split = opts.splitMore ? SPLIT_PLACE[field] : undefined;
   if (split !== undefined) return split;
   if (field === 'lcLossPlan') return opts.lossPlanUp ? 'page' : 'more';
@@ -279,6 +292,8 @@ export function problemsOf(read: DraftReading, opts: CheckOptions = {}): readonl
     if (f === 'legs') {
       const i = read.option?.legErrors.findIndex((e) => Object.keys(e).length > 0) ?? -1;
       out.push({ field: f, kind: 'error', ...(i >= 0 ? { leg: i } : {}) });
+    } else if (f === 'entryTime' && (read.dayFields?.errorAt ?? 0) > 0) {
+      out.push({ field: f, kind: 'error', at: read.dayFields?.errorAt as number });
     } else out.push({ field: f, kind: 'error' });
   }
   for (const label of read.missing) {
@@ -311,7 +326,9 @@ export function targetOf(p: Problem, opts: CheckOptions = {}): FixTarget {
       ? p.leg !== undefined
         ? LEG_ROW_ID(p.leg)
         : LEG_ADD_ID
-      : (ELEMENT_ID[p.field] ?? '');
+      : p.field === 'entryTime' && p.at !== undefined
+        ? ENTRY_CLOCK_ID(p.at)
+        : (ELEMENT_ID[p.field] ?? '');
   return { field: p.field, place, elementId };
 }
 

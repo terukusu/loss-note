@@ -14,6 +14,9 @@ import {
 } from '../base.mjs';
 import {
   ACCOUNTS_3_LONG,
+  DAY_ONLY_EXIT_END,
+  DAY_ONLY_PENDING,
+  DAY_ONLY_PENDING_TWO,
   FAKE_OPT_QRV,
   installFakeApi,
   PENDING_BARS_DOC,
@@ -42,7 +45,7 @@ const SUBMIT = '#answer-submit';
 const NEXT = '#answer-next';
 const SHEET = '#answer-emotion-sheet';
 
-/** 手順（T-A1〜T-A11） */
+/** 手順（T-A1〜T-A12） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, path } = kit;
 
@@ -1083,5 +1086,134 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足は LC の枠の前・見出しと添えと押せることの 1 行・広い形は高さ 280・初めの見え方にエントリーの足と前の足が多く・押した足の安値が LC の欄に（ひげと破線のずれ 1px 以内）・› で隣の足・右端で最後の足・足の入口へ書かない`;
+  });
+
+  // T-A12（#393 PR-C・設計書 C116・AC-12・AC-13・KEEP-6）: 日付だけの振り返り待ち（px-day）の 1 件の画面。要約の下に「時刻（任意）」の段
+  // （日付の文字・時・分の欄）、時・分を入れると ［時刻だけ先に保存］ → PUT 1 本（?expect=pending・振り返り待ちのまま・答えの欄なし・
+  // エントリーは日本時間 10:15・決済は日付だけ）→「時刻を保存しました」とボタンが消える → 答えを入れて ［保存］ = 日付だけの決済のまま。
+  // エントリーが 2 つ（px-day2）はエントリーごとの欄、日付だけを持たない振り返り待ち（px-1）は段が無い。
+  // 360×780・844×390・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0。--shots は answer-dayonly・-dirty・-saved
+  await check('T-A12', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [390, 844],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {
+          trades: [...REVIEW_S1, ...PENDING_TRADES, DAY_ONLY_PENDING, DAY_ONLY_PENDING_TWO],
+        });
+        const tag = `${w}×${h} ${theme}`;
+        const look = lookOf(p, seen);
+        const shot = shotOf(p);
+        try {
+          await p.goto(`${base}/trades/px-day/answer`);
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          await p.locator('#answer-times').waitFor({ timeout: 15000 });
+          const sec = await text(p, '#answer-times');
+          for (const want of ['時刻（任意）', '2026/11/02', '2026/11/05'])
+            if (!sec.includes(want)) throw new Error(`${tag} 時刻の段: ${sec}`);
+          expectEq(
+            await p.locator('#answer-times input[type="time"]').count(),
+            2,
+            `${tag} 時・分の欄`,
+          );
+          expectEq(await p.locator('#answer-times-save').count(), 0, `${tag} 入れる前のボタン`);
+          // 段は LC の枠と 2 つのタップの後ろ（主の入力を先に。#393 のデザインレビュー 1）
+          const order = await p.evaluate(() =>
+            [...document.querySelectorAll('.record__lc, .record__taps, #answer-times')]
+              .filter((e) => !e.closest('dialog'))
+              .map((e) => (e.id === 'answer-times' ? 'times' : e.className)),
+          );
+          expectEq(order.join(','), 'record__lc,record__taps,times', `${tag} 並び`);
+          const l1 = await text(p, '.rsum__text');
+          if (!l1.includes('11/5')) throw new Error(`${tag} 要約: ${l1}`);
+          // 時・分の欄の隣に日付の文字（AC-15・D11）: 行ごとに日付と欄の矩形が重ならず、どちらも窓の中
+          const rows = await p.evaluate(() =>
+            [...document.querySelectorAll('#answer-times .dayclock__row')].map((r) => {
+              const d =
+                r.querySelector('.dayclock__day [aria-hidden="true"]') ??
+                r.querySelector('.dayclock__day');
+              const f = r.querySelector('input[type="time"]');
+              const a = d.getBoundingClientRect();
+              const b = f.getBoundingClientRect();
+              const inWin = (x) => x.left >= 0 && x.right <= window.innerWidth + 0.5 && x.width > 0;
+              const overlap =
+                a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+              return { text: d.textContent.trim(), ok: inWin(a) && inWin(b) && !overlap };
+            }),
+          );
+          expectEq(rows.length, 2, `${tag} 日付と欄の行`);
+          for (const r of rows) if (!r.ok) throw new Error(`${tag} 日付と欄: ${r.text}`);
+          await look(`${tag} 開いた`, w);
+          await shot('answer-dayonly', w, h, theme);
+          await p.locator('#record-entry-time').fill('10:15');
+          await p.locator('#answer-times-save').waitFor({ timeout: 15000 });
+          await look(`${tag} 時刻を入れた`, w);
+          await shot('answer-dayonly-dirty', w, h, theme);
+          await p.locator('#answer-times-save').click();
+          await expectPollAsync(
+            async () => (await text(p, '.record__timesnote')) === '時刻を保存しました',
+            `${tag} 保存の知らせ`,
+          );
+          expectEq(await p.locator('#answer-times-save').count(), 0, `${tag} 保存の後のボタン`);
+          const put = fake.puts.filter((x) => x.id === 'px-day');
+          expectEq(put.length, 1, `${tag} 時刻だけの PUT の数`);
+          expectEq(put[0].query, '?expect=pending', `${tag} 検索部分`);
+          expectEq(put[0].body.pendingReview, true, `${tag} 振り返り待ちのまま`);
+          for (const k of ['lc', 'lcMove', 'timeframeChange', 'brokenCondition'])
+            expectEq(k in put[0].body, false, `${tag} 答えの欄 ${k}`);
+          expectEq(put[0].body.entries[0].time, Date.UTC(2026, 10, 2, 1, 15), `${tag} 10:15`);
+          expectEq('day' in put[0].body.entries[0], false, `${tag} エントリーの日付`);
+          expectEq(put[0].body.exit.dateOnly, true, `${tag} 決済は日付だけ`);
+          expectEq(put[0].body.exit.time, DAY_ONLY_EXIT_END, `${tag} 決済の時刻`);
+          expectEq(path(p), '/trades/px-day/answer', `${tag} 同じ画面のまま`);
+          await look(`${tag} 時刻を保存した`, w);
+          await shot('answer-dayonly-saved', w, h, theme);
+          // 答えを入れて保存: 決済は日付だけのまま・エントリーは保存した時刻
+          await p.locator('#record-lc').fill('99');
+          await p.locator('#record-broken').fill('架空の崩れの条件');
+          await seg(p, 'LC を動かしたか', 'そのまま').click();
+          await seg(p, '時間足を変えたか', 'そのまま').click();
+          await p.locator(SUBMIT).click();
+          await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
+          const put2 = fake.puts.filter((x) => x.id === 'px-day');
+          expectEq(put2.length, 2, `${tag} PUT の数`);
+          expectEq(put2[1].body.pendingReview, false, `${tag} 答えの PUT`);
+          expectEq(put2[1].body.exit.dateOnly, true, `${tag} 答えの後も決済は日付だけ`);
+          expectEq(
+            put2[1].body.entries[0].time,
+            Date.UTC(2026, 10, 2, 1, 15),
+            `${tag} 答えの後の 10:15`,
+          );
+          // エントリーが 2 つ: エントリーごとの欄と決済の欄
+          await p.goto(`${base}/trades/px-day2/answer`);
+          await p.locator('#answer-times').waitFor({ timeout: 15000 });
+          const ids = await p
+            .locator('#answer-times input[type="time"]')
+            .evaluateAll((els) => els.map((e) => e.id));
+          expectEq(
+            ids.join(','),
+            'record-entry-time,record-entry-time-1,record-exit-time',
+            `${tag} 2 つのエントリーの欄`,
+          );
+          await look(`${tag} エントリー 2 つ`, w);
+          // KEEP-6: 日付だけを持たない振り返り待ちには段が無い
+          await p.goto(`${base}/trades/px-1/answer`);
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(
+            await p.locator('#answer-times, #answer-times-save').count(),
+            0,
+            `${tag} KEEP-6`,
+          );
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。時刻の段（日付・時・分の欄）・［時刻だけ先に保存］ の PUT 1 本（振り返り待ちのまま・答えの欄なし・10:15 = 01:15Z・決済は日付だけ）・知らせとボタンが消える・答えの後も日付だけの決済・2 つのエントリーの欄・KEEP-6`;
   });
 }

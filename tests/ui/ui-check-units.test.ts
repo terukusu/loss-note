@@ -101,6 +101,16 @@ describe('画面の検査の単位', () => {
   });
 });
 
+describe('日付だけの時刻の変更で流す単位（#393）', () => {
+  it('date-only-view・core の date-only は一覧・ホーム・詳細・編集・答え・形・会話・設定', () => {
+    for (const f of ['ui/src/lib/date-only-view.ts', 'core/date-only.ts']) {
+      const units = new Set(unitsForChanges([f]).units);
+      for (const u of ['trades', 'home', 'detail', 'edit', 'answer', 'forms', 'chat', 'settings'])
+        expect(units.has(u), `${f} ${u}`).toBe(true);
+    }
+  });
+});
+
 describe('戻るの仕組みの変更で流す単位（#323）', () => {
   it('back-stack・back-layers・router・tab-nav は shell・chat・sheets', () => {
     for (const f of [

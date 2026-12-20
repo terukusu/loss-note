@@ -5,6 +5,7 @@
 // - 判定の 1 行は記録する画面と同じ規則（record-screen.ts の verdictLine）で、編集のプレビュー（写した値・今の値）で出す
 import { type InstrumentRecord, isPendingReview, type StoredTrade } from '../../../core/record';
 import { answerHref } from './answer-queue';
+import { exitDayOf, padDay } from './date-only-view';
 import type { DraftField, DraftReading, Preview } from './record-form';
 import { type VerdictLine, verdictLine } from './record-screen';
 import { detailHeading, instrumentNameOf, sideTextOf, withSide } from './trade-view';
@@ -95,7 +96,12 @@ export function editHeading(
   const name = instrumentNameOf(trade, instruments);
   const d = new Date(trade.record.exit.time);
   const year = d.getFullYear() === new Date(now).getFullYear() ? '' : `${d.getFullYear()}/`;
-  const when = `${year}${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  // 日付だけの決済（#393・C116）は保存した日本時間の日付だけ（「11/05」）
+  const day = exitDayOf(trade.record);
+  const when =
+    day !== undefined
+      ? padDay(day, now)
+      : `${year}${pad2(d.getMonth() + 1)}/${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   return {
     title: detailHeading(trade, name).title,
     sub: `決済 ${when} · 編集中`,

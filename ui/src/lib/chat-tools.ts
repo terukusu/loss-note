@@ -35,6 +35,7 @@ import {
 } from '../../../core/review';
 import type { StoredPositionGroup } from '../../../core/review-group';
 import { badgeModel, PENDING_LABEL } from './badge';
+import { exitDayOf } from './date-only-view';
 import { commentOf, commentPreview } from './detail-view';
 import { EMOTION_TEXT, emotionNames } from './emotion-tags';
 import { insightUnitItems, NOTES_ROW_NAME } from './insight-view';
@@ -471,7 +472,7 @@ function rowOut(
   const pending = !group && isPendingReview(trade.record);
   return {
     id: item.id,
-    exit_date: ymdText(ymdOf(exitTime)),
+    exit_date: (group ? undefined : exitDayOf(trade.record)) ?? ymdText(ymdOf(exitTime)),
     instrument: clip(instrumentNameOf(trade, instruments), 40),
     side: clip(sideTextOf(trade, 'short'), 24),
     grade: item.grade,
@@ -599,7 +600,8 @@ export function tradeDetailResult(
   const pending = isPendingReview(t.record);
   return {
     id: t.id,
-    exit_date: ymdText(ymdOf(t.record.exit.time)),
+    // 日付だけの決済（#393・C116）は保存した日本時間の日付
+    exit_date: exitDayOf(t.record) ?? ymdText(ymdOf(t.record.exit.time)),
     instrument: clip(instrumentNameOf(t, instruments), 40),
     side: clip(sideTextOf(t, 'short', s.option?.direction), 24),
     grade,

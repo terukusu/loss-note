@@ -3,6 +3,7 @@
 // 規律コストの 2 つの数字と小さな曲線。期間は今月に固定・取り込みを外す）→ 直近の取引 3 件の詰めた行。
 // 数は振り返りのタブと同じ表示の形（review-view.ts の reviewModel = core/review.ts の集計）から取り、ここでは並べ方だけを決める。
 // 成績は R と % だけ（円を出さない。P2・P3）
+import { jstDayOf } from '../../../core/date-only';
 import { type CurvePoint, MIN_JUDGED_FOR_RATE } from '../../../core/review';
 import type { Tier, TierSymbol } from './badge';
 import type { FormFactor } from './form-factor';
@@ -191,15 +192,17 @@ export interface CompactRow {
 }
 
 /** 決済の日付（dateIso = 端末の時間帯の YYYY-MM-DD）→「11/19」（今年でなければ「2025/11/19」） */
-function shortDate(dateIso: string, now: number): string {
+function shortDate(dateIso: string, now: number, dateOnly = false): string {
   const [y, m, d] = dateIso.split('-').map(Number);
   const md = `${m}/${d}`;
-  return y === new Date(now).getFullYear() ? md : `${y}/${md}`;
+  // 日付だけの決済（#393・C116）の日付は日本時間なので、今年も日本時間の今日の年で見る
+  const thisYear = dateOnly ? Number(jstDayOf(now).slice(0, 4)) : new Date(now).getFullYear();
+  return y === thisYear ? md : `${y}/${md}`;
 }
 
 export function compactRowModel(row: TradeRow, now: number): CompactRow {
   const rMissing = row.rNote !== null && row.noNums !== true;
-  const date = shortDate(row.dateIso, now);
+  const date = shortDate(row.dateIso, now, row.exitDateOnly === true);
   const accountName = row.accountName ?? null;
   return {
     tier: row.badge.tier,

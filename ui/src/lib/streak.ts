@@ -13,6 +13,7 @@ import { isPendingReview, type StoredTrade } from '../../../core/record';
 import { type RecentRun, recentRun } from '../../../core/review';
 import { type GroupUnit, groupTrades } from '../../../core/review-group';
 import { badgeModel, type Tier, type TierSymbol } from './badge';
+import { exitDayOf, slashDay } from './date-only-view';
 import { formatDate } from './datetime';
 import { summarize } from './record-form';
 import type { GroupSource } from './review-units';
@@ -90,6 +91,8 @@ interface StreakPoint {
   readonly id: string;
   readonly grade: Grade | null;
   readonly time: number;
+  /** 日付だけの決済（#393・C116）の日本時間の日付（ms から端末の時間帯で日付にしない） */
+  readonly day?: string;
   readonly imported: boolean;
 }
 
@@ -99,12 +102,16 @@ function pointsOf(
   src: GroupSource | undefined,
   hidden: ReadonlySet<string>,
 ): StreakPoint[] {
-  const single = (t: StoredTrade): StreakPoint => ({
-    id: t.id,
-    grade: summarize(t).judgment?.grade ?? null,
-    time: t.record.exit.time,
-    imported: t.record.source === 'import',
-  });
+  const single = (t: StoredTrade): StreakPoint => {
+    const day = exitDayOf(t.record);
+    return {
+      id: t.id,
+      grade: summarize(t).judgment?.grade ?? null,
+      time: t.record.exit.time,
+      ...(day === undefined ? {} : { day }),
+      imported: t.record.source === 'import',
+    };
+  };
   const groups = src?.groups ?? [];
   if (groups.length === 0) return window.map(single);
   const { units } = groupTrades([...window, ...(src?.groupMembers ?? [])], groups, {
@@ -145,7 +152,7 @@ export function streakModelOfSorted(
       id: t.id,
       tier: b.tier,
       symbol: b.symbol,
-      label: `${formatDate(t.time)} ${b.label}`,
+      label: `${t.day === undefined ? formatDate(t.time) : slashDay(t.day)} ${b.label}`,
       run: i < run.count,
     };
   });

@@ -11,6 +11,7 @@
 // 本文の accountId は口座が 2 つ以上のときだけ入れる（口座 1 つの利用者の本文は今と同じ。KEEP-3）
 // #47 PR-2（通貨と為替）: 為替の欄（fxRate）は銘柄の価格の通貨が決まっていて口座の通貨と違うときだけ読み、本文の
 // exit.fxRate に入れる（欄が出ていなければ入れない）。明細の損益から逆算した為替は Summary.derivedFx で見せるだけ（保存しない）
+import { dayEndOf, entryAfterExit, jstTimeOf } from '../../../core/date-only';
 import { evaluateTrade } from '../../../core/evaluate';
 import { maxLossPrice, sideFromExpiry } from '../../../core/expiry';
 import {
@@ -39,6 +40,7 @@ import type {
   InstrumentBody,
   InstrumentRecord,
   InstrumentSnapshot,
+  RecordEntry,
   RecordSource,
   StopOrderPlaced,
   StoredTrade,
@@ -65,6 +67,7 @@ import type {
   TimeframeChange,
 } from '../../../core/trade';
 import { fxFieldVisible } from './currency';
+import type { DayFields } from './date-only-view';
 import { fromLocalInput } from './datetime';
 import { formatPrice } from './format';
 import { guessLine } from './instrument-guess-line';
@@ -91,6 +94,13 @@ export interface Draft {
   readonly fxRate: string;
   readonly exitTime: string;
   readonly entryTime: string;
+  /**
+   * 日付だけだったエントリーの時・分「HH:mm」（#393・C116。エントリーの順・日付だけでない位置は空。答え・編集の画面で日付だけの欄の
+   * ある取引を開いたときだけ持つ = 読むのは DraftContext.dayFields のある位置だけ）。日付だけの欄の entryTime は空
+   */
+  readonly entryClocks?: readonly string[];
+  /** 日付だけだった決済の時・分「HH:mm」（#393・C116。同じく。日付だけの決済の exitTime は空） */
+  readonly exitClock?: string;
   readonly pnlYen: string;
   readonly feeYen: string;
   readonly lc: string;
@@ -271,11 +281,19 @@ export interface DraftContext {
    * 振り返り待ちを開いたときだけ渡す）。下書きのイン・数量・エントリーの時刻を読まず、本文のエントリーはこの値のまま（文字を経由しない）。
    * LC の向きはエントリーごとに見る（C11）。1 つ以下・省けば今の読み（下書きの欄）
    */
-  readonly entries?: readonly Entry[];
+  readonly entries?: readonly RecordEntry[];
+  /**
+   * 開いたときに日付だけだった欄の日付（#393・C116。edit-form.ts の editContext が保存済みから作り、答え・編集の controller が開いたとき
+   * 1 回だけ決めて保つ）。その欄だけ時・分（Draft.entryClocks・exitClock）を読む: 空 → 日付だけのまま（エントリー day・決済 dateOnly と
+   * 日の終わり）、「HH:mm」→ その日付の日本時間の時刻。省けば今の読み（時刻の欄）
+   */
+  readonly dayFields?: DayFields;
 }
 
 /** 読みの文脈の固定のエントリー（2 つ以上のときだけ。#378） */
-export function fixedEntriesOf(ctx: Pick<DraftContext, 'entries'>): readonly Entry[] | undefined {
+export function fixedEntriesOf(
+  ctx: Pick<DraftContext, 'entries'>,
+): readonly RecordEntry[] | undefined {
   return ctx.entries !== undefined && ctx.entries.length >= 2 ? ctx.entries : undefined;
 }
 
@@ -375,7 +393,15 @@ export interface DraftReading {
    * 保存済みのまま本文に入れたエントリー（#378。DraftContext.entries が 2 つ以上のときだけ）。画面は要約・取引の欄のシートに
    * 読むだけで出し、AI に聞くの案からイン・数量・エントリーの時刻を外す
    */
-  readonly fixedEntries?: readonly Entry[];
+  readonly fixedEntries?: readonly RecordEntry[];
+  /**
+   * 日付だけだった欄の読み（#393・C116。DraftContext.dayFields があるときだけ）: 読んだ本文の決済が日付だけのままか（exitDateOnly。
+   * 本文の決済に dateOnly の鍵を送る値）、時・分の誤りのあるエントリーの位置（errorAt。誤りの文は errors.entryTime）
+   */
+  readonly dayFields?: DayFields & {
+    readonly exitDateOnly: boolean;
+    readonly errorAt?: number;
+  };
 }
 
 export interface ReadingOption {
@@ -470,6 +496,8 @@ export const FIELD_LABEL: Readonly<Record<DraftField, string>> = {
   fxRate: '為替',
   exitTime: '決済の時刻',
   entryTime: 'エントリーの時刻',
+  entryClocks: 'エントリーの時刻',
+  exitClock: '決済の時刻',
   pnlYen: '損益（明細の値）',
   feeYen: '手数料',
   lc: 'LC',
@@ -521,6 +549,8 @@ export const MSG = {
       : `ショートの LC は ${index + 1} つ目のイン ${formatPrice(price)} より上にしてください`,
   /** エントリーが 2 つ以上の取引で、決済の時刻がいちばん遅いエントリーの時刻（分まで）より前（#378。エントリーの時刻はこの画面で直せない） */
   exitBeforeEntry: '決済の時刻は、いちばん遅いエントリーの時刻以後にしてください',
+  /** 日付だけだった欄の時・分（#393・C116）が「HH:mm」で読めない */
+  notClock: '時・分を入力してください（例: 10:15）',
   legs: '足の欄に誤りがあります',
   legsTooMany: '足は 10 本までです。1 本を削除してください',
   /** 足の時刻がポジションの時刻の外（API の outOfPosition を保存の前に止める。4.7・#118） */
@@ -876,12 +906,25 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       ? (fixed[0] as Entry).quantity
       : num('quantity', draft.quantity, 'positive', MISSING_LABEL.quantity);
 
+  // 日付だけだった欄（#393・C116）: 時・分だけを読む（空 = 日付だけのまま。入れたらその日付の日本時間の時刻）。足りない欄に数えない
+  const days = ctx.dayFields;
   let exitTime: number | undefined;
-  if (draft.exitTime.trim() === '') missing.push(MISSING_LABEL.exitTime);
+  let exitDateOnly = false;
+  if (days?.exit !== undefined) {
+    const clock = (draft.exitClock ?? '').trim();
+    if (clock === '') {
+      exitTime = dayEndOf(days.exit);
+      exitDateOnly = exitTime !== undefined;
+    } else {
+      exitTime = jstTimeOf(days.exit, clock);
+      if (exitTime === undefined) errors.exitTime = MSG.notClock;
+    }
+  } else if (draft.exitTime.trim() === '') missing.push(MISSING_LABEL.exitTime);
   else {
     exitTime = fromLocalInput(draft.exitTime.trim());
     if (exitTime === undefined) errors.exitTime = MSG.notDateTime;
   }
+  const exitPoint = (t: number) => ({ time: t, dateOnly: exitDateOnly });
 
   // LC（価格か「なし」のどちらか。C37。オプションの形は「最大損失まで」も。C50）
   const lcNone = draft.lcNone;
@@ -986,23 +1029,89 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
 
   // 任意の欄
   let entryTime: number | undefined;
-  if (fixed) {
+  /** 日付だけのままのエントリーの日付（#393・C116。エントリーが 1 つの取引） */
+  let entryDay: string | undefined;
+  /** 時・分の誤りのあるエントリーの位置（#393・C116） */
+  let clockErrorAt: number | undefined;
+  /** 日付だけだった位置に時・分を写した保存済みのエントリー（#393・C116。エントリーが 2 つ以上の取引） */
+  const fixedOut: readonly RecordEntry[] | undefined = fixed?.map((e, i) => {
+    const day = days?.entries[i];
+    if (day === undefined) return e;
+    const base = { price: e.price, quantity: e.quantity };
+    const clock = (draft.entryClocks?.[i] ?? '').trim();
+    if (clock === '') return { ...base, day };
+    const t = jstTimeOf(day, clock);
+    if (t === undefined) {
+      if (clockErrorAt === undefined) {
+        errors.entryTime = MSG.notClock;
+        clockErrorAt = i;
+      }
+      return { ...base, day };
+    }
+    return { ...base, time: t };
+  });
+  const day0 = fixed ? undefined : days?.entries[0];
+  if (fixedOut) {
     // エントリーの時刻は直せないので、決済の時刻の側に誤りを出す（#378）。決済の時刻の欄は分までなので、いちばん遅いエントリーの
     // 時刻を分に切り捨てて比べる（取り込みの取引の秒の違いで、触っていない決済の時刻を誤りにしない）。同じ分なら、本文の決済の時刻を
     // そのエントリーの時刻にそろえる（分までの「10:45」は 10:45 台のどこか = 10:45:20 のエントリーより前にはならない。記録の時刻の順を
     // 逆にしない。触っていない決済の時刻は edit-form.ts の mergeRecord が保存済みの値のまま）
-    const times = fixed.flatMap((e) => (e.time === undefined ? [] : [e.time]));
-    const latest = times.length === 0 ? undefined : Math.max(...times);
-    if (exitTime !== undefined && !errors.exitTime && latest !== undefined && latest > exitTime) {
-      if (Math.floor(latest / 60_000) * 60_000 > exitTime) errors.exitTime = MSG.exitBeforeEntry;
-      else exitTime = latest;
+    // 日付だけのエントリー・決済（#393・C116）は日の粒度で比べる（core の entryAfterExit。API の afterExit と同じ）
+    const x = exitTime;
+    if (x !== undefined && !errors.exitTime) {
+      if (exitDateOnly || fixedOut.some((e) => e.day !== undefined)) {
+        const dayCheck = fixedOut.filter((e) => exitDateOnly || e.day !== undefined);
+        if (dayCheck.some((e) => entryAfterExit(e, exitPoint(x)))) {
+          errors.exitTime = MSG.exitBeforeEntry;
+        }
+      }
+      if (!exitDateOnly && !errors.exitTime) {
+        const times = fixedOut.flatMap((e) => (e.time === undefined ? [] : [e.time]));
+        const latest = times.length === 0 ? undefined : Math.max(...times);
+        if (latest !== undefined && latest > x) {
+          if (Math.floor(latest / 60_000) * 60_000 > x) errors.exitTime = MSG.exitBeforeEntry;
+          else exitTime = latest;
+        }
+      }
+    }
+  } else if (day0 !== undefined) {
+    // 日付だけだったエントリー（#393・C116）: 時・分が空なら日付だけのまま
+    const clock = (draft.entryClocks?.[0] ?? '').trim();
+    if (clock === '') entryDay = day0;
+    else {
+      entryTime = jstTimeOf(day0, clock);
+      if (entryTime === undefined) {
+        errors.entryTime = MSG.notClock;
+        clockErrorAt = 0;
+      }
+    }
+    const at =
+      entryTime !== undefined
+        ? { time: entryTime }
+        : entryDay !== undefined
+          ? { day: entryDay }
+          : {};
+    if (
+      exitTime !== undefined &&
+      !errors.exitTime &&
+      !errors.entryTime &&
+      entryAfterExit(at, exitPoint(exitTime))
+    ) {
+      errors.entryTime = MSG.entryAfterExit;
+      entryTime = undefined;
+      entryDay = undefined;
     }
   } else if (draft.entryTime.trim() !== '') {
     entryTime = fromLocalInput(draft.entryTime.trim());
     if (entryTime === undefined) errors.entryTime = MSG.notDateTime;
-    else if (exitTime !== undefined && entryTime > exitTime) {
-      errors.entryTime = MSG.entryAfterExit;
-      entryTime = undefined;
+    else if (exitTime !== undefined && entryAfterExit({ time: entryTime }, exitPoint(exitTime))) {
+      // 日付だけだった決済に時・分を入れた（#393・C116）: 直したのは決済の時・分の欄（答えの画面では「時刻」の段）なので、決済の側に
+      // 誤りを出す（固定のエントリーの道と同じ。エントリーの欄は分までなので、同じ分なら edit-form.ts の mergeRecord がそろえる）
+      if (days?.exit !== undefined && !exitDateOnly) errors.exitTime = MSG.exitBeforeEntry;
+      else {
+        errors.entryTime = MSG.entryAfterExit;
+        entryTime = undefined;
+      }
     }
   }
   // 直す画面で足を直したら明細の損益はどの足の分か分からなくなるので、足の合計に切り替える（4.7）
@@ -1149,17 +1258,27 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       lcDecidedBeforeEntry: lcNone ? false : taps.lcDecided,
       lcMove: move,
       timeframeChange: taps.timeframeChange,
-      entries: fixed
-        ? (fixed.map((e) => ({
+      entries: fixedOut
+        ? (fixedOut.map((e) => ({
             price: e.price,
             quantity: e.quantity,
             ...(e.time === undefined ? {} : { time: e.time }),
-          })) as [Entry, ...Entry[]])
-        : [{ price: en, quantity: q, ...(entryTime === undefined ? {} : { time: entryTime }) }],
+            ...(e.day === undefined ? {} : { day: e.day }),
+          })) as [RecordEntry, ...RecordEntry[]])
+        : [
+            {
+              price: en,
+              quantity: q,
+              ...(entryTime === undefined ? {} : { time: entryTime }),
+              ...(entryDay === undefined ? {} : { day: entryDay }),
+            },
+          ],
       // 注文の種類は明細の証拠だけ（手の記録は「不明」のまま。手で選んだ「逆指値」は証拠にならない。C26）。
       // 足を持つ取引は足の決済の時点から導く（満期で消えた売りなら満期（SQ）。C54）
       exit: {
         time: xt,
+        // 日付だけのままの決済（#393・C116）。時・分を入れた決済の dateOnly: false は送るときに足す（edit-form.ts の sentRecord）
+        ...(exitDateOnly ? { dateOnly: true as const } : {}),
         price: ex,
         ...(fxRate === undefined ? {} : { fxRate }),
         orderType: legs ? positionExitOrderType(legs, draft.exitOrderType) : draft.exitOrderType,
@@ -1248,6 +1367,15 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
     preview,
     currency,
     ...(fixed === undefined ? {} : { fixedEntries: fixed }),
+    ...(days === undefined
+      ? {}
+      : {
+          dayFields: {
+            ...days,
+            exitDateOnly,
+            ...(clockErrorAt === undefined ? {} : { errorAt: clockErrorAt }),
+          },
+        }),
     ...(option === undefined
       ? {}
       : {

@@ -5,7 +5,7 @@
 //   数量・損益（口座の通貨）
 // - オプションのポジションの 1 行（#377 の R7）: 銘柄（1 行で省略）・エントリーの時刻 → 決済の時点（満期は日付だけ）· 足 N 本 ›・
 //   損益。向きと原資産の価格は出さない。足の一覧は下のシート（題の下にどのポジションか・足ごとに建てた / 決済した時刻と価格・
-//   2 本目からの ［分ける］（その足だけを別のポジションにする）と、同じ銘柄の次のポジションを ［このポジションに入れる］。
+//   2 本目からの ［分ける］（その足だけを別のポジションにする）と、同じ銘柄の次のポジションを ［次のポジションをここに入れる］。
 //   分けた・入れた後は知らせの 1 行と ［元に戻す］）
 import type { AccountRecord } from '../../../core/record';
 import { LONG_NAME_WIDTH, nameWidth } from './accounts';
@@ -48,8 +48,6 @@ export const SKIP_NAME: Readonly<Record<SkipKind, string>> = {
   unreadableAction: '新規か決済か読めない行',
   unplaceable: '銘柄・向き・数量・時刻が読めない行',
   optionUnreadable: 'オプションの限月・P / C・行使価格が読めない行',
-  // PR-1（#392）の間だけ（オプションの CSV の行はまだ取り込めない。PR-2 で外す）
-  optionCsv: 'オプションの約定',
   roundTrip: '決済明細の形の行',
   optionHeld: '保有中のポジション',
   optionGap: '足が欠けているかもしれないポジション',
@@ -64,7 +62,6 @@ const ROW_KINDS: readonly SkipKind[] = [
   'unreadableAction',
   'unplaceable',
   'optionUnreadable',
-  'optionCsv',
   'roundTrip',
 ];
 
@@ -224,11 +221,16 @@ export function candidateLines(v: CandidateView): {
   };
 }
 
-/** オプションのポジションの 1 行の文（#377 の R7。数は MoneyNum が出す） */
+/**
+ * オプションのポジションの 1 行の文（#377 の R7。数は MoneyNum が出す）。取引の行と同じ骨（1 行目 = 時刻 + 名前・右に損益 /
+ * 2 行目 = 細目 = ［足 N 本 ›］）。#392 の PR-2 のデザインレビュー 1
+ */
 export function positionLines(v: PositionView): {
-  /** 題（銘柄の名前だけ。足の本数はメタの行の末尾のボタン） */
+  /** 行の頭の時刻（取引の行と同じ clockSpan。満期は「12/20 10:00 → 満期」） */
+  readonly clock: string;
+  /** 題（銘柄の名前だけ。足の本数は 2 行目のボタン） */
   readonly head: string;
-  /** 行の 2 行目（エントリー → 決済。「12/01 10:00 → 12/10 14:00」。満期なら「→ 満期 01/08」） */
+  /** エントリー → 決済（日付つき。「12/01 10:00 → 12/10 14:00」。満期なら「→ 満期 01/08」）。日の束の外の行と足のシートの題の下 */
   readonly sub: string;
   /** 読み上げの名前（「XYZオプション 足 2 12/10 14:00 決済を取り込む」） */
   readonly label: string;
@@ -237,16 +239,17 @@ export function positionLines(v: PositionView): {
   /** 足の一覧を開くボタンの文（「足 2 本」）と読み上げ */
   readonly legsButton: string;
   readonly legsLabel: string;
-  /** 足のシートの題の下の 1 行（どのポジションか: 「XYZオプション · 12/01 10:00 → 12/10 14:00」） */
-  readonly sheetSub: string;
 } {
   const n = v.legs.length;
   const exit = v.expiry ? `満期 ${shortJstDate(v.exit)}` : shortJst(v.exit);
   const sub = `${shortJst(v.start)} → ${exit}`;
+  const clock = v.expiry
+    ? `${shortJstDate(v.start) === shortJstDate(v.exit) ? clockJst(v.start) : shortJst(v.start)} → 満期`
+    : clockSpan(v.start, v.exit);
   return {
+    clock,
     head: v.name,
     sub,
-    sheetSub: `${v.name} · ${sub}`,
     label: `${v.name} 足 ${n} ${exit} 決済を取り込む`,
     detail: [
       `エントリー ${shortJst(v.start)} → 決済 ${exit}`,
@@ -287,12 +290,14 @@ export function positionLegLine(l: PositionLegView): {
 }
 
 /**
- * 足のシートの操作（入れる操作の見える文字は記録する画面の足の一覧の ［このポジションに入れる］ と同じ）。
+ * 足のシートの操作。入れる操作は何をどこへ入れるかをボタンだけで読めるよう対象つき（［次のポジションをここに入れる］。帯の 1 行
+ * 「次のポジション 12/05 11:00 · 足 1」と離れて読んでも分かる。#392 の PR-2 のデザインレビュー 4。記録する画面の足の一覧の
+ * ［このポジションに入れる］ は一覧の区切りの見出しのすぐ下に置くので変えない）。
  * ［分ける］ は押した足だけを新しいポジションにする（後ろの足は元のポジションに残る）
  */
 export const POSITION_ACTIONS = {
   split: '分ける',
-  merge: 'このポジションに入れる',
+  merge: '次のポジションをここに入れる',
   /** 入れられない理由（合わせて 11 本以上） */
   mergeTooMany: '合わせると足が 11 本以上になります',
   undo: '元に戻す',
@@ -300,7 +305,7 @@ export const POSITION_ACTIONS = {
 
 /**
  * ［分ける］ を出すか（足が 2 本以上で、先頭の足でない。先頭はポジションの始まりで、2 本なら 2 本目を分けるのと同じ区切り。
- * 3 本以上で先頭だけを外したいときは、後ろの足を分けてから ［このポジションに入れる］ でまとめ直す）
+ * 3 本以上で先頭だけを外したいときは、後ろの足を分けてから ［次のポジションをここに入れる］ でまとめ直す）
  */
 export function showSplit(canSplit: boolean, index: number): boolean {
   return canSplit && index > 0;
@@ -327,9 +332,9 @@ export function nextPositionLine(next: { readonly start: number; readonly legs: 
   return `次のポジション ${shortJst(next.start)} · 足 ${next.legs}`;
 }
 
-/** ［このポジションに入れる］ の読み上げ（次のポジションのエントリーの時刻つき） */
+/** ［次のポジションをここに入れる］ の読み上げ（次のポジションのエントリーの時刻つき。見える文字を含む） */
 export function mergeLabel(nextStart: number): string {
-  return `${shortJst(nextStart)} にエントリーした次のポジションを${POSITION_ACTIONS.merge}`;
+  return `${shortJst(nextStart)} にエントリーした${POSITION_ACTIONS.merge}`;
 }
 
 /** 取り込む候補の数（取引 + ポジション） */
@@ -357,11 +362,14 @@ export function savingText(done: number, total: number): string {
 }
 
 export function savedText(n: number): string {
-  return `${n} 件を振り返り待ちで保存しました`;
+  return `${n} 件を振り返り待ちに保存しました`;
 }
 
-/** 保存の後の見出しの文（件数は数字の段で前に置く: 「3 件」+「を振り返り待ちで保存しました」。#392 のデザインレビュー 4） */
-export const SAVED_TITLE_TEXT = 'を振り返り待ちで保存しました';
+/**
+ * 保存の後の見出しの文（件数は数字の段で前に置き、同じ 1 行に続ける: 「3件」+「を振り返り待ちに保存しました」。助詞は一部の
+ * 失敗の添え「N 件は振り返り待ちに保存しました」とそろえる。#392 のデザインレビュー 4・PR-2 のデザインレビュー 5）
+ */
+export const SAVED_TITLE_TEXT = 'を振り返り待ちに保存しました';
 
 /** 一部が失敗したときの添え（保存できた件数。見出しは失敗の件数 = いま決めること。#392 のデザインレビュー 3） */
 export function savedPartText(n: number): string {

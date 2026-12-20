@@ -11,7 +11,7 @@
 //   （新規建日・新規建単価・新規建手数料）を matchFills に渡し、建玉の指定で当てる（C107 の FIFO の例外）。約定番号・約定日時・
 //   銘柄・取引・約定価格が同じ先物の決済の行（建玉ごとに分かれた行）は 1 件の取引にまとめる（R7。エントリーは新規の行ごとに
 //   合わせて新規の時刻の順・数量 = 和・明細の損益 = 決済損益の和・手数料 = 取引の手数料の和。1 つでも値なしなら入れない）。
-//   オプションの CSV の行は PR-1（#392） の間は取り込まない理由「オプションの約定」に行で数える
+//   オプションの CSV の行（form = option）も同じく建玉の指定で足に組む（fill-import-option.ts。足 1 本 = 当てた 1 組）
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
 import { guessInstrument, yearMonthOf } from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
@@ -26,6 +26,7 @@ import type { Leg, Side } from '../../../core/trade';
 import { toLocalInput } from './datetime';
 import {
   buildOptionImport,
+  csvLotOf,
   type OptionRowIn,
   optionRecordedKeyOf,
   type PositionCandidate,
@@ -55,7 +56,6 @@ export const SKIP_KINDS = [
   'unreadableAction',
   'unplaceable',
   'optionUnreadable',
-  'optionCsv',
   'roundTrip',
   'optionHeld',
   'optionGap',
@@ -278,7 +278,6 @@ export function buildImport(input: BuildInput): ImportModel {
     unreadableAction: 0,
     unplaceable: 0,
     optionUnreadable: 0,
-    optionCsv: 0,
     roundTrip: 0,
     optionHeld: 0,
     optionGap: 0,
@@ -298,8 +297,7 @@ export function buildImport(input: BuildInput): ImportModel {
     if (x.ms !== null) rangeEnd = rangeEnd === null ? x.ms : Math.max(rangeEnd, x.ms);
   for (const { row: x, image, index } of rows) {
     const row = x.row;
-    if (row.csv?.option) counts.optionCsv++;
-    else if (row.form === 'option') optionRows.push({ row, image, index, ms: x.ms });
+    if (row.form === 'option') optionRows.push({ row, image, index, ms: x.ms });
     else if (row.form === 'roundTrip') counts.roundTrip++;
     else if (row.action === null) counts.unreadableAction++;
     else if (row.symbol === null || row.side === null || row.quantity === null || x.ms === null)
@@ -334,14 +332,7 @@ export function buildImport(input: BuildInput): ImportModel {
     pnl: p.row.pnl,
     orderType: p.row.orderType,
     order: [p.image, p.index],
-    // CSV の行（#392）: 新規の行は取引日、決済の行は指す建玉（建玉の指定で当てる）
-    ...(p.row.csv === undefined
-      ? {}
-      : p.row.action === 'open'
-        ? p.row.csv.tradeDay === null
-          ? {}
-          : { day: p.row.csv.tradeDay }
-        : { lot: p.row.csv.lot ?? { day: null, price: null, fee: null } }),
+    ...csvLotOf(p.row),
   }));
   const match = matchFills(fills);
   counts.held = match.held.length;

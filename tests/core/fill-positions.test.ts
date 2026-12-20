@@ -1,4 +1,4 @@
-// 約定の履歴のオプションの約定の足とポジションの組み方（core/fill-positions.ts。Issue #377 の AC-2・AC-3・例 E1〜E10）。
+// 約定の履歴のオプションの約定の足とポジションの組み方（core/fill-positions.ts。Issue #377 の AC-2・AC-3・例 E1〜E10、#392 の手数料の下限）。
 // 値はすべて架空（原資産 XYZ〔架空の指数〕。限月 2027-01 の SQ = 2027-01-08、2027-02 の SQ = 2027-02-12。時刻は日本時間）
 import { describe, expect, it } from 'vitest';
 import { sqEndOf, sqOpenOf } from '../../core/contract-month';
@@ -333,6 +333,55 @@ describe('足とポジション（AC-2・例 E1〜E8）', () => {
     );
     expect(e10).toHaveLength(1);
     expect(e10[0]?.legs.map((l) => l.kind).sort()).toEqual(['closed', 'held']);
+  });
+
+  it('建玉の指定（#392）で割り振った新規建手数料が新規の行の手数料を超えても、満期で消えた足の手数料は 0 未満にしない', () => {
+    // 新規 2 枚の行の手数料 100、1 枚を決済した行の新規建手数料 120（会社の丸めの例）→ 残りの 1 枚は満期で消滅・手数料 0
+    const f = fills([
+      {
+        at: jst(2026, 12, 1),
+        action: 'open',
+        leg: 'buy',
+        strike: 36000,
+        qty: 2,
+        price: 120,
+        fee: 100,
+      },
+      {
+        at: jst(2026, 12, 4),
+        action: 'close',
+        leg: 'buy',
+        strike: 36000,
+        qty: 1,
+        price: 50,
+        fee: 0,
+      },
+    ]).map((x, i) =>
+      i === 0
+        ? { ...x, day: '2026-12-01' }
+        : { ...x, lot: { day: '2026-12-01', price: 120, fee: 120 } },
+    );
+    const legs = legsOfMatch(matchFills(f), f, jst(2027, 1, 15));
+    expect(legs.map((l) => [l.kind, l.quantity, l.entryFee])).toEqual([
+      ['closed', 1, 120],
+      ['expired', 1, 0],
+    ]);
+  });
+
+  it('FIFO の道（建玉の指定なし）は残りの手数料に下限を掛けない（負の手数料の読み違いは負のまま = 本文の検査で止める）', () => {
+    const f = fills([
+      {
+        at: jst(2026, 12, 1),
+        action: 'open',
+        leg: 'buy',
+        strike: 36000,
+        qty: 1,
+        price: 120,
+        fee: -10,
+      },
+    ]);
+    const legs = legsOfMatch(matchFills(f), f, jst(2027, 1, 15));
+    expect(legs.map((l) => [l.kind, l.entryFee])).toEqual([['expired', -10]]);
   });
 
   it('別の銘柄の足は混ぜない', () => {

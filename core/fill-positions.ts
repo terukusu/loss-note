@@ -9,6 +9,8 @@
 //   足は建てた時刻（分）に建玉に入り、決済の時刻（分。満期で消える足は SQ の日の 9 時・保有中の足は終わらない）に出る。同じ分の
 //   建てと決済は建てを先に数える（ロールで切らない。C52）。建てた日は見ない（R4）
 // - 手数料: 足の新規の分は matchFills の割り振り（当てた数量の割合・最後は残り）。満期で消えた・保有中の足は新規の手数料 − 割り振った分
+//   （建玉の指定で当てた新規（#392）だけ 0 未満にしない: 割り振りは決済の行の新規建手数料で、会社の丸めで新規の行の手数料を
+//   超え得る。FIFO の割り振りは新規の行の手数料の割合なので超えず、負の手数料（読み違い）は負のまま本文の検査で止める）
 // 時刻・乱数・DOM・通信を持たない（範囲の終わりは引数）。
 import { sqEndOf, sqOpenOf } from './contract-month';
 import type { Fill, MatchResult } from './fill-match';
@@ -84,6 +86,8 @@ export function legsOfMatch(
   const get = (ref: number) => byRef.get(ref) as OptionFill;
   /** 新規の行ごとに割り振った手数料の和 */
   const allocated = new Map<number, number>();
+  /** 建玉の指定（決済の行の lot）で当てた新規の行 */
+  const byLot = new Set<number>();
   const out: FillLeg[] = [];
   const base = (open: OptionFill) => ({
     group: open.group,
@@ -100,6 +104,7 @@ export function legsOfMatch(
     for (const e of t.entries) {
       const open = get(e.ref);
       if (e.fee !== null) allocated.set(e.ref, (allocated.get(e.ref) ?? 0) + e.fee);
+      if (close.lot !== undefined) byLot.add(e.ref);
       out.push({
         ...base(open),
         key: `${open.ref}:${close.ref}`,
@@ -117,7 +122,8 @@ export function legsOfMatch(
     const sqOpen = sqOpenOf(open.option.contractMonth);
     const sqEnd = sqEndOf(open.option.contractMonth);
     const expired = sqOpen !== undefined && sqEnd !== undefined && sqOpen <= rangeEnd;
-    const fee = open.fee === null ? null : open.fee - (allocated.get(open.ref) ?? 0);
+    const left = open.fee === null ? null : open.fee - (allocated.get(open.ref) ?? 0);
+    const fee = left !== null && byLot.has(open.ref) ? Math.max(0, left) : left;
     out.push({
       ...base(open),
       key: `${open.ref}:x`,

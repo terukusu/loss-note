@@ -101,8 +101,6 @@ describe('fill-import-view', () => {
     expect(cut.endsWith('-main.csv')).toBe(true);
     expect(cut).toContain('…');
     expect(middleEllipsis('short.csv')).toBe('short.csv');
-    // PR-1 の間のオプションの CSV の行
-    expect(skipText({ kind: 'optionCsv', count: 14 })).toBe('オプションの約定 14 行');
   });
 
   it('取り込む取引の 1 行（E1・E4 の札）', () => {
@@ -183,7 +181,7 @@ describe('fill-import-view', () => {
 
   it('保存の文', () => {
     expect(savingText(3, 10)).toBe('保存中… 3 / 10');
-    expect(savedText(2)).toBe('2 件を振り返り待ちで保存しました');
+    expect(savedText(2)).toBe('2 件を振り返り待ちに保存しました');
     expect(failedText(1)).toBe('1 件を保存できませんでした');
   });
 
@@ -257,9 +255,10 @@ describe('オプションのポジションの文', () => {
     const v = m.positions[0]?.view;
     if (!v) throw new Error('ポジションが無い');
     expect(positionLines(v)).toEqual({
+      // 取引の行と同じ頭の時刻（日をまたぐので建てた日つき。#392 の PR-2 のデザインレビュー 1）
+      clock: '12/01 10:00 → 14:00',
       head: 'XYZオプション',
       sub: '12/01 10:00 → 12/10 14:00',
-      sheetSub: 'XYZオプション · 12/01 10:00 → 12/10 14:00',
       label: 'XYZオプション 足 2 12/10 14:00 決済を取り込む',
       detail: 'エントリー 12/01 10:00 → 決済 12/10 14:00 · 損益 +58,000円',
       legsButton: '足 2 本',
@@ -305,6 +304,7 @@ describe('オプションのポジションの文', () => {
     const v = m.positions[0]?.view;
     if (!v) throw new Error('ポジションが無い');
     expect(positionLines(v).sub).toBe('12/20 10:00 → 満期 01/08');
+    expect(positionLines(v).clock).toBe('12/20 10:00 → 満期');
     expect(positionLines(v).label).toBe('XYZオプション 足 1 満期 01/08 決済を取り込む');
     expect(positionLines(v).detail).toContain('エントリー 12/20 10:00 → 決済 満期 01/08');
     expect(positionLegLine(v.legs[0] as never).sub).toBe(
@@ -321,11 +321,11 @@ describe('オプションのポジションの文', () => {
       blocked: null,
     });
     expect(mergeLabel(Date.UTC(2026, 11, 5, 2))).toBe(
-      '12/05 11:00 にエントリーした次のポジションをこのポジションに入れる',
+      '12/05 11:00 にエントリーした次のポジションをここに入れる',
     );
     expect(POSITION_ACTIONS).toEqual({
       split: '分ける',
-      merge: 'このポジションに入れる',
+      merge: '次のポジションをここに入れる',
       mergeTooMany: '合わせると足が 11 本以上になります',
       undo: '元に戻す',
     });

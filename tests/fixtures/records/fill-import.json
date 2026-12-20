@@ -246,6 +246,97 @@
       ]
     }
   ],
+  "csvOptions": [
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_OPT",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "quantity": 1,
+          "time": 1796086800000
+        }
+      ],
+      "exit": {
+        "time": 1796346000000,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -140880,
+      "fees": [
+        {
+          "amountYen": 880
+        }
+      ],
+      "legs": [
+        {
+          "id": "l1",
+          "optionType": "P",
+          "contractMonth": "2027-01",
+          "strike": 36000,
+          "side": "buy",
+          "quantity": 2,
+          "entry": {
+            "price": 120,
+            "time": 1796086800000
+          },
+          "exit": {
+            "price": 50,
+            "time": 1796346000000,
+            "kind": "closed"
+          }
+        }
+      ]
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_OPT",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "quantity": 1,
+          "time": 1799024400000
+        }
+      ],
+      "exit": {
+        "time": 1799420399999,
+        "orderType": "expiry",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "fees": [
+        {
+          "amountYen": 55
+        }
+      ],
+      "legs": [
+        {
+          "id": "l1",
+          "optionType": "C",
+          "contractMonth": "2027-01",
+          "strike": 40000,
+          "side": "sell",
+          "quantity": 1,
+          "entry": {
+            "price": 30,
+            "time": 1799024400000
+          },
+          "exit": {
+            "price": 0,
+            "time": 1799420399999,
+            "kind": "expired"
+          }
+        }
+      ]
+    }
+  ],
   "options": [
     {
       "status": "closed",

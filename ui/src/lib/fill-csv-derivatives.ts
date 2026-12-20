@@ -8,10 +8,14 @@
 //   市場の列は使わない。注文の種類は書かれていないので unknown。金額は円
 // - 手数料の合計 = 手数料 + 消費税（どちらかが値なしなら null）。決済の行の新規の分（新規建手数料 + 新規建消費税）は csv.lot.fee
 //   で、組み方（core/fill-match.ts の建玉の指定）が取引の手数料に足す（R8）
-// - 銘柄（R5）: 「プット」「コール」を含む名前はオプションの行（#392 の PR-1 の間は取り込まない理由に数える印 csv.option）
+// - 銘柄（R5）: 「プット」「コール」を含む名前はオプションの行（form = option）。書かれたままの名前「<原資産>NN年MM月限<プット |
+//   コール><行使価格>円」から原資産（限月の前まで）・限月 20NN-MM・P / C・行使価格（「,」を外す）を読む（NFKC で直してから
+//   当てる。年は 2 桁だけ）。どれかが読めなければその欄は null（組み方が「オプションの限月・P / C・行使価格が読めない行」に数える）。
+//   オプションの行の価格（プレミアム）は 0 を受ける。決済の行は先物と同じく指す建玉（csv.lot）を持ち、1 件にまとめる鍵は持たない
+//   （当てた 1 組が足 1 本。R7）
 
 import type { FillCsvFormat } from './fill-csv';
-import type { FillCsvExtra, FillRow } from './fill-read';
+import type { FillCsvExtra, FillOption, FillRow } from './fill-read';
 
 const REQUIRED = [
   '約定番号',
@@ -107,8 +111,43 @@ function nameOf(v: string | undefined): string | null {
   return s;
 }
 
-/** オプションの行の名前か（「プット」「コール」を含む） */
-export const isOptionName = (name: string): boolean => /プット|コール/.test(name);
+/** オプションの行の名前か（NFKC の後に「プット」「コール」を含む。半角カナも同じ） */
+export const isOptionName = (name: string): boolean => /プット|コール/.test(name.normalize('NFKC'));
+
+/**
+ * 年は 2 桁だけ。4 桁の年は原資産を誤って切らないよう形に合わない = 読めない側（原資産が数字で終わる = 年の前に数字が続く。
+ * 古い Safari が読めない後読みの正規表現は使わない。#392 のレビュー N2）
+ */
+const OPTION_NAME = /^(.*?)(\d{2})年(\d{1,2})月限(プット|コール)([\d,]+)円$/;
+
+/**
+ * オプションの行の名前 → 原資産・限月・P / C・行使価格（R5）。いつも NFKC してから当てる（全角の数字・「，」・空白・半角カナを
+ * 直し、原資産の名前の書き方も揃う。銘柄の照合は nameKey で NFKC するので変わらない）。形に合わなければすべて null、
+ * 限月の月が 1〜12 の外なら限月を、行使価格が正でなければ行使価格を null に
+ */
+export function optionOfName(name: string): FillOption {
+  const s = name.normalize('NFKC');
+  const m = OPTION_NAME.exec(s);
+  if (!m || /\d$/.test(m[1] ?? '')) {
+    return {
+      underlying: null,
+      expiry: null,
+      expiryYearInferred: false,
+      putCall: null,
+      strike: null,
+    };
+  }
+  const underlying = (m[1] ?? '').trim();
+  const month = Number(m[3]);
+  const strike = csvNumber(m[5]);
+  return {
+    underlying: underlying === '' ? null : underlying,
+    expiry: month >= 1 && month <= 12 ? `20${m[2]}-${pad(month)}` : null,
+    expiryYearInferred: false,
+    putCall: m[4] === 'プット' ? 'put' : 'call',
+    strike: strike !== null && strike > 0 ? strike : null,
+  };
+}
 
 const sumOrNull = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
 
@@ -147,7 +186,6 @@ function rowOf(cells: ReadonlyMap<string, string>): FillRow {
             get('約定価格'),
           ])
         : null,
-    ...(option ? { option: true as const } : {}),
   };
   return {
     symbol,
@@ -161,7 +199,8 @@ function rowOf(cells: ReadonlyMap<string, string>): FillRow {
     pnl: close ? csvNumber(get('決済損益')) : null,
     pnlCurrency: 'JPY',
     orderType: 'unknown',
-    form: 'fill',
+    form: option ? 'option' : 'fill',
+    ...(option ? { option: optionOfName(symbol) } : {}),
     csv,
   };
 }

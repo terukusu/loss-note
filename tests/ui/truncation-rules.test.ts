@@ -27,8 +27,6 @@ const ALLOWED: Readonly<Record<string, string>> = {
   '.traderow__account': '一覧の行の口座の名前（全文は詳細・設定の口座）',
   '.homerow__name': 'ホームの行の銘柄の名前（全文は詳細）',
   '.homerow__account': 'ホームの行の口座の名前（全文は詳細・設定の口座）',
-  '.fimport__pos .fimport__name':
-    '約定の履歴から取り込む確認の画面のポジションの行の銘柄の名前（全文は足のシートの題の下の 1 行と読み上げ。#377）',
   '.seg__note': '口座の Segment の見出しの右の「選択中: 〈名前〉」（全文は設定の口座）',
   '.seg__text':
     '口座の Segment の選択肢の名前（truncate のときだけ付く。全文は「選択中」の 1 行と設定の口座）',

@@ -481,7 +481,7 @@ function ImportConfirm(p: RecordImportViewProps) {
         <section class="fimport__list" aria-labelledby="import-list-title">
           <div class="fimport__listhead">
             <h3 class="fimport__subtitle" id="import-list-title">
-              取り込む取引 <span class="num">{candidates.length}</span> 件
+              取り込む <span class="num">{candidates.length}</span> 件
             </h3>
             {candidates.length > 0 ? (
               <Button
@@ -598,7 +598,10 @@ function CheckBox({ on }: { readonly on: boolean }) {
   );
 }
 
-/** オプションのポジションの行（#377 の R7）: 行全体が選ぶ印・その下に足の一覧を開くボタン（label の外） */
+/**
+ * オプションのポジションの行（#377 の R7）: 行全体が選ぶ印。1 行目 = 時刻 + 名前・右に損益、2 行目 = 足の一覧を開くボタン（label の
+ * 外）。取引の行と同じ骨（#392 の PR-2 のデザインレビュー 1）
+ */
 function PositionRow(
   p: RecordImportViewProps & { readonly c: PositionCandidate; readonly saving: boolean },
 ) {
@@ -623,6 +626,7 @@ function PositionRow(
         </span>
         <span class="fimport__rowtext" aria-hidden="true">
           <span class="fimport__rowhead">
+            <span class="fimport__clock num">{v.clock}</span>
             <span class="fimport__name">{v.head}</span>
           </span>
         </span>
@@ -630,10 +634,7 @@ function PositionRow(
           {c.view.pnl === null ? '—' : <MoneyNum value={c.view.pnl} currency={c.view.currency} />}
         </span>
       </label>
-      {/* メタの行（押すと選ぶ印 = 行の全面の checkbox の上）と、その末尾の足の一覧を開くボタン（label の外・44px） */}
-      <span class="fimport__possub num" aria-hidden="true">
-        {v.sub}
-      </span>
+      {/* 2 行目 = 細目の口: 足の一覧を開くボタン（label の外・当たり 44px。文字の始まりにそろえる。取引の行の 2 行目と同じ場所） */}
       <button
         type="button"
         class="fimport__legs"
@@ -652,7 +653,7 @@ function PositionRow(
 
 /**
  * 足のシートの中身（どのポジションかの 1 行・足ごとの 2 行と 2 本目からの ［分ける］・分けた / 入れた後の知らせと ［元に戻す］・
- * 下の帯の次のポジションの 1 行と ［このポジションに入れる］）
+ * 下の帯の次のポジションの 1 行と ［次のポジションをここに入れる］）
  */
 function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCandidate }) {
   const { view, id } = p.position;
@@ -661,8 +662,10 @@ function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCa
   const last = p.state.lastEdit?.position === id ? p.state.lastEdit : undefined;
   return (
     <div class="fimport__legsheet">
+      {/* どのポジションか: 名前と期間の 2 つの塊（区切りの文字を置かず、狭ければ期間が次の行へ。PR-2 のデザインレビュー 2） */}
       <p class="fimport__legpos">
-        {view.name} · <span class="num">{positionLines(view).sub}</span>
+        <span class="fimport__legposname">{view.name}</span>
+        <span class="fimport__legposspan num">{positionLines(view).sub}</span>
       </p>
       <ol class="fimport__leglist">
         {view.legs.map((l, n) => {
@@ -882,10 +885,9 @@ function FailedRow({
         <span class="fimport__rowhead">
           <span class="fimport__name">{v.head}</span>
         </span>
-        <span class="fimport__rowsub">
-          <span class="num">{v.sub}</span>
-          {reason ? <span class="fimport__failwhy"> · {SAVE_FAILURE_TEXT[reason]}</span> : null}
-        </span>
+        <span class="fimport__rowsub num">{v.sub}</span>
+        {/* 理由は細目の文につなげず 3 行目に（句の途中で折れない。PR-2 のデザインレビュー 3） */}
+        {reason ? <span class="fimport__failwhy">{SAVE_FAILURE_TEXT[reason]}</span> : null}
       </span>
       <span class="fimport__pnl">
         {c.view.pnl === null ? (

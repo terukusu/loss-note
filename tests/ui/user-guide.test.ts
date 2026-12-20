@@ -174,6 +174,20 @@ describe('#392 使い方 3.17（約定の履歴の CSV から取り込む）と 
     expect(body).not.toMatch(/スクショ|AI の提供元|Anthropic/);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
   });
+  it('3.18（約定の履歴のオプション。#392 の PR-2）に建玉の当て方・満期・足の一覧の操作があり「スクショ」が無い・6 KiB 以内', () => {
+    expect(GUIDE.get('3.18')).toBe('約定の履歴のオプション');
+    const body = sectionBody(guideMd, '3.18');
+    for (const w of [
+      '新規建日・新規建単価',
+      '満期で消滅',
+      '［分ける］',
+      '［次のポジションをここに入れる］',
+    ])
+      expect(body).toContain(w);
+    expect(body).not.toMatch(/スクショ|AI の提供元|Anthropic|まだ取り込めません/);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+    expect(sectionBody(guideMd, '3.17')).not.toContain('まだ取り込めません');
+  });
   it('README の一括取り込みの 1 行も CSV', () => {
     const readme = fs.readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
     const line = readme.split('\n').find((l) => l.includes('溜めた取引をまとめて')) ?? '';

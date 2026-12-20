@@ -153,3 +153,26 @@ def test_csv_bodies_created_as_pending(api):
         assert rec["fees"] == body["fees"]
         assert rec.get("statementPnlYen") == body.get("statementPnlYen")
     assert len(FIXTURE["csv"][2]["entries"]) == 2
+
+
+def test_csv_option_positions_created_as_pending(api):
+    """#392 の AC-6・KEEP-2: 約定の履歴の CSV のオプションの行から組んだポジションの本文（例 #8 の決済した足・例 #9 の
+    満期で消えた足。向きと原資産の価格なし・注文の種類は分からない / 満期）が 201・
+    読み戻すと振り返り待ちのまま送った事実"""
+    ids = setup(api)
+    assert len(FIXTURE["csvOptions"]) == 2
+    for body in FIXTURE["csvOptions"]:
+        assert "side" not in body and "price" not in body["entries"][0] and "price" not in body["exit"]
+        res = api.post("/api/trades", A, sent(body, ids))
+        assert res.status_code == 201, res.get_json()
+        rec = api.get(f"/api/trades/{res.get_json()['id']}", A).get_json()["record"]
+        assert rec["pendingReview"] is True
+        assert rec["source"] == "statement"
+        assert "side" not in rec
+        for k in ANSWER_KEYS:
+            assert k not in rec
+        assert rec["legs"] == body["legs"]
+        assert rec["exit"] == body["exit"]
+        assert rec["fees"] == body["fees"]
+        assert rec.get("statementPnlYen") == body.get("statementPnlYen")
+    assert [b["exit"]["orderType"] for b in FIXTURE["csvOptions"]] == ["unknown", "expiry"]

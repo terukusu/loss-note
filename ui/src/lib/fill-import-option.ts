@@ -3,7 +3,9 @@
 // - 銘柄（R4）: 商品の形がオプションの銘柄の中から、記録する画面の明細のオプションの行と同じ当て方（statement-positions.ts の
 //   optionInstrumentName。原資産の名前 → 無ければ銘柄の名前）。当たらなければ「銘柄が一覧に無い」（名前を出す）
 // - 足とポジション（R2〜R4）: core/fill-match.ts の matchFills（鍵 = 銘柄 + 限月 + P / C + 行使価格・向き = 足の売買）→
-//   core/fill-positions.ts の legsOfMatch・groupLegs
+//   core/fill-positions.ts の legsOfMatch・groupLegs。約定の履歴の CSV の行（#392）は先物と同じく、新規の行の取引日と決済の行が
+//   指す建玉（新規建日・新規建単価・新規建手数料）を渡し、建玉の指定で当てる（csvLotOf。足の新規の分の手数料 = 新規建手数料・
+//   消費税、満期で消えた足 = 新規の行の手数料・消費税の残り）
 // - 取り込まないポジション（R5。最初に当たった理由 1 つ）: 保有中 → 足が欠けているかもしれない → 足が 11 本以上 → 銘柄が一覧に無い →
 //   記録済み → 取引の欄の誤り。足に組めなかった行（新規の見つからない決済・新規 / 決済・売買・数量・時刻・限月・P / C・行使価格の
 //   読めない行）が同じ銘柄のポジションの建てた時刻〜建玉が 0 になった時刻に入れば、そのポジションを「足が欠けているかもしれない」に
@@ -11,9 +13,10 @@
 // - 直す操作（R7）: 分ける（その足を新しいポジションにして元のすぐ後）・入れる（同じ銘柄の次のポジションの足を足す。11 本以上は不可）。
 //   直したポジションは本文・記録済み・取引の欄の誤りを組み直す
 // - 本文（R6）: 出どころ「明細」・振り返り待ち・足（建てた順に l1 から）・エントリー 1 つ（最初の足を建てた時刻・数量 1・価格なし）・
-//   決済（C54 の決済の時点の時刻と注文の種類・価格なし）・向きなし。明細の損益 = 決済の行の損益の和、手数料 = 組んだ行の手数料の和
-//   （すべて読めて、行の通貨が口座に合い、決済の行の足がすべてこのポジションにあるときだけ）
-import { type Fill, matchFills } from '../../../core/fill-match';
+//   決済（C54 の決済の時点の時刻と注文の種類・価格なし）・向きなし。明細の損益 = 決済の行の損益の和、手数料 = 明細の損益があれば
+//   決済した足の分（決済の行 + 足の新規の分。満期で消えた・保有中の足の新規の分は入れない = 設計書 4.7）、無ければ組んだ行の
+//   手数料の和（すべて読めて、行の通貨が口座に合い、決済の行の足がすべてこのポジションにあるときだけ）
+import { type Fill, type FillLot, matchFills } from '../../../core/fill-match';
 import {
   compareLegs,
   type FillLeg,
@@ -193,6 +196,17 @@ interface Work {
 
 const PC = { put: 'P', call: 'C' } as const;
 
+/**
+ * CSV の行（#392）を matchFills に渡す欄: 新規の行は取引日（day）、決済の行は指す建玉（lot。読めなければ値なしの建玉 = 新規の
+ * 約定が見つからない決済）。CSV でない行は無し（FIFO のまま）
+ */
+export function csvLotOf(row: FillRow): { readonly day?: string; readonly lot?: FillLot } {
+  const csv = row.csv;
+  if (csv === undefined) return {};
+  if (row.action === 'open') return csv.tradeDay === null ? {} : { day: csv.tradeDay };
+  return { lot: csv.lot ?? { day: null, price: null, fee: null } };
+}
+
 export function buildOptionImport(input: OptionBuildInput): OptionImport {
   const { instruments } = input;
   const counts = {
@@ -271,6 +285,7 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
       orderType: row.orderType,
       order: [r.image, r.index],
       option,
+      ...csvLotOf(row),
     } satisfies OptionFill & Fill);
     source.push(r);
   }
@@ -537,17 +552,22 @@ function bodyOf(
   const whole = closes.every(
     (ref) => sorted.filter((l) => l.close === ref).length === legsPerClose.get(ref),
   );
-  const feeParts = [
+  // 決済した足の分（決済の行の手数料 + 足の新規の分）と、満期で消えた・保有中の足の新規の分
+  const closedFeeParts = [
     ...closes.map((ref) => (source[ref] as OptionRowIn).row.feesTotal),
-    ...sorted.map((l) => l.entryFee),
+    ...sorted.filter((l) => l.close !== null).map((l) => l.entryFee),
   ];
-  const feesRead = feeParts.every((x) => x !== null);
-  const fee = money && whole && feesRead ? (feeParts as number[]).reduce((s, x) => s + x, 0) : null;
+  const otherFeeParts = sorted.filter((l) => l.close === null).map((l) => l.entryFee);
+  const read = (xs: readonly (number | null)[]): xs is number[] => xs.every((x) => x !== null);
+  const sum = (xs: readonly number[]) => xs.reduce((a, x) => a + x, 0);
   const pnls = closes.map((ref) => (source[ref] as OptionRowIn).row.pnl);
   const pnl =
-    money && whole && feesRead && closes.length > 0 && pnls.every((x) => x !== null)
-      ? (pnls as number[]).reduce((s, x) => s + x, 0)
-      : null;
+    money && whole && read(closedFeeParts) && closes.length > 0 && read(pnls) ? sum(pnls) : null;
+  // 明細の損益があるポジションの手数料は決済した足の分だけ（設計書 4.7。明細の損益は決済した足の手数料を引いた額で、
+  // positionNetYen が手数料を足して戻す。満期で消えた足の新規の手数料を入れると、手数料を除いた損益がその分大きくなる =
+  // レビュー B1（#392））。明細の損益が無いポジション（満期だけなど）は、すべての足の手数料（損益 = 足の合計には足さない）
+  const feeParts = pnl !== null ? closedFeeParts : [...closedFeeParts, ...otherFeeParts];
+  const fee = money && whole && read(feeParts) ? sum(feeParts) : null;
   if (pnl !== null && Math.abs(pnl) > MAX_ABS) errors.push('pnlYen');
   if (fee !== null && (fee < 0 || fee > MAX_ABS)) errors.push('feeYen');
 

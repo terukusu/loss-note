@@ -154,10 +154,11 @@
 }
 
 .fimport__donedesc {
-  max-width: 40ch;
+  max-width: 28em;
   margin: 0;
   color: var(--ink-2);
-  text-wrap: pretty;
+  text-wrap: balance;
+  word-break: auto-phrase;
 }
 
 .fimport__done .fimport__skiprow {
@@ -354,34 +355,21 @@
   font-weight: 600;
 }
 
-/* オプションのポジションの行（#377 の R7）: 1 行目 = 選ぶ印・銘柄（1 行で省略）・損益、2 行目 = メタの行（エントリー → 決済）と
-   その末尾の足の一覧を開くボタン（label の外 = 当たりを分ける・44px）。選ぶ印の checkbox は項目の全面に広げ（2 行目の文字を
-   押しても選ぶ）、ボタンだけをその上に重ねる。文字の始まりは行の文字にそろえる（四角 20px + 間 sp-3） */
+/* オプションのポジションの行（#377 の R7・#392 の PR-2 のデザインレビュー 1）: 取引の行と同じ骨。1 行目 = 選ぶ印・時刻 + 名前
+   （狭ければ名前は時刻の下へ折れる = 取引の行と同じ）・損益、2 行目 = 足の一覧を開くボタン（label の外 = 当たりを分ける・44px）を
+   文字の始まり（四角 20px + 間 sp-3）に左寄せ。選ぶ印の checkbox は項目の全面に広げ、ボタンだけをその上に重ねる。ボタンの当たりは
+   44px のまま、見た目の行は取引の行の 2 行目（.fimport__rowsub）と同じ高さ（上下へはみ出す分は項目の下の余白で受ける） */
 .fimport__pos {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: calc((var(--tap) - var(--fs-xs) * 1.5) / 2);
 }
 
 .fimport__pos > .fimport__row {
-  grid-column: 1 / -1;
   position: static;
   min-height: 0;
-  padding-bottom: 0;
-}
-
-.fimport__pos .fimport__rowhead {
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-.fimport__pos .fimport__name {
-  min-width: 0;
-  overflow: hidden;
-  overflow-wrap: normal;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  padding-bottom: 2px;
 }
 
 /* 行の全面の checkbox のフォーカスの輪は項目の全体に（label の 1 行目だけにしない） */
@@ -394,33 +382,25 @@
   outline-offset: -2px;
 }
 
-.fimport__possub {
-  min-width: 0;
-  padding-left: calc(var(--sp-3) * 2 + 20px);
-  font-size: var(--fs-xs);
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
-
-.fimport__pos--off .fimport__possub {
-  opacity: 0.5;
-}
-
 .fimport__legs {
   position: relative;
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: var(--sp-1);
+  justify-self: start;
+  gap: 2px;
   min-height: var(--tap);
-  padding: 0 var(--sp-3);
+  margin-block: calc((var(--fs-xs) * 1.5 - var(--tap)) / 2);
+  /* 文字の始まり（四角 20px + 間 sp-3 の 2 つ）に文字をそろえ、押したときの面のために左右に sp-1 */
+  margin-left: calc(var(--sp-3) * 2 + 20px - var(--sp-1));
+  padding: 0 var(--sp-2) 0 var(--sp-1);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--accent);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -439,10 +419,14 @@
   opacity: 0.6;
 }
 
+.fimport__pos--off .fimport__legs {
+  opacity: 0.5;
+}
+
 .fimport__legs .icon {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 
 /* 足のシートの中身: どのポジションかの 1 行・足の 2 行と ［分ける］（足の行の右に収める）・知らせの 1 行 */
@@ -453,11 +437,23 @@
   gap: var(--sp-3);
 }
 
+/* どのポジションか: 名前と期間の 2 つの塊（区切りの文字なし。狭ければ期間が次の行へ。PR-2 のデザインレビュー 2） */
 .fimport__legpos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--sp-2);
   margin: calc(var(--sp-2) * -1) 0 0;
   color: var(--ink-2);
   font-size: var(--fs-sm);
+}
+
+.fimport__legposname {
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.fimport__legposspan {
+  white-space: nowrap;
 }
 
 /* 分けた・入れた後の知らせと ［元に戻す］（記録する画面の「足 N を削除しました ［元に戻す］」と同じ形）。
@@ -523,7 +519,7 @@
   color: var(--ink-2);
 }
 
-/* 次のポジションの 1 行と ［このポジションに入れる］ の帯: シートの中身の下に貼り付ける（心理のシートの帯と同じ = emotions.css） */
+/* 次のポジションの 1 行と ［次のポジションをここに入れる］ の帯: シートの中身の下に貼り付ける（心理のシートの帯と同じ = emotions.css） */
 .fimport__legnext {
   margin: 0;
   color: var(--ink-2);
@@ -732,9 +728,11 @@
   font-weight: 600;
 }
 
-/* 3: 保存できなかった理由（行の 2 行目の末尾） */
+/* 3: 保存できなかった理由（行の 3 行目。細目の文につなげない。PR-2 のデザインレビュー 3） */
 .fimport__failwhy {
+  display: block;
   color: var(--danger);
+  font-size: var(--fs-xs);
 }
 
 /* 4: 保存の後・0 件の見出しは縦の形では 1 段小さく（次の一手のボタンより目立たせない）。全部保存できたら件数を数字の段で大きく、
@@ -743,11 +741,9 @@
   font-size: var(--fs-lg);
 }
 
+/* 件数と文を 1 つの見出しの行に（数字は hero の段のまま文の頭に。PR-2 のデザインレビュー 5） */
 .fimport__donetitle--count {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sp-1);
+  display: block;
 }
 
 .fimport__donetext {

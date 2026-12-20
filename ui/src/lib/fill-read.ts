@@ -24,8 +24,6 @@ export interface FillCsvExtra {
   } | null;
   /** 先物の決済の行を 1 件にまとめる鍵（約定番号・約定日時・銘柄・取引・約定価格の JSON。R7）。新規の行は null */
   readonly bundle: string | null;
-  /** オプションの約定の行（PR-1 の間は取り込まない理由 optionCsv に数える一時の印。#392 の PR-2 で外す） */
-  readonly option?: true;
 }
 
 /**

@@ -249,7 +249,7 @@ describe('保存の後（AC-14）', () => {
     );
     // 件数は数字の段（hero）で前に、文は 1 段小さく（#392 のデザインレビュー 4）
     const title = all(tree, (e) => e.props.id === 'import-saved-title')[0] as El;
-    expect(text(title)).toBe('2件を振り返り待ちで保存しました');
+    expect(text(title)).toBe('2件を振り返り待ちに保存しました');
     expect(String(title.props.class)).toContain('fimport__donetitle--count');
     const answer = submit(tree);
     expect(text(answer)).toBe('答えを入れる');
@@ -292,9 +292,9 @@ describe('保存の後（AC-14）', () => {
       '先物A · L',
     ]);
     expect(all(failedList.children, (e) => e.type === 'input')).toEqual([]);
-    // 失敗の行の 2 行目の末尾に理由（#392 のデザインレビュー 3）
+    // 失敗の行の理由は細目の文につなげず 3 行目に（#392 のデザインレビュー 3・PR-2 のデザインレビュー 3）
     expect(all(failedList.children, (e) => e.props.class === 'fimport__failwhy').map(text)).toEqual(
-      [' · 通信できませんでした'],
+      ['通信できませんでした'],
     );
     const retry = submit(tree);
     expect(text(retry)).toBe('もう一度（1 件）');
@@ -400,14 +400,17 @@ describe('オプションのポジションの行と足のシート', () => {
     const legs = all(tree, (e) => e.type === 'button' && e.props.class === 'fimport__legs');
     expect(legs).toHaveLength(1);
     expect(text(legs[0] as El)).toBe('足 3 本');
-    // 題は銘柄の名前だけ（足の本数はメタの行の末尾のボタン。#377 のデザインレビュー 3）
+    // 題は銘柄の名前だけ（足の本数は 2 行目のボタン。#377 のデザインレビュー 3）
     expect(all(tree, (e) => e.props.class === 'fimport__name').map(text)).toEqual([
       '先物A · L',
       'XYZオプション',
     ]);
-    expect(all(tree, (e) => String(e.props.class).includes('fimport__possub')).map(text)).toEqual([
-      '12/01 10:00 → 12/10 14:00',
-    ]);
+    // 取引の行と同じ骨: 1 行目の頭に時刻（日の束の中なので日をまたぐときだけ日付）。日付つきの期間の行は置かない
+    // （#392 の PR-2 のデザインレビュー 1）
+    expect(
+      all(tree, (e) => String(e.props.class).includes('fimport__clock')).map(text),
+    ).toHaveLength(2);
+    expect(all(tree, (e) => String(e.props.class).includes('fimport__possub'))).toEqual([]);
     expect(legs[0]?.props['aria-label']).toBe('XYZオプション の足 3 本を見る');
     // ボタンは label の外（当たりを分ける）
     const labels = all(
@@ -453,10 +456,12 @@ describe('オプションのポジションの行と足のシート', () => {
       '12/01 10:00 → 12/10 14:00 · 60 → 20',
       '12/05 11:00 → 12/10 14:00 · 80 → 30',
     ]);
-    // 題の下にどのポジションか
-    expect(
-      text(all(sheet.children, (e) => String(e.props.class).includes('fimport__legpos'))[0] as El),
-    ).toBe('XYZオプション · 12/01 10:00 → 12/10 14:00');
+    // 題の下にどのポジションか（名前と期間の 2 つの塊。区切りの「·」は置かない = PR-2 のデザインレビュー 2）
+    const legpos = all(sheet.children, (e) => e.props.class === 'fimport__legpos')[0] as El;
+    expect(all(legpos.children, (e) => typeof e.props.class === 'string').map(text)).toEqual([
+      'XYZオプション',
+      '12/01 10:00 → 12/10 14:00',
+    ]);
     // ［分ける］ は 2 本目から（先頭の足には出さない）
     const buttons = all(sheet.children, (e) => e.type === 'button' && text(e) === '分ける');
     expect(buttons).toHaveLength(2);
@@ -507,7 +512,7 @@ describe('オプションのポジションの行と足のシート', () => {
     expect(all(sheet2.children, (e) => e.type === 'button' && text(e) === '元に戻す')).toEqual([]);
   });
 
-  it('分けた後: 1 本の側は ［分ける］ なし・元の側の帯に ［次のポジションをこのポジションに入れる］（読み上げに時刻）', () => {
+  it('分けた後: 1 本の側は ［分ける］ なし・元の側の帯に ［次のポジションをここに入れる］（読み上げに時刻）', () => {
     const base = optState(E2);
     const first = base.model?.positions[0];
     const model = buildImport({
@@ -531,12 +536,12 @@ describe('オプションのポジションの行と足のシート', () => {
     });
     const band = all(tree, (e) => e.props.class === 'fimport__legactions')[0] as El;
     const btn = all(band.children, (e) => e.type === 'button')[0] as El;
-    expect(text(btn)).toBe('このポジションに入れる');
+    expect(text(btn)).toBe('次のポジションをここに入れる');
     expect(
       text(all(band.children, (e) => String(e.props.class).includes('fimport__legnext'))[0] as El),
     ).toBe('次のポジション 12/05 11:00 · 足 1');
     expect(btn.props['aria-label']).toBe(
-      '12/05 11:00 にエントリーした次のポジションをこのポジションに入れる',
+      '12/05 11:00 にエントリーした次のポジションをここに入れる',
     );
     (btn.props.onClick as () => void)();
     expect(merged).toBe(first?.id);

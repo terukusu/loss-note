@@ -1,11 +1,15 @@
 // 約定の履歴の CSV から取り込む取引（ui/src/lib/fill-csv.ts・fill-csv-derivatives.ts・fill-import.ts。Issue #392 の AC-3〜AC-5・
-// AC-7・AC-8・AC-12・AC-14 と例の表 #1〜#7・#11〜#13・#18・#20・#21）。値はすべて架空（銘柄 架空マイクロ先物・架空ミニ先物、
-// 乗数 10 / 100、2027-01 の日本時間）
+// AC-6・AC-7・AC-8・AC-12・AC-14 と例の表 #1〜#13・#18・#20・#21）。値はすべて架空（銘柄 架空マイクロ先物・架空ミニ先物、
+// 乗数 10 / 100、オプション 架空指数オプション 乗数 1,000、2026-12〜2027-01 の日本時間）
 import { describe, expect, it } from 'vitest';
-import type { InstrumentRecord } from '../../core/record';
+import { sqEndOf } from '../../core/contract-month';
+import { positionNetYen, positionPnlYen } from '../../core/option';
+import { type InstrumentRecord, type TradeRecord, toTradeInput } from '../../core/record';
 import { readFillCsv, readFillFile } from '../../ui/src/lib/fill-csv';
+import { isOptionName, optionOfName } from '../../ui/src/lib/fill-csv-derivatives';
 import { buildImport, type ImportModel } from '../../ui/src/lib/fill-import';
 import type { FillRow } from '../../ui/src/lib/fill-read';
+import { snapshotOf } from '../../ui/src/lib/record-form';
 import { account, defaultAccount } from './helpers/accounts';
 import {
   CSV_HEADERS,
@@ -271,27 +275,432 @@ describe('行の読み（R4）', () => {
     expect(c?.pnl).toBe(-1024);
     expect(c?.csv?.lot).toEqual({ day: null, price: 38000, fee: null });
   });
+});
 
-  it('PR-1 の間: オプションの行は取り込まない理由「オプションの約定」に行で数え、取引は取り込める', () => {
-    const opt = (kind: string, at: string, price: number): CsvFill => ({
-      at,
-      symbol: '架空ＯＰ27年01月限プット36,000円',
-      kind,
-      price,
+describe('オプションの行（AC-6・AC-7 の #10・例 #8〜#10）', () => {
+  /** 原資産の名前 架空指数ＯＰ（一覧の 架空指数オプション に当たる）・乗数 1,000 */
+  const OPT: InstrumentRecord = {
+    ...inst('i-op', '架空指数オプション', 1000),
+    productForm: 'option',
+  };
+  const buildOpt = (
+    texts: readonly string[],
+    over: Partial<Parameters<typeof buildImport>[0]> = {},
+  ) => build(texts, { instruments: [...INSTRUMENTS, OPT], ...over });
+  const P36 = '架空指数ＯＰ27年01月限プット36,000円';
+  const C40 = '架空指数ＯＰ27年01月限コール40,000円';
+  /** 範囲の終わりを 2027-01 の SQ の日（01/08）の 9 時より後にする先物の 1 件（01/12） */
+  const AFTER_SQ: readonly CsvFill[] = [
+    {
+      at: '2027/01/12 10:00',
+      symbol: MICRO_SYM,
+      kind: '新規買',
+      price: 38000,
       qty: 1,
-      lotDay: '2026/12/01',
-      lotPrice: 120,
-      pnl: -70_000,
+      fee: 11,
+      tax: 1,
+    },
+    {
+      at: '2027/01/12 14:30',
+      symbol: MICRO_SYM,
+      kind: '決済売',
+      price: 38100,
+      qty: 1,
+      fee: 11,
+      tax: 1,
+      lotDay: '2027/01/12',
+      lotPrice: 38000,
+      lotFee: 11,
+      lotTax: 1,
+      pnl: 976,
+    },
+  ];
+
+  it('名前の読み（R5）: いつも NFKC して原資産・限月 20NN-MM・P / C・行使価格（「,」を外す）。読めない欄は null・4 桁の年は読めない', () => {
+    expect(optionOfName(P36)).toEqual({
+      underlying: '架空指数OP',
+      expiry: '2027-01',
+      expiryYearInferred: false,
+      putCall: 'put',
+      strike: 36000,
     });
-    const text = csvText([
-      ...EX1,
-      opt('新規買', '2026/12/01 10:00', 120),
-      opt('決済売', '2026/12/04 10:00', 50),
+    expect(optionOfName('架空指数ＯＰ２７年０３月限コール４０，５００円')).toEqual({
+      underlying: '架空指数OP',
+      expiry: '2027-03',
+      expiryYearInferred: false,
+      putCall: 'call',
+      strike: 40500,
+    });
+    // 月が 1〜12 の外 → 限月なし・行使価格 0 → 行使価格なし・形に合わない → すべてなし
+    // 半角の数字と全角の「，」・半角カナ → 直して読む（原資産の書き方も全角の名前と同じ）
+    expect(optionOfName('架空指数ＯＰ27年01月限プット36，000円')).toEqual(optionOfName(P36));
+    expect(optionOfName('架空指数ＯＰ27年01月限ﾌﾟｯﾄ36,000円')).toEqual(optionOfName(P36));
+    expect(isOptionName('架空指数ＯＰ27年01月限ﾌﾟｯﾄ36,000円')).toBe(true);
+    // 4 桁の年は原資産を切らずに形に合わない（すべてなし = 読めない行）
+    expect(optionOfName('架空指数ＯＰ2027年01月限プット36,000円').underlying).toBeNull();
+    expect(optionOfName('架空指数ＯＰ2027年01月限プット36,000円').expiry).toBeNull();
+    expect(optionOfName('架空指数ＯＰ27年13月限プット36,000円').expiry).toBeNull();
+    expect(optionOfName('架空指数ＯＰ27年01月限プット0円').strike).toBeNull();
+    expect(optionOfName('架空指数ＯＰ プット')).toEqual({
+      underlying: null,
+      expiry: null,
+      expiryYearInferred: false,
+      putCall: null,
+      strike: null,
+    });
+    // 行の形: オプションの行（価格 0 を受ける）・1 件にまとめる鍵は持たない・決済の行は指す建玉を持つ
+    const [o, c] = rowsOf(
+      csvText([
+        { at: '2026/12/01 10:00', symbol: P36, kind: '新規買', price: 0, qty: 2 },
+        {
+          at: '2026/12/04 10:00',
+          symbol: P36,
+          kind: '決済売',
+          price: 50,
+          qty: 2,
+          lotDay: '2026/12/01',
+          lotPrice: 0,
+          pnl: 100_000,
+        },
+      ]),
+    );
+    expect(o?.form).toBe('option');
+    expect(o?.price).toBe(0);
+    expect(o?.option?.strike).toBe(36000);
+    expect(c?.csv?.bundle).toBeNull();
+    expect(c?.csv?.lot).toEqual({ day: '2026-12-01', price: 0, fee: 0 });
+  });
+
+  it('#8: 新規買 12/01 120 × 2 / 決済売 12/04 50 × 2 → ポジション 1 件・足 1 本「買い 2 · P 36,000 · 2027-01」・建値 120 → 50・明細の損益 −140,880・手数料 880・向きと原資産の価格なし', () => {
+    const m = buildOpt([
+      csvText([
+        {
+          at: '2026/12/01 10:00',
+          symbol: P36,
+          kind: '新規買',
+          price: 120,
+          qty: 2,
+          fee: 400,
+          tax: 40,
+        },
+        {
+          at: '2026/12/04 10:00',
+          symbol: P36,
+          kind: '決済売',
+          price: 50,
+          qty: 2,
+          fee: 400,
+          tax: 40,
+          lotDay: '2026/12/01',
+          lotPrice: 120,
+          lotFee: 400,
+          lotTax: 40,
+          pnl: -140_880,
+        },
+      ]),
     ]);
-    const m = build([text]);
+    expect(m.skipped).toEqual([]);
+    expect(m.candidates).toEqual([]);
+    expect(m.positions).toHaveLength(1);
+    const p = m.positions[0];
+    // (50 − 120) × 2 × 1,000 = −140,000、手数料 = 決済の 400 + 40 と 新規建の 400 + 40 = 880（新規の行の 440 は足さない）、
+    // 明細の損益 −140,880 = −140,000 − 880
+    expect(p?.body).toEqual({
+      status: 'closed',
+      source: 'statement',
+      pendingReview: true,
+      instrumentId: 'i-op',
+      lcBasis: 'chart',
+      stopOrderPlaced: 'unanswered',
+      entries: [{ quantity: 1, time: jst(2026, 12, 1, 10, 0) }],
+      exit: {
+        time: jst(2026, 12, 4, 10, 0),
+        orderType: 'unknown',
+        reason: 'other',
+        gapSlip: 'unanswered',
+      },
+      statementPnlYen: -140_880,
+      fees: [{ amountYen: 880 }],
+      legs: [
+        {
+          id: 'l1',
+          optionType: 'P',
+          contractMonth: '2027-01',
+          strike: 36000,
+          side: 'buy',
+          quantity: 2,
+          entry: { price: 120, time: jst(2026, 12, 1, 10, 0) },
+          exit: { price: 50, time: jst(2026, 12, 4, 10, 0), kind: 'closed' },
+        },
+      ],
+    });
+    expect(p?.body).not.toHaveProperty('side');
+    expect(p?.body.entries[0]).not.toHaveProperty('price');
+    expect(p?.body.exit).not.toHaveProperty('price');
+    expect(p?.view.name).toBe('架空指数オプション');
+    expect(m.needsZone).toBe(false);
+  });
+
+  it('#9: 新規売 01/04 30 × 1（手数料 50・消費税 5）・決済の行なし・範囲の終わりが SQ の日の 9 時より後 → 足 1 本 満期で消滅（決済値 0）・手数料 55', () => {
+    const m = buildOpt([
+      csvText([
+        { at: '2027/01/04 10:00', symbol: C40, kind: '新規売', price: 30, qty: 1, fee: 50, tax: 5 },
+        ...AFTER_SQ,
+      ]),
+    ]);
+    expect(m.skipped).toEqual([]);
+    expect(m.candidates).toHaveLength(1);
+    expect(m.positions).toHaveLength(1);
+    const p = m.positions[0];
+    expect(p?.body.legs).toEqual([
+      {
+        id: 'l1',
+        optionType: 'C',
+        contractMonth: '2027-01',
+        strike: 40000,
+        side: 'sell',
+        quantity: 1,
+        entry: { price: 30, time: jst(2027, 1, 4, 10, 0) },
+        exit: { price: 0, time: sqEndOf('2027-01'), kind: 'expired' },
+      },
+    ]);
+    expect(p?.body.exit.orderType).toBe('expiry');
+    expect(p?.body).not.toHaveProperty('statementPnlYen');
+    expect(p?.body.fees).toEqual([{ amountYen: 55 }]);
+    expect(p?.view.legs[0]?.expired).toBe(true);
+  });
+
+  it('#9 の範囲の終わりが SQ の日の 9 時より前 → 保有中のポジション 1 件', () => {
+    const m = buildOpt([
+      csvText([
+        { at: '2027/01/04 10:00', symbol: C40, kind: '新規売', price: 30, qty: 1, fee: 50, tax: 5 },
+      ]),
+    ]);
+    expect(m.positions).toEqual([]);
+    expect(skipOf(m)).toEqual({ optionHeld: 1 });
+  });
+
+  it('#10: 限月の月が 13 の行 → オプションの限月・P / C・行使価格が読めない行 1 行・ほかは取り込める', () => {
+    const m = buildOpt([
+      csvText([
+        ...EX1,
+        {
+          at: '2027/01/05 11:00',
+          symbol: '架空指数ＯＰ27年13月限プット36,000円',
+          kind: '新規買',
+          price: 120,
+          qty: 1,
+        },
+      ]),
+    ]);
     expect(m.candidates).toHaveLength(1);
     expect(m.positions).toEqual([]);
-    expect(skipOf(m)).toEqual({ optionCsv: 2 });
+    expect(skipOf(m)).toEqual({ optionUnreadable: 1 });
+  });
+
+  it('建玉の指定で足を組む: 決済の行の新規建単価の新規に当てる（FIFO でない）・決済した足 + 満期の足の手数料と損益（#392 の B1）', () => {
+    const m = buildOpt([
+      csvText([
+        {
+          at: '2026/12/01 10:00',
+          symbol: P36,
+          kind: '新規買',
+          price: 100,
+          qty: 1,
+          fee: 200,
+          tax: 20,
+        },
+        {
+          at: '2026/12/02 10:00',
+          symbol: P36,
+          kind: '新規買',
+          price: 110,
+          qty: 1,
+          fee: 200,
+          tax: 20,
+        },
+        {
+          at: '2026/12/04 10:00',
+          symbol: P36,
+          kind: '決済売',
+          price: 50,
+          qty: 1,
+          fee: 200,
+          tax: 20,
+          lotDay: '2026/12/02',
+          lotPrice: 110,
+          lotFee: 200,
+          lotTax: 20,
+          pnl: -60_440,
+        },
+        ...AFTER_SQ,
+      ]),
+    ]);
+    expect(m.skipped).toEqual([]);
+    expect(m.positions).toHaveLength(1);
+    const legs = m.positions[0]?.body.legs ?? [];
+    // 12/01 の 100 の新規は決済されず満期で消滅（決済値 0）、12/02 の 110 の新規が 12/04 に 50 で決済
+    expect(legs.map((l) => [l.entry.price, l.exit.price, l.exit.kind])).toEqual([
+      [100, 0, 'expired'],
+      [110, 50, 'closed'],
+    ]);
+    // 明細の損益があるので手数料は決済した足の分だけ = 決済の行 220 + 新規建 220 = 440（満期の足の新規の行の 220 も、12/02 の
+    // 新規の行の 220 も入れない。設計書 4.7）。明細の損益 −60,440 = (50 − 110) × 1 × 1,000 − 440
+    const p = m.positions[0];
+    expect(p?.body.fees).toEqual([{ amountYen: 440 }]);
+    expect(p?.body.statementPnlYen).toBe(-60_440);
+    // 手数料を除いた損益（判定・R。core/option.ts の positionNetYen = 明細の損益 + 手数料 + 満期の足の導出の損益）
+    //   = −60,440 + 440 + (0 − 100) × 1 × 1,000 = −160,000 = 手数料前の実際の損益 (50 − 110) × 1,000 + (0 − 100) × 1,000
+    const fees = p?.body.fees.reduce((a, f) => a + f.amountYen, 0) ?? Number.NaN;
+    expect((p?.body.statementPnlYen ?? Number.NaN) + fees + (0 - 100) * 1 * 1000).toBe(-160_000);
+    // 表示の損益（positionPnlYen = 明細の損益 + 満期の足の導出の損益）= −60,440 − 100,000 = −160,440
+    // （満期の足の新規の手数料 220 は損益に入らない。満期だけのポジションと同じ扱い）
+    expect(p?.view.pnl).toBe(-160_440);
+    // 取り込みが作る本文を core の式そのものに通しても手計算と同じ（レビュー R4）。振り返り待ちの印を外し、答えの欄は中立の値
+    // （core/pending-facts.ts の factInputOf と同じ形。判定・R の道に渡すときは答えの後の値だが、損益の式は答えを読まない）
+    if (!p) throw new Error('ポジションが無い');
+    const { pendingReview: _p, ...rest } = p.body as typeof p.body & { pendingReview?: true };
+    const input = toTradeInput({
+      record: {
+        ...rest,
+        lcDecidedBeforeEntry: false,
+        lcMove: { kind: 'none' },
+        timeframeChange: 'none',
+      } as unknown as TradeRecord,
+      snapshot: snapshotOf({ instruments: [...INSTRUMENTS, OPT], accounts: ACC }, OPT, 'default'),
+    });
+    expect(positionNetYen(input)).toBe(-60_440 + 440 + (0 - 100) * 1 * 1000);
+    expect(positionNetYen(input)).toBe(-160_000);
+    expect(positionPnlYen(input)).toBe(-60_440 + (0 - 100) * 1 * 1000);
+    expect(positionPnlYen(input)).toBe(p.view.pnl);
+  });
+
+  it('満期の足だけのポジション（明細の損益なし）は、満期の足の新規の行の手数料を入れる（#9 と同じ）', () => {
+    const m = buildOpt([
+      csvText([
+        {
+          at: '2027/01/04 10:00',
+          symbol: P36,
+          kind: '新規買',
+          price: 100,
+          qty: 1,
+          fee: 200,
+          tax: 20,
+        },
+        ...AFTER_SQ,
+      ]),
+    ]);
+    expect(m.positions[0]?.body).not.toHaveProperty('statementPnlYen');
+    expect(m.positions[0]?.body.fees).toEqual([{ amountYen: 220 }]);
+  });
+
+  it('#5 のオプション版: 同じ約定番号・同じ時刻の決済の行が建玉ごとに 2 行 → 1 件にまとめず足 2 本（R7）', () => {
+    const close = (lotDay: string, lotPrice: number, pnl: number): CsvFill => ({
+      no: '300000009',
+      at: '2026/12/04 10:00',
+      symbol: P36,
+      kind: '決済売',
+      price: 50,
+      qty: 1,
+      fee: 200,
+      tax: 20,
+      lotDay,
+      lotPrice,
+      lotFee: 200,
+      lotTax: 20,
+      pnl,
+    });
+    const m = buildOpt([
+      csvText([
+        {
+          at: '2026/12/01 10:00',
+          symbol: P36,
+          kind: '新規買',
+          price: 100,
+          qty: 1,
+          fee: 200,
+          tax: 20,
+        },
+        {
+          at: '2026/12/02 10:00',
+          symbol: P36,
+          kind: '新規買',
+          price: 110,
+          qty: 1,
+          fee: 200,
+          tax: 20,
+        },
+        close('2026/12/01', 100, -50_440),
+        close('2026/12/02', 110, -60_440),
+      ]),
+    ]);
+    expect(m.skipped).toEqual([]);
+    expect(m.positions).toHaveLength(1);
+    const p = m.positions[0];
+    expect(p?.body.legs?.map((l) => [l.entry.price, l.quantity, l.exit.price])).toEqual([
+      [100, 1, 50],
+      [110, 1, 50],
+    ]);
+    // 明細の損益 = 2 行の決済損益の和、手数料 = 決済の行 2 つ + 新規建 2 つ = 880
+    expect(p?.body.statementPnlYen).toBe(-110_880);
+    expect(p?.body.fees).toEqual([{ amountYen: 880 }]);
+  });
+
+  it('決済の行の新規建単価に当たる新規が無い → ポジションの期間に入らなければ 新規の約定が見つからない決済 1 件', () => {
+    const m = buildOpt([
+      csvText([
+        ...EX1,
+        {
+          at: '2026/12/04 10:00',
+          symbol: P36,
+          kind: '決済売',
+          price: 50,
+          qty: 1,
+          lotDay: '2026/12/01',
+          lotPrice: 120,
+          pnl: -70_000,
+        },
+      ]),
+    ]);
+    expect(m.candidates).toHaveLength(1);
+    expect(m.positions).toEqual([]);
+    expect(skipOf(m)).toEqual({ orphanClose: 1 });
+  });
+
+  it('同じ CSV を 2 つ選んでもポジションは 1 件・保存の後はポジションも記録済み', () => {
+    const text = csvText([
+      {
+        at: '2026/12/01 10:00',
+        symbol: P36,
+        kind: '新規買',
+        price: 120,
+        qty: 2,
+        fee: 400,
+        tax: 40,
+      },
+      {
+        at: '2026/12/04 10:00',
+        symbol: P36,
+        kind: '決済売',
+        price: 50,
+        qty: 2,
+        fee: 400,
+        tax: 40,
+        lotDay: '2026/12/01',
+        lotPrice: 120,
+        lotFee: 400,
+        lotTax: 40,
+        pnl: -140_880,
+      },
+    ]);
+    const twice = buildOpt([text, text]);
+    expect(twice.positions).toHaveLength(1);
+    const body = twice.positions[0]?.body;
+    const again = buildOpt([text], {
+      saved: [{ record: body } as unknown as Parameters<typeof buildImport>[0]['saved'][number]],
+    });
+    expect(again.positions).toEqual([]);
+    expect(skipOf(again)).toEqual({ recorded: 1 });
   });
 });
 

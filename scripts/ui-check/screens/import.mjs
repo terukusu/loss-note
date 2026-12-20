@@ -8,8 +8,8 @@ import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../f
  * 口座 3 つ・タイムゾーンの選択なし）→ 0 件で押せない → 一部の保存の失敗と ［もう一度］ → 保存の後。幅 360 / 390・横 844×390・
  * 広い 1440×900 × ダーク / ライトで横スクロール 0・当たり 44px 未満 0・はみ出し 0・主のボタンが窓の中・ページのエラー 0・
  * AI の読み取りの要求 0 本。--shots は撮る（import-*）。
- * オプションの CSV の行（IM5）: #392 の PR-1 の間は取り込まない理由「オプションの約定」に行で数える（ポジションの行・足のシートの
- * 検査は PR-2 で CSV のオプションの行から戻す）。
+ * オプションのポジション（#377・C109・#392。IM5）: 先物とオプションの混ざった CSV 2 つ → ポジションの行「足 N」・足のシート・
+ * ［分ける］ / ［元に戻す］ / ［次のポジションをここに入れる］ → ［取り込む］ 1 回で確認の件数を保存。
  * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空指数QRV）。値はすべて架空
  */
 export const id = 'import';
@@ -107,23 +107,39 @@ const pairs = (n, start) =>
       row('決済売', h + 1, exit, 2, { lot: { h, price: 100 }, pnl: (exit - 100) * 2 * 10 - 24 }),
     ];
   }).flat();
-/** オプションの約定の行（PR-1 の間は取り込まない理由「オプションの約定」。原資産 架空指数QRV・限月 27年01月・プット） */
-const optRow = (kind, h, price, strike) =>
-  row(kind, h, price, 1, {
-    symbol: `架空指数QRV27年01月限プット${strike.toLocaleString('en-US')}円`,
-    ...(kind.startsWith('決済') ? { lot: { h: 10, price: 120 }, pnl: -70000 } : {}),
-  });
+/** オプションの約定の行（#392 の PR-2。原資産 架空指数QRV・限月 27年01月。pc = プット / コール。決済の行は over.lot に新規の時と価格） */
+const optName = (strike, pc = 'プット', month = '01') =>
+  `架空指数QRV27年${month}月限${pc}${strike.toLocaleString('en-US')}円`;
+const optRow = (kind, h, price, qty, strike, over = {}) =>
+  row(kind, h, price, qty, { ...over, symbol: optName(strike, over.pc, over.month) });
+/** 2 ファイル: 1 つ目 = 先物 2 件とポジション（足 3 本: P36000 売り・P35000 買い・C38000 売りの調整）、2 つ目 = 後のポジション（足 2 本） */
+const FILES_OPT = () => [
+  csv('mixed.csv', [
+    ...pairs(2, 0),
+    optRow('新規売', 10, 120, 2, 36000),
+    optRow('新規買', 10, 60, 2, 35000),
+    optRow('新規売', 34, 80, 1, 38000, { pc: 'コール' }),
+    optRow('決済買', 82, 50, 2, 36000, { lot: { h: 10, price: 120 }, pnl: 140000 }),
+    optRow('決済売', 82, 20, 2, 35000, { lot: { h: 10, price: 60 }, pnl: -80000 }),
+    optRow('決済買', 82, 30, 1, 38000, { pc: 'コール', lot: { h: 34, price: 80 }, pnl: 50000 }),
+  ]),
+  csv('later.csv', [
+    optRow('新規売', 106, 90, 1, 35500),
+    optRow('新規買', 106, 40, 1, 34500),
+    optRow('決済買', 130, 30, 1, 35500, { lot: { h: 106, price: 90 }, pnl: 60000 }),
+    optRow('決済売', 130, 10, 1, 34500, { lot: { h: 106, price: 40 }, pnl: -30000 }),
+  ]),
+];
 /**
- * 25 件（3 ファイル）+ 取り込まない理由 5 種類（保有中・新規の約定が見つからない決済・新規か決済か読めない行・オプションの約定・
- * 一覧に無い銘柄）+ 読めなかったファイル 1 件（画像）
+ * 25 件（3 ファイル）+ 取り込まない理由 5 種類（保有中・新規の約定が見つからない決済・新規か決済か読めない行・オプションの限月・
+ * P / C・行使価格が読めない行・一覧に無い銘柄）+ 読めなかったファイル 1 件（画像）
  */
 const FILES_25 = () => [
   csv('fills-1.csv', pairs(13, 0)),
   csv('fills-2.csv', pairs(11, 26)),
   csv('fills-3.csv', [
     ...pairs(1, 70),
-    optRow('新規買', 10, 120, 36000),
-    optRow('決済売', 60, 50, 36000),
+    optRow('新規買', 10, 120, 1, 36000, { month: '13' }),
     row('現引', 61, 101, 1),
     row('新規買', 62, 50, 1, { symbol: '架空先物Z27年03月限' }),
     row('決済売', 63, 51, 1, { symbol: '架空先物Z27年03月限', lot: { h: 62, price: 50 } }),
@@ -261,7 +277,7 @@ export async function flows(kit) {
           const reasons = (await p.locator('dialog#import-skip-sheet').textContent()) ?? '';
           for (const want of [
             '対応していない形式のファイル（chart.png）',
-            'オプションの約定',
+            'オプションの限月・P / C・行使価格が読めない行',
             '新規か決済か読めない行',
           ])
             if (!reasons.includes(want)) throw new Error(`${tag}: 理由に「${want}」が無い`);
@@ -345,7 +361,7 @@ export async function flows(kit) {
           await shot(p, 'import-saved-failed', w, h, theme);
           await p.getByRole('button', { name: 'もう一度' }).click();
           await p
-            .locator('#import-saved-title', { hasText: /3\s*件を振り返り待ちで保存しました/ })
+            .locator('#import-saved-title', { hasText: /3\s*件を振り返り待ちに保存しました/ })
             .waitFor({ timeout: 20000 });
           expectEq(
             fake.trades.filter((t) => t.record.pendingReview === true).length,
@@ -366,8 +382,8 @@ export async function flows(kit) {
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一部の失敗・［もう一度］・保存の後 → 1 件の画面）`;
   });
 
-  // IM5（#392 の PR-1）: 先物とオプションの混ざった CSV → 先物の取引 2 件と、オプションの約定の行を取り込まない理由
-  // 「オプションの約定 6 行」（PR-2 でポジションの行・足のシート・分ける / 入れる の検査を CSV のオプションの行から戻す）
+  // IM5（#377 の AC-14・AC-15・#392 の KEEP-1）: 先物とオプションの混ざった CSV 2 つ → 取引 2 件 + ポジション 2 件。ポジションの行・
+  // 足のシート・分ける・入れる を測って撮り、［取り込む］ 1 回で確認の件数を振り返り待ちで保存（ポジションの本文は向き・原資産の価格なし）
   await check('IM5', async () => {
     const seen = [];
     for (const [w, h] of SIZES)
@@ -378,40 +394,111 @@ export async function flows(kit) {
           fake.instruments.push(FAKE_OPT_QRV);
           await p.goto(`${base}/record/import`);
           await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
-          await pickFiles(p, [
-            csv('mixed.csv', [
-              ...pairs(2, 0),
-              optRow('新規売', 10, 120, 36000),
-              optRow('新規買', 10, 60, 35000),
-              optRow('新規売', 34, 80, 38000),
-              optRow('決済買', 82, 50, 36000),
-              optRow('決済売', 82, 20, 35000),
-              optRow('決済買', 82, 30, 38000),
-            ]),
-          ]);
+          await pickFiles(p, FILES_OPT());
           await p.locator(SUBMIT).waitFor({ timeout: 20000 });
           expectEq(
             ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
-            '取り込む（2 件）',
+            '取り込む（4 件）',
             `${tag} 主のボタン`,
           );
-          expectEq(await p.locator('.fimport__legs').count(), 0, `${tag} 足のボタンなし`);
-          await p.locator('#import-skip').click();
-          const sheet = p.locator('dialog#import-skip-sheet[open]');
+          expectEq(await p.locator('.fimport__legs').count(), 2, `${tag} 足のボタン`);
+          expectEq(await p.locator('#import-skip').count(), 0, `${tag} 取り込まないものなし`);
+          const heads = await p.locator('.fimport__name').allTextContents();
+          if (!heads.some((x) => x.includes(FAKE_OPT_QRV.name)))
+            throw new Error(`${tag}: ポジションの行の名前（${heads.join(' / ')}）`);
+          await look(p, `${tag} ポジションの行`, w, seen);
+          await buttonInWindow(p, tag);
+          await shot(p, 'import-positions', w, h, theme);
+          // 足のシート（足 3 本）→ 3 本目を別のポジションにする → 帯の ［次のポジションをここに入れる］
+          await p.locator('.fimport__legs').first().click();
+          const sheet = p.locator('dialog#import-legs-sheet[open]');
           await sheet.waitFor({ timeout: 10000 });
-          const t = ((await sheet.textContent()) ?? '').replace(/\s+/g, ' ');
-          if (!/オプションの約定\s*6 行/.test(t))
-            throw new Error(`${tag}: 取り込まない理由にオプションの約定 6 行が無い（${t}）`);
-          await look(p, `${tag} オプションの約定`, w, seen);
-          await shot(p, 'import-option-rows', w, h, theme);
+          expectEq(await sheet.locator('.fimport__leg').count(), 3, `${tag} 足の行`);
+          await look(p, `${tag} 足のシート`, w, seen);
+          await shot(p, 'import-legs', w, h, theme);
+          // 先頭の足には ［分ける］ を出さない
+          expectEq(
+            await sheet.getByRole('button', { name: /別のポジションに分ける/ }).count(),
+            2,
+            `${tag} ［分ける］ の数`,
+          );
+          const splitC = sheet.getByRole('button', { name: /C 38,000 .*別のポジションに分ける/ });
+          await splitC.click();
+          await sheet.locator('.fimport__legactions').waitFor({ timeout: 10000 });
+          expectEq(await sheet.locator('.fimport__leg').count(), 2, `${tag} 分けた後の足の行`);
+          // 押した足だけを分け、知らせの 1 行と ［元に戻す］。押したボタンが消えてもフォーカスは見出しへ
+          expectEq(
+            ((await sheet.locator('[role="status"]').textContent()) ?? '').trim(),
+            '足 1 本を別のポジションにしました',
+            `${tag} 分けた後の知らせ`,
+          );
+          const focusedTitle = () =>
+            p.waitForFunction(
+              () => document.activeElement?.id === 'import-legs-sheet-title',
+              null,
+              { timeout: 5000 },
+            );
+          await focusedTitle();
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            '取り込む（5 件）',
+            `${tag} 分けた後の主のボタン`,
+          );
+          await look(p, `${tag} 分けた後の足のシート`, w, seen);
+          await shot(p, 'import-legs-split', w, h, theme);
+          // ［元に戻す］ → 足 3 本に戻り、フォーカスは見出し。もう一度分けてから入れる
+          await sheet.getByRole('button', { name: '元に戻す' }).click();
+          await p.waitForFunction(
+            () =>
+              document.querySelectorAll('dialog#import-legs-sheet[open] .fimport__leg').length ===
+              3,
+            null,
+            { timeout: 10000 },
+          );
+          await focusedTitle();
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            '取り込む（4 件）',
+            `${tag} 元に戻した後の主のボタン`,
+          );
+          await splitC.click();
+          await sheet.locator('.fimport__legactions').waitFor({ timeout: 10000 });
+          await sheet.getByRole('button', { name: /次のポジションをここに入れる/ }).click();
+          await p.waitForFunction(
+            () =>
+              document.querySelectorAll('dialog#import-legs-sheet[open] .fimport__leg').length ===
+              3,
+            null,
+            { timeout: 10000 },
+          );
+          await focusedTitle();
           await p.keyboard.press('Escape');
           await sheet.waitFor({ state: 'detached', timeout: 10000 });
+          await p.locator(SUBMIT).click();
+          await p
+            .locator('#import-saved-title', { hasText: /4\s*件を振り返り待ちに保存しました/ })
+            .waitFor({ timeout: 20000 });
+          const saved = fake.trades.filter((t) => t.record.pendingReview === true);
+          expectEq(saved.length, 4, `${tag} 保存した数`);
+          const legs = saved.filter((t) => Array.isArray(t.record.legs));
+          expectEq(
+            legs
+              .map((t) => t.record.legs.length)
+              .sort()
+              .join(','),
+            '2,3',
+            `${tag} 足の本数`,
+          );
+          for (const t of legs) {
+            if ('side' in t.record || 'price' in t.record.entries[0] || 'price' in t.record.exit)
+              throw new Error(`${tag}: ポジションの本文に向き・原資産の価格がある`);
+          }
           expectEq(fake.fillReadCount, 0, `${tag} AI の読み取りの要求`);
           expectEq(errors.length, 0, `${tag} ページのエラー`);
         } finally {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（オプションの約定の行は取り込まない理由に 6 行・先物の取引 2 件）`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（ポジションの行・足のシート・分けた後の帯）と ［取り込む］ 1 回で 4 件（足 3・2 本・向きと原資産の価格なし）`;
   });
 }

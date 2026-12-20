@@ -2,7 +2,8 @@
 // 値・名前はすべて架空（円の口座・乗数 1）。buildImport（ui/src/lib/fill-import.ts）が組む本文をそのまま書き、API のテスト
 // （api/tests/test_fill_import_fixture.py）が本物の API に通す（201・読み戻すと振り返り待ち・出どころ「明細」・答えの欄なし・
 // 範囲の一覧・ほかの利用者の銘柄 / 口座は 400）。オプションのポジション（#377・C109）の本文は options（向き・原資産の価格なし）。
-// 約定の履歴の CSV（#392）から組む本文は csv（例 #1・#2・#5 の形。手数料は決済の行の 4 つ・建玉ごとの行を 1 件にまとめる）。
+// 約定の履歴の CSV（#392）から組む本文は csv（例 #1・#2・#5 の形。手数料は決済の行の 4 つ・建玉ごとの行を 1 件にまとめる）と
+// csvOptions（例 #8・#9 の形のオプションのポジション。建玉の指定で足に組む・満期で消えた足の手数料は新規の行の分）。
 // 本文の形が変わったら `UPDATE_FIXTURES=1 npx vitest run tests/ui/fill-import-fixture.test.ts` で書き直し、
 // `npx biome format --write tests/fixtures/records/fill-import.json` で整える
 import { describe, expect, it } from 'vitest';
@@ -126,6 +127,62 @@ function csvBodies(rows: readonly CsvFill[]) {
   }));
 }
 
+/** 約定の履歴の CSV のオプションの行 → ポジションの本文（#392 の PR-2。銘柄 XYZオプション = 乗数 1,000） */
+function csvPositionBodies(rows: readonly CsvFill[]) {
+  const read = readFillCsv(csvText(rows));
+  if (read.kind !== 'fills') throw new Error('CSV');
+  const m = buildImport({
+    images: [{ rows: read.rows }],
+    zone: 'jst',
+    instruments: OPT_INSTRUMENTS,
+    accounts: [defaultAccount(1_000_000)],
+    accountId: 'default',
+    saved: [],
+  });
+  expect(m.skipped).toEqual([]);
+  return m.positions.map((c) => ({
+    ...c.body,
+    instrumentId: IID[c.body.instrumentId] ?? c.body.instrumentId,
+  }));
+}
+
+const XYZ_P = 'XYZＯＰ27年01月限プット36,000円';
+const XYZ_C = 'XYZＯＰ27年01月限コール40,000円';
+/** 例 #8（決済した足 1 本・手数料 880）と #9（満期で消えた売り・手数料 55。範囲の終わりは 01/12 の先物の行） */
+const CSV_OPTION_ROWS: readonly CsvFill[] = [
+  { at: '2026/12/01 10:00', symbol: XYZ_P, kind: '新規買', price: 120, qty: 2, fee: 400, tax: 40 },
+  {
+    at: '2026/12/04 10:00',
+    symbol: XYZ_P,
+    kind: '決済売',
+    price: 50,
+    qty: 2,
+    fee: 400,
+    tax: 40,
+    lotDay: '2026/12/01',
+    lotPrice: 120,
+    lotFee: 400,
+    lotTax: 40,
+    pnl: -140_880,
+  },
+  { at: '2027/01/04 10:00', symbol: XYZ_C, kind: '新規売', price: 30, qty: 1, fee: 50, tax: 5 },
+  { at: '2027/01/12 10:00', symbol: '先物A', kind: '新規買', price: 380, qty: 1, fee: 11, tax: 1 },
+  {
+    at: '2027/01/12 14:30',
+    symbol: '先物A',
+    kind: '決済売',
+    price: 381,
+    qty: 1,
+    fee: 11,
+    tax: 1,
+    lotDay: '2027/01/12',
+    lotPrice: 380,
+    lotFee: 11,
+    lotTax: 1,
+    pnl: -23,
+  },
+];
+
 const csvClose = (
   o: Pick<CsvFill, 'at' | 'symbol' | 'kind' | 'price' | 'qty' | 'lotDay' | 'lotPrice' | 'pnl'> &
     Partial<CsvFill>,
@@ -201,6 +258,8 @@ function build() {
     e25: bodies(E1, true),
     // #392: 約定の履歴の CSV（例 #1・#2・#5 の形）
     csv: csvBodies(CSV_ROWS),
+    // #392 の PR-2: 約定の履歴の CSV のオプションの行（例 #8・#9 の形）
+    csvOptions: csvPositionBodies(CSV_OPTION_ROWS),
     // #377: オプションのポジション（振り返り待ち・向きと原資産の価格なし）
     options: [
       ...positionBodies(OPT_E1),
@@ -258,6 +317,21 @@ describe('fill-import.json（#364）', () => {
       expect(b.pendingReview).toBe(true);
       expect(b.source).toBe('statement');
       expect(b.exit.orderType).toBe('unknown');
+      for (const k of ANSWER_KEYS) expect(b).not.toHaveProperty(k);
+    }
+    // #392 の PR-2: CSV のオプションのポジション 2 件（決済した足・満期で消えた足）。向きと原資産の価格なし
+    expect(
+      built.csvOptions.map((b) => [b.legs?.map((l) => l.exit.kind), b.exit.orderType, b.fees]),
+    ).toEqual([
+      [['closed'], 'unknown', [{ amountYen: 880 }]],
+      [['expired'], 'expiry', [{ amountYen: 55 }]],
+    ]);
+    expect(built.csvOptions[0]?.statementPnlYen).toBe(-140_880);
+    for (const b of built.csvOptions) {
+      expect(b.pendingReview).toBe(true);
+      expect(b).not.toHaveProperty('side');
+      expect(b.entries[0]).not.toHaveProperty('price');
+      expect(b.exit).not.toHaveProperty('price');
       for (const k of ANSWER_KEYS) expect(b).not.toHaveProperty(k);
     }
     const json = `${JSON.stringify(built, null, 2)}\n`;

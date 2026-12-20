@@ -7,6 +7,11 @@
 // - 最後に残りが 0 より大きい新規は held（範囲の終わりで保有中）
 // - 手数料: エントリーの手数料 = 新規の手数料 × 当てた数量 ÷ 新規の数量（その新規の最後の当ては残りの額 = 合計を保つ）。
 //   取引の手数料 = 決済の手数料 + エントリーの手数料の和。どれか 1 つでも読めない（null）なら取引の手数料は null（読めた分だけの和で少なく入れない）。丸めない
+// - 建玉の指定（Issue #392・C107 の FIFO の例外）: 決済の行が「どの新規の建玉を決済したか」（lot = 新規建日・新規建単価・
+//   新規建手数料）を持つときは、同じ列の残りのある新規のうち、取引日（day）= 新規建日かつ価格が誤差の内で新規建単価に等しいもの
+//   （並びの順 = 古い順。決済の分より後の新規はまだ列に無い）だけから当てる。足りなければ行ごと orphans（新規は減らさない）。
+//   新規建日・新規建単価のどちらかが読めなければ orphans。エントリーの手数料 = 新規建手数料 × 当てた数量 ÷ 決済の数量
+//   （その決済の最後のエントリーは残りの額。新規建手数料が読めなければ null）。lot の無い決済は FIFO のまま
 // - 重なりの除き方（dedupeFills）: 鍵ごとの行の数 = 画像ごとの数の最大（違う画像の同じ行は 1 行・同じ画像の 2 行は 2 行）
 // 時刻・乱数・DOM・通信を持たない。
 import { TOL } from './numeric';
@@ -31,6 +36,19 @@ export interface Fill {
   readonly orderType: ExitOrderType;
   /** 並びの補い: [選んだ画像の順, 画像の中の上からの順] */
   readonly order: readonly [number, number];
+  /** 新規の行の取引日（YYYY-MM-DD。建玉の指定で当てるときに見る。#392） */
+  readonly day?: string;
+  /** 決済の行が指す建玉（#392。無ければ FIFO） */
+  readonly lot?: FillLot;
+}
+
+/** 決済の行が指す新規の建玉（約定の履歴の CSV の 新規建日・新規建単価・新規建手数料 + 新規建消費税。#392） */
+export interface FillLot {
+  /** 新規建日（YYYY-MM-DD = 新規の行の取引日。読めなければ null） */
+  readonly day: string | null;
+  readonly price: number | null;
+  /** この決済の行の新規の分の手数料（読めなければ null） */
+  readonly fee: number | null;
 }
 
 export interface MatchedEntry {
@@ -108,6 +126,12 @@ export function matchFills(fills: readonly Fill[]): MatchResult {
       opens.push(o);
       continue;
     }
+    if (f.lot !== undefined) {
+      const trade = matchLot(f, f.lot, q);
+      if (trade === null) orphans.push(f);
+      else trades.push({ at: f, trade });
+      continue;
+    }
     const available = round15(q.reduce((s, o) => s + o.remaining, 0));
     if (available < f.quantity - tolOf(f.quantity)) {
       orphans.push(f);
@@ -152,6 +176,47 @@ export function matchFills(fills: readonly Fill[]): MatchResult {
       .map((o) => ({ ref: o.fill.ref, remaining: o.remaining })),
     orphans: orphans.map((f) => f.ref),
   };
+}
+
+/** 価格が誤差の内で等しいか */
+const samePrice = (a: number, b: number) => Math.abs(a - b) <= TOL * Math.max(1, Math.abs(b));
+
+/**
+ * 建玉の指定のある決済の行を当てる（#392）。当てる新規は取引日 = 新規建日・価格 = 新規建単価の残りのある新規（列の順 = 古い順）。
+ * 足りない・指定が読めなければ null（新規は減らさない）。当てた新規は残りを減らし、0 になったら列から外す
+ */
+function matchLot(f: Fill, lot: FillLot, q: Open[]): MatchedTrade | null {
+  const { day, price } = lot;
+  if (day === null || price === null) return null;
+  const hits = q.filter(
+    (o) => o.fill.day === day && o.fill.price !== null && samePrice(o.fill.price, price),
+  );
+  const available = round15(hits.reduce((s, o) => s + o.remaining, 0));
+  if (available < f.quantity - tolOf(f.quantity)) return null;
+  let need = f.quantity;
+  const taken: { o: Open; take: number }[] = [];
+  for (const o of hits) {
+    if (need <= tolOf(f.quantity)) break;
+    const take = Math.min(o.remaining, need);
+    taken.push({ o, take });
+    need = round15(need - take);
+  }
+  let feeLeft = lot.fee;
+  const entries: MatchedEntry[] = taken.map(({ o, take }, i) => {
+    let fee: number | null = null;
+    if (lot.fee !== null && feeLeft !== null) {
+      fee = i === taken.length - 1 ? feeLeft : (lot.fee * take) / f.quantity;
+      feeLeft -= fee;
+      o.allocated += fee;
+    }
+    const left = round15(o.remaining - take);
+    o.remaining = left <= tolOf(o.fill.quantity) ? 0 : left;
+    return { ref: o.fill.ref, quantity: take, fee };
+  });
+  for (let i = q.length - 1; i >= 0; i--) if ((q[i] as Open).remaining === 0) q.splice(i, 1);
+  const parts = [f.fee, ...entries.map((e) => e.fee)];
+  const fee = parts.some((x) => x === null) ? null : (parts as number[]).reduce((s, x) => s + x, 0);
+  return { key: f.key, side: f.side, close: f.ref, entries, quantity: f.quantity, fee };
 }
 
 /**

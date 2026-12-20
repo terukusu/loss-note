@@ -13,11 +13,8 @@ import { READ_MSG } from './statement-fill';
 /** 同時に送る読み取りの本数（#299。上げるのは本番のメモリ・CPU を測ってから） */
 export const BATCH_PARALLEL = 2;
 
-/**
- * 行の種類: 明細 / チャート / チャートでないと分かり、1 枚目が明細として読めるのを待っている（判定中…）/ 約定の履歴（一括の
- * 取り込み。#364）
- */
-export type BatchKind = 'statement' | 'chart' | 'judging' | 'fills';
+/** 行の種類: 明細 / チャート / チャートでないと分かり、1 枚目が明細として読めるのを待っている（判定中…） */
+export type BatchKind = 'statement' | 'chart' | 'judging';
 
 /** 行の段階: 待っている / 読み取り中 / 読めた / 読めなかった / 送っていない（キャンセル・上限・ログイン切れで止めた） */
 export type BatchPhase = 'waiting' | 'reading' | 'done' | 'failed' | 'skipped';
@@ -33,9 +30,9 @@ export interface BatchRow {
 export interface BatchState {
   /**
    * pick = 1 段目でまとめて選んだ・［スクショを変更］（明細とチャート）/ legs = ［明細を追加］・［明細から追加］（足だけ）/
-   * charts = チャートの枠の選び直し・追加（チャートだけ。#301）/ import = 約定の履歴の一括の取り込み（#364）
+   * charts = チャートの枠の選び直し・追加（チャートだけ。#301）
    */
-  readonly source: 'pick' | 'legs' | 'charts' | 'import';
+  readonly source: 'pick' | 'legs' | 'charts';
   /** 送り始める前に、ほかの読み取りが終わるのを待っている（シートの先頭の 1 行。#301 の再レビュー R2） */
   readonly wait?: BatchWait;
   readonly rows: readonly BatchRow[];
@@ -60,7 +57,6 @@ export const BATCH_KIND_NAME: Readonly<Record<BatchKind, string>> = {
   statement: '明細',
   chart: 'チャート',
   judging: '判定中…',
-  fills: '約定の履歴',
 };
 
 /** 行の結果の短い文 */
@@ -70,7 +66,6 @@ export const BATCH_RESULT = {
   skipped: '送っていません',
   notStatement: '明細として読めません',
   notChart: 'チャートではありません',
-  notFills: '約定の履歴として読めません',
   noTimeframe: '時間足なし',
   failed: '読み取れませんでした',
   notImage: '画像を読み込めません',
@@ -79,11 +74,6 @@ export const BATCH_RESULT = {
   auth: 'ログインが切れました',
   noLegs: '足に入れる行がありません',
 } as const;
-
-/** 約定の履歴の 1 枚が読めたときの行の短い文（「12 行」。#364） */
-export function fillsDoneText(rows: number): string {
-  return `${rows} 行`;
-}
 
 /** 読んでいる間の保存の帯の文（シートの後ろ。まだ何も反映していない） */
 export const BATCH_SAVE_NOTICE = 'スクショを読み取っています';

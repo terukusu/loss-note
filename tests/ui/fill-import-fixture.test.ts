@@ -2,12 +2,15 @@
 // 値・名前はすべて架空（円の口座・乗数 1）。buildImport（ui/src/lib/fill-import.ts）が組む本文をそのまま書き、API のテスト
 // （api/tests/test_fill_import_fixture.py）が本物の API に通す（201・読み戻すと振り返り待ち・出どころ「明細」・答えの欄なし・
 // 範囲の一覧・ほかの利用者の銘柄 / 口座は 400）。オプションのポジション（#377・C109）の本文は options（向き・原資産の価格なし）。
+// 約定の履歴の CSV（#392）から組む本文は csv（例 #1・#2・#5 の形。手数料は決済の行の 4 つ・建玉ごとの行を 1 件にまとめる）。
 // 本文の形が変わったら `UPDATE_FIXTURES=1 npx vitest run tests/ui/fill-import-fixture.test.ts` で書き直し、
 // `npx biome format --write tests/fixtures/records/fill-import.json` で整える
 import { describe, expect, it } from 'vitest';
 import { ANSWER_KEYS, type InstrumentBody } from '../../core/record';
+import { readFillCsv } from '../../ui/src/lib/fill-csv';
 import { buildImport } from '../../ui/src/lib/fill-import';
 import { account, defaultAccount } from './helpers/accounts';
+import { type CsvFill, csvText } from './helpers/fill-csv';
 import {
   E1,
   E2,
@@ -104,6 +107,83 @@ function positionBodies(specs: readonly OptSpec[], extra: readonly FillSpec[] = 
   }));
 }
 
+/** 約定の履歴の CSV の行 → 取引の本文（#392。銘柄は 先物A・先物B = 乗数 1） */
+function csvBodies(rows: readonly CsvFill[]) {
+  const read = readFillCsv(csvText(rows));
+  if (read.kind !== 'fills') throw new Error('CSV');
+  const m = buildImport({
+    images: [{ rows: read.rows }],
+    zone: 'jst',
+    instruments: FILL_INSTRUMENTS,
+    accounts: [defaultAccount(1_000_000)],
+    accountId: 'default',
+    saved: [],
+  });
+  expect(m.skipped).toEqual([]);
+  return m.candidates.map((c) => ({
+    ...c.body,
+    instrumentId: IID[c.body.instrumentId] ?? c.body.instrumentId,
+  }));
+}
+
+const csvClose = (
+  o: Pick<CsvFill, 'at' | 'symbol' | 'kind' | 'price' | 'qty' | 'lotDay' | 'lotPrice' | 'pnl'> &
+    Partial<CsvFill>,
+): CsvFill => ({ fee: 11, tax: 1, lotFee: 11, lotTax: 1, ...o });
+
+/** 例 #1（L・手数料 24）・#2（S・数量 2）・#5（建玉ごとの 2 行を 1 件に。エントリー 2 つ）の形 */
+const CSV_ROWS: readonly CsvFill[] = [
+  { at: '2027/01/05 10:00', symbol: '先物A', kind: '新規買', price: 380, qty: 1, fee: 11, tax: 1 },
+  csvClose({
+    at: '2027/01/05 14:30',
+    symbol: '先物A',
+    kind: '決済売',
+    price: 381,
+    qty: 1,
+    lotDay: '2027/01/05',
+    lotPrice: 380,
+    pnl: -23,
+  }),
+  { at: '2027/01/06 09:30', symbol: '先物B', kind: '新規売', price: 200, qty: 2, fee: 70, tax: 7 },
+  csvClose({
+    at: '2027/01/06 11:00',
+    symbol: '先物B',
+    kind: '決済買',
+    price: 198,
+    qty: 2,
+    fee: 70,
+    tax: 7,
+    lotDay: '2027/01/06',
+    lotPrice: 200,
+    lotFee: 70,
+    lotTax: 7,
+    pnl: -150,
+  }),
+  { at: '2027/01/07 10:00', symbol: '先物A', kind: '新規買', price: 380, qty: 1, fee: 11, tax: 1 },
+  {
+    at: '2027/01/07 11:00',
+    symbol: '先物A',
+    kind: '新規買',
+    price: 380.5,
+    qty: 1,
+    fee: 11,
+    tax: 1,
+  },
+  ...[380, 380.5].map((lotPrice) =>
+    csvClose({
+      no: '400000001',
+      at: '2027/01/08 10:00',
+      symbol: '先物A',
+      kind: '決済売',
+      price: 381,
+      qty: 1,
+      lotDay: '2027/01/07',
+      lotPrice,
+      pnl: lotPrice === 380 ? -23 : -23.5,
+    }),
+  ),
+];
+
 function build() {
   return {
     settings: { capitalYen: 1_000_000, riskTolerancePct: 1, performanceUnit: 'R' },
@@ -119,6 +199,8 @@ function build() {
     e4: bodies(E4),
     // E25: 口座 B を選んで E1 を取り込む
     e25: bodies(E1, true),
+    // #392: 約定の履歴の CSV（例 #1・#2・#5 の形）
+    csv: csvBodies(CSV_ROWS),
     // #377: オプションのポジション（振り返り待ち・向きと原資産の価格なし）
     options: [
       ...positionBodies(OPT_E1),
@@ -165,6 +247,19 @@ describe('fill-import.json（#364）', () => {
       for (const k of ANSWER_KEYS) expect(b).not.toHaveProperty(k);
     }
     expect(built.options.map((b) => b.exit.orderType)).toEqual(['limit', 'expiry', 'limit']);
+    // #392: CSV の本文は 3 件（3 件目は建玉ごとの 2 行をまとめたエントリー 2 つ）・注文の種類は分からない・手数料は 4 つの和
+    expect(built.csv.map((b) => [b.side, b.entries.length, b.fees])).toEqual([
+      ['L', 1, [{ amountYen: 24 }]],
+      ['S', 1, [{ amountYen: 154 }]],
+      ['L', 2, [{ amountYen: 48 }]],
+    ]);
+    expect(built.csv[2]?.statementPnlYen).toBe(-46.5);
+    for (const b of built.csv) {
+      expect(b.pendingReview).toBe(true);
+      expect(b.source).toBe('statement');
+      expect(b.exit.orderType).toBe('unknown');
+      for (const k of ANSWER_KEYS) expect(b).not.toHaveProperty(k);
+    }
     const json = `${JSON.stringify(built, null, 2)}\n`;
     if (node.env.UPDATE_FIXTURES === '1') fs.writeFileSync(FIXTURE, json);
     expect(JSON.parse(fs.readFileSync(FIXTURE, 'utf8'))).toEqual(JSON.parse(json));

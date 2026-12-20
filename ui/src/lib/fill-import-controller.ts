@@ -1,23 +1,24 @@
 // 約定の履歴から一括で取り込む画面（/record/import。#364・設計書 7.5・C107）の通信と状態。DOM を持たない。
-// 段: loading → pick（スクショを選ぶ）→ reading（読み取り中。下のシート）→ confirm（確かめ）→ saving → saved
+// 段: loading → pick（CSV を選ぶ）→ reading（CSV を読んでいる間。選ぶ画面のまま）→ confirm（確かめ）→ saving → saved
 // - 開いたら銘柄・口座・最後に記録した取引（既定の口座 = 記録する画面と同じ defaultAccountId）を読む
-// - 選んだ画像は 30 枚まで（超えた分は読まずに「1 回に 30 枚まで」）。1 枚 = POST /api/fill-reads 1 回（明細の読み取りと同じ
-//   1 日の上限）。同時 2 本（batch-runner.ts）。上限・ログイン切れの後は残りを送らない（送らなかった画像も「1 日の上限」）
+// - 選んだファイルは 30 まで（超えた分は読まずに「1 回に 30 ファイルまで」）。CSV は画面の中で読み（fill-csv.ts の readFillFile）、
+//   AI・サーバーへ送らない（#392。AI の読み取りの入口は画面から呼ばない）。読めなかったファイルは理由と何番目か
 // - 組み方は純関数（fill-import.ts の buildImport）。読み終えた後と時間帯を替えた後に、組んだ取引の決済の範囲の保存済みの取引を
 //   GET /api/trades?exitFrom&exitTo で読み、記録済みを見分ける（覆っていなければ読み直す）
 // - 保存は既存の POST /api/trades を 1 件ずつ（同時 2 本）。送る前に記録済みを読み直す（時間切れ・通信の失敗で届いたか
 //   分からない作成を 2 件にしない）。保存できた取引は記録済みに足し、できなかった取引は ［もう一度］ で送り直す
 // - 保存の後は振り返り待ちの列（GET /api/trades?pending=true）を読み、ホームの行と同じ最初の件（answer-queue.ts の firstOf）
-// - 画像・読み取りの値は記憶の中だけ（端末の保存先・URL・履歴に書かない）。端末に書くのは時間帯の覚え（zoneMemory）だけ
+// - CSV の値は記憶の中だけ（端末の保存先・URL・履歴に書かない）。端末に書くのは時間帯の覚え（zoneMemory）だけ（CSV の行は
+//   日本時間で時間帯を選ばせないので、時間帯の選択は時刻に時間帯の無い行を渡したときだけ出る）
 // - オプションのポジション（#377 の R7）: ［分ける］ split（押した足だけ）・［このポジションに入れる］ merge は直す操作の列（edits）に
 //   足して組み直す。保存の前だけの操作で、時間帯を替えて組み直す・選び直すと空に戻る。取り込まないの印は残る候補の分だけ保ち、
 //   取り込まないにしたポジションを分けたら分けた側にも付ける。直前の 1 回は ［元に戻す］ undoEdit（列の最後を外す）で戻せる
 import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../../core/record';
 import { defaultAccountId, sortAccounts } from './accounts';
 import { answerHref, firstOf, parseQueue, QUEUE_PATH } from './answer-queue';
-import { BATCH_RESULT, type BatchRow, type BatchState, fillsDoneText } from './batch-read';
 import { createBatchRunner, STOPPED } from './batch-runner';
 import type { DraftStatus } from './draft-status';
+import { type FileRead, type FileReadFailure, type PickedFile, readFillFile } from './fill-csv';
 import {
   type AnyCandidate,
   buildImport,
@@ -30,9 +31,7 @@ import {
   savedRangesOf,
 } from './fill-import';
 import type { PositionEdit } from './fill-import-option';
-import type { UnreadGroup } from './fill-import-view';
-import type { FillReadFailure } from './fill-read';
-import { fatalFill, fetchFillRead } from './read-fetch';
+import type { SaveFailure, UnreadGroup } from './fill-import-view';
 import type { ZoneMemory } from './record-controller';
 import {
   type ApiFn,
@@ -45,7 +44,6 @@ import {
   kindOf,
   REQUEST_TIMEOUT_MS,
 } from './request';
-import type { PrepareResult } from './statement-image';
 import type { TzId } from './statement-tz';
 import { tradesPath } from './trade-pages';
 
@@ -63,8 +61,6 @@ export const IMPORT_LOAD_FAILED =
   '取り込みの準備ができませんでした。通信状況を確認して、再読み込みしてください。';
 export const IMPORT_CHECK_FAILED =
   '記録済みの取引を確認できませんでした。もう一度 ［取り込む］ を押してください。';
-/** 読み取りの要求の時間の上限（明細の読み取りと同じ） */
-export const FILL_READ_TIMEOUT_MS = 30_000;
 
 export type ImportPhase =
   | 'loading'
@@ -86,6 +82,8 @@ export interface ImportSaved {
   readonly nextHref: string | null;
   /** 保存できなかった候補（画面に 1 件ずつ出す。［もう一度］ で送るもの） */
   readonly failedItems: readonly AnyCandidate[];
+  /** 保存できなかった理由（候補の ID → 理由。行の 2 行目の末尾に出す。#392 のデザインレビュー 3。無い ID は出さない） */
+  readonly failedReasons?: Readonly<Record<string, SaveFailure>>;
 }
 
 /** 直前の分ける・入れる（足のシートの知らせと ［元に戻す］。#377 のデザインレビュー 4） */
@@ -103,13 +101,9 @@ export interface ImportState {
   readonly accounts: readonly AccountRecord[];
   readonly accountId: string;
   readonly zone: TzId;
-  /** 読み取り中の進み具合（phase = reading のときだけ） */
-  readonly batch?: BatchState;
-  /** 選んだ画像の数（30 枚を超えた分も数える） */
-  readonly images: number;
+  /** 選んだファイルの数（30 を超えた分も数える） */
+  readonly files: number;
   readonly unread: readonly UnreadGroup[];
-  /** 上から 30 行だけ読んだ画像（何枚目か） */
-  readonly truncated: readonly number[];
   readonly model: ImportModel | null;
   /** 取り込まないに切り替えた候補の ID */
   readonly excluded: ReadonlySet<string>;
@@ -128,9 +122,9 @@ export interface ImportController {
   getState(): ImportState;
   subscribe(fn: (s: ImportState) => void): () => void;
   load(): Promise<void>;
-  /** 選んだ画像を読む（読み取りが終わるまで待つ） */
-  pick(files: readonly Blob[]): Promise<void>;
-  /** 読み取りをやめて選ぶ前に戻る */
+  /** 選んだ CSV を読む（読み終えるまで待つ） */
+  pick(files: readonly PickedFile[]): Promise<void>;
+  /** 読むのをやめて選ぶ前に戻る（書きかけの stop） */
   cancelRead(): void;
   setZone(id: TzId): Promise<void>;
   setAccount(id: string): void;
@@ -160,9 +154,8 @@ const EMPTY: ImportState = {
   accounts: [],
   accountId: '',
   zone: 'jst',
-  images: 0,
+  files: 0,
   unread: [],
-  truncated: [],
   model: null,
   excluded: new Set(),
   checking: false,
@@ -171,18 +164,17 @@ const EMPTY: ImportState = {
 
 export function createImportController(deps: {
   readonly api: ApiFn;
-  /** 画像を送る形に描き直す（画面が statement-image.ts の prepareImage を渡す） */
-  readonly prepare: (file: Blob) => Promise<PrepareResult>;
   readonly zoneMemory?: ZoneMemory;
   readonly timeoutMs?: number;
-  readonly readTimeoutMs?: number;
+  /** ファイル 1 つを読む（既定 = fill-csv.ts の readFillFile。テストが行を直に渡すときだけ差し替える） */
+  readonly read?: (file: PickedFile) => Promise<FileRead>;
 }): ImportController {
   const request = createRequest(deps.api, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
-  const readTimeoutMs = deps.readTimeoutMs ?? FILL_READ_TIMEOUT_MS;
+  const readFile = deps.read ?? readFillFile;
   const listeners = new Set<(s: ImportState) => void>();
   let state: ImportState = { ...EMPTY, zone: deps.zoneMemory?.read() ?? 'jst' };
   let disposed = false;
-  /** 読めた画像の行（記憶の中だけ） */
+  /** 読めたファイルの行（記憶の中だけ） */
   let reads: FillImageRead[] = [];
   /** 保存済みの取引（記録済みの見分けの入力。読んだ範囲の分と、この取り込みで保存した分） */
   let saved: StoredTrade[] = [];
@@ -197,7 +189,6 @@ export function createImportController(deps: {
   let lastEditAt = -1;
   /** 最初の ［取り込む］ で送る直前の保存済みの鍵ごとの件数（［もう一度］ で届いていた作成を見分ける。多重集合。N1） */
   let baseAtSave = new Map<string, number>();
-  let runner: ReturnType<typeof createBatchRunner> | null = null;
   let readGen = 0;
 
   const set = (patch: Partial<ImportState>) => {
@@ -273,18 +264,26 @@ export function createImportController(deps: {
     return true;
   };
 
-  const groupUnread = (byImage: (FillReadFailure | null)[]): UnreadGroup[] => {
-    const order: FillReadFailure[] = [];
-    const map = new Map<FillReadFailure, number[]>();
-    byImage.forEach((r, i) => {
+  const groupUnread = (
+    byFile: (FileReadFailure | null)[],
+    names: readonly string[],
+  ): UnreadGroup[] => {
+    const order: FileReadFailure[] = [];
+    const map = new Map<FileReadFailure, { files: number[]; names: string[] }>();
+    byFile.forEach((r, i) => {
       if (r === null) return;
       if (!map.has(r)) {
-        map.set(r, []);
+        map.set(r, { files: [], names: [] });
         order.push(r);
       }
-      map.get(r)?.push(i + 1);
+      map.get(r)?.files.push(i + 1);
+      map.get(r)?.names.push(names[i] ?? '');
     });
-    return order.map((reason) => ({ reason, images: map.get(reason) ?? [] }));
+    return order.map((reason) => ({
+      reason,
+      files: map.get(reason)?.files ?? [],
+      names: map.get(reason)?.names ?? [],
+    }));
   };
 
   return {
@@ -332,12 +331,9 @@ export function createImportController(deps: {
       if (state.phase !== 'pick' && state.phase !== 'confirm') return;
       const my = ++readGen;
       const taken = files.slice(0, FILL_IMPORT_MAX);
-      const rows: BatchRow[] = taken.map(() => ({ kind: 'fills', phase: 'waiting', result: null }));
-      const reasons: (FillReadFailure | null)[] = files.map((_, i) =>
+      const reasons: (FileReadFailure | null)[] = files.map((_, i) =>
         i < FILL_IMPORT_MAX ? null : 'overCap',
       );
-      const results: (FillImageRead | null)[] = taken.map(() => null);
-      const truncated: number[] = [];
       reads = [];
       saved = [];
       covered = null;
@@ -347,103 +343,43 @@ export function createImportController(deps: {
       baseAtSave = new Map();
       set({
         phase: 'reading',
-        images: files.length,
-        batch: { source: 'import', rows },
+        files: files.length,
         unread: [],
-        truncated: [],
         model: null,
         excluded: new Set(),
         error: null,
       });
-      const run = createBatchRunner();
-      runner = run;
-      const row = (i: number, patch: Partial<BatchRow>) => {
-        if (my !== readGen || !state.batch) return;
-        const next = state.batch.rows.map((r, k) => (k === i ? { ...r, ...patch } : r));
-        set({ batch: { ...state.batch, rows: next } });
-      };
-      let auth = false;
-      await Promise.all(
-        taken.map(async (file, i) => {
-          let prepared: PrepareResult;
-          try {
-            prepared = await deps.prepare(file);
-          } catch {
-            prepared = { ok: false, error: 'not_image' };
-          }
-          if (my !== readGen) {
-            if (prepared.ok) prepared.image.preview.close();
-            return;
-          }
-          if (!prepared.ok) {
-            reasons[i] = 'notImage';
-            row(i, { phase: 'failed', result: BATCH_RESULT.notImage });
-            return;
-          }
-          const image = prepared.image;
-          // 画面に画像を出さない（確かめの画面は行だけ）。送るバイト列だけを持つ
-          image.preview.close();
-          const out = await run.run((ctl) => {
-            row(i, { phase: 'reading' });
-            return fetchFillRead(request, image, { ms: readTimeoutMs, ctl });
-          }, fatalFill);
-          if (out === STOPPED) {
-            // 上限・ログイン切れの後に送らなかった画像は「1 日の上限」（ログイン切れは送っていません）
-            reasons[i] = auth ? 'skipped' : run.cancelled() ? 'skipped' : 'limited';
-            row(i, { phase: 'skipped' });
-            return;
-          }
-          if (out.kind === 'auth') {
-            auth = true;
-            reasons[i] = 'skipped';
-            row(i, { phase: 'failed', result: BATCH_RESULT.auth });
-            return;
-          }
-          if (out.kind === 'failed') {
-            reasons[i] = out.reason;
-            row(i, {
-              phase: 'failed',
-              result:
-                out.reason === 'limited'
-                  ? BATCH_RESULT.limited
-                  : out.reason === 'notFills'
-                    ? BATCH_RESULT.notFills
-                    : out.reason === 'unavailable'
-                      ? BATCH_RESULT.unavailable
-                      : BATCH_RESULT.failed,
-            });
-            return;
-          }
-          results[i] = { rows: out.result.rows };
-          if (out.result.truncated) truncated.push(i + 1);
-          row(i, { phase: 'done', result: fillsDoneText(out.result.rows.length) });
-        }),
-      );
-      if (my !== readGen || disposed) return;
-      runner = null;
-      if (run.cancelled()) return;
+      // 画面の中で 1 つずつ読む（送らない）。読めないファイルは理由を残し、ほかは取り込める
+      const results: (FillImageRead | null)[] = [];
+      for (const [i, file] of taken.entries()) {
+        let out: FileRead;
+        try {
+          out = await readFile(file);
+        } catch {
+          out = { kind: 'failed', reason: 'unreadable' };
+        }
+        if (my !== readGen || disposed) return;
+        if (out.kind === 'failed') {
+          reasons[i] = out.reason;
+          results.push(null);
+        } else results.push({ rows: out.rows });
+      }
       reads = results.filter((r): r is FillImageRead => r !== null);
-      const { batch: _closed, ...rest } = state;
-      state = rest as ImportState;
       set({
         phase: 'confirm',
-        unread: groupUnread(reasons),
-        truncated: truncated.sort((a, b) => a - b),
-        ...(auth ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : {}),
+        unread: groupUnread(
+          reasons,
+          files.map((f) => f.name),
+        ),
       });
       await refresh(true);
-      if (auth) set({ error: AUTH_EXPIRED, errorKind: 'auth' });
     },
 
     cancelRead() {
       if (state.phase !== 'reading') return;
       readGen++;
-      runner?.cancel();
-      runner = null;
-      const { batch: _closed, ...rest } = state;
-      state = rest as ImportState;
       reads = [];
-      set({ phase: 'pick', images: 0, unread: [], truncated: [], model: null });
+      set({ phase: 'pick', files: 0, unread: [], model: null });
     },
 
     async setZone(id) {
@@ -571,6 +507,7 @@ export function createImportController(deps: {
       let progress = skipped;
       let auth = false;
       const failed: AnyCandidate[] = [];
+      const reasons: Record<string, SaveFailure> = {};
       await Promise.all(
         targets.map(async (c) => {
           const out = await run.run(
@@ -592,6 +529,7 @@ export function createImportController(deps: {
           if (out === STOPPED || !out.ok) {
             if (out !== STOPPED && out.kind === 'auth') auth = true;
             failed.push(c);
+            reasons[c.id] = out === STOPPED ? 'stopped' : out.kind;
             return;
           }
           savedHere = [...savedHere, out.trade];
@@ -625,6 +563,7 @@ export function createImportController(deps: {
           recorded: recordedNow,
           nextHref,
           failedItems: failed,
+          failedReasons: reasons,
         },
         ...(auth ? { error: AUTH_EXPIRED, errorKind: 'auth' as const } : { error: null }),
       });
@@ -636,8 +575,6 @@ export function createImportController(deps: {
     dispose() {
       disposed = true;
       readGen++;
-      runner?.cancel();
-      runner = null;
       listeners.clear();
     },
   };

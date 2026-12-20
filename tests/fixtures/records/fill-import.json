@@ -152,6 +152,100 @@
       "fees": []
     }
   ],
+  "csv": [
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_A",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 380,
+          "quantity": 1,
+          "time": 1799110800000
+        }
+      ],
+      "exit": {
+        "time": 1799127000000,
+        "price": 381,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -23,
+      "fees": [
+        {
+          "amountYen": 24
+        }
+      ]
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_B",
+      "side": "S",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 200,
+          "quantity": 2,
+          "time": 1799195400000
+        }
+      ],
+      "exit": {
+        "time": 1799200800000,
+        "price": 198,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -150,
+      "fees": [
+        {
+          "amountYen": 154
+        }
+      ]
+    },
+    {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT_A",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 380,
+          "quantity": 1,
+          "time": 1799283600000
+        },
+        {
+          "price": 380.5,
+          "quantity": 1,
+          "time": 1799287200000
+        }
+      ],
+      "exit": {
+        "time": 1799370000000,
+        "price": 381,
+        "orderType": "unknown",
+        "reason": "other",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": -46.5,
+      "fees": [
+        {
+          "amountYen": 48
+        }
+      ]
+    }
+  ],
   "options": [
     {
       "status": "closed",

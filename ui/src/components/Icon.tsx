@@ -15,6 +15,7 @@ export type IconName =
   | 'moon'
   | 'sun'
   | 'image'
+  | 'file'
   | 'lock'
   | 'check'
   | 'logout'
@@ -137,6 +138,13 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
       <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
       <path d="M3.5 16l5-5 4 4 3-3 5 5" />
       <circle cx="15.5" cy="9" r="1.5" />
+    </>
+  ),
+  /** 書類（約定の履歴の CSV を選ぶ。#392）: 角の折れた紙と行 */
+  file: () => (
+    <>
+      <path d="M6.5 3.5h7l4.5 4.5v12.5h-11.5z" />
+      <path d="M13.5 3.5V8H18M9.5 12.5h5M9.5 16h5" />
     </>
   ),
   lock: () => (

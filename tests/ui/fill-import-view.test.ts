@@ -3,13 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { buildImport } from '../../ui/src/lib/fill-import';
 import {
   candidateLines,
+  clockSpan,
   confirmSummary,
   emptyReasonText,
   emptyShowsSkipRow,
   failedText,
+  fixableCount,
+  fixableText,
   importAccountSelect,
+  importDays,
   legsSheetTitle,
   mergeLabel,
+  middleEllipsis,
   PNL_UNKNOWN,
   POSITION_ACTIONS,
   positionEditText,
@@ -24,7 +29,7 @@ import {
   skipTotalOf,
   splitLabel,
   toggleAllLabel,
-  truncatedText,
+  unreadLine,
   unreadText,
 } from '../../ui/src/lib/fill-import-view';
 import { defaultAccount } from './helpers/accounts';
@@ -65,25 +70,55 @@ describe('fill-import-view', () => {
     expect(skipText({ kind: 'held', count: 1 })).toBe('保有中（決済の約定が無い新規） 1 件');
   });
 
-  it('読めなかった画像・上から 30 行', () => {
-    expect(unreadText({ reason: 'limited', images: [4, 5] })).toBe('1 日の上限 2 枚（4・5 枚目）');
-    expect(unreadText({ reason: 'overCap', images: [31, 32] })).toBe(
-      '1 回に 30 枚まで 2 枚（31・32 枚目）',
+  it('読めなかったファイル（#392 の AC-9・例 #14・#16・#17）', () => {
+    // 数は右の列（取り込まない理由の行と同じ形）、括弧の中はファイルの名前（#392 のデザインレビュー 6）
+    expect(unreadLine({ reason: 'notFillCsv', files: [1], names: ['a.csv'] })).toEqual({
+      name: '約定の履歴の CSV として読めません',
+      detail: 'a.csv',
+      count: '1 件',
+    });
+    expect(unreadText({ reason: 'notCsv', files: [1], names: ['chart.png'] })).toBe(
+      '対応していない形式のファイル（chart.png） 1 件',
     );
-    expect(truncatedText([2])).toBe('上から 30 行だけ読みました（2 枚目）');
+    expect(unreadText({ reason: 'tooLarge', files: [2], names: ['big.csv'] })).toBe(
+      '大きすぎて読めません（big.csv） 1 件',
+    );
+    expect(
+      unreadText({
+        reason: 'overCap',
+        files: [31, 32, 33, 34],
+        names: ['f31.csv', 'f32.csv', 'f33.csv', 'f34.csv'],
+      }),
+    ).toBe('1 回に 30 ファイルまで（f31.csv・f32.csv・f33.csv ほか 1） 4 件');
+    expect(unreadText({ reason: 'unreadable', files: [3], names: ['x.csv'] })).toBe(
+      'ファイルを読み込めません（x.csv） 1 件',
+    );
+    // 長い名前は中央を省く（頭と拡張子が残る）
+    const long = 'fills-2026-12-01-to-2026-12-31-account-main.csv';
+    const cut = middleEllipsis(long);
+    expect(Array.from(cut)).toHaveLength(24);
+    expect(cut.startsWith('fills-2026-')).toBe(true);
+    expect(cut.endsWith('-main.csv')).toBe(true);
+    expect(cut).toContain('…');
+    expect(middleEllipsis('short.csv')).toBe('short.csv');
+    // PR-1 の間のオプションの CSV の行
+    expect(skipText({ kind: 'optionCsv', count: 14 })).toBe('オプションの約定 14 行');
   });
 
   it('取り込む取引の 1 行（E1・E4 の札）', () => {
     const c = model().candidates[0];
     const v = candidateLines(c?.view as never);
+    // 行の頭は時刻（エントリー → 決済）、2 行目は価格と単位つきの数量（日付は日の束の見出し。#392 のデザインレビュー 2）
     expect(v).toEqual({
+      clock: '10:00 → 11:00',
       head: '先物A · L',
       entries: null,
       time: '決済 12/01 11:00',
-      prices: '100 → 99.5 · 100',
-      sub: '12/01 11:00 · 100 → 99.5 · 100',
+      prices: '100 → 99.5 · 数量 100',
+      sub: '100 → 99.5 · 数量 100',
+      dated: '12/01 11:00 · 100 → 99.5 · 数量 100',
       label: '先物A L 12/01 11:00 決済を取り込む',
-      detail: '100 → 99.5 · 100 · 損益 −50円',
+      detail: '100 → 99.5 · 数量 100 · 損益 −50円',
     });
     const two = model([
       { kind: 'openBuy', at: '09:00', price: 100, qty: 1 },
@@ -91,11 +126,44 @@ describe('fill-import-view', () => {
       { kind: 'closeSell', at: '10:00', price: 101, qty: 2 },
     ]).candidates[0];
     expect(candidateLines(two?.view as never).entries).toBe('エントリー 2');
-    expect(candidateLines(two?.view as never).prices).toBe('100 / 98 → 101 · 2');
+    expect(candidateLines(two?.view as never).prices).toBe('100 / 98 → 101 · 数量 2');
+    expect(candidateLines(two?.view as never).clock).toBe('09:00 → 10:00');
     // 読み上げの説明は見える行と同じ中身（エントリーの数・価格と数量・損益。N2）
     expect(candidateLines(two?.view as never).detail).toMatch(
-      /^エントリー 2 · 100 \/ 98 → 101 · 2 · 損益 /,
+      /^エントリー 2 · 100 \/ 98 → 101 · 数量 2 · 損益 /,
     );
+  });
+
+  it('日の束・時刻・直せる件数（#392 のデザインレビュー 2・5）', () => {
+    const H = 3_600_000;
+    // 日本時間 2026-12-01 23:00 と 2026-12-02 01:00
+    const d1 = Date.UTC(2026, 11, 1, 14);
+    const d2 = d1 + 2 * H;
+    expect(clockSpan(d1 - H, d1)).toBe('22:00 → 23:00');
+    expect(clockSpan(d1, d2)).toBe('12/01 23:00 → 01:00');
+    const m = model([
+      { kind: 'openBuy', at: '09:00', price: 100, qty: 1 },
+      { kind: 'closeSell', at: '10:00', price: 101, qty: 1 },
+      { kind: 'openBuy', at: '10:30', price: 100, qty: 1 },
+      { kind: 'closeSell', at: '11:00', price: 101, qty: 1 },
+    ]);
+    const days = importDays(m?.candidates ?? []);
+    expect(days.map((d) => [d.key, d.title, d.summary, d.items.length])).toEqual([
+      ['2026-12-01', '12/01（火）', '2 件', 2],
+    ]);
+    expect(importDays([])).toEqual([]);
+    expect(fixableCount(null)).toBe(0);
+    expect(fixableCount(m)).toBe(0);
+    expect(
+      fixableCount({
+        ...m,
+        skipped: [
+          { kind: 'unlisted', count: 2, names: ['先物Z'] },
+          { kind: 'held', count: 1 },
+        ],
+      }),
+    ).toBe(2);
+    expect(fixableText(2)).toBe('直せる 2 件');
   });
 
   it('主のボタンと押せない理由（E9）', () => {
@@ -135,16 +203,16 @@ describe('fill-import-view', () => {
       { kind: 'openBuy', at: '09:00', price: 5, qty: 1, form: 'option' },
       { kind: 'openBuy', at: '09:00', price: 5, qty: 1, form: 'option' },
     ]);
-    const unread = [{ reason: 'limited' as const, images: [3, 4] }];
-    // 保有中 1 + 見つからない決済 1 + オプションの読めない行 2 行（#377）+ 1 日の上限 2 枚 + 上から 30 行 1 枚
-    expect(skipTotalOf({ model: m, unread, truncated: [2] })).toBe(7);
-    expect(confirmSummary(3, 7)).toEqual({
+    const unread = [{ reason: 'notFillCsv' as const, files: [3, 4], names: ['c.csv', 'd.csv'] }];
+    // 保有中 1 + 見つからない決済 1 + オプションの読めない行 2 行（#377）+ 読めない CSV 2 件
+    expect(skipTotalOf({ model: m, unread })).toBe(6);
+    expect(confirmSummary(3, 6)).toEqual({
       title: '3 件を取り込みます',
-      skip: '取り込まない 7 件',
+      skip: '取り込まない 6 件',
     });
     expect(confirmSummary(3, 0).skip).toBeNull();
     expect(emptyReasonText({ model: m, unread })).toBe(
-      'オプションの限月・P / C・行使価格が読めない行 2 行・1 日の上限 2 枚 ほか 2',
+      'オプションの限月・P / C・行使価格が読めない行 2 行・約定の履歴の CSV として読めません 2 件 ほか 2',
     );
     expect(emptyReasonText({ model: null, unread: [] })).toBeNull();
     // 理由が 1 種類: 説明の 1 行・件数の行は出さない
@@ -152,9 +220,14 @@ describe('fill-import-view', () => {
     expect(emptyReasonText({ model: held, unread: [] })).toBe(
       '保有中（決済の約定が無い新規）が 1 件ありました',
     );
-    expect(emptyShowsSkipRow({ model: held, unread: [], truncated: [] })).toBe(false);
-    expect(emptyShowsSkipRow({ model: held, unread: [], truncated: [1] })).toBe(true);
-    expect(emptyShowsSkipRow({ model: m, unread, truncated: [] })).toBe(true);
+    expect(emptyShowsSkipRow({ model: held, unread: [] })).toBe(false);
+    expect(
+      emptyShowsSkipRow({
+        model: held,
+        unread: [{ reason: 'notCsv', files: [1], names: ['a.png'] }],
+      }),
+    ).toBe(true);
+    expect(emptyShowsSkipRow({ model: m, unread })).toBe(true);
     expect([toggleAllLabel(true), toggleAllLabel(false)]).toEqual(['すべて解除', 'すべて選択']);
   });
 

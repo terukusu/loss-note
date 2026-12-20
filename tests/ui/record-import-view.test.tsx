@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { buildImport } from '../../ui/src/lib/fill-import';
 import type { ImportState } from '../../ui/src/lib/fill-import-controller';
 import { Link } from '../../ui/src/lib/router';
-import { IMPORT_SUBMIT_ID, RecordImportView } from '../../ui/src/pages/RecordImport';
+import { IMPORT_ACCEPT, IMPORT_SUBMIT_ID, RecordImportView } from '../../ui/src/pages/RecordImport';
 import { account, defaultAccount } from './helpers/accounts';
 import {
   E1,
@@ -73,9 +73,8 @@ function stateOf(specs: readonly FillSpec[], over: Partial<ImportState> = {}): I
     accounts: ACC,
     accountId: 'default',
     zone: 'jst',
-    images: 1,
+    files: 1,
     unread: [],
-    truncated: [],
     model,
     excluded: new Set(),
     checking: false,
@@ -89,7 +88,6 @@ function view(state: ImportState, over: Record<string, unknown> = {}) {
     RecordImportView({
       state,
       onPick: noop,
-      onCancelRead: noop,
       onZone: noop,
       onAccount: noop,
       onToggle: noop,
@@ -132,7 +130,7 @@ describe('確かめの画面', () => {
     expect(text(tree)).toContain('2 件は記録済みのため保存しませんでした');
   });
 
-  it('E9: 0 件なら空の状態（見出し・理由の要約）と ［別のスクショを選ぶ］・［閉じる］（デザイン 8）', () => {
+  it('E9: 0 件なら空の状態（見出し・理由の要約）と ［別の CSV を選ぶ］・［閉じる］（デザイン 8）', () => {
     const closed: string[] = [];
     const tree = view(stateOf([{ kind: 'openBuy', at: '09:00', price: 100, qty: 1 }]), {
       onCancel: () => closed.push('x'),
@@ -143,8 +141,11 @@ describe('確かめの画面', () => {
     expect(all(tree, (e) => e.props.id === 'import-skip')).toHaveLength(0);
     const pick = submit(tree);
     expect(pick.type).toBe('label');
-    expect(text(pick)).toContain('別のスクショを選ぶ');
-    expect(all([pick], (e) => e.type === 'input' && e.props.type === 'file')).toHaveLength(1);
+    expect(text(pick)).toContain('別の CSV を選ぶ');
+    const files = all([pick], (e) => e.type === 'input' && e.props.type === 'file');
+    expect(files).toHaveLength(1);
+    // 0 件の画面の選び直しも CSV だけ（#392 の AC-1）
+    expect(files[0]?.props.accept).toBe(IMPORT_ACCEPT);
     const close = all(tree, (e) => e.type === 'button' && text(e) === '閉じる')[0] as El;
     (close.props.onClick as () => void)();
     expect(closed).toEqual(['x']);
@@ -153,17 +154,20 @@ describe('確かめの画面', () => {
   it('要約のカード: 選んでいる件数と「取り込まない N 件」・押すと取り込まないもののシート（デザイン 4）', () => {
     const opened: boolean[] = [];
     const specs: FillSpec[] = [...E3, { kind: 'openBuy', at: '11:30', price: 100, qty: 1 }];
-    const s = stateOf(specs, { unread: [{ reason: 'limited', images: [2, 3] }] });
+    const s = stateOf(specs, {
+      unread: [{ reason: 'notFillCsv', files: [2, 3], names: ['b.csv', 'c.csv'] }],
+    });
     const tree = view(s, { onProblems: (o: boolean) => opened.push(o) });
     const title = all(tree, (e) => e.props.id === 'import-confirm-title')[0] as El;
     expect(text(title)).toBe('2件を取り込みます');
     const row = all(tree, (e) => e.props.id === 'import-skip')[0] as El;
-    expect(text(row)).toBe('取り込まない 3 件'); // 保有中 1 件 + 1 日の上限 2 枚
+    expect(text(row)).toBe('取り込まない 3 件'); // 保有中 1 件 + 読めない CSV 2 件
     (row.props.onClick as () => void)();
     expect(opened).toEqual([true]);
     const sheet = all(tree, (e) => e.props['data-sheet'] === 'import-skip-sheet')[0] as El;
     expect(sheet.props['data-open']).toBe('false');
-    expect(text(sheet)).toContain('1 日の上限 2 枚（2・3 枚目）');
+    // 読めなかったファイルも取り込まない理由の行と同じ形（括弧にファイルの名前・右の列に数。#392 のデザインレビュー 6）
+    expect(text(sheet)).toContain('約定の履歴の CSV として読めません（b.csv・c.csv）2 件');
     expect(text(sheet)).toContain('保有中（決済の約定が無い新規）');
     const open = view(s, { problemsOpen: true });
     expect(
@@ -243,7 +247,10 @@ describe('保存の後（AC-14）', () => {
       }),
       { onAnswer: (h: string) => opened.push(h), onClose: noop },
     );
-    expect(text(tree)).toContain('2 件を振り返り待ちで保存しました');
+    // 件数は数字の段（hero）で前に、文は 1 段小さく（#392 のデザインレビュー 4）
+    const title = all(tree, (e) => e.props.id === 'import-saved-title')[0] as El;
+    expect(text(title)).toBe('2件を振り返り待ちで保存しました');
+    expect(String(title.props.class)).toContain('fimport__donetitle--count');
     const answer = submit(tree);
     expect(text(answer)).toBe('答えを入れる');
     (answer.props.onClick as () => void)();
@@ -265,6 +272,7 @@ describe('保存の後（AC-14）', () => {
           recorded: 0,
           nextHref: '/trades/t1/answer',
           failedItems: failedItem ? [failedItem] : [],
+          failedReasons: failedItem ? { [failedItem.id]: 'network' as const } : {},
         },
       },
       {
@@ -275,19 +283,28 @@ describe('保存の後（AC-14）', () => {
         },
       },
     );
-    expect(text(tree)).toContain('1 件を保存できませんでした');
+    // 見出しは失敗の件数（いま決めること）・保存できた件数は添え（#392 のデザインレビュー 3）
+    const title = all(tree, (e) => e.props.id === 'import-saved-title')[0] as El;
+    expect(text(title)).toBe('1 件を保存できませんでした');
+    expect(text(tree)).toContain('2 件は振り返り待ちに保存しました');
     const failedList = all(tree, (e) => e.props.class === 'fimport__failed')[0] as El;
     expect(all(failedList.children, (e) => e.props.class === 'fimport__name').map(text)).toEqual([
       '先物A · L',
     ]);
     expect(all(failedList.children, (e) => e.type === 'input')).toEqual([]);
+    // 失敗の行の 2 行目の末尾に理由（#392 のデザインレビュー 3）
+    expect(all(failedList.children, (e) => e.props.class === 'fimport__failwhy').map(text)).toEqual(
+      [' · 通信できませんでした'],
+    );
     const retry = submit(tree);
     expect(text(retry)).toBe('もう一度（1 件）');
     (retry.props.onClick as () => void)();
     expect(retried).toBe(1);
     const bar = all(tree, (e) => String(e.props.class).includes('fimport__savedbar'))[0] as El;
     const buttons = all(bar.children, (e) => e.type === 'button');
-    expect(buttons.map(text)).toEqual(['もう一度（1 件）', '答えを入れる']);
+    // ［閉じる］ も帯に（3 番目の重さ。#392 のデザインレビュー 3）
+    expect(buttons.map(text)).toEqual(['もう一度（1 件）', '答えを入れる', '閉じる']);
+    expect(String(buttons[2]?.props.class)).toContain('btn--tonal');
     ((buttons[1] as El).props.onClick as () => void)();
     expect(opened).toEqual(['/trades/t1/answer']);
   });
@@ -305,12 +322,49 @@ describe('保存の後（AC-14）', () => {
   });
 });
 
-describe('選ぶ画面', () => {
-  it('ファイルの欄は複数選べる画像・送る前の注意', () => {
+describe('選ぶ画面（#392 の AC-1）', () => {
+  const NO_IMAGE_WORDS = /スクショ|AI の提供元|Anthropic|画像/;
+
+  it('CSV だけ: ファイルの欄は複数選べる CSV（.csv と CSV の MIME 3 つ。画像を受けない）・題とボタン・「i」は CSV の扱い', () => {
     const tree = view(stateOf([], { phase: 'pick', model: null }));
     const file = all(tree, (e) => e.type === 'input' && e.props.type === 'file')[0];
     expect(file?.props.multiple).toBe(true);
-    expect(text(tree)).toContain('AI の提供元（Anthropic）に送って読み取り、保存しません');
+    expect(file?.props.accept).toBe(IMPORT_ACCEPT);
+    // Android の Chrome で CSV が別の MIME になる端末でも選べる（読む側は拡張子で確かめる。レビュー N5）
+    expect(String(IMPORT_ACCEPT).split(',')).toEqual([
+      '.csv',
+      'text/csv',
+      'text/comma-separated-values',
+      'application/vnd.ms-excel',
+    ]);
+    expect(String(file?.props.accept)).not.toMatch(/image/);
+    expect(file?.props.disabled).toBe(false);
+    expect(text(tree)).toContain('約定の履歴の CSV を選ぶ');
+    expect(text(tree)).toContain('CSV を選ぶ');
+    expect(text(tree)).not.toMatch(NO_IMAGE_WORDS);
+    // 読み上げの領域は先に置き、読み込み中だけ 1 行を出す
+    const status = all(tree, (e) => e.props.role === 'status')[0] as El;
+    expect(text(status)).toBe('');
+  });
+
+  it('読み込み中は ［CSV を選ぶ］ を押せない・「CSV を読んでいます…」', () => {
+    const tree = view(stateOf([], { phase: 'reading', model: null }));
+    const file = all(tree, (e) => e.type === 'input' && e.props.type === 'file')[0];
+    expect(file?.props.disabled).toBe(true);
+    const status = all(tree, (e) => e.props.role === 'status')[0] as El;
+    expect(text(status)).toBe('CSV を読んでいます…');
+  });
+
+  it('確認・保存の後の画面の文字に「スクショ」と AI の提供元の注意が無い', () => {
+    const states = [
+      stateOf(E3),
+      stateOf([{ kind: 'openBuy', at: '09:00', price: 100, qty: 1 }]),
+      stateOf(E1, {
+        phase: 'saved',
+        saved: { saved: 1, failed: 0, recorded: 0, nextHref: '/trades/x/answer', failedItems: [] },
+      }),
+    ];
+    for (const st of states) expect(text(view(st, { onClose: noop }))).not.toMatch(NO_IMAGE_WORDS);
   });
 });
 

@@ -863,10 +863,10 @@ describe('振り返り待ちに答えを入れる画面の書きかけ（#370・
 describe('#364 約定の履歴の取り込みの書きかけ', () => {
   it('鍵は import・文は取り込みの言葉', () => {
     expect(IMPORT_KEY).toBe('import');
-    expect(DRAFT_TOAST_TEXT.discarded('import', 'スクショ 3 枚')).toBe(
-      '約定の履歴の取り込みを破棄しました（スクショ 3 枚）',
+    expect(DRAFT_TOAST_TEXT.discarded('import', 'CSV 3 ファイル')).toBe(
+      '約定の履歴の取り込みを破棄しました（CSV 3 ファイル）',
     );
-    expect(DRAFT_TOAST_TEXT.kept('import', 'スクショ 3 枚')).toBe(
+    expect(DRAFT_TOAST_TEXT.kept('import', 'CSV 3 ファイル')).toBe(
       '約定の履歴の取り込みは残っています',
     );
     expect(DRAFT_TOAST_TEXT.back.import).toBe('取り込みに戻る');

@@ -1,9 +1,8 @@
 // 約定の履歴の読み取りの行（#364）の例を組む道具。値はすべて架空（銘柄 先物A・先物B・先物Z、2026-12-01 の日本時間）。
-// - fill = 画面の行（FillRow。buildImport に直接渡す）/ fillJson = API の応答の行（偽の API の台本）
+// - fill = 画面の行（FillRow。buildImport に直接渡す。CSV の行は helpers/fill-csv.ts が組む。#392）
 // - 約定の書き方: 新規買 = L・決済売 = L・新規売 = S・決済買 = S（API が直した建玉の向き）
 import type { InstrumentRecord } from '../../../core/record';
 import type { FillOption, FillRow } from '../../../ui/src/lib/fill-read';
-import type { ReadScript } from './fake-api';
 
 export type FillKind = 'openBuy' | 'openSell' | 'closeSell' | 'closeBuy' | 'buy';
 
@@ -76,31 +75,6 @@ export function fill(s: FillSpec): FillRow {
     form: s.form ?? 'fill',
     ...(s.form === 'option' && s.option !== undefined ? { option: s.option } : {}),
   };
-}
-
-/** API の応答の行（12 の鍵） */
-export function fillJson(s: FillSpec): Record<string, unknown> {
-  const r = fill(s);
-  return {
-    symbol: r.symbol,
-    action: r.action,
-    side: r.side,
-    time: r.time,
-    price: r.price,
-    quantity: r.quantity,
-    fees: r.feesTotal === null ? [] : [r.feesTotal],
-    feesTotal: r.feesTotal,
-    pnl: r.pnl,
-    pnlCurrency: r.pnlCurrency,
-    orderType: r.orderType,
-    form: r.form,
-    ...(r.option === undefined ? {} : { option: r.option }),
-  };
-}
-
-/** 読み取りの台本（1 枚） */
-export function fillsRead(specs: readonly FillSpec[], truncated = false): ReadScript {
-  return { status: 200, body: { kind: 'fills', truncated, rows: specs.map(fillJson) } };
 }
 
 function inst(id: string, name: string): InstrumentRecord {

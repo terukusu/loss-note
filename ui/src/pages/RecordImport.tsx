@@ -1,6 +1,6 @@
 // 約定の履歴から取り込む（/record/import。#364・設計書 7.5・9.2・C107）: 記録する画面の 1 段目の ［約定の履歴から取り込む］
-// から開く全画面のシート。約定の履歴のスクショを選ぶ → 読み取り中（下のシート）→ 確かめ（読めなかった画像・取り込まないもの・
-// 口座・時間帯・取り込む取引の一覧）→ ［取り込む（N 件）］ → 保存の後（振り返り待ちで保存した数と ［答えを入れる］）。
+// から開く全画面のシート。約定の履歴の CSV を選ぶ（#392。画面の中で読み、送らない）→ 確かめ（読めなかったファイル・取り込まない
+// もの・口座・時間帯・取り込む取引の一覧）→ ［取り込む（N 件）］ → 保存の後（振り返り待ちで保存した数と ［答えを入れる］）。
 // 通信と状態は lib/fill-import-controller.ts、組み方は lib/fill-import.ts（純関数）、文は lib/fill-import-view.ts。
 // RecordImportView は hook を持たない（controller は書きかけの置き場 = drafts.ts の種類 import に預ける）
 import '../styles/record.css';
@@ -9,13 +9,12 @@ import { useContext, useEffect, useMemo, useState } from 'preact/hooks';
 import { api, signOutActive } from '../auth/session';
 import { AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
-import { BatchReadSheet } from '../components/BatchRead';
 import { Button } from '../components/Button';
 import { EmptyArt } from '../components/EmptyArt';
 import { Icon } from '../components/Icon';
 import { InfoTip } from '../components/InfoTip';
 import { MoneyNum, SplitNum } from '../components/Num';
-import { StatementArt } from '../components/RecordArt';
+import { CsvArt } from '../components/RecordArt';
 import { Sheet } from '../components/Sheet';
 import { IMPORT_KEY } from '../lib/drafts';
 import { DraftsContext } from '../lib/drafts-context';
@@ -35,11 +34,15 @@ import {
   emptyReasonText,
   emptyShowsSkipRow,
   failedText,
+  fixableCount,
+  fixableText,
   IMPORT_DRAFT_NOTE,
   IMPORT_EMPTY,
   IMPORT_PICK,
+  IMPORT_PICK_INFO,
   IMPORT_TITLE,
   importAccountSelect,
+  importDays,
   legsSheetTitle,
   mergeLabel,
   nextPositionLine,
@@ -51,32 +54,33 @@ import {
   primaryOf,
   recordedText,
   retryText,
+  SAVE_FAILURE_TEXT,
   SAVED_ACTIONS,
   SAVED_DESC,
+  SAVED_TITLE_TEXT,
+  type SaveFailure,
   SKIP_SHEET_TITLE,
-  savedText,
+  savedPartText,
   savingText,
   showSplit,
   skipLine,
   skipTotalOf,
   splitLabel,
   toggleAllLabel,
-  truncatedText,
-  unreadText,
+  unreadLine,
 } from '../lib/fill-import-view';
 import { NavigatorContext } from '../lib/router';
-import { browserCodec, prepareImage } from '../lib/statement-image';
 import { TZ_CHOICES, type TzId } from '../lib/statement-tz';
 import { deviceZoneMemory } from '../lib/zone-memory';
 
 /** 主のボタンの ID（広い形の ⌘ / Ctrl + Enter が押す = lib/shortcuts.ts の SHORTCUT_TARGET.submit） */
 export const IMPORT_SUBMIT_ID = 'import-submit';
-export const IMPORT_SHEET_ID = 'import-batch-sheet';
 const IMPORT_FILE_ID = 'import-file';
-const IMPORT_NOTICE_ID = 'import-notice';
+const IMPORT_HINT_ID = 'import-hint';
 const IMPORT_TZ_ID = 'import-tz';
 const IMPORT_SAVED_ID = 'import-saved-title';
 const IMPORT_CONFIRM_ID = 'import-confirm-title';
+const IMPORT_PICK_TITLE_ID = 'import-pick-title';
 const IMPORT_SKIP_ID = 'import-skip';
 export const IMPORT_SKIP_SHEET_ID = 'import-skip-sheet';
 /** オプションのポジションの足のシート（#377 の R7） */
@@ -84,13 +88,11 @@ export const IMPORT_LEGS_SHEET_ID = 'import-legs-sheet';
 /** 足のシートを開くボタンの ID（閉じたら戻す先） */
 const legsButtonId = (id: string) => `${id}-legs`;
 
-/** 送る前の注意（記録する画面の明細の注意と同じ 2 文。畳まない） */
-export const IMPORT_NOTICE = [
-  '約定の履歴の画像は AI の提供元（Anthropic）に送って読み取り、保存しません。',
-  '口座番号・氏名は切り取ってから選んでください。',
-] as const;
-const IMPORT_NOTICE_MORE =
-  '1 枚ずつ読み、新規と決済の約定を古い新規から当てて取引に組みます。取り込んだ取引は振り返り待ちで保存し、LC・一言・2 つのタップは後から 1 件ずつ入れます。';
+/**
+ * ファイルの欄が受ける種類（CSV だけ。#392 の R1）。Android の Chrome は accept を MIME に直して絞り込み、端末によっては CSV が
+ * text/comma-separated-values・application/vnd.ms-excel になるので足す（読む側は拡張子 .csv で確かめる = readFillFile の notCsv）
+ */
+export const IMPORT_ACCEPT = '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel';
 
 function focusLater(id: string) {
   requestAnimationFrame(() => document.getElementById(id)?.focus());
@@ -104,7 +106,6 @@ export function RecordImport() {
     const create = () =>
       createImportController({
         api,
-        prepare: (file) => prepareImage(file, browserCodec),
         zoneMemory: deviceZoneMemory(),
       });
     if (!store) return { controller: create(), restored: false };
@@ -116,7 +117,7 @@ export function RecordImport() {
         href: '/record/import',
         status: () => importDraftStatus(c.getState(), c.hasInput()),
         subscribe: (fn) => c.subscribe(() => fn()),
-        label: () => IMPORT_DRAFT_NOTE(c.getState().images),
+        label: () => IMPORT_DRAFT_NOTE(c.getState().files),
         stop: () => c.cancelRead(),
         dispose: () => c.dispose(),
       };
@@ -150,9 +151,14 @@ export function RecordImport() {
     <RecordImportView
       state={state}
       onPick={(files) => {
-        void controller.pick(files).then(() => focusLater(IMPORT_CONFIRM_ID));
+        // 確認・0 件の画面の ［別の CSV を選ぶ］ から選び直すと、読む間は選ぶ画面に替わり押したボタンが消える。フォーカスを
+        // 選ぶ画面の見出しへ移して body に落とさない（#392 のレビュー N7）
+        const from = controller.getState().phase;
+        const done = controller.pick(files);
+        if (from !== 'pick' && controller.getState().phase === 'reading')
+          focusLater(IMPORT_PICK_TITLE_ID);
+        void done.then(() => focusLater(IMPORT_CONFIRM_ID));
       }}
-      onCancelRead={() => controller.cancelRead()}
       onZone={(id) => void controller.setZone(id)}
       onAccount={(id) => controller.setAccount(id)}
       onToggle={(id) => controller.toggle(id)}
@@ -187,7 +193,6 @@ export function RecordImport() {
 export interface RecordImportViewProps {
   readonly state: ImportState;
   readonly onPick: (files: File[]) => void;
-  readonly onCancelRead: () => void;
   readonly onZone: (id: TzId) => void;
   readonly onAccount: (id: string) => void;
   readonly onToggle: (id: string) => void;
@@ -226,7 +231,6 @@ export function RecordImportView(p: RecordImportViewProps) {
             : { cancelHref: '/record' })}
       />
       <ImportBody {...p} />
-      <BatchReadSheet id={IMPORT_SHEET_ID} batch={p.state.batch} onCancel={p.onCancelRead} />
     </>
   );
 }
@@ -267,32 +271,38 @@ function ImportBody(p: RecordImportViewProps) {
 }
 
 function ImportPick(p: RecordImportViewProps) {
+  const reading = p.state.phase === 'reading';
   return (
     <div class="record record--one fimport">
-      <section class="rin" aria-labelledby="import-pick-title">
+      <section class="rin fimport__pick" aria-labelledby="import-pick-title" aria-busy={reading}>
         <div class="rin__card">
           <div class="rin__body">
             <div class="rin__artwrap" aria-hidden="true">
               <div class="rin__art">
-                <StatementArt />
+                <CsvArt />
               </div>
             </div>
             <div class="rin__text">
-              <h2 class="rin__name" id="import-pick-title" tabIndex={-1}>
-                {IMPORT_PICK.title}
+              <h2 class="rin__name fimport__picktitle" id="import-pick-title" tabIndex={-1}>
+                {IMPORT_PICK.titleHead}
+                <span class="fimport__nowrap">{IMPORT_PICK.titleTail}</span>
               </h2>
-              <p class="rin__desc">{IMPORT_PICK.hint}</p>
+              <p class="rin__desc">
+                <span id={IMPORT_HINT_ID}>{IMPORT_PICK.hint}</span>
+                <InfoTip label="約定の履歴の取り込み方" body={IMPORT_PICK_INFO} id="import-info" />
+              </p>
               <div class="rin__acts">
                 <label class="btn btn--primary rin__btn statement__file" for={IMPORT_FILE_ID}>
-                  <Icon name="image" />
+                  <Icon name="file" />
                   <span>{IMPORT_PICK.button}</span>
                   <input
                     id={IMPORT_FILE_ID}
                     class="statement__input"
                     type="file"
-                    accept="image/png,image/jpeg,image/*"
+                    accept={IMPORT_ACCEPT}
                     multiple
-                    aria-describedby={IMPORT_NOTICE_ID}
+                    disabled={reading}
+                    aria-describedby={IMPORT_HINT_ID}
                     onChange={(ev) => {
                       const input = ev.currentTarget;
                       // 選んだ順のまま（同じファイルを選び直しても届くように空に戻す）
@@ -303,12 +313,12 @@ function ImportPick(p: RecordImportViewProps) {
                   />
                 </label>
               </div>
+              {/* 読み上げの領域は先に置く（読み込み中だけ見える 1 行） */}
+              <p class={reading ? 'fimport__status' : 'fimport__status sr-only'} role="status">
+                {reading ? IMPORT_PICK.reading : ''}
+              </p>
             </div>
           </div>
-          <p class="statement__notice rin__notice">
-            <span id={IMPORT_NOTICE_ID}>{IMPORT_NOTICE.join('')}</span>
-            <InfoTip label="約定の履歴の取り込み方" body={IMPORT_NOTICE_MORE} id="import-info" />
-          </p>
         </div>
       </section>
     </div>
@@ -326,15 +336,20 @@ function ImportConfirm(p: RecordImportViewProps) {
   const skipTotal = skipTotalOf(state);
   const summary = confirmSummary(selected, skipTotal);
   const empty = model !== null && candidateCount(model) === 0 && !state.checking;
+  // 直せる理由（銘柄が一覧に無い）があるときだけ札を付けて重さを上げる（#392 のデザインレビュー 5）
+  const fixable = fixableCount(model);
   const skipRow = summary.skip ? (
     <button
       type="button"
-      class="fimport__skiprow"
+      class={`fimport__skiprow${fixable > 0 ? ' fimport__skiprow--fixable' : ''}`}
       id={IMPORT_SKIP_ID}
       aria-haspopup="dialog"
       onClick={() => p.onProblems?.(true)}
     >
-      <span>{summary.skip}</span>
+      <span class="fimport__skiptext">{summary.skip}</span>
+      {fixable > 0 ? (
+        <span class="badge badge--neutral fimport__fixable">{fixableText(fixable)}</span>
+      ) : null}
       <Icon name="chevron" />
     </button>
   ) : null;
@@ -355,7 +370,7 @@ function ImportConfirm(p: RecordImportViewProps) {
         {model?.needsZone ? (
           <div class="fimport__setrow fimport__setrow--inline">
             <label class="field__label" for={IMPORT_TZ_ID}>
-              画像の時刻のタイムゾーン
+              約定の時刻のタイムゾーン
             </label>
             <select
               id={IMPORT_TZ_ID}
@@ -479,56 +494,74 @@ function ImportConfirm(p: RecordImportViewProps) {
               </Button>
             ) : null}
           </div>
-          <ul class="fimport__rows">
-            {candidates.map((c) => {
-              if (c.kind === 'position') {
-                return <PositionRow key={c.id} {...p} c={c} saving={saving} />;
-              }
-              const v = candidateLines(c.view);
-              const on = !state.excluded.has(c.id);
-              return (
-                <li key={c.id}>
-                  <label class={`fimport__row${on ? '' : ' fimport__row--off'}`}>
-                    <input
-                      type="checkbox"
-                      class="fimport__check"
-                      checked={on}
-                      disabled={saving}
-                      aria-label={v.label}
-                      aria-describedby={`${c.id}-detail`}
-                      onChange={() => p.onToggle(c.id)}
-                    />
-                    <svg
-                      class="fimport__box"
-                      viewBox="0 0 20 20"
-                      aria-hidden="true"
-                      focusable="false"
-                    >
-                      <rect class="fimport__box-frame" x="1" y="1" width="18" height="18" rx="6" />
-                      {on ? <path class="fimport__box-check" d="M5.5 10.5l3 3L14.8 7" /> : null}
-                    </svg>
-                    <span class="sr-only" id={`${c.id}-detail`}>
-                      {v.detail}
-                    </span>
-                    <span class="fimport__rowtext" aria-hidden="true">
-                      <span class="fimport__rowhead">
-                        <span class="fimport__name">{v.head}</span>
-                        {v.entries ? <span class="fimport__tag">{v.entries}</span> : null}
-                      </span>
-                      <span class="fimport__rowsub num">{v.sub}</span>
-                    </span>
-                    <span class="fimport__pnl" aria-hidden="true">
-                      {c.view.pnl === null ? (
-                        '—'
-                      ) : (
-                        <MoneyNum value={c.view.pnl} currency={c.view.currency} />
-                      )}
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
+          {importDays(candidates).map((day) => (
+            <section key={day.key} class="fimport__day" aria-labelledby={`import-day-${day.key}`}>
+              <div class="fimport__dayhead">
+                <h4 class="fimport__daytitle num" id={`import-day-${day.key}`}>
+                  {day.title}
+                </h4>
+                <p class="fimport__daysum num">{day.summary}</p>
+              </div>
+              <ul class="fimport__rows">
+                {day.items.map((c) => {
+                  if (c.kind === 'position') {
+                    return <PositionRow key={c.id} {...p} c={c} saving={saving} />;
+                  }
+                  const v = candidateLines(c.view);
+                  const on = !state.excluded.has(c.id);
+                  return (
+                    <li key={c.id}>
+                      <label class={`fimport__row${on ? '' : ' fimport__row--off'}`}>
+                        <input
+                          type="checkbox"
+                          class="fimport__check"
+                          checked={on}
+                          disabled={saving}
+                          aria-label={v.label}
+                          aria-describedby={`${c.id}-detail`}
+                          onChange={() => p.onToggle(c.id)}
+                        />
+                        <svg
+                          class="fimport__box"
+                          viewBox="0 0 20 20"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <rect
+                            class="fimport__box-frame"
+                            x="1"
+                            y="1"
+                            width="18"
+                            height="18"
+                            rx="6"
+                          />
+                          {on ? <path class="fimport__box-check" d="M5.5 10.5l3 3L14.8 7" /> : null}
+                        </svg>
+                        <span class="sr-only" id={`${c.id}-detail`}>
+                          {v.detail}
+                        </span>
+                        <span class="fimport__rowtext" aria-hidden="true">
+                          <span class="fimport__rowhead">
+                            <span class="fimport__clock num">{v.clock}</span>
+                            <span class="fimport__name">{v.head}</span>
+                            {v.entries ? <span class="fimport__tag">{v.entries}</span> : null}
+                          </span>
+                          <span class="fimport__rowsub num">{v.sub}</span>
+                        </span>
+                        <span class="fimport__pnl" aria-hidden="true">
+                          {c.view.pnl === null ? (
+                            '—'
+                          ) : (
+                            <MoneyNum value={c.view.pnl} currency={c.view.currency} />
+                          )}
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
         </section>
       </div>
       <div class="record__submit record__submit--bar">
@@ -691,18 +724,18 @@ function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCa
   );
 }
 
-/** 選ぶボタン（ファイルの選択を包んだ label。選ぶ画面と 0 件の画面の ［別のスクショを選ぶ］） */
+/** 選ぶボタン（ファイルの選択を包んだ label。0 件の画面の ［別の CSV を選ぶ］） */
 function PickButton(p: RecordImportViewProps & { readonly id: string; readonly label: string }) {
   const inputId = `${p.id}-file`;
   return (
     <label class="btn btn--primary btn--block statement__file" id={p.id} for={inputId}>
-      <Icon name="image" />
+      <Icon name="file" />
       <span>{p.label}</span>
       <input
         id={inputId}
         class="statement__input"
         type="file"
-        accept="image/png,image/jpeg,image/*"
+        accept={IMPORT_ACCEPT}
         multiple
         onChange={(ev) => {
           const input = ev.currentTarget;
@@ -715,19 +748,24 @@ function PickButton(p: RecordImportViewProps & { readonly id: string; readonly l
   );
 }
 
-/** 読めなかった画像・上から 30 行・取り込まないもの（下のシートの中身） */
+/** 読めなかったファイル・取り込まないもの（下のシートの中身） */
 function Problems({ state }: { readonly state: ImportState }) {
   const skipped = state.model?.skipped ?? [];
   return (
     <ul class="fimport__reasons">
-      {state.unread.map((g) => (
-        <li key={`u-${g.reason}`} class="fimport__reason">
-          {unreadText(g)}
-        </li>
-      ))}
-      {state.truncated.length > 0 ? (
-        <li class="fimport__reason">{truncatedText(state.truncated)}</li>
-      ) : null}
+      {state.unread.map((g) => {
+        // 取り込まない理由の行と同じ形（名前・括弧の中 = ファイルの名前・右の数。#392 のデザインレビュー 6）
+        const v = unreadLine(g);
+        return (
+          <li key={`u-${g.reason}`} class="fimport__reason">
+            <span class="fimport__reasonname">
+              {v.name}
+              {v.detail ? <span class="fimport__reasondetail">（{v.detail}）</span> : null}
+            </span>
+            <span class="fimport__reasoncount num">{v.count}</span>
+          </li>
+        );
+      })}
       {skipped.map((s) => {
         const v = skipLine(s);
         return (
@@ -761,10 +799,23 @@ function ImportSaved(p: RecordImportViewProps) {
               <EmptyArt name="imported" />
             </div>
           )}
-          <h2 class="fimport__donetitle" id={IMPORT_SAVED_ID} tabIndex={-1}>
-            {savedText(s.saved)}
-          </h2>
-          {failed ? <p class="fimport__error">{failedText(s.failed)}</p> : null}
+          {/* 一部が失敗したら見出しは失敗の件数（いま決めること）、保存できた件数は添えへ（#392 のデザインレビュー 3）。
+              全部できたら件数を数字の段で大きく、文は 1 段小さく（デザインレビュー 4） */}
+          {failed ? (
+            <h2 class="fimport__donetitle" id={IMPORT_SAVED_ID} tabIndex={-1}>
+              {failedText(s.failed)}
+            </h2>
+          ) : (
+            <h2
+              class="fimport__donetitle fimport__donetitle--count"
+              id={IMPORT_SAVED_ID}
+              tabIndex={-1}
+            >
+              <SplitNum value={String(s.saved)} unit="件" tier="hero" />
+              <span class="fimport__donetext">{SAVED_TITLE_TEXT}</span>
+            </h2>
+          )}
+          {failed && s.saved > 0 ? <p class="fimport__donedesc">{savedPartText(s.saved)}</p> : null}
           {s.recorded > 0 ? <p class="fimport__note">{recordedText(s.recorded)}</p> : null}
           {p.state.error ? <p class="fimport__error">{p.state.error}</p> : null}
           {!failed && s.saved > 0 ? <p class="fimport__donedesc">{SAVED_DESC}</p> : null}
@@ -773,13 +824,14 @@ function ImportSaved(p: RecordImportViewProps) {
           <section class="fimport__failed" aria-label="保存できなかった取引">
             <ul class="fimport__rows">
               {s.failedItems.map((c) => (
-                <FailedRow key={c.id} c={c} />
+                <FailedRow key={c.id} c={c} reason={s.failedReasons?.[c.id]} />
               ))}
             </ul>
           </section>
         ) : null}
       </div>
-      {/* 保存できなかった件があれば ［もう一度（N 件）］ を主に、［答えを入れる］ を 2 番目に（閉じるは上の ✕） */}
+      {/* 保存できなかった件があれば ［もう一度（N 件）］ を主に、［答えを入れる］ を 2 番目に、［閉じる］ を 3 番目の重さで
+          （成功・0 件の画面と同じく帯から閉じられる。#392 のデザインレビュー 3） */}
       <div class="record__submit record__submit--bar fimport__savedbar">
         {failed ? (
           <Button id={IMPORT_SUBMIT_ID} block onClick={p.onSubmit}>
@@ -797,30 +849,43 @@ function ImportSaved(p: RecordImportViewProps) {
             {SAVED_ACTIONS.answer}
           </Button>
         ) : null}
-        {failed && s.nextHref ? null : (
-          <Button
-            variant={s.nextHref || failed ? 'secondary' : 'primary'}
-            block
-            {...(p.onClose ? { onClick: p.onClose } : { href: '/' })}
-          >
-            {SAVED_ACTIONS.close}
-          </Button>
-        )}
+        <Button
+          variant={failed && s.nextHref ? 'tonal' : s.nextHref || failed ? 'secondary' : 'primary'}
+          block
+          {...(p.onClose ? { onClick: p.onClose } : { href: '/' })}
+        >
+          {SAVED_ACTIONS.close}
+        </Button>
       </div>
     </div>
   );
 }
 
 /** 保存できなかった取引・ポジションの 1 行（選ぶ印なし。取り込む一覧の行と同じ文） */
-function FailedRow({ c }: { readonly c: AnyCandidate }) {
-  const v = c.kind === 'position' ? positionLines(c.view) : candidateLines(c.view);
+function FailedRow({
+  c,
+  reason,
+}: {
+  readonly c: AnyCandidate;
+  readonly reason?: SaveFailure | undefined;
+}) {
+  const v =
+    c.kind === 'position'
+      ? positionLines(c.view)
+      : (() => {
+          const t = candidateLines(c.view);
+          return { head: t.head, sub: t.dated };
+        })();
   return (
     <li class="fimport__row fimport__row--plain">
       <span class="fimport__rowtext">
         <span class="fimport__rowhead">
           <span class="fimport__name">{v.head}</span>
         </span>
-        <span class="fimport__rowsub num">{v.sub}</span>
+        <span class="fimport__rowsub">
+          <span class="num">{v.sub}</span>
+          {reason ? <span class="fimport__failwhy"> · {SAVE_FAILURE_TEXT[reason]}</span> : null}
+        </span>
       </span>
       <span class="fimport__pnl">
         {c.view.pnl === null ? (

@@ -304,3 +304,190 @@ describe('性質', () => {
     });
   });
 });
+
+// ── 建玉の指定で当てる（Issue #392 の AC-4・設計書 C107 の FIFO の例外）。値はすべて架空 ──
+// 取引日 D5 = 2027-01-05。決済の行の lot = 新規建日・新規建単価・新規建手数料（+ 新規建消費税）
+
+const D5 = '2027-01-05';
+const D6 = '2027-01-06';
+const lotOf = (day: string | null, price: number | null, fee: number | null = null) => ({
+  day,
+  price,
+  fee,
+});
+
+describe('建玉の指定（#392 の AC-4）', () => {
+  it('例 #4: 10:00 38,000 と 11:00 38,050 の新規・新規建単価 38050 の決済 → 11:00 の新規に当て、10:00 は保有中', () => {
+    const a = open('L', 1, 38_000, M(10, 0), { day: D5 });
+    const b = open('L', 1, 38_050, M(11, 0), { day: D5 });
+    const c = close('L', 1, 38_100, M(13, 0), { lot: lotOf(D5, 38_050) });
+    const r = matchFills([a, b, c]);
+    expect(r.trades.map((t) => t.entries.map((e) => [e.ref, e.quantity]))).toEqual([[[b.ref, 1]]]);
+    expect(r.held).toEqual([{ ref: a.ref, remaining: 1 }]);
+    expect(r.orphans).toEqual([]);
+  });
+
+  it('例 #6: 新規建単価・新規建日に当たる新規が無い → 決済は orphans・新規は保有中のまま', () => {
+    const a = open('L', 1, 38_000, M(10, 0), { day: D5 });
+    const c = close('L', 1, 38_100, M(13, 0), { lot: lotOf(D5, 37_900) });
+    const d = close('L', 1, 38_100, M(13, 0), { lot: lotOf(D6, 38_000) });
+    const r = matchFills([a, c, d]);
+    expect(r.trades).toEqual([]);
+    expect(r.orphans).toEqual([c.ref, d.ref]);
+    expect(r.held).toEqual([{ ref: a.ref, remaining: 1 }]);
+  });
+
+  it('例 #7: 決済 × 2 に当たる新規が × 1 → 行ごと orphans・新規 × 1 は保有中（一部だけ当てない）', () => {
+    const a = open('L', 1, 38_000, M(10, 0), { day: D5 });
+    const c = close('L', 2, 38_100, M(13, 0), { lot: lotOf(D5, 38_000) });
+    const r = matchFills([a, c]);
+    expect(r.trades).toEqual([]);
+    expect(r.orphans).toEqual([c.ref]);
+    expect(r.held).toEqual([{ ref: a.ref, remaining: 1 }]);
+  });
+
+  it('新規建日・新規建単価のどちらかが読めない決済は orphans', () => {
+    const a = open('L', 1, 38_000, M(10, 0), { day: D5 });
+    const c = close('L', 1, 38_100, M(13, 0), { lot: lotOf(null, 38_000) });
+    const d = close('L', 1, 38_100, M(13, 0), { lot: lotOf(D5, null) });
+    expect(matchFills([a, c, d]).orphans).toEqual([c.ref, d.ref]);
+  });
+
+  it('決済の分より後の新規には当てない（同じ分は当てる）', () => {
+    const later = open('L', 1, 38_000, M(13, 1), { day: D5 });
+    const c = close('L', 1, 38_100, M(13, 0), { lot: lotOf(D5, 38_000) });
+    expect(matchFills([later, c]).orphans).toEqual([c.ref]);
+    const same = open('L', 1, 38_000, M(13, 0), { day: D5 });
+    const c2 = close('L', 1, 38_100, M(13, 0), { lot: lotOf(D5, 38_000) });
+    expect(matchFills([same, c2]).trades).toHaveLength(1);
+  });
+
+  it('当たる新規が 2 つ以上なら古い順・数量が足りなければ次の新規へ（夜間の約定 = 取引日で見る）', () => {
+    // 取引日 D6 の夜間の新規（約定は 01/05 20:00）と、D6 の日中の新規
+    const night = open('L', 1, 38_000, M(20, 0), { day: D6 });
+    const day = open('L', 2, 38_000, M(20, 0) + 15 * 60, { day: D6 });
+    const c = close('L', 2, 38_100, M(20, 0) + 16 * 60, { lot: lotOf(D6, 38_000) });
+    const r = matchFills([day, night, c]);
+    expect(r.trades[0]?.entries.map((e) => [e.ref, e.quantity])).toEqual([
+      [night.ref, 1],
+      [day.ref, 1],
+    ]);
+    expect(r.held).toEqual([{ ref: day.ref, remaining: 1 }]);
+  });
+
+  it('手数料（R8）: 取引 = 決済の行の 11 + 1 と 新規建の 11 + 1 = 24（新規の行の 12 は足さない）', () => {
+    // 例 #1: 976 + 24 = 1,000 = (38,100 − 38,000) × 1 × 10
+    const a = open('L', 1, 38_000, M(10, 0), { day: D5, fee: 12 });
+    const c = close('L', 1, 38_100, M(14, 30), { fee: 12, lot: lotOf(D5, 38_000, 12) });
+    const r = matchFills([a, c]);
+    expect(r.trades[0]?.fee).toBe(24);
+    expect(r.trades[0]?.entries).toEqual([{ ref: a.ref, quantity: 1, fee: 12 }]);
+  });
+
+  it('手数料: 2 つの新規に分けて当てると新規建手数料を当てた数量で割り、最後は残り（和 = 新規建手数料）', () => {
+    const a = open('L', 1, 38_000, M(10, 0), { day: D5 });
+    const b = open('L', 2, 38_000, M(11, 0), { day: D5 });
+    const c = close('L', 3, 38_100, M(13, 0), { fee: 30, lot: lotOf(D5, 38_000, 10) });
+    const t = matchFills([a, b, c]).trades[0];
+    const fees = t?.entries.map((e) => e.fee) as number[];
+    expect(fees[0]).toBeCloseTo(10 / 3, 12);
+    expect((fees[0] as number) + (fees[1] as number)).toBe(10);
+    expect(t?.fee).toBe(40);
+    // 新規建手数料が読めなければエントリーも取引も null
+    const a2 = open('L', 1, 38_000, M(10, 0), { day: D5, fee: 5 });
+    const c2 = close('L', 1, 38_100, M(13, 0), { fee: 30, lot: lotOf(D5, 38_000, null) });
+    const t2 = matchFills([a2, c2]).trades[0];
+    expect(t2?.entries[0]?.fee).toBeNull();
+    expect(t2?.fee).toBeNull();
+  });
+
+  it('lot の無い決済は FIFO のまま（同じ列に lot のある決済が混ざっても）', () => {
+    const a = open('L', 1, 38_000, M(10, 0), { day: D5 });
+    const b = open('L', 1, 38_050, M(11, 0), { day: D5 });
+    const c = close('L', 1, 38_100, M(12, 0), { lot: lotOf(D5, 38_050) });
+    const d = close('L', 1, 38_100, M(13, 0));
+    const r = matchFills([a, b, c, d]);
+    expect(r.trades.map((t) => [t.close, t.entries.map((e) => e.ref)])).toEqual([
+      [c.ref, [b.ref]],
+      [d.ref, [a.ref]],
+    ]);
+    expect(r.held).toEqual([]);
+  });
+});
+
+function genLot(r: Rng): Gen {
+  const fills: Fill[] = [];
+  let ref = 0;
+  const n = r.int(0, 14);
+  const days = [D5, D6];
+  const prices = [100, 101, 102];
+  for (let i = 0; i < n; i++) {
+    const action = r.bool(0.5) ? 'open' : 'close';
+    const base = {
+      ref: ref++,
+      key: r.pick(['先物A', '先物B']),
+      action,
+      side: r.pick(['L', 'S'] as const),
+      minute: M(9, 0) + r.int(0, 6) * 10,
+      price: r.pick(prices),
+      quantity: r.pick([0.1, 0.2, 1, 2, 3]),
+      fee: r.bool(0.7) ? r.int(0, 30) : null,
+      pnl: null,
+      orderType: 'unknown',
+      order: [r.int(0, 2), i],
+    } as const;
+    fills.push(
+      action === 'open'
+        ? { ...base, day: r.pick(days) }
+        : {
+            ...base,
+            lot: {
+              day: r.bool(0.9) ? r.pick(days) : null,
+              price: r.bool(0.9) ? r.pick(prices) : null,
+              fee: r.bool(0.8) ? r.int(0, 20) : null,
+            },
+          },
+    );
+  }
+  return { fills };
+}
+
+describe('性質（建玉の指定。#392）', () => {
+  it('当て先は取引日 = 新規建日・価格 = 新規建単価・決済の分以前の新規だけ、数量を保ち、新規建手数料の和を保つ', () => {
+    forAll(39201, 500, genLot, ({ fills }) => {
+      const res = matchFills(fills);
+      const byRef = new Map(fills.map((x) => [x.ref, x]));
+      const used = new Map<number, number>();
+      for (const t of res.trades) {
+        const c = byRef.get(t.close) as Fill;
+        expect(r15(t.entries.reduce((s, e) => s + e.quantity, 0))).toBe(r15(c.quantity));
+        for (const e of t.entries) {
+          const o = byRef.get(e.ref) as Fill;
+          expect(o.action).toBe('open');
+          expect(o.key).toBe(c.key);
+          expect(o.side).toBe(c.side);
+          expect(o.minute).toBeLessThanOrEqual(c.minute);
+          expect(o.day).toBe(c.lot?.day);
+          expect(o.price).toBe(c.lot?.price);
+          used.set(e.ref, (used.get(e.ref) ?? 0) + e.quantity);
+        }
+        const lf = c.lot?.fee ?? null;
+        if (lf === null) expect(t.entries.every((e) => e.fee === null)).toBe(true);
+        else expect(r15(t.entries.reduce((s, e) => s + (e.fee as number), 0))).toBe(r15(lf));
+      }
+      const held = new Map(res.held.map((h) => [h.ref, h.remaining]));
+      for (const o of fills.filter((x) => x.action === 'open'))
+        expect(r15((used.get(o.ref) ?? 0) + (held.get(o.ref) ?? 0))).toBe(r15(o.quantity));
+      const closes = fills.filter((x) => x.action === 'close').map((x) => x.ref);
+      expect([...res.trades.map((t) => t.close), ...res.orphans].sort((a, b) => a - b)).toEqual(
+        closes.sort((a, b) => a - b),
+      );
+    });
+  });
+
+  it('入力の並びを入れ替えても結果が同じ', () => {
+    forAll(39202, 300, genLot, ({ fills }) => {
+      expect(matchFills([...fills].reverse())).toEqual(matchFills(fills));
+    });
+  });
+});

@@ -7,6 +7,11 @@
 // - 記録済み: 銘柄・向き・エントリー（時刻（分）・価格・数量）の並び・決済（時刻（分）・価格）がすべて同じ保存済みの取引
 // - オプションの約定の行（form = option）は fill-import-option.ts がポジションに組み、先物の取引と同じ一覧に並べる（#377・C109）。
 //   記録済みの鍵は足を持つ取引だけ別の形（optionRecordedKeyOf）で、先物の鍵と混ざらない
+// - 約定の履歴の CSV の行（row.csv。#392）: 重なりの鍵は形の知っている列すべて（rowKey）。新規の行は取引日、決済の行は指す建玉
+//   （新規建日・新規建単価・新規建手数料）を matchFills に渡し、建玉の指定で当てる（C107 の FIFO の例外）。約定番号・約定日時・
+//   銘柄・取引・約定価格が同じ先物の決済の行（建玉ごとに分かれた行）は 1 件の取引にまとめる（R7。エントリーは新規の行ごとに
+//   合わせて新規の時刻の順・数量 = 和・明細の損益 = 決済損益の和・手数料 = 取引の手数料の和。1 つでも値なしなら入れない）。
+//   オプションの CSV の行は PR-1（#392） の間は取り込まない理由「オプションの約定」に行で数える
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
 import { guessInstrument, yearMonthOf } from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
@@ -32,10 +37,10 @@ import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
 import { pnlFillOf } from './statement-account';
 import { type TzId, wallToEpoch } from './statement-tz';
 
-/** 1 回に選べる枚数（利用者ごとの 1 日の読み取りの回数の既定と同じ） */
+/** 1 回に選べるファイルの数 */
 export const FILL_IMPORT_MAX = 30;
 
-/** 読めた 1 枚の行（並びは選んだ画像の順 = 配列の順） */
+/** 読めた 1 ファイルの行（並びは選んだ順 = 配列の順。名前は画像の読み取りのころのまま） */
 export interface FillImageRead {
   readonly rows: readonly FillRow[];
 }
@@ -50,6 +55,7 @@ export const SKIP_KINDS = [
   'unreadableAction',
   'unplaceable',
   'optionUnreadable',
+  'optionCsv',
   'roundTrip',
   'optionHeld',
   'optionGap',
@@ -153,6 +159,8 @@ export function rowEpoch(row: FillRow, zone: TzId): number | null {
  * 入れないと同じ時刻・価格・数量の別の行使価格の行が重なりとして消える）
  */
 function overlapKey(row: FillRow, ms: number | null): string {
+  // CSV の行は形の知っている列がすべて同じ行だけを重なりとみなす（#392 の R9）
+  if (row.csv !== undefined) return `csv:${row.csv.rowKey}`;
   const o = row.option;
   return JSON.stringify([
     o === undefined
@@ -270,6 +278,7 @@ export function buildImport(input: BuildInput): ImportModel {
     unreadableAction: 0,
     unplaceable: 0,
     optionUnreadable: 0,
+    optionCsv: 0,
     roundTrip: 0,
     optionHeld: 0,
     optionGap: 0,
@@ -289,7 +298,8 @@ export function buildImport(input: BuildInput): ImportModel {
     if (x.ms !== null) rangeEnd = rangeEnd === null ? x.ms : Math.max(rangeEnd, x.ms);
   for (const { row: x, image, index } of rows) {
     const row = x.row;
-    if (row.form === 'option') optionRows.push({ row, image, index, ms: x.ms });
+    if (row.csv?.option) counts.optionCsv++;
+    else if (row.form === 'option') optionRows.push({ row, image, index, ms: x.ms });
     else if (row.form === 'roundTrip') counts.roundTrip++;
     else if (row.action === null) counts.unreadableAction++;
     else if (row.symbol === null || row.side === null || row.quantity === null || x.ms === null)
@@ -324,10 +334,27 @@ export function buildImport(input: BuildInput): ImportModel {
     pnl: p.row.pnl,
     orderType: p.row.orderType,
     order: [p.image, p.index],
+    // CSV の行（#392）: 新規の行は取引日、決済の行は指す建玉（建玉の指定で当てる）
+    ...(p.row.csv === undefined
+      ? {}
+      : p.row.action === 'open'
+        ? p.row.csv.tradeDay === null
+          ? {}
+          : { day: p.row.csv.tradeDay }
+        : { lot: p.row.csv.lot ?? { day: null, price: null, fee: null } }),
   }));
   const match = matchFills(fills);
   counts.held = match.held.length;
-  counts.orphanClose = match.orphans.length;
+  // 束（#392 の R7。1 つの約定が建玉ごとに分かれた決済の行）の 1 行でも新規が見つからなければ、束ごと取り込まず 1 件に数える
+  // （残りの行だけで組むと、新規を含む期間の CSV を選び直したときに束の全部で組んだ取引と鍵が違い、2 件になる）
+  const bundleOf = (ref: number) => (placed[ref] as Placed).row.csv?.bundle ?? null;
+  const brokenBundles = new Set(match.orphans.map(bundleOf).filter((k): k is string => k !== null));
+  counts.orphanClose =
+    match.orphans.filter((ref) => bundleOf(ref) === null).length + brokenBundles.size;
+  const matched = match.trades.filter((t) => {
+    const k = bundleOf(t.close);
+    return k === null || !brokenBundles.has(k);
+  });
 
   // 記録済みは鍵ごとの件数で持つ（多重集合。同じ鍵の取引が 2 件あって保存済みが 1 件なら、1 件だけ記録済み）
   const recorded = recordedCounts(input.saved);
@@ -335,7 +362,7 @@ export function buildImport(input: BuildInput): ImportModel {
   const candidates: ImportCandidate[] = [];
   let min: number | null = null;
   let max: number | null = null;
-  for (const t of match.trades) {
+  for (const { trade: t, pnl: bundlePnl } of bundleTrades(matched, placed)) {
     const close = placed[t.close] as Placed;
     if (close.instrument === undefined) {
       counts.unlisted++;
@@ -345,7 +372,7 @@ export function buildImport(input: BuildInput): ImportModel {
     }
     min = min === null ? close.ms : Math.min(min, close.ms);
     max = max === null ? close.ms : Math.max(max, close.ms);
-    const built = bodyOf(t, close, placed, { instruments, accounts, accountId });
+    const built = bodyOf(t, close, placed, { instruments, accounts, accountId }, bundlePnl);
     if (built.errors.length > 0) {
       counts.invalid++;
       for (const f of built.errors) invalidFields.add(f);
@@ -405,6 +432,65 @@ export function buildImport(input: BuildInput): ImportModel {
 }
 
 /**
+ * 組んだ取引を 1 件の取引の並びにする（#392 の R7）。束の鍵（row.csv.bundle）が同じ決済の行の取引は 1 件にまとめ、束の無い取引は
+ * そのまま。並びは束の先頭の取引の順。まとめた取引: 決済の行 = 束の先頭・エントリー = 新規の行ごとに合わせて（同じ新規は数量と
+ * 手数料を足す）新規の時刻の順・数量 = 和・手数料 = 和（1 つでも null なら null）・明細の損益 = 決済の行の損益の和（1 つでも
+ * 値なしなら null）
+ */
+function bundleTrades(
+  trades: readonly MatchedTrade[],
+  placed: readonly Placed[],
+): { readonly trade: MatchedTrade; readonly pnl: number | null }[] {
+  const groups: MatchedTrade[][] = [];
+  const byKey = new Map<string, MatchedTrade[]>();
+  for (const t of trades) {
+    const key = (placed[t.close] as Placed).row.csv?.bundle ?? null;
+    if (key === null) {
+      groups.push([t]);
+      continue;
+    }
+    const g = byKey.get(key);
+    if (g) g.push(t);
+    else {
+      const list = [t];
+      byKey.set(key, list);
+      groups.push(list);
+    }
+  }
+  const sumOrNull = (xs: readonly (number | null)[]): number | null =>
+    xs.some((x) => x === null) ? null : (xs as number[]).reduce((s, x) => s + x, 0);
+  return groups.map((g) => {
+    const first = g[0] as MatchedTrade;
+    const pnl = sumOrNull(g.map((t) => (placed[t.close] as Placed).row.pnl));
+    if (g.length === 1) return { trade: first, pnl };
+    const merged = new Map<number, { ref: number; quantity: number; fee: number | null }>();
+    for (const t of g)
+      for (const e of t.entries) {
+        const m = merged.get(e.ref);
+        if (m === undefined) merged.set(e.ref, { ...e });
+        else {
+          m.quantity = Number((m.quantity + e.quantity).toPrecision(15));
+          m.fee = m.fee === null || e.fee === null ? null : m.fee + e.fee;
+        }
+      }
+    const entries = [...merged.values()].sort((a, b) => {
+      const pa = placed[a.ref] as Placed;
+      const pb = placed[b.ref] as Placed;
+      return pa.ms - pb.ms || pa.image - pb.image || pa.index - pb.index;
+    });
+    return {
+      trade: {
+        ...first,
+        entries,
+        quantity: Number(g.reduce((s, t) => s + t.quantity, 0).toPrecision(15)),
+        fee: sumOrNull(g.map((t) => t.fee)),
+      },
+      pnl,
+    };
+  });
+}
+
+/**
  * 取引 1 件の本文と見え方。欄の検査は記録する画面の readDraft と同じ規則（価格 > 0・|x| ≤ 1e12・手数料 ≥ 0。数量・時刻は
  * 組めない行で除いてある）。誤りがあれば errors（欄）だけ
  */
@@ -417,6 +503,8 @@ function bodyOf(
     readonly accounts: readonly AccountRecord[];
     readonly accountId: string;
   },
+  /** 明細の損益（決済の行の損益。まとめた取引は和） */
+  rowPnl: number | null,
 ): {
   readonly errors: DraftField[];
   readonly body?: PendingTradeRecord;
@@ -443,7 +531,7 @@ function bodyOf(
     '',
     instrument.priceCurrency,
   ).fills;
-  const pnl = money ? close.row.pnl : null;
+  const pnl = money ? rowPnl : null;
   const fee = money ? t.fee : null;
   if (pnl !== null && Math.abs(pnl) > MAX_ABS) errors.push('pnlYen');
   if (fee !== null && (fee < 0 || fee > MAX_ABS)) errors.push('feeYen');

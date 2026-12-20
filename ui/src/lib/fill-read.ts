@@ -3,6 +3,8 @@
 //   は API に残すが、画面からは呼ばない（ADR-0033 の追記）
 // - オプションの約定の行（form = option）は option（原資産の名前・限月・P / C・行使価格。#377・設計書 C109）を持つ
 // - CSV から読んだ行は csv（行の鍵・取引日・決済の行が指す建玉・1 件にまとめる鍵）を持つ（#392）
+// - 決済済み取引の PDF の行（#391）は 1 行に建てと決済の両方を持つ（form = roundTrip・action = close・time / price = 決済）。
+//   deal（取引番号・建ての時刻と価格）を持ち、組み方は新規と決済の突き合わせに入れずに 1 行を 1 取引にする
 import type { Side } from '../../../core/trade';
 import type { ReadTime } from './statement-fill';
 
@@ -38,6 +40,14 @@ export interface FillOption {
   readonly strike: number | null;
 }
 
+/** 決済済み取引の PDF の行だけの欄（#391）。取引番号は同じ回の重なりを除くのに使い、保存しない */
+export interface FillDeal {
+  readonly id: string;
+  readonly entry: { readonly time: ReadTime | null; readonly price: number | null };
+  /** 差損益のセルに文字があるのに数の形（小数 2 桁）で読めなかった（pnl は null。確認の画面で理由を出す） */
+  readonly pnlUnread?: true;
+}
+
 /** 約定の 1 行 */
 export interface FillRow {
   readonly symbol: string | null;
@@ -56,4 +66,6 @@ export interface FillRow {
   readonly option?: FillOption;
   /** CSV から読んだ行だけ（#392） */
   readonly csv?: FillCsvExtra;
+  /** 決済済み取引の PDF の行だけ（#391。form = roundTrip） */
+  readonly deal?: FillDeal;
 }

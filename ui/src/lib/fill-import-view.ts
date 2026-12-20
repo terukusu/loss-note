@@ -70,6 +70,7 @@ export const INVALID_FIELD_NAME: Readonly<Partial<Record<DraftField, string>>> =
   legs: '足',
   entryPrice: 'イン',
   exitPrice: '決済',
+  exitTime: '決済の時刻',
   pnlYen: '損益',
   feeYen: '手数料',
 };
@@ -105,6 +106,9 @@ export const UNREAD_NAME: Readonly<Record<FileReadFailure, string>> = {
   notCsv: '対応していない形式のファイル',
   tooLarge: '大きすぎて読めません',
   notFillCsv: '約定の履歴の CSV として読めません',
+  notClosedDealsPdf: '決済済み取引の PDF として読めません',
+  pdfWrongPassword: 'パスワードが違います',
+  pdfNoPassword: 'パスワードを入れていない PDF',
   unreadable: 'ファイルを読み込めません',
   overCap: '1 回に 30 ファイルまで',
 };
@@ -543,6 +547,15 @@ export const SAVED_ACTIONS = {
   retry: 'もう一度',
   close: '閉じる',
 } as const;
+
+/**
+ * 決済済み取引の PDF で差損益を読めなかった取引の 1 行（#391。明細の損益を入れずに取り込む。無ければ null）。確認の画面に出す
+ * 「差損益を読めなかった取引 2 件 · 明細の損益なしで取り込みます」
+ */
+export function pnlUnreadText(candidates: readonly { readonly pnlUnread?: true }[]): string | null {
+  const n = candidates.filter((c) => c.pnlUnread).length;
+  return n === 0 ? null : `差損益を読めなかった取引 ${n} 件 · 明細の損益なしで取り込みます`;
+}
 
 /** 保存できなかった件があるときの主のボタン（「もう一度（1 件）」） */
 export function retryText(n: number): string {

@@ -362,6 +362,10 @@ export function createImportController(deps: {
         if (out.kind === 'failed') {
           reasons[i] = out.reason;
           results.push(null);
+        } else if (out.kind === 'locked') {
+          // パスワード付きの PDF（#391）。パスワードを聞く段を画面に足すまでは、読まずに「パスワードを入れていない PDF」
+          reasons[i] = 'pdfNoPassword';
+          results.push(null);
         } else results.push({ rows: out.rows });
       }
       reads = results.filter((r): r is FillImageRead => r !== null);

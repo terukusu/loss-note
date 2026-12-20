@@ -156,6 +156,14 @@ describe('振り返り待ちに答えを入れる画面の単位（#370）', () 
       'forms',
     ]);
     expect(unitsForChanges(['ui/src/styles/record.css']).units).toContain('forms');
+    // 足のデータから描いたチャート（#386）: 答えの画面と形の単位だけ
+    for (const f of [
+      'ui/src/components/BarsChart.tsx',
+      'ui/src/lib/bars-chart.ts',
+      'ui/src/lib/bars-controller.ts',
+      'ui/src/styles/bars.css',
+    ])
+      expect(unitsForChanges([f]).units, f).toEqual(['answer', 'forms']);
     expect(unitsForChanges(['ui/src/lib/edit-controller.ts']).units).toContain('answer');
     expect(unitsForChanges(['ui/src/components/RecordParts.tsx']).units).toContain('answer');
     expect(unitsForChanges(['ui/src/components/HomeCards.tsx']).units).toEqual(['home', 'answer']);

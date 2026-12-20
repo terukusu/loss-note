@@ -223,6 +223,19 @@ export interface ChartMeta {
   readonly size: number;
 }
 
+/**
+ * 取引に付けた足のデータ（OHLCV）の要約（#365・設計書 4.9・C110・ADR-0034）。取引の文書の最上位（record の外）にあり、判定・R・
+ * 集計の入力には入らない（toTradeInput に写さない）。足の本体は GET /api/trades/{id}/bars で読む（答えの画面が描く。#386・C112）
+ */
+export interface BarsSummary {
+  readonly timeframe: Timeframe;
+  /** 足の本数（1〜5,000） */
+  readonly count: number;
+  /** 最初の足・最後の足の開始の時刻（ミリ秒） */
+  readonly firstTime: number;
+  readonly lastTime: number;
+}
+
 export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly id: string;
   /** 足を持つ取引だけ 2・振り返り待ちは 3（API が本文の形で決める） */
@@ -249,6 +262,8 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
    * 書くのはまとまりの入口（POST / PUT / DELETE /api/position-groups）だけ
    */
   readonly positionGroupId?: string;
+  /** 足のデータの要約（#365。足を付けた取引だけ鍵がある。書くのは PUT /api/trades/{id}/bars だけ） */
+  readonly bars?: BarsSummary;
 }
 
 /** 答えのある取引（振り返り待ちでない。#363）。計算の入力に写せるのはこの形だけ */

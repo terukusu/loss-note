@@ -16,10 +16,13 @@ import {
   ACCOUNTS_3_LONG,
   FAKE_OPT_QRV,
   installFakeApi,
+  PENDING_BARS_DOC,
+  PENDING_BARS_ENTRY_INDEX,
   PENDING_MANY_ENTRIES,
   PENDING_NO_UNDERLYING,
   PENDING_TRADES,
   PENDING_TWO_ENTRIES,
+  PENDING_WITH_BARS,
   REVIEW_S1,
 } from '../fixtures.mjs';
 import { backOutOfRecord, seg, toReview } from '../helpers.mjs';
@@ -39,7 +42,7 @@ const SUBMIT = '#answer-submit';
 const NEXT = '#answer-next';
 const SHEET = '#answer-emotion-sheet';
 
-/** 手順（T-A1〜T-A6） */
+/** 手順（T-A1〜T-A11） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, path } = kit;
 
@@ -941,5 +944,144 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。原資産の 2 欄は LC の枠・名前は詳細と同じ・最初の画面に 2 欄と LC・右の列の状態の 1 行は列の見える所・空で押すと要求なしでイン（原資産）へ・保存の本文に向き L と 2 つの価格`;
+  });
+
+  // T-A11（#386・設計書 C112・AC-8 の自動の部分・KEEP-6）: 足のデータ（5 分足 120 本）を付けた振り返り待ち（px-bars）の 1 件の画面。
+  // LC の枠の前に当時の足（見出し「当時の足」と時間足の札・記号 · 出どころ・押せることの 1 行）・窓の横スクロール 0・
+  // 初めの見え方に最初のエントリーの足と、その前の足が後ろの足より多く入る・エントリーより前の足を押すと LC の欄にその安値・
+  // 選んだ足の安値と LC の破線の高さが 1px 以内・› で隣の足の安値・広い形は高さ 280・入れ物を右端まで動かすと最後の足が見える・
+  // 足の入口へ書かない。360×800・844×390・1440×900 × ダーク / ライト。
+  // --shots は answer-bars（開いた所）・answer-bars-picked（押した後）・answer-bars-end（右端）
+  await check('T-A11', async () => {
+    const seen = [];
+    const bars = PENDING_BARS_DOC.bars;
+    for (const [w, h] of [
+      [360, 800],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {
+          trades: [...REVIEW_S1, PENDING_WITH_BARS],
+          bars: { 'px-bars': PENDING_BARS_DOC },
+        });
+        const tag = `${w}×${h} ${theme}`;
+        try {
+          await p.goto(`${base}/trades/px-bars/answer`);
+          await p.locator('#answer-bars-surface').waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(await text(p, '#answer-bars-title'), '当時の足', `${tag} 見出し`);
+          const head = await text(p, '#answer-bars .bars__head');
+          for (const s of ['5 分足', 'EXAMPLE:IDX1!', 'TradingView'])
+            expectEq(head.includes(s), true, `${tag} 添え ${s}`);
+          expectEq(
+            (await text(p, '#answer-bars-status')).startsWith(
+              '崩れたと見る足を押すと、その足の安値',
+            ),
+            true,
+            `${tag} 押せることの 1 行`,
+          );
+          const frameH = await p.evaluate(
+            () =>
+              document.querySelector('#answer-bars .bars__frame').getBoundingClientRect().height,
+          );
+          expectEq(Math.round(frameH), w >= 1024 ? 280 : 200, `${tag} 図の高さ`);
+          // 並び: スクショの 2 枠 → 当時の足 → LC の枠（見てから選ぶ順）
+          const order = await p.evaluate(() =>
+            [...document.querySelectorAll('.rcharts, .record__lc, #answer-bars')]
+              .filter((e) => !e.closest('dialog'))
+              .map((e) =>
+                e.id === 'answer-bars' ? 'bars' : e.classList.contains('rcharts') ? 'shots' : 'lc',
+              ),
+          );
+          expectEq(order.join(','), 'shots,bars,lc', `${tag} 並び`);
+          await lookOf(p, seen)(`${tag} 開いた所`, w);
+          // 初めの見え方: 最初のエントリーの足が見え、その前の足 > 後ろの足
+          const geo = () =>
+            p.evaluate(() => {
+              const el = document.getElementById('answer-bars-surface');
+              const viewW = el.clientWidth - 52;
+              const vis = [...el.querySelectorAll('g[data-bar]')]
+                .map((g) => Number(g.getAttribute('data-bar')))
+                .filter((i) => {
+                  const x = i * 8 + 4 - el.scrollLeft;
+                  return x >= 0 && x <= viewW;
+                });
+              const entry = Number(
+                el.querySelector('[data-mark="entry"]')?.getAttribute('data-index') ?? -1,
+              );
+              return {
+                vis,
+                entry,
+                left: el.scrollLeft,
+                max: el.scrollWidth - el.clientWidth,
+                viewW,
+              };
+            });
+          const g0 = await geo();
+          expectEq(g0.entry, PENDING_BARS_ENTRY_INDEX, `${tag} エントリーの印の足`);
+          expectEq(g0.vis.includes(g0.entry), true, `${tag} 最初のエントリーの足が見える`);
+          const before = g0.vis.filter((i) => i < g0.entry).length;
+          const after = g0.vis.filter((i) => i > g0.entry).length;
+          if (!(before > after)) throw new Error(`${tag}: 前 ${before} 本 ≤ 後ろ ${after} 本`);
+          await shotOf(p)('answer-bars', w, h, theme);
+          // エントリーより前の見えている足のうち安値のいちばん低い足（端の足を除く）を押す → LC の欄にその安値
+          const k = g0.vis
+            .filter((i) => i > g0.vis[0] + 1 && i < g0.entry - 4)
+            .reduce((a, i) => (a === undefined || bars[i].low < bars[a].low ? i : a), undefined);
+          if (k === undefined) throw new Error(`${tag}: 押す足が見つからない`);
+          await p.locator('#answer-bars-surface').click({
+            position: { x: k * 8 + 4 - g0.left, y: 100 },
+          });
+          await expectPollAsync(
+            async () => (await p.locator('#record-lc').inputValue()) === String(bars[k].low),
+            `${tag} 押した足の安値が LC の欄に`,
+          );
+          expectEq(
+            await p.locator(`#answer-bars [data-selected="${k}"]`).count(),
+            1,
+            `${tag} 押した足の印`,
+          );
+          expectEq(await p.locator('#answer-bars .bars__lc').count(), 1, `${tag} LC の横線`);
+          // 選んだ足の安値（ひげの下の端）と LC の破線の高さがそろう（帯と LC に入れた足がずれていない）
+          const gap = await p.evaluate((k) => {
+            const wick = document
+              .querySelector(`#answer-bars g[data-bar="${k}"] .bars__wick`)
+              .getBoundingClientRect();
+            const lc = document.querySelector('#answer-bars .bars__lc').getBoundingClientRect();
+            return Math.abs(wick.bottom - (lc.top + lc.height / 2));
+          }, k);
+          if (!(gap <= 1)) throw new Error(`${tag}: 選んだ足の安値と LC の破線が ${gap}px ずれる`);
+          await lookOf(p, seen)(`${tag} 押した後`, w);
+          await shotOf(p)('answer-bars-picked', w, h, theme);
+          // › で隣の足の安値（当たり 44px）
+          const next = p.locator('#answer-bars-next');
+          const box = await next.boundingBox();
+          if (!box || box.width < 43.5 || box.height < 43.5)
+            throw new Error(`${tag}: › の当たりが 44px 未満`);
+          await next.click();
+          await expectPollAsync(
+            async () => (await p.locator('#record-lc').inputValue()) === String(bars[k + 1].low),
+            `${tag} › で隣の足の安値`,
+          );
+          // 入れ物を右端まで動かす → 最後の足が見える（窓の横スクロールは 0 のまま）
+          await p.evaluate(() => {
+            const el = document.getElementById('answer-bars-surface');
+            el.scrollLeft = el.scrollWidth;
+          });
+          await expectPollAsync(
+            async () => (await geo()).vis.includes(bars.length - 1),
+            `${tag} 右端で最後の足が見える`,
+          );
+          await lookOf(p, seen)(`${tag} 右端`, w);
+          await shotOf(p)('answer-bars-end', w, h, theme);
+          expectEq(fake.barsGets.includes('px-bars'), true, `${tag} 足を読んだ`);
+          expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足は LC の枠の前・見出しと添えと押せることの 1 行・広い形は高さ 280・初めの見え方にエントリーの足と前の足が多く・押した足の安値が LC の欄に（ひげと破線のずれ 1px 以内）・› で隣の足・右端で最後の足・足の入口へ書かない`;
   });
 }

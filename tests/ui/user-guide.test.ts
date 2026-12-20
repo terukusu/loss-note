@@ -166,6 +166,22 @@ describe('#378 使い方 5.5（エントリーが 2 つ以上の振り返り待�
   });
 });
 
+describe('#392 使い方 3.17（約定の履歴の CSV から取り込む）と README（AC-15）', () => {
+  it('3.17 に「CSV」があり「スクショ」「AI の提供元」が無い・6 KiB 以内', () => {
+    expect(GUIDE.get('3.17')).toBe('約定の履歴から取り込む');
+    const body = sectionBody(guideMd, '3.17');
+    expect(body).toContain('CSV');
+    expect(body).not.toMatch(/スクショ|AI の提供元|Anthropic/);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+  });
+  it('README の一括取り込みの 1 行も CSV', () => {
+    const readme = fs.readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+    const line = readme.split('\n').find((l) => l.includes('溜めた取引をまとめて')) ?? '';
+    expect(line).toContain('CSV');
+    expect(line).not.toContain('スクショ');
+  });
+});
+
 // ── 使わない言葉（wording.test.ts と同じ表の読み方） ──
 
 function tableRows(heading: string): string[][] {

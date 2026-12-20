@@ -1281,10 +1281,9 @@ export async function installFakeApi(context, opts = {}) {
     chartRead: { status: 200, kind: 'chart', holdMs: 0 },
     chartReads: 0,
     /**
-     * 約定の履歴の読み取り（#364。POST /api/fill-reads）: 届いた順に先頭から答える（{ status, body, holdMs }。空なら 0 行の fills）。
-     * fillReadCount は届いた数
+     * 約定の履歴の読み取り（#364。POST /api/fill-reads）の届いた数。#392 から取り込みの画面は CSV を画面の中で読み、この入口を
+     * 呼ばない（0 のままであることを確かめる。届いたら 0 行の fills を返す）
      */
-    fillReads: [],
     fillReadCount: 0,
     /** 取引の作成の n 回目（1 から）を失敗させる状態（#364 の一部の保存の失敗。null = 普通に保存） */
     tradePostFail: null,
@@ -1458,21 +1457,7 @@ export async function installFakeApi(context, opts = {}) {
     }
     if (key === 'POST /api/fill-reads') {
       api.fillReadCount++;
-      const r = api.fillReads.shift() ?? {
-        status: 200,
-        body: { kind: 'fills', truncated: false, rows: [] },
-      };
-      if (r.holdMs) {
-        await new Promise((ok) => {
-          const t = setTimeout(ok, r.holdMs);
-          t.unref?.();
-        });
-      }
-      try {
-        return await json(route, r.status, r.body ?? { error: 'read_unavailable' });
-      } catch {
-        return undefined; // 待たせている間に画面を離れた
-      }
+      return json(route, 200, { kind: 'fills', truncated: false, rows: [] });
     }
     // 取引の作成の multipart（#12）: 部分 record（JSON の文字）+ entryChart / exitChart（画像）
     const ctype = req.headers()['content-type'] ?? '';

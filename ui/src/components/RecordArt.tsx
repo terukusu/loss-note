@@ -27,6 +27,40 @@ export function StatementArt() {
   );
 }
 
+/** 約定の履歴の CSV の絵（#392）: 見出しの行と、1 行 = 1 約定の行と列の格子（スクショと取り違えない紙の表） */
+export function CsvArt() {
+  const rows = [0, 1, 2, 3, 4];
+  const cols = [28, 52, 76];
+  return (
+    <svg class="rart rart--csv" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+      <rect class="rart__phone" x="16" y="12" width="88" height="100" rx="8" />
+      {cols.map((x) => (
+        <rect key={`h${x}`} class="rart__strong" x={x} y="24" width="16" height="5" rx="2.5" />
+      ))}
+      <rect class="rart__rule" x="24" y="36" width="72" height="1" />
+      {rows.map((i) => {
+        const y = 44 + i * 13;
+        return (
+          <g key={i}>
+            {cols.map((x, k) => (
+              <rect
+                key={x}
+                class={k === 2 && i % 2 === 0 ? 'rart__accent' : 'rart__line'}
+                x={x}
+                y={y}
+                width={k === 2 ? 16 : 14}
+                height="4"
+                rx="2"
+              />
+            ))}
+            <rect class="rart__rule" x="24" y={y + 8} width="72" height="1" />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 /** ローソク足の絵: 時間足の札「1H」と、エントリーした足を指す印「IN」 */
 export function CandleArt({ small = false }: { readonly small?: boolean }) {
   // [x, 実体の上, 実体の下, ひげの上, ひげの下]（架空の形）

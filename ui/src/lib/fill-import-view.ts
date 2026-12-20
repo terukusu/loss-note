@@ -1,6 +1,6 @@
 // 約定の履歴から取り込む画面（/record/import。#364・設計書 7.5・9.2・C107）の文と形の純関数。DOM・通信なし。
 // - 取り込まないものは理由ごとの件数（黙って捨てない）。行の単位: 取引に組んだもの = 件、組めなかった行 = 行
-// - 読めなかった画像は理由ごとの枚数と、何枚目か
+// - 読めなかったファイル（#392 から入力は約定の履歴の CSV）は理由ごとの件数と、何番目か
 // - 取り込む取引の 1 行: 銘柄 · L / S（エントリーが 2 つ以上なら札「エントリー N」）・決済の時刻（日本時間）・イン → 決済 ·
 //   数量・損益（口座の通貨）
 // - オプションのポジションの 1 行（#377 の R7）: 銘柄（1 行で省略）・エントリーの時刻 → 決済の時点（満期は日付だけ）· 足 N 本 ›・
@@ -9,9 +9,9 @@
 //   分けた・入れた後は知らせの 1 行と ［元に戻す］）
 import type { AccountRecord } from '../../../core/record';
 import { LONG_NAME_WIDTH, nameWidth } from './accounts';
-import type { CandidateView, ImportModel, SkipItem, SkipKind } from './fill-import';
+import type { FileReadFailure } from './fill-csv';
+import type { AnyCandidate, CandidateView, ImportModel, SkipItem, SkipKind } from './fill-import';
 import type { PositionLegView, PositionView } from './fill-import-option';
-import type { FillReadFailure } from './fill-read';
 import { formatMoney, formatPlain, formatPrice, formatQuantity } from './format';
 import { LEG_SIDE_LABEL } from './legs-form';
 import type { DraftField } from './record-form';
@@ -27,10 +27,19 @@ export const IMPORT_ENTRY = {
 } as const;
 
 export const IMPORT_PICK = {
-  title: '約定の履歴のスクショを選ぶ',
-  hint: '新規と決済の約定が並ぶ画面。30 枚まで',
-  button: 'スクショを選ぶ',
+  title: '約定の履歴の CSV を選ぶ',
+  /** 見出しを折る所（「約定の履歴の / CSV を選ぶ」。360 で「CSV を / 選ぶ」と割らない。#392 のデザインレビュー 1） */
+  titleHead: '約定の履歴の ',
+  titleTail: 'CSV を選ぶ',
+  hint: '証券会社の約定の履歴から書き出した CSV',
+  button: 'CSV を選ぶ',
+  /** 読み込み中の 1 行（role=status） */
+  reading: 'CSV を読んでいます…',
 } as const;
+
+/** 選ぶ画面の「i」の中身（CSV の扱いと組み方。#392） */
+export const IMPORT_PICK_INFO =
+  'CSV はこの端末の中で読み、ファイルは送りません。1 回に 30 ファイルまで選べます。決済の行に書かれた建玉（新規建日・新規建単価）の新規の約定に当てて取引に組みます。1 つの決済の約定が建玉ごとに分かれた行は 1 件にまとめます。取り込んだ取引は振り返り待ちで保存し、LC・一言・2 つのタップは後から 1 件ずつ入れます。';
 
 /** 取り込まない理由の名前 */
 export const SKIP_NAME: Readonly<Record<SkipKind, string>> = {
@@ -39,6 +48,8 @@ export const SKIP_NAME: Readonly<Record<SkipKind, string>> = {
   unreadableAction: '新規か決済か読めない行',
   unplaceable: '銘柄・向き・数量・時刻が読めない行',
   optionUnreadable: 'オプションの限月・P / C・行使価格が読めない行',
+  // PR-1（#392）の間だけ（オプションの CSV の行はまだ取り込めない。PR-2 で外す）
+  optionCsv: 'オプションの約定',
   roundTrip: '決済明細の形の行',
   optionHeld: '保有中のポジション',
   optionGap: '足が欠けているかもしれないポジション',
@@ -53,6 +64,7 @@ const ROW_KINDS: readonly SkipKind[] = [
   'unreadableAction',
   'unplaceable',
   'optionUnreadable',
+  'optionCsv',
   'roundTrip',
 ];
 
@@ -91,32 +103,57 @@ export function skipText(item: SkipItem): string {
   return `${v.name}${v.detail === null ? '' : `（${v.detail}）`} ${v.count}`;
 }
 
-/** 読めなかった画像の理由の名前 */
-export const UNREAD_NAME: Readonly<Record<FillReadFailure, string>> = {
-  notFills: '約定の履歴として読めません',
-  notImage: '画像を読み込めません',
-  rejected: 'この画像は読み取れません',
-  unavailable: '今は読み取りを使えません',
-  limited: '1 日の上限',
-  failed: '読み取れませんでした',
-  skipped: '送っていません',
-  overCap: '1 回に 30 枚まで',
+/** 読めなかったファイルの理由の名前 */
+export const UNREAD_NAME: Readonly<Record<FileReadFailure, string>> = {
+  notCsv: '対応していない形式のファイル',
+  tooLarge: '大きすぎて読めません',
+  notFillCsv: '約定の履歴の CSV として読めません',
+  unreadable: 'ファイルを読み込めません',
+  overCap: '1 回に 30 ファイルまで',
 };
 
 export interface UnreadGroup {
-  readonly reason: FillReadFailure;
-  /** 何枚目か（1 から・選んだ順） */
-  readonly images: readonly number[];
+  readonly reason: FileReadFailure;
+  /** 何番目か（1 から・選んだ順） */
+  readonly files: readonly number[];
+  /** ファイルの名前（files と同じ順。#392 のデザインレビュー 6） */
+  readonly names: readonly string[];
 }
 
-/** 読めなかった画像の 1 行（「1 日の上限 2 枚（4・5 枚目）」） */
+/** 括弧に出すファイルの名前の長さ（超えたら中央を「…」で省く = 拡張子と頭が残る） */
+const FILE_NAME_MAX = 24;
+/** 括弧に並べるファイルの数（超えたら「ほか N」） */
+const FILE_NAMES_SHOWN = 3;
+
+/** 長い名前の中央を省く（「fills-2026-12-…-part2.csv」。前と後ろを残す） */
+export function middleEllipsis(name: string, max = FILE_NAME_MAX): string {
+  const chars = Array.from(name);
+  if (chars.length <= max) return name;
+  const keep = max - 1;
+  const head = Math.ceil(keep / 2);
+  return `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (keep - head)).join('')}`;
+}
+
+/**
+ * 読めなかったファイルの理由の行（取り込まない理由の行と同じ形: 名前・括弧の中 = ファイルの名前（3 つまで・ほか N）・右の数
+ * 「N 件」。#392 のデザインレビュー 6）
+ */
+export function unreadLine(g: UnreadGroup): {
+  readonly name: string;
+  readonly detail: string | null;
+  readonly count: string;
+} {
+  const shown = g.names.slice(0, FILE_NAMES_SHOWN).map((n) => middleEllipsis(n));
+  const rest = g.names.length - shown.length;
+  const detail =
+    shown.length === 0 ? null : `${shown.join('・')}${rest > 0 ? ` ほか ${rest}` : ''}`;
+  return { name: UNREAD_NAME[g.reason], detail, count: `${g.files.length} 件` };
+}
+
+/** 読めなかったファイルの 1 行の文（読み上げ・テスト。「対応していない形式のファイル（chart.png）1 件」） */
 export function unreadText(g: UnreadGroup): string {
-  return `${UNREAD_NAME[g.reason]} ${g.images.length} 枚（${g.images.join('・')} 枚目）`;
-}
-
-/** 上から 30 行だけ読んだ画像の 1 行 */
-export function truncatedText(images: readonly number[]): string {
-  return `上から 30 行だけ読みました（${images.join('・')} 枚目）`;
+  const v = unreadLine(g);
+  return `${v.name}${v.detail === null ? '' : `（${v.detail}）`} ${v.count}`;
 }
 
 /** 日本時間の「12/01 10:00」 */
@@ -133,8 +170,24 @@ export function shortJstDate(ms: number): string {
 /** 損益が出せない行の読み上げ（見た目は「—」） */
 export const PNL_UNKNOWN = '損益は出せません';
 
+/** 日本時間の「10:00」 */
+function clockJst(ms: number): string {
+  return shortJst(ms).slice(6);
+}
+
+/**
+ * 行の頭の時刻（「10:00 → 11:00」。日の束の中なので日付を省く。エントリーが決済と違う日なら「11/30 23:00 → 01:00」。エントリーが
+ * 2 つ以上なら最初のエントリー。#392 のデザインレビュー 2）
+ */
+export function clockSpan(entry: number, exit: number): string {
+  const sameDay = shortJstDate(entry) === shortJstDate(exit);
+  return `${sameDay ? clockJst(entry) : shortJst(entry)} → ${clockJst(exit)}`;
+}
+
 /** 取り込む取引の 1 行の文（数は MoneyNum が出す） */
 export function candidateLines(v: CandidateView): {
+  /** 行の頭の時刻（日の束の中。「10:00 → 11:00」） */
+  readonly clock: string;
   readonly head: string;
   readonly entries: string | null;
   readonly time: string;
@@ -143,18 +196,22 @@ export function candidateLines(v: CandidateView): {
   readonly label: string;
   /** 読み上げの説明（「エントリー 2 · 100 / 98 → 101 · 2 · 損益 +3円」） */
   readonly detail: string;
-  /** 行の 2 行目（「12/01 11:00 · 100 → 99.5 · 100」。決済の時刻・価格・数量） */
+  /** 行の 2 行目（日の束の中。「100 → 99.5 · 数量 100」。価格・数量） */
   readonly sub: string;
+  /** 日の束の外の 2 行目（保存できなかった行。「12/01 11:00 · 100 → 99.5 · 数量 100」） */
+  readonly dated: string;
 } {
-  const prices = `${v.entries.map((e) => formatPrice(e.price)).join(' / ')} → ${formatPrice(v.exit.price)} · ${formatQuantity(v.quantity)}`;
+  const prices = `${v.entries.map((e) => formatPrice(e.price)).join(' / ')} → ${formatPrice(v.exit.price)} · 数量 ${formatQuantity(v.quantity)}`;
   const time = `決済 ${shortJst(v.exit.time)}`;
-  const sub = `${shortJst(v.exit.time)} · ${prices}`;
+  const first = v.entries[0]?.time ?? v.exit.time;
   return {
+    clock: clockSpan(first, v.exit.time),
     head: `${v.name} · ${v.side}`,
     entries: v.entryCount >= 2 ? `エントリー ${v.entryCount}` : null,
     time,
     prices,
-    sub,
+    sub: prices,
+    dated: `${shortJst(v.exit.time)} · ${prices}`,
     label: `${v.name} ${v.side} ${shortJst(v.exit.time)} 決済を取り込む`,
     detail: [
       v.entryCount >= 2 ? `エントリー ${v.entryCount}` : null,
@@ -303,6 +360,23 @@ export function savedText(n: number): string {
   return `${n} 件を振り返り待ちで保存しました`;
 }
 
+/** 保存の後の見出しの文（件数は数字の段で前に置く: 「3 件」+「を振り返り待ちで保存しました」。#392 のデザインレビュー 4） */
+export const SAVED_TITLE_TEXT = 'を振り返り待ちで保存しました';
+
+/** 一部が失敗したときの添え（保存できた件数。見出しは失敗の件数 = いま決めること。#392 のデザインレビュー 3） */
+export function savedPartText(n: number): string {
+  return `${n} 件は振り返り待ちに保存しました`;
+}
+
+/** 保存できなかった理由（request.ts の失敗の種類と、ログイン切れで送らなかった分） */
+export type SaveFailure = 'auth' | 'network' | 'other' | 'stopped';
+export const SAVE_FAILURE_TEXT: Readonly<Record<SaveFailure, string>> = {
+  auth: 'ログインが切れました',
+  network: '通信できませんでした',
+  other: '保存を受け付けませんでした',
+  stopped: 'ログインが切れたため送っていません',
+};
+
 export function failedText(n: number): string {
   return `${n} 件を保存できませんでした`;
 }
@@ -312,15 +386,14 @@ export function recordedText(n: number): string {
   return `${n} 件は記録済みのため保存しませんでした`;
 }
 
-/** 取り込まないものの数（取り込まない理由の件・行と、読めなかった画像・上から 30 行だけ読んだ画像の枚数の和） */
+/** 取り込まないものの数（取り込まない理由の件・行と、読めなかったファイルの数の和） */
 export function skipTotalOf(p: {
   readonly model: ImportModel | null;
   readonly unread: readonly UnreadGroup[];
-  readonly truncated: readonly number[];
 }): number {
   const skipped = (p.model?.skipped ?? []).reduce((n, s) => n + s.count, 0);
-  const unread = p.unread.reduce((n, g) => n + g.images.length, 0);
-  return skipped + unread + p.truncated.length;
+  const unread = p.unread.reduce((n, g) => n + g.files.length, 0);
+  return skipped + unread;
 }
 
 /** 確認の画面の上の要約のカード（題 = 選んでいる件数・取り込まないものの行は数が 1 以上のときだけ） */
@@ -337,6 +410,60 @@ export function confirmSummary(
   };
 }
 
+/** 取り込む一覧の日の束（決済の日本時間の日ごと。取引の一覧の月の束に倣う。#392 のデザインレビュー 2） */
+export interface ImportDay {
+  /** 「2026-12-01」 */
+  readonly key: string;
+  /** 「12/01（火）」 */
+  readonly title: string;
+  /** 「13 件」 */
+  readonly summary: string;
+  readonly items: readonly AnyCandidate[];
+}
+
+const WEEKDAY = ['日', '月', '火', '水', '木', '金', '土'] as const;
+const DAY_MS = 86_400_000;
+const JST_OFFSET_MS = 9 * 3_600_000;
+
+/** 候補の決済の時刻（取引 = 決済の時刻・ポジション = 決済の時点） */
+export function exitOfCandidate(c: AnyCandidate): number {
+  return c.kind === 'position' ? c.view.exit : c.view.exit.time;
+}
+
+/** 一覧（決済の古い順）を決済の日の束に分ける（並びはそのまま。同じ日が離れていれば別の束にしない = 並びが日の順なので起きない） */
+export function importDays(list: readonly AnyCandidate[]): ImportDay[] {
+  const days: { key: string; title: string; items: AnyCandidate[] }[] = [];
+  for (const c of list) {
+    const local = exitOfCandidate(c) + JST_OFFSET_MS;
+    const d = new Date(Math.floor(local / DAY_MS) * DAY_MS);
+    const key = d.toISOString().slice(0, 10);
+    const last = days[days.length - 1];
+    if (last && last.key === key) last.items.push(c);
+    else
+      days.push({
+        key,
+        title: `${key.slice(5, 7)}/${key.slice(8, 10)}（${WEEKDAY[d.getUTCDay()]}）`,
+        items: [c],
+      });
+  }
+  return days.map((d) => ({ ...d, summary: `${d.items.length} 件` }));
+}
+
+/**
+ * 取り込まないもののうち、本人が直せば取り込めるもの（銘柄が一覧に無い = 設定の「銘柄」で足す）の件数。要約のカードの行に札を
+ * 付けて重さを上げる（#392 のデザインレビュー 5）
+ */
+export function fixableCount(model: ImportModel | null): number {
+  return (model?.skipped ?? [])
+    .filter((s) => s.kind === 'unlisted')
+    .reduce((n, s) => n + s.count, 0);
+}
+
+/** 直せる件数の札の文（「直せる 1 件」） */
+export function fixableText(n: number): string {
+  return `直せる ${n} 件`;
+}
+
 /** 取り込まないものの下のシートの題 */
 export const SKIP_SHEET_TITLE = '取り込まないもの';
 
@@ -351,7 +478,7 @@ export const IMPORT_EMPTY = {
   /** 見出しを折る所（「取り込める取引は / ありません」。360 で語の途中で折らない） */
   titleHead: '取り込める取引は',
   titleTail: 'ありません',
-  pickAgain: '別のスクショを選ぶ',
+  pickAgain: '別の CSV を選ぶ',
   close: '閉じる',
 } as const;
 
@@ -368,9 +495,8 @@ export function importAccountSelect(accounts: readonly Pick<AccountRecord, 'name
 export function emptyShowsSkipRow(p: {
   readonly model: ImportModel | null;
   readonly unread: readonly UnreadGroup[];
-  readonly truncated: readonly number[];
 }): boolean {
-  const kinds = (p.model?.skipped.length ?? 0) + p.unread.length + (p.truncated.length > 0 ? 1 : 0);
+  const kinds = (p.model?.skipped.length ?? 0) + p.unread.length;
   return kinds >= 2;
 }
 
@@ -386,8 +512,8 @@ export function emptyReasonText(p: {
     }),
     ...p.unread.map((g) => ({
       name: UNREAD_NAME[g.reason],
-      count: `${g.images.length} 枚`,
-      n: g.images.length,
+      count: `${g.files.length} 件`,
+      n: g.files.length,
     })),
   ].sort((a, b) => b.n - a.n);
   const one = parts[0];
@@ -416,4 +542,4 @@ export function retryText(n: number): string {
 }
 
 /** 書きかけの知らせの頭（drafts.ts） */
-export const IMPORT_DRAFT_NOTE = (images: number) => `スクショ ${images} 枚`;
+export const IMPORT_DRAFT_NOTE = (files: number) => `CSV ${files} ファイル`;

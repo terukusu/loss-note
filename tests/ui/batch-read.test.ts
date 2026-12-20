@@ -9,7 +9,6 @@ import {
   batchProgress,
   batchRowView,
   chartDoneText,
-  fillsDoneText,
   statementDoneText,
   statementFailText,
 } from '../../ui/src/lib/batch-read';
@@ -68,19 +67,6 @@ describe('進み具合のシートの行（AC-7）', () => {
 
   it('同時に送る本数は 2（本番 1Gi・CPU 1。ADR-0013）', () => {
     expect(BATCH_PARALLEL).toBe(2);
-  });
-});
-
-describe('約定の履歴の行（#364）', () => {
-  it('種類の名前は「約定の履歴」・読めた行は「N 行」', () => {
-    const v = batchRowView({ kind: 'fills', phase: 'done', result: fillsDoneText(12) }, 2);
-    expect(v).toEqual({ no: '3 枚目', kind: '約定の履歴', result: '12 行' });
-    expect(fillsDoneText(0)).toBe('0 行');
-    expect(batchRowView({ kind: 'fills', phase: 'failed', result: null }, 0).result).toBe(
-      BATCH_RESULT.failed,
-    );
-    const not = { kind: 'fills', phase: 'failed', result: BATCH_RESULT.notFills } as const;
-    expect(batchRowView(not, 0).result).toBe('約定の履歴として読めません');
   });
 });
 

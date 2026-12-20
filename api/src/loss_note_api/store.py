@@ -10,7 +10,8 @@ Issue #12・ADR-0006）・``users/{uid}/statement_profiles/{鍵}``（明細の�
 Issue #66・ADR-0017）・``users/{uid}/positionGroups/{id}``（両建てのまとまり。メンバーの取引の最上位の逆参照
 ``positionGroupId`` と同じトランザクションで書く。Issue #266・ADR-0027）・``users/{uid}/notes/{id}``（気づき。関係する
 取引の ID を持つが、取引の文書には書かない。結ぶ取引があるかは書く同じトランザクションの中で読む。
-Issue #86・ADR-0031）。
+Issue #86・ADR-0031）・``users/{uid}/bars/{tradeId}``（取引に付けた足のデータ（OHLCV）1 本。取引の文書の最上位の
+要約 ``bars`` と同じトランザクションで書き、取引の削除で一緒に消す。Issue #365・ADR-0034）。
 明細の読み取りの 1 日の計上（Issue #44・ADR-0010、Issue #51・ADR-0014）: 利用者ごと
 ``users/{uid}/statement_read_days/{YYYY-MM-DD}`` = ``{count, microUsd}``（``microUsd`` は #51 から。欠け・負は
 回数 × 予約額に見積もる = ``read_limits.effective_user_micro``）、
@@ -28,7 +29,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Protocol
 
-from loss_note_api import accounts, notes, pending_queue, position_groups, trade_pages, trade_version
+from loss_note_api import accounts, bars, notes, pending_queue, position_groups, trade_pages, trade_version
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID, BuildDefault
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
@@ -196,6 +197,12 @@ class Store(Protocol):
     def get_chart(self, uid: str, trade_id: str, slot: str) -> Doc | None: ...
     def put_chart(self, uid: str, trade_id: str, slot: str, chart: Doc, mutate: Mutate) -> Doc | None: ...
     def delete_chart(self, uid: str, trade_id: str, slot: str, mutate: Mutate) -> Doc | None: ...
+    # 足のデータ（#365・ADR-0034）。get は取引が無い・取引の文書に要約 bars が無い・足の文書が無ければ None（取引の
+    # 要約を先に見る = 切り戻しの間に残った足の文書を返さない）。put は取引を読み、知らない版なら UnknownSchemaVersion、
+    # mutate（範囲の InvalidRecord を投げれば何も書かない）の後に足の文書を置き換え（set）・取引を書く。
+    # 取引が無ければ None
+    def get_bars(self, uid: str, trade_id: str) -> Doc | None: ...
+    def put_bars(self, uid: str, trade_id: str, bars_doc: Doc, mutate: Mutate) -> Doc | None: ...
     # 心理のタグ（#156・ADR-0022）: trade_ids の取引をすべて読み、1 件でも無ければ何も書かずに None。
     # 知らない版が 1 件でもあれば何も書かずに UnknownSchemaVersion。mutate は 1 件の文書を受けて新しい文書を返す。
     # 全件を 1 トランザクションで書く。Good / More（#123・ADR-0024）の入口も同じ口を使う（触る鍵は mutate が決める）
@@ -362,6 +369,9 @@ class FirestoreStore:
     def _chart_ref(self, uid, trade_id, slot):
         return self._user(uid).collection("charts").document(chart_doc_id(trade_id, slot))
 
+    def _bars_ref(self, uid, trade_id):
+        return self._user(uid).collection(bars.COLLECTION).document(trade_id)
+
     @_guard
     def create_trade(self, uid, instrument_id, account_id, build, charts=None,
                      build_default=accounts.build_default_now):  # fmt: skip
@@ -452,6 +462,8 @@ class FirestoreStore:
             tx.delete(ref)
             for slot in SLOTS:
                 tx.delete(self._chart_ref(uid, trade_id, slot))
+            # 足のデータ（#365）も同じトランザクションで消す（無くても消す。チャートと同じ）
+            tx.delete(self._bars_ref(uid, trade_id))
             return True
 
         return self._transaction(body)
@@ -663,6 +675,33 @@ class FirestoreStore:
                 return None
             new = mutate(doc)
             tx.delete(chart_ref)
+            tx.set(ref, new)
+            return new
+
+        return self._transaction(body)
+
+    # ── 足のデータ（#365）──
+    @_guard
+    def get_bars(self, uid, trade_id):
+        snap = self._user(uid).collection("trades").document(trade_id).get()
+        if not snap.exists or not (snap.to_dict() or {}).get(bars.KEY):
+            return None
+        found = self._bars_ref(uid, trade_id).get()
+        return found.to_dict() if found.exists else None
+
+    @_guard
+    def put_bars(self, uid, trade_id, bars_doc, mutate):
+        ref = self._user(uid).collection("trades").document(trade_id)
+        bars_ref = self._bars_ref(uid, trade_id)
+
+        def body(tx):
+            snap = ref.get(transaction=tx)
+            if not snap.exists:
+                return None
+            doc = snap.to_dict()
+            check_known_version(doc)  # #115
+            new = mutate(doc)
+            tx.set(bars_ref, bars_doc)
             tx.set(ref, new)
             return new
 

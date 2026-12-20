@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Callable
 from typing import Any
 
-from loss_note_api import emotion_tags, notes, position_groups, reflection
+from loss_note_api import bars, emotion_tags, notes, position_groups, reflection
 
 MAX_ABS = 1e12
 MAX_TIME_MS = 4_102_444_800_000  # 2100-01-01T00:00:00Z
@@ -73,11 +73,12 @@ def _reject_constant(_name: str):
     raise ValueError("NaN・Infinity は受けない")
 
 
-def parse_json_body(raw: bytes, content_type: str | None) -> Any:
+def parse_json_body(raw: bytes, content_type: str | None, max_bytes: int = MAX_BODY_BYTES) -> Any:
+    """max_bytes は入口ごとの本文の上限（既定 64 KiB。足のデータの入口だけ大きい = ``bars.MAX_BODY_BYTES``。#365）"""
     mimetype = (content_type or "").split(";", 1)[0].strip().lower()
     if mimetype != "application/json":
         raise BodyError("contentType")
-    if len(raw) > MAX_BODY_BYTES:
+    if len(raw) > max_bytes:
         raise BodyError("tooLarge")
     try:
         text = raw.decode("utf-8")
@@ -136,6 +137,20 @@ class _Checker:
 
     def positive(self, v: Any, path: str) -> Any:
         return self.number(v, path, positive=True)
+
+    def finite(self, v: Any, path: str) -> Any:
+        """有限の数（記録の上限 MAX_ABS を掛けない。足のデータの価格・出来高。#365）。整数は float に直せる大きさまで"""
+        if not _is_number(v):
+            self.add(path, "type")
+            return INVALID
+        try:
+            ok = math.isfinite(v)
+        except OverflowError:
+            ok = False
+        if not ok:
+            self.add(path, "range")
+            return INVALID
+        return v
 
     def time(self, v: Any, path: str) -> Any:
         if isinstance(v, bool) or not isinstance(v, int):
@@ -1104,3 +1119,86 @@ def validate_note(body: Any) -> tuple[dict | None, list[Issue], bool]:
     if bad_id:
         return None, [], True
     return out, [], False
+
+
+# ── 足のデータ（OHLCV。#365・設計書 4.9・C110・ADR-0034）──────────────
+
+_BARS_FIELDS = ("timeframe", "symbol", "source", "bars")
+_BAR_FIELDS = bars.BAR_FIELDS
+
+
+def validate_bars(body: Any) -> tuple[dict | None, list[Issue]]:
+    """``PUT /api/trades/{id}/bars`` の本文 → ``(値, issues)``。
+
+    値は ``{"timeframe", "symbol", "source"?, "bars": [{time, open, high, low, close, volume?}, …]}``
+    （送ったとおりの値・int / float の区別・並び）。
+    - timeframe は 9 つの時間足。symbol は 1〜64 字・source は 0〜64 字（制御文字・書式文字なし）
+    - bars は 1〜5,000 本。time は記録の時刻と同じ整数（0〜2100 年）で、前の足より大きい（``order``）
+    - 価格 4 つは有限の数（正負・記録の上限は見ない）で、高値 ≥ 始値・終値、安値 ≤ 始値・終値（``ohlc``）
+    - volume は任意・0 以上の有限の数
+    取引に合う範囲は保存先のトランザクションの中で見る（``bars.range_issues``）。issues は道筋と種類だけ
+    """
+    c = _Checker()
+    src = c.obj(body, "", _BARS_FIELDS)
+    if src is None:
+        return None, c.issues
+    text = c.text(bars.TEXT_MAX)
+
+    def symbol(v: Any, path: str) -> Any:
+        v = text(v, path)
+        if v is INVALID:
+            return INVALID
+        if not v:
+            c.add(path, "length")
+            return INVALID
+        return v
+
+    def volume(v: Any, path: str) -> Any:
+        v = c.finite(v, path)
+        if v is not INVALID and v < 0:
+            c.add(path, "range")
+            return INVALID
+        return v
+
+    def rows(v: Any, path: str) -> Any:
+        if not isinstance(v, list):
+            c.add(path, "type")
+            return INVALID
+        if not 1 <= len(v) <= bars.MAX_BARS:
+            c.add(path, "count")
+            return INVALID
+        res = []
+        prev = None
+        for i, item in enumerate(v):
+            p = f"{path}[{i}]"
+            b = c.obj(item, p, _BAR_FIELDS)
+            if b is None:
+                continue
+            row: dict = {}
+            t = c.field(b, "time", p, c.time, required=True)
+            if t is not INVALID:
+                if prev is not None and t <= prev:
+                    c.add(f"{p}.time", "order")
+                prev = t
+            _put(row, "time", t)
+            prices = {k: c.field(b, k, p, c.finite, required=True) for k in bars.PRICE_FIELDS}
+            for k, x in prices.items():
+                _put(row, k, x)
+            if all(x is not INVALID for x in prices.values()):
+                o, h, low, cl = (prices[k] for k in bars.PRICE_FIELDS)
+                if h < max(o, cl):
+                    c.add(f"{p}.high", "ohlc")
+                if low > min(o, cl):
+                    c.add(f"{p}.low", "ohlc")
+            _put(row, "volume", c.field(b, "volume", p, volume))
+            res.append(row)
+        return res
+
+    out: dict = {}
+    _put(out, "timeframe", c.field(src, "timeframe", "", c.enum(TIMEFRAMES), required=True))
+    _put(out, "symbol", c.field(src, "symbol", "", symbol, required=True))
+    _put(out, "source", c.field(src, "source", "", text))
+    _put(out, "bars", c.field(src, "bars", "", rows, required=True))
+    if c.issues:
+        return None, c.issues
+    return out, []

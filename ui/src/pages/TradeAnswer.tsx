@@ -6,6 +6,7 @@
 // = 振り返り待ちだけ・答えは空から・保存は `PUT ?expect=pending`）。保存の後は同じ画面で判定のカードと主のボタン（［次へ（残り N 件）］
 // / ［完了］）と心理のシート（短い形。シートの下のボタンが流れの主のボタン）。次の件は保存の後に読み直した列（lib/answer-queue.ts）
 // の先頭。［次へ］ は今の段を置き換えて進み、［完了］・✕ は流れを開いた画面へ戻る。
+// 足のデータの要約のある取引は LC の枠の前に当時の足のチャート（#386・C112。components/BarsChart.tsx。押すと LC の欄へ）。
 // TradeAnswer・TradeAnswerView・AnswerSaved・AnswerCharts は hook を持たない（開いているシートと列は TradeAnswerScreen が持つ）
 import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import '../styles/record.css';
@@ -24,6 +25,7 @@ import type { Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
+import { BarsChart, type BarsChartProps, useBarsChart } from '../components/BarsChart';
 import { BatchReadSheet } from '../components/BatchRead';
 import { Button } from '../components/Button';
 import { addExtraId, ChartPanel, chartBoxId } from '../components/ChartPanel';
@@ -386,6 +388,8 @@ function TradeAnswerScreen({
   };
 
   const factPnl = answerFactPnl(controller);
+  // 足のデータから描いたチャート（#386・C112）: 要約のある取引だけ読む。押した足の値は手で打ったのと同じ道で LC の欄へ
+  const bars = useBarsChart(state, { api, onLc: (action) => controller.update(action) });
 
   const onSheet = (next: AnswerSheet | null) => {
     const closedLeg =
@@ -424,6 +428,7 @@ function TradeAnswerScreen({
       state={state}
       {...(aiMarks ? { aiMarks } : {})}
       {...(factPnl === undefined ? {} : { factPnl })}
+      {...(bars ? { bars } : {})}
       flow={{
         progress: flow.progress,
         ratio: flow.ratio,
@@ -546,6 +551,8 @@ export interface TradeAnswerViewProps {
   readonly aiMarks?: TradeFieldsProps['marks'];
   /** 明細の損益の欄が空のときの答えに依らない損益（要約の 3 行目「損益 〈額〉」。省けば今の形） */
   readonly factPnl?: number;
+  /** 足のデータから描いたチャート（#386。足の要約のある取引だけ。省けば今の画面） */
+  readonly bars?: Omit<BarsChartProps, 'disabled'>;
   readonly flow: AnswerFlow;
   readonly sheet?: AnswerSheet | null;
   readonly onSheet?: (sheet: AnswerSheet | null) => void;
@@ -874,6 +881,9 @@ function AnswerForm(p: TradeAnswerViewProps) {
         </div>
 
         {pricesOnPage ? null : charts}
+
+        {/* 当時の足（#386・C112）: 見てから選ぶ順に、押して入る LC の欄のすぐ前。スクショの 2 枠とは別の見出し */}
+        {p.bars ? <BarsChart {...p.bars} disabled={saving} /> : null}
 
         <div class="record__lc">
           {pricesOnPage ? <UnderlyingFields {...fields} /> : null}

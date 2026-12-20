@@ -450,6 +450,65 @@ export const PENDING_TRADES = [
     { snapshot: { ...SNAP, instrument: { ...SNAP.instrument, priceCurrency: 'JPY' } } },
   ),
 ];
+/**
+ * 足のデータ（#365）を付けた振り返り待ち（#386・設計書 C112 の T-A11）: L・数量 10,000・エントリーは 4 日前の 7:00・決済はその 60 分後。
+ * 足は 5 分足 120 本（最初のエントリーの足は 81 本目 = 前に 80 本・後ろに 39 本）を式で作る（値は架空。実際の相場を写さない）。
+ * 答えの単位の文脈だけに入れる（ほかの単位の件数を変えない）。偽の API の bars に PENDING_BARS_DOC を置いて使う
+ */
+export const PENDING_BARS_ENTRY_INDEX = 80;
+export const PENDING_BARS_DOC = (() => {
+  const step = 5 * 60000;
+  const entryAt = reviewExit(4) - 3 * 3600000;
+  const t0 = entryAt - PENDING_BARS_ENTRY_INDEX * step;
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const bars = [];
+  let prev = 100;
+  for (let i = 0; i < 120; i++) {
+    const close = r2(100 + 0.8 * Math.sin(i / 7) + 0.3 * Math.sin(i / 2.3));
+    const open = prev;
+    bars.push({
+      time: t0 + i * step,
+      open,
+      high: r2(Math.max(open, close) + 0.05 + 0.02 * (i % 3)),
+      low: r2(Math.min(open, close) - 0.05 - 0.02 * (i % 4)),
+      close,
+    });
+    prev = close;
+  }
+  return { timeframe: '5m', symbol: 'EXAMPLE:IDX1!', source: 'TradingView', bars };
+})();
+export const PENDING_WITH_BARS = (() => {
+  const bars = PENDING_BARS_DOC.bars;
+  const entry = bars[PENDING_BARS_ENTRY_INDEX];
+  const exitBar = bars[PENDING_BARS_ENTRY_INDEX + 12];
+  const t = pendingTrade('px-bars', 1700000004005, {
+    // イン = エントリーの足の終値 + 0.05（その足の値幅の中 = 印が足に重なる。高値は終値 + 0.05 以上。架空の値）
+    entries: [
+      {
+        price: Math.round((entry.close + 0.05) * 100) / 100,
+        quantity: 10000,
+        time: entry.time + 120000,
+      },
+    ],
+    exit: {
+      time: exitBar.time + 60000,
+      price: exitBar.close,
+      orderType: 'unknown',
+      reason: 'other',
+      gapSlip: 'unanswered',
+    },
+    statementPnlYen: undefined,
+  });
+  return {
+    ...t,
+    bars: {
+      timeframe: '5m',
+      count: bars.length,
+      firstTime: bars[0].time,
+      lastTime: bars.at(-1).time,
+    },
+  };
+})();
 /** 架空のオプションの銘柄（#377。乗数 1,000・円建て） */
 export const FAKE_OPT_QRV = {
   ...FAKE_US30,
@@ -1305,6 +1364,10 @@ export async function installFakeApi(context, opts = {}) {
     chats: [...(opts.chats ?? [])],
     chatBodies: [],
     consentPuts: 0,
+    /** 足のデータ（#386。取引の ID → GET /api/trades/<id>/bars の本文）と、読んだ・書こうとした取引の ID */
+    bars: { ...(opts.bars ?? {}) },
+    barsGets: [],
+    barsWrites: [],
   };
   let seq = 0;
   let clock = 1800000000000;
@@ -1649,6 +1712,20 @@ export async function installFakeApi(context, opts = {}) {
       return json(route, 200, { items, next });
     }
     // 取引 1 件・チャート（Issue #9。形は routes.py の get_trade / update_trade / delete_trade / get_chart）
+    // 足のデータ（#365・#386。形は routes.py の get_bars）: 読むだけ。書く方法は 405（画面が足の入口へ書かないことの確かめ）
+    const barsM = /^\/api\/trades\/([^/]+)\/bars$/.exec(path);
+    if (barsM) {
+      const id = decodeURIComponent(barsM[1]);
+      if (req.method() !== 'GET') {
+        api.barsWrites.push(id);
+        return json(route, 405, { error: 'method_not_allowed' });
+      }
+      api.barsGets.push(id);
+      const doc = api.bars[id];
+      if (!doc || !api.trades.some((x) => x.id === id))
+        return json(route, 404, { error: 'not_found' });
+      return json(route, 200, doc);
+    }
     const chartM = /^\/api\/trades\/([^/]+)\/charts\/([^/]+)$/.exec(path);
     if (chartM && req.method() === 'GET') {
       const id = decodeURIComponent(chartM[1]);

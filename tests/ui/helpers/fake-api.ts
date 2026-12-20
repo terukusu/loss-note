@@ -45,6 +45,9 @@
 // - AI に聞く（#303）: GET / PUT /api/chat/consent（版 3。#306）・POST /api/chat（同意が無ければ 403 consent_required。本文は本物の
 //   chat_request.parse_chat の要点で検査して 400。応答は opts.chats の台本を順に SSE で返す = 事象の並びを塊に分けて流す・
 //   hang なら流した後に止めるまで待つ）。送った本文は chatBodies に残す。GET /api/ai-usage は opts.aiUsage（無ければ架空の既定）
+// - 足のデータ（#365・#386）: GET /api/trades/<id>/bars = opts.bars の本文（鍵 = 取引の ID。本物の bars.bars_response の形）。無い取引・
+//   足の無い取引は 404。失敗させる鍵は 'GET /api/trades/bars'（例: 409 = 知らない版・'throw'）。PUT などほかの方法は 405（calls に残る =
+//   画面が足の入口へ書かないことの確かめ）
 // 本物との形のずれは api/tests/test_manual_entry_fixture.py・test_statement_entry_fixture.py（画面が作った本文を本物に通す）で塞ぐ
 
 import {
@@ -176,6 +179,8 @@ export interface FakeOptions {
   readonly chats?: readonly ChatScript[];
   /** GET /api/ai-usage の本文（#303。無ければ FAKE_USAGE） */
   readonly aiUsage?: unknown;
+  /** GET /api/trades/<id>/bars の本文（#386。鍵 = 取引の ID） */
+  readonly bars?: Readonly<Record<string, unknown>>;
 }
 
 export interface FakeApi {
@@ -585,13 +590,16 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     const isRange = method === 'GET' && /^\/api\/trades\?(.*&)?exit(From|To)=/.test(path);
     // 振り返り待ちの列（#370）は別の鍵 'GET /api/trades?pending' で失敗させる
     const isPendingQueue = method === 'GET' && path === '/api/trades?pending=true';
+    const barsPath = /^\/api\/trades\/([^/?]+)\/bars$/.exec(path);
     const failKey = isPendingQueue
       ? 'GET /api/trades?pending'
-      : isRange
-        ? 'GET /api/trades?range'
-        : method === 'GET' && path.startsWith('/api/trades?')
-          ? 'GET /api/trades'
-          : key;
+      : barsPath && method === 'GET'
+        ? 'GET /api/trades/bars'
+        : isRange
+          ? 'GET /api/trades?range'
+          : method === 'GET' && path.startsWith('/api/trades?')
+            ? 'GET /api/trades'
+            : key;
     const f = opts.fail?.[failKey] ?? once.get(failKey);
     once.delete(failKey);
     if (f === 'throw')
@@ -828,6 +836,14 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       if (ranged !== undefined) return ranged ? json(200, ranged) : json(400, { error: 'invalid' });
       const page = tradesPage(trades, q);
       return page ? json(200, page) : json(400, { error: 'invalid' });
+    }
+    if (barsPath) {
+      if (method !== 'GET') return json(405, { error: 'method_not_allowed' });
+      const id = decodeURIComponent(barsPath[1] ?? '');
+      const doc = opts.bars?.[id];
+      if (!trades.some((x) => x.id === id) || doc === undefined)
+        return json(404, { error: 'not_found' });
+      return json(200, doc);
     }
     const chartPath = /^\/api\/trades\/([^/]+)\/charts\/([^/]+)$/.exec(path);
     if (chartPath && method === 'GET') {

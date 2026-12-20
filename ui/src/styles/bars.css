@@ -1,0 +1,239 @@
+/* 足のデータから描いたチャート（振り返り待ちの答えの画面。#386・設計書 C112。部品 components/BarsChart.tsx が読み込む）。
+   色はトークンの役割だけ（判定の段の色を使わない）: 陽線 = 輪郭、陰線 = 塗り（色だけに頼らない）、印と LC の線 = アクセント */
+
+.bars {
+  /* 図の高さ（部品が入れ物の高さを測って描く）。広い形は幅に合わせて高く */
+  --bars-h: 200px;
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+:root[data-form="wide"] .bars {
+  --bars-h: 280px;
+}
+
+.bars__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--sp-2);
+  row-gap: 0;
+}
+
+.bars__title {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  color: var(--ink-3);
+}
+
+.bars__sub {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+/* 見出しの横の時間足の札 */
+.bars__tf {
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* マウスで指した足の読み出し（広い形。添えの位置に替わる） */
+.bars__readout {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+/* 押せることの 1 行（押した後は状態の文）と、押した後の ‹ › （隣の足を LC に）。高さは当たりの 44px で固定（押しても下が動かない） */
+.bars__pickrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--tap);
+}
+
+.bars__hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+/* 区切りの「 · 」ごとに折る（時間足・記号・出どころの途中で折らない） */
+.bars__subpart {
+  white-space: nowrap;
+}
+
+.bars__message {
+  margin: 0;
+}
+
+/* 入れ物: 横に動くのはこの中だけ（窓の横スクロール 0）。押す面の高さ 200px（当たり 44px 以上） */
+.bars__frame {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--bars-h);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--s1);
+}
+
+.bars__frame--skel {
+  display: grid;
+  place-items: center;
+}
+
+.bars__loading {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+.bars__scroll {
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+  scrollbar-width: thin;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bars__scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+}
+
+.bars__scroll[aria-disabled="true"] {
+  cursor: default;
+}
+
+.bars__plot {
+  display: block;
+}
+
+/* 重ね（LC の線・価格の目盛り）は押す面の上に置き、押すのは下の入れ物へ通す */
+.bars__over {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.bars__grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.bars__wick {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+}
+
+.bars__body {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
+.bars__bar--up .bars__body {
+  fill: var(--s1);
+}
+
+.bars__bar--down .bars__body {
+  fill: var(--ink-2);
+}
+
+.bars__sel {
+  fill: var(--line-2);
+}
+
+.bars__cross {
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+/* 印: エントリー・決済の時刻の縦の点線と、価格の短い横の目盛りと三角（L のイン ▲・決済 ▼） */
+.bars__vline {
+  stroke: var(--accent);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.6;
+}
+
+.bars__mtick {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.bars__tri {
+  fill: var(--accent);
+  stroke: var(--s1);
+  stroke-width: 1;
+}
+
+.bars__mark--exit .bars__tri {
+  fill: var(--s1);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+/* 時刻の帯の札「イン」/「決済」 */
+.bars__mtagbg {
+  fill: color-mix(in srgb, var(--accent) 16%, var(--s1));
+}
+
+.bars__mtagtext {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  fill: var(--ink);
+}
+
+.bars__lc {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.bars__axisbg {
+  fill: var(--s1);
+}
+
+/* 数字の書体は部品 .num（components.css）が持つ（SVG の文字にも同じ class を付ける） */
+.bars__price,
+.bars__time,
+.bars__tagtext {
+  font-size: var(--fs-xs);
+}
+
+.bars__price,
+.bars__time {
+  fill: var(--ink-3);
+}
+
+/* 価格の帯の札（地つき。LC = アクセントの地、イン = 面の地と枠） */
+.bars__tag--lc .bars__tagbg {
+  fill: var(--accent);
+}
+
+.bars__tag--lc .bars__tagtext {
+  fill: var(--on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.bars__tag--entry .bars__tagbg {
+  fill: var(--s1);
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+.bars__tag--entry .bars__tagtext {
+  fill: var(--ink-2);
+}

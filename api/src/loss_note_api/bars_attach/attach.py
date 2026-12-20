@@ -12,12 +12,14 @@ from dataclasses import dataclass, field
 from loss_note_api import bars, bars_write, schema
 from loss_note_api.bars_attach import REASONS, SOURCE, checks, slicing
 from loss_note_api.bars_attach.plan import Group, Targets, group_key, resolve
+from loss_note_api.bars_attach.symbols import price_currency_of
 from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
 
 
 @dataclass(frozen=True)
 class Attach:
     body: dict  # PUT /api/trades/{id}/bars と同じ本文
+    checked: int = 1  # 価格・時刻を照らした点の数（0 = 通貨のほかは照らしていない。#393・C118）
 
 
 @dataclass(frozen=True)
@@ -32,20 +34,17 @@ class Report:
     reasons: Counter = field(default_factory=Counter)
     excluded: dict[str, int] = field(default_factory=dict)
     timeframes: Counter = field(default_factory=Counter)
+    unchecked: int = 0  # 付けた（付ける）うち、照らした点が 0 の件数
 
     def as_dict(self) -> dict:
         return {"targets": self.targets, "attached": self.attached,
                 "reasons": {r: self.reasons.get(r, 0) for r in REASONS}, "excluded": dict(self.excluded),
-                "timeframes": dict(sorted(self.timeframes.items())), "sumOk": sum_ok(self)}  # fmt: skip
+                "timeframes": dict(sorted(self.timeframes.items())), "unchecked": self.unchecked,
+                "sumOk": sum_ok(self)}  # fmt: skip
 
 
 def sum_ok(report: Report) -> bool:
     return report.attached + sum(report.reasons.values()) == report.targets
-
-
-def price_currency_of(doc: dict, instrument: dict | None) -> str | None:
-    snap = ((doc.get("snapshot") or {}).get("instrument") or {}).get("priceCurrency")
-    return snap or (instrument or {}).get("priceCurrency") or None
 
 
 class NotFetched(Exception):
@@ -77,13 +76,14 @@ def decide(doc: dict, instrument: dict | None, groups: dict[tuple[str, str], Gro
     rows = slicing.slice_for(g.rows, entry, exit_ if isinstance(exit_, int) else entry, r.timeframe)
     if not rows:
         return Skip("noBars")
-    issue = checks.trade_issue(g.rows, record, r.timeframe, g.currency, price_currency_of(doc, instrument))
+    issue = checks.trade_issue(g.rows, record, r.timeframe, g.currency, price_currency_of(doc, instrument),
+                               stock=r.stock)  # fmt: skip
     if issue:
         return Skip(issue)
     body = {"timeframe": r.timeframe, "symbol": g.symbol, "source": SOURCE, "bars": rows}
     if bars.range_issues(record, body):
         return Skip("noBarAtTime")
-    return Attach(body)
+    return Attach(body, checks.checked_points(g.rows, record, r.timeframe, stock=r.stock))
 
 
 def attach_all(store: Store, uid: str, found: Targets, instruments: dict[str, dict],
@@ -110,6 +110,7 @@ def attach_all(store: Store, uid: str, found: Targets, instruments: dict[str, di
             continue
         if dry_run:
             report.attached += 1
+            report.unchecked += d.checked == 0
             report.timeframes[value["timeframe"]] += 1
             continue
         seen: dict[str, bool] = {}
@@ -138,6 +139,7 @@ def attach_all(store: Store, uid: str, found: Targets, instruments: dict[str, di
             report.reasons["writeRejected"] += 1
             continue
         report.attached += 1
+        report.unchecked += d.checked == 0
         report.timeframes[value["timeframe"]] += 1
         written.append({"tradeId": tid, "summary": new[bars.KEY], "replaced": seen.get("replaced", False)})
     return report, written

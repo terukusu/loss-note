@@ -3,6 +3,7 @@
 // - チャートは 2 枠を横に並べ、押すと全画面で見る層。追加のチャート（#89）は 2 枠の下に同じ形で並べる
 // - 「すべての欄」「総評」は次の画面（その場で開かない）
 // - チャートの下に「なぜ」のカード 1 枚（心理 → Good / More → 総評。題と Good / More の並びは判定の段。#248・C69）
+import { hasDateOnly } from '../../../core/date-only';
 import type { Grade, Judgment } from '../../../core/judge';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
@@ -77,6 +78,8 @@ export function groupActionOf(
   if (t.record.legs !== undefined) return null;
   // 振り返り待ち（#369・C105）は両建てに結べない（ADR-0032 の決定 10）ので入口を出さない
   if (isPendingReview(t.record)) return null;
+  // 日付だけの時刻（#393・C115）の取引も結べない（API は 400）ので入口を出さない
+  if (hasDateOnly(t.record)) return null;
   const phase = group?.phase ?? 'none';
   if (phase === 'none') return 'link';
   if (phase === 'ready') return group?.state?.kind === 'ok' ? 'open' : null;

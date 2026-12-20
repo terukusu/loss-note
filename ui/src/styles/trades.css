@@ -276,14 +276,29 @@
   flex: none;
 }
 
-/* 区切りの「·」は時刻の頭に置く（時刻が次の行へ折れても、行末に「·」を残さない） */
+/* 区切りの「·」は時刻の頭に置き、時刻と 1 つの塊で折る（行末に「·」を残さない）。塊が次の行へ折れたときは、行の頭の「·」を
+   負の余白で時刻の箱の外（行の外）へ出し、2 行目の overflow で隠す（行の頭に「·」を残さない。#393 のデザインレビュー 6）。区切りの幅は判定の名前の
+   後ろの余白で取る */
+.traderow__sub {
+  --traderow-sep: 1em;
+  overflow: hidden;
+}
+
+.traderow__grade {
+  margin-inline-end: var(--traderow-sep);
+}
+
 .traderow__when::before {
-  content: " · ";
-  white-space: pre;
+  content: "·";
+  display: inline-block;
+  width: var(--traderow-sep);
+  margin-inline-start: calc(-1 * var(--traderow-sep));
+  text-align: center;
 }
 
 .traderow__when {
   flex: none;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -358,6 +373,10 @@
 
   .traderow__sub {
     display: block;
+  }
+
+  .traderow__when {
+    display: inline-block;
   }
 }
 

@@ -26,6 +26,7 @@ import {
 } from '../../../core/reflection';
 import { tradeAccountName } from './accounts';
 import { badgeModel, PENDING_LABEL } from './badge';
+import { exitDayOf } from './date-only-view';
 import { emotionNames } from './emotion-tags';
 import type { ExportData } from './export-data';
 import { ROLE_TEXT } from './group-text';
@@ -120,8 +121,9 @@ function tradeLine(t: StoredTrade, data: ExportData, index: GroupIndex): string 
       ? numCell(r.entries[0]?.price)
       : textCell(r.entries.map((e) => String(e.price)).join(' / '));
   return [
-    textCell(csvDateTime(r.exit.time)),
-    textCell(csvDateTime(r.entries[0]?.time)),
+    // 日付だけの決済・エントリー（#393・C116）は日本時間の日付だけ「2026-11-05」（時・分を出さない）
+    textCell(exitDayOf(r) ?? csvDateTime(r.exit.time)),
+    textCell(r.entries[0]?.day ?? csvDateTime(r.entries[0]?.time)),
     textCell(instrumentNameOf(t, data.instruments)),
     textCell(tradeAccountName(t, data.accounts)),
     // 足を持つ取引は建てたときの Δ・ベガの向き（出なければ目線。C86）。ほかは L / S

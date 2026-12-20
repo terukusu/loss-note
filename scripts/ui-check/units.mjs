@@ -335,6 +335,8 @@ export const CHANGE_RULES = [
     /TradeGroup|GroupParts|group-(controller|text)|position-group|groups\.css|^core\/position-group\.ts$/,
     () => ['detail', 'trades'],
   ],
+  // 日付だけの時刻の見え方と後から時刻を入れる（#393・C116）: 一覧・ホームの行・詳細・編集・答えの画面・形・会話の案・書き出し
+  [/date-only/, () => ['trades', 'home', 'detail', 'edit', 'answer', 'forms', 'chat', 'settings']],
   // 振り返り待ちの見え方（#369・C105）: 詳細のカード・一覧の行・ホームの行・振り返りの 1 行（PR369 は詳細の単位）
   [/PendingCard|pending-facts/, () => ['detail', 'trades', 'home', 'review', 'answer']],
   [

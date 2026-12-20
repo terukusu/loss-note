@@ -22,6 +22,7 @@ allowed-tools: [Bash, Read, Write, mcp__claude_ai_TradingView__mcp-tv-get-ohlcv,
 - 道具の実行: `BA="mise exec -- uv run --locked --directory <リポジトリ>/api python -m loss_note_api.bars_attach"`
 - 本番: 運用の gcloud の設定（`CLOUDSDK_ACTIVE_CONFIG_NAME`）にオーナーのログインがあり、`GOOGLE_CLOUD_PROJECT` に本番のプロジェクト ID が入っていること（値は表示しない）。`FIRESTORE_EMULATOR_HOST` を空にする
   - 確かめ: `gcloud auth print-access-token >/dev/null 2>&1 && echo ok || echo ログインが要る`
+  - 運用の env のファイルに `GOOGLE_CLOUD_PROJECT` が無いときは、同じファイルの `TF_VAR_project_id` から渡す（`GOOGLE_CLOUD_PROJECT="$TF_VAR_project_id"`。値は表示しない。#366 のリハーサルで詰まった所）
   - ログインが要れば、メインのセッションがオーナーに頼む: `gcloud auth login --no-launch-browser` を裏で起動し、表示された URL を Slack の DM（スキル `notify-owner-slack`）で送り、オーナーが貼ったコードを渡す（`--no-browser` は使わない）
 - リハーサル: エミュレーターを `npm run emulators` とぶつからないポートで起動し、`FIRESTORE_EMULATOR_HOST`・`GOOGLE_CLOUD_PROJECT=demo-loss-note` を渡す。架空の利用者の uid を `--uid` で明示する
 

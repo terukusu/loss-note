@@ -1410,3 +1410,85 @@
 .record__pair--exit {
   align-items: end;
 }
+
+/* 日付だけだった時刻の時・分の欄（#393・C116）: 欄の名前の下に保存した日付の文字と時・分の欄を 1 行に並べる（日付を打つ欄は無い）。
+   列の幅 320px 未満は日付の文字の下に欄（2 行）。時・分の欄は当たり 44px 以上（numfield の高さ） */
+.dayclock__row {
+  display: grid;
+  /* 時・分の欄は 5 文字なので列いっぱいに伸ばさない（日付の文字 + 短い欄で 1 塊。#393 のデザインレビュー 4） */
+  grid-template-columns: auto minmax(0, 10rem);
+  justify-content: start;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+}
+
+.dayclock__day {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.dayclock__field {
+  min-width: 0;
+}
+
+@container col (max-width: 319.98px) {
+  .dayclock__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 答えの画面の「時刻」の段（#393・C116。要約のカードの後ろ）: 日付だけだった欄の時・分と ［時刻だけ先に保存］・知らせ */
+.record__times {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+/* 見出し「時刻（任意）」と「i」の行。見出しは欄の名前より弱くしない（#393 のデザインレビュー 2） */
+.record__timeshead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.record__timeshead > .part__title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+
+.record__clocks {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.record__times > .btn {
+  justify-self: start;
+}
+
+/* 保存の後の結果の 1 行（チェックの印 + 文。ボタンと同じ位置に出る。#393 のデザインレビュー 3） */
+.record__timesnote {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+/* 結果の 1 行はボタンと同じ高さ（入れ替わっても段の高さを変えない） */
+.record__timesnote:not(:empty) {
+  min-height: var(--tap);
+}
+
+/* 知らせの領域は消さずに置く（読み上げの領域を作り直さない）。空の間は段の間隔を取らない */
+.record__timesnote:empty {
+  margin-top: calc(var(--sp-3) * -1);
+}

@@ -420,6 +420,46 @@ export const PENDING_TWO_ENTRIES = pendingTrade(
     },
   },
 );
+/**
+ * 日付だけの時刻（#393・設計書 C115・C116）の取引。エントリーは日付（日本時間）だけ・決済は日付だけ（その日の終わり = 翌日 0:00 の
+ * 1 ms 前）。px-day = 振り返り待ち（11/02 → 11/05）、px-day2 = エントリーが 2 つ（11/02・11/04）の振り返り待ち、t-day = 答えのある
+ * 取引（A・−1.0R 相当）。値は架空。EXAMPLE_TRADES・PENDING_TRADES には入れない（ほかの単位の件数を変えない。T-A12・E393・L393・
+ * D393 だけが使う）
+ */
+export const DAY_ONLY_EXIT_END = Date.UTC(2026, 10, 5, 15) - 1;
+const dayOnlyExit = {
+  time: DAY_ONLY_EXIT_END,
+  dateOnly: true,
+  price: 99.5,
+  orderType: 'unknown',
+  reason: 'other',
+  gapSlip: 'unanswered',
+};
+export const DAY_ONLY_PENDING = pendingTrade('px-day', 1700000004020, {
+  source: 'import',
+  entries: [{ day: '2026-11-02', price: 100, quantity: 10000 }],
+  exit: dayOnlyExit,
+});
+export const DAY_ONLY_PENDING_TWO = pendingTrade('px-day2', 1700000004021, {
+  source: 'import',
+  entries: [
+    { day: '2026-11-02', price: 100, quantity: 5000 },
+    { day: '2026-11-04', price: 100.2, quantity: 5000 },
+  ],
+  exit: dayOnlyExit,
+  statementPnlYen: -6000,
+});
+/** ［時刻だけ先に保存］ でエントリーの時刻（日本時間 11/02 10:15）だけを入れた後の振り返り待ち（決済は日付だけのまま） */
+export const DAY_ONLY_HALF = pendingTrade('px-dayh', 1700000004023, {
+  source: 'import',
+  entries: [{ time: Date.UTC(2026, 10, 2, 1, 15), price: 100, quantity: 10000 }],
+  exit: dayOnlyExit,
+});
+export const DAY_ONLY_ANSWERED = exampleTrade('t-day', 1700000004022, {
+  source: 'import',
+  entries: [{ day: '2026-11-02', price: 100, quantity: 10000 }],
+  exit: dayOnlyExit,
+});
 export const PENDING_TRADES = [
   pendingTrade('px-1', 1700000004001, {
     exit: {
@@ -1650,7 +1690,8 @@ export async function installFakeApi(context, opts = {}) {
               a.exitTime - b.exitTime ||
               (a.entryTime ?? Number.POSITIVE_INFINITY) -
                 (b.entryTime ?? Number.POSITIVE_INFINITY) ||
-              cmp(a.id, b.id),
+              // 下の範囲の一覧の `cmp`（並びの関数）と名前がぶつかって初期化の前に読むので、ID の比べは外の `cmp` を使わない（#393）
+              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
           );
         return json(route, 200, { items: items.slice(0, 500), truncated: items.length > 500 });
       }
@@ -1778,6 +1819,11 @@ export async function installFakeApi(context, opts = {}) {
         // ?expect=pending（#370）: 保存済みが振り返り待ちでなければ何も書かずに 409 notPending
         if (query === '?expect=pending' && prev.record.pendingReview !== true)
           return json(route, 409, { error: 'conflict', reason: 'notPending' });
+        // 日付だけの印を外す本文の dateOnly: false は保存しない（本物と同じ。#393）
+        if (body.exit?.dateOnly === false) {
+          const { dateOnly: _cleared, ...exitRest } = body.exit;
+          body = { ...body, exit: exitRest };
+        }
         // 埋める本文の pendingReview: false は保存しない（本物と同じ）
         if (body.pendingReview === false) {
           const { pendingReview: _filled, ...rest } = body;

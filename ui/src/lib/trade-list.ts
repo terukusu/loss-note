@@ -6,6 +6,7 @@
 // - 続きがある間は、読み込んだ中でいちばん古い月の数がそろっていない（次のページに同じ月の取引が残りうる）。その月は
 //   「N 件を表示中 · 続きあり」として計画どおりの数を出さない（読み込んだ分だけの数を月の数に見せない。#87 の countText と同じ考え）
 import type { Tier, TierSymbol } from './badge';
+import { shortDay } from './date-only-view';
 import { quietR } from './risky-win';
 import type { TradeRow } from './trade-view';
 
@@ -52,8 +53,9 @@ export function listRowModel(row: TradeRow): ListRowModel {
     tier: row.badge.tier,
     symbol: row.badge.symbol,
     gradeLabel: row.badge.label,
-    when: whenText(row.exitTime),
-    whenIso: whenIso(row.exitTime),
+    // 日付だけの決済（#393・C116）は日付だけ（「11/5」・datetime は保存した日本時間の日付）
+    when: row.exitDateOnly ? shortDay(row.dateIso) : whenText(row.exitTime),
+    whenIso: row.exitDateOnly ? row.dateIso : whenIso(row.exitTime),
     rText: row.rText,
     rMissing,
     ...(!rMissing && quietR(row.grade) ? { rQuiet: true as const } : {}),

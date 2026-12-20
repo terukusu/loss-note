@@ -30,6 +30,7 @@ import {
   extraName,
 } from './charts';
 import { formatFxDerived, fxFieldVisible, withUnit } from './currency';
+import { exitDayOf, fieldDayText, padDay, slashDay } from './date-only-view';
 import { formatDate, formatDateTime, formatHolding } from './datetime';
 import {
   formatAmount,
@@ -129,6 +130,8 @@ export interface TradeRow {
   readonly dateIso: string;
   /** 決済の時刻（ms。一覧の行の「11/19 14:05」・月の区切り。#132） */
   readonly exitTime: number;
+  /** 決済が日付だけ（#393・C116）: 行の 2 行目は日付だけ（dateIso は保存した日本時間の日付） */
+  readonly exitDateOnly?: true;
   /** 行のリンクの読み上げの名前（日付 銘柄 L / S [口座] 判定 R リスク。出ない値は理由の文言） */
   readonly label: string;
   /** 両建てのまとまりのメンバーの印（「両建て」。#267・6.5。メンバーでない行には無い） */
@@ -177,6 +180,23 @@ export function riskNoteOf(s: Summary): string | null {
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
+/**
+ * 行の決済の日付（#393・C116）: 日付だけの決済は保存した日本時間の日付、ほかは端末の時間帯の日付（今のまま）
+ */
+function exitDateOf(t: StoredTrade): {
+  readonly dateText: string;
+  readonly dateIso: string;
+  readonly exitDateOnly?: true;
+} {
+  const day = exitDayOf(t.record);
+  if (day !== undefined) return { dateText: slashDay(day), dateIso: day, exitDateOnly: true };
+  const d = new Date(t.record.exit.time);
+  return {
+    dateText: formatDate(t.record.exit.time),
+    dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+  };
+}
+
 export function tradeRow(
   t: StoredTrade,
   instruments: readonly InstrumentRecord[],
@@ -201,8 +221,7 @@ export function tradeRow(
   const legsText = legCountText(t);
   // まとまりの最初の本玉の行は s がまとまりの値なので、向きは取引から（足を持つ取引はまとまりに入らない）
   const dir = group === undefined ? s.option?.direction : undefined;
-  const d = new Date(t.record.exit.time);
-  const dateText = formatDate(t.record.exit.time);
+  const { dateText, dateIso, exitDateOnly } = exitDateOf(t);
   return {
     id: t.id,
     href: `/trades/${t.id}`,
@@ -218,8 +237,9 @@ export function tradeRow(
     sideText: sideTextOf(t, 'short', dir),
     ...(legsText === null ? {} : { legsText }),
     dateText,
-    dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+    dateIso,
     exitTime: t.record.exit.time,
+    ...(exitDateOnly ? { exitDateOnly } : {}),
     label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full', dir))}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
     ...(group ? { groupMark: GROUP_MARK } : {}),
   };
@@ -237,8 +257,7 @@ function memberRow(
   const badge: BadgeModel = { ...neutral, label: role };
   const instrumentName = instrumentNameOf(t, instruments);
   const accountName = hasManyAccounts(accounts) ? tradeAccountName(t, accounts) : undefined;
-  const d = new Date(t.record.exit.time);
-  const dateText = formatDate(t.record.exit.time);
+  const { dateText, dateIso, exitDateOnly } = exitDateOf(t);
   return {
     id: t.id,
     href: `/trades/${t.id}`,
@@ -253,8 +272,9 @@ function memberRow(
     ...(accountName === undefined ? {} : { accountName }),
     sideText: sideTextOf(t, 'short'),
     dateText,
-    dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+    dateIso,
     exitTime: t.record.exit.time,
+    ...(exitDateOnly ? { exitDateOnly } : {}),
     label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full'))} ${GROUP_MARK}${accountName === undefined ? '' : ` ${accountName}`} ${role}`,
     groupMark: GROUP_MARK,
     noNums: true,
@@ -270,8 +290,7 @@ function pendingRow(
   const instrumentName = instrumentNameOf(t, instruments);
   const accountName = hasManyAccounts(accounts) ? tradeAccountName(t, accounts) : undefined;
   const legsText = legCountText(t);
-  const d = new Date(t.record.exit.time);
-  const dateText = formatDate(t.record.exit.time);
+  const { dateText, dateIso, exitDateOnly } = exitDateOf(t);
   return {
     id: t.id,
     href: `/trades/${t.id}`,
@@ -287,8 +306,9 @@ function pendingRow(
     sideText: sideTextOf(t, 'short'),
     ...(legsText === null ? {} : { legsText }),
     dateText,
-    dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+    dateIso,
     exitTime: t.record.exit.time,
+    ...(exitDateOnly ? { exitDateOnly } : {}),
     label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full'))}${legsText === null ? '' : ` ${legsText}`}${accountName === undefined ? '' : ` ${accountName}`} ${PENDING_LABEL}`,
     noNums: true,
     reviewPending: true,
@@ -613,20 +633,30 @@ export function recordFields(
       });
     }
   }
-  rows.push({ label: '決済の時刻', value: formatDateTime(x.time) });
+  // 日付だけの決済・エントリー（#393・C116）は日本時間の日付と「· 時刻なし」（時・分を出さない）
+  const exitDay = exitDayOf(r);
+  rows.push({
+    label: '決済の時刻',
+    value: exitDay === undefined ? formatDateTime(x.time) : fieldDayText(exitDay),
+  });
+  const entryText = (en: (typeof r.entries)[number]): string | undefined =>
+    en.day !== undefined
+      ? fieldDayText(en.day)
+      : en.time === undefined
+        ? undefined
+        : formatDateTime(en.time);
   // エントリーが 2 つ以上は全エントリーを同じ並びで（#378。イン・数量の行と数を合わせ、時刻の無いエントリーは「—」。
   // 全部に時刻が無ければ行を出さない）
   if (r.entries.length > 1) {
-    if (r.entries.some((en) => en.time !== undefined)) {
+    if (r.entries.some((en) => entryText(en) !== undefined)) {
       rows.push({
         label: 'エントリーの時刻',
-        value: r.entries
-          .map((en) => (en.time === undefined ? '—' : formatDateTime(en.time)))
-          .join(' / '),
+        value: r.entries.map((en) => entryText(en) ?? '—').join(' / '),
       });
     }
-  } else if (e.time !== undefined) {
-    rows.push({ label: 'エントリーの時刻', value: formatDateTime(e.time) });
+  } else {
+    const v = entryText(e);
+    if (v !== undefined) rows.push({ label: 'エントリーの時刻', value: v });
   }
   // 振り返り待ち（#363）は LC と答えの行を出さない（「なし」「そのまま」と読めないように）
   const answered = isAnswered(t) ? t : undefined;
@@ -732,8 +762,11 @@ export function chartSlots(t: StoredTrade): readonly ChartSlotView[] {
 
 /** どの取引かが分かる短い名前（トースト「US30 L 11/09 を消しました」・詳細の見出し。端末の時間帯） */
 export function shortLabel(t: StoredTrade, instrumentName: string): string {
+  // 日付だけの決済（#393・C116）は保存した日本時間の日付
+  const day = exitDayOf(t.record);
   const d = new Date(t.record.exit.time);
-  return `${withSide(instrumentName, sideTextOf(t, 'short'))} ${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}`;
+  const date = day === undefined ? `${pad2(d.getMonth() + 1)}/${pad2(d.getDate())}` : padDay(day);
+  return `${withSide(instrumentName, sideTextOf(t, 'short'))} ${date}`;
 }
 
 /** エントリーの時刻（時刻のあるエントリーのうち最も早いもの。事後の記録は entries[0] だけ。無ければ undefined。#58） */
@@ -750,11 +783,16 @@ export function detailHeading(
 ): { readonly title: string; readonly sub: string; readonly entry?: string } {
   const account = hasManyAccounts(accounts) ? ` · ${tradeAccountName(t, accounts)}` : '';
   // 保有時間はエントリーの時刻があるときだけ（無ければ「—」も出さない。#58 ルール 3）
-  const entryMs = firstEntryTime(t);
+  // 日付だけの決済・エントリー（#393・C116）: 決済は日本時間の日付だけ。保有時間と広い幅のエントリーの時刻は出さない（日の終わりとの
+  // 差は作った時刻の差になる）
+  const exitDay = exitDayOf(t.record);
+  const dayOnly = exitDay !== undefined || t.record.entries.some((e) => e.day !== undefined);
+  const entryMs = dayOnly ? undefined : firstEntryTime(t);
   const holding = entryMs === undefined ? null : formatHolding(entryMs, t.record.exit.time);
+  const exitText = exitDay === undefined ? formatDateTime(t.record.exit.time) : slashDay(exitDay);
   return {
     title: withSide(instrumentName, sideTextOf(t, 'full'), ' · '),
-    sub: `決済 ${formatDateTime(t.record.exit.time)}${holding ? ` · ${holding}` : ''}${account}`,
+    sub: `決済 ${exitText}${holding ? ` · ${holding}` : ''}${account}`,
     // 広い幅だけ添え書きの頭に出すエントリーの時刻（保有時間を出す取引だけ。#58 デザインレビュー 5）
     ...(holding && entryMs !== undefined ? { entry: `エントリー ${formatDateTime(entryMs)}` } : {}),
   };

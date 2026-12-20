@@ -9,8 +9,9 @@
 // 通貨と為替（#47 PR-2・U22〜U28・U33）: 銘柄の下の 1 行（建ての通貨）、通貨が違うときだけ「数量 | 為替」の 2 列と、
 // その下に通しの 1 行（1 USD = ? 円）。損益・手数料（記録する画面は「ほかの欄」、編集の画面は取引のシート。#282）の単位は口座の通貨、その下に注記（外貨の口座・付け替え）
 import type { ComponentChildren } from 'preact';
-import type { AccountRecord, InstrumentRecord } from '../../../core/record';
-import type { Entry, ExitReason, TimeframeChange } from '../../../core/trade';
+import type { AccountRecord, InstrumentRecord, RecordEntry } from '../../../core/record';
+import type { ExitReason, TimeframeChange } from '../../../core/trade';
+import { clockFieldDescription, type DayFields, slashDay } from '../lib/date-only-view';
 import { ENTER_DONE, type EnterProps, enterChain, enterPropsOf } from '../lib/enter-chain';
 import { lcMovePicto, timeframePicto } from '../lib/pictogram';
 import {
@@ -30,7 +31,9 @@ import {
 } from '../lib/record-form';
 import { fixedEntriesTitle, fixedEntryRows } from '../lib/record-screen';
 import { MARK_LABEL, type Marks } from '../lib/statement-fill';
+import { ENTRY_CLOCK_ID } from '../lib/submit-check';
 import { AccountField } from './AccountField';
+import { FieldLabelText } from './FieldLabelText';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { type LegAddView, LegList, type NextPosition } from './LegList';
@@ -93,7 +96,19 @@ export interface TradeFieldsProps {
    * 保存済みのエントリー（#378。答えの画面でエントリーが 2 つ以上の振り返り待ち = readDraft の fixedEntries）。渡すと数量・イン・
    * エントリーの時刻の欄を出さず、読むだけのエントリーの一覧を置く（この画面では直せない）。省けば今の形
    */
-  readonly fixedEntries?: readonly Entry[];
+  readonly fixedEntries?: readonly RecordEntry[];
+  /**
+   * 開いたときに日付だけだった欄（#393・C116。答え・編集の controller の dayFields）。その欄は日時の欄の代わりに、日付の文字 + 時・分の
+   * 欄（DayClockField）を置く（日付を打ち直させない）。省けば今の形
+   */
+  readonly dayFields?: DayFields;
+  /**
+   * 日付だけだった欄の時・分の欄を取引の欄のシートに出さない（答えの画面は画面の「時刻」の段 DayClockFields に置く。#377 の
+   * pricesOnPage と同じ形）
+   */
+  readonly timesOnPage?: boolean;
+  /** 時・分の誤りのあるエントリーの位置（readDraft の dayFields.errorAt。#393・C116） */
+  readonly errorAt?: number;
 }
 
 /** 読むだけのエントリーの一覧の見出しの ID（#378） */
@@ -269,22 +284,33 @@ export function TradeCoreFields(p: TradeFieldsProps) {
       {...(e.instrumentName ? { error: e.instrumentName } : {})}
     />
   );
-  const exitTime = (
-    <TextField
-      id="record-exit-time"
-      label={FIELD_LABEL.exitTime}
-      type="datetime-local"
-      value={d.exitTime}
-      onInput={set('exitTime')}
-      {...ENTER_DONE}
-      {...mark('exitTime')}
-      {...(e.exitTime ? { error: e.exitTime } : {})}
-    />
-  );
-  // エントリーの時刻（任意）と決済の時刻を並べる（エントリー → 決済の順。左右はイン / 決済の列とそろう。#58）。保存済みの
-  // エントリー（#378）は決済の時刻を決済の価格の隣に置くので、ここには出さない
-  const times = fixed ? null : (
-    <div class="record__pair">
+  // 日付だけだった欄（#393・C116）は日付の文字 + 時・分の欄。答えの画面は画面の「時刻」の段に置く（timesOnPage）
+  const days = p.dayFields;
+  const exitDay = days?.exit;
+  const entryDay = fixed ? undefined : days?.entries[0];
+  const exitTime =
+    exitDay !== undefined ? (
+      p.timesOnPage ? null : (
+        <ExitClockField {...p} day={exitDay} />
+      )
+    ) : (
+      <TextField
+        id="record-exit-time"
+        label={FIELD_LABEL.exitTime}
+        type="datetime-local"
+        value={d.exitTime}
+        onInput={set('exitTime')}
+        {...ENTER_DONE}
+        {...mark('exitTime')}
+        {...(e.exitTime ? { error: e.exitTime } : {})}
+      />
+    );
+  const entryTime =
+    entryDay !== undefined ? (
+      p.timesOnPage ? null : (
+        <EntryClockField {...p} day={entryDay} index={0} />
+      )
+    ) : (
       <TextField
         id="record-entry-time"
         label={`${FIELD_LABEL.entryTime}（任意）`}
@@ -295,9 +321,16 @@ export function TradeCoreFields(p: TradeFieldsProps) {
         {...mark('entryTime')}
         {...(e.entryTime ? { error: e.entryTime } : {})}
       />
-      {exitTime}
-    </div>
-  );
+    );
+  // エントリーの時刻（任意）と決済の時刻を並べる（エントリー → 決済の順。左右はイン / 決済の列とそろう。#58）。保存済みの
+  // エントリー（#378）は決済の時刻を決済の価格の隣に置くので、ここには出さない
+  const times =
+    fixed || (entryTime === null && exitTime === null) ? null : (
+      <div class="record__pair">
+        {entryTime}
+        {exitTime}
+      </div>
+    );
   return (
     <>
       {p.accountAdd ? (
@@ -397,7 +430,10 @@ function SideAndPrices(
      * 保存済みのエントリー（#378）: イン の欄の代わりに、L / S の後に読むだけのエントリーの一覧を置き、決済の価格の隣に決済の時刻
      * （TradeCoreFields が作る欄）を並べる
      */
-    readonly fixed?: { readonly entries: readonly Entry[]; readonly exitTime: ComponentChildren };
+    readonly fixed?: {
+      readonly entries: readonly RecordEntry[];
+      readonly exitTime: ComponentChildren;
+    };
   },
 ) {
   const { d, e, set, mark } = fieldHelpers(p);
@@ -472,7 +508,7 @@ function SideAndPrices(
  * 押せない。面はシートから 1 段ずらした地）で、エントリーごとに 1 行。列（番号・イン・数量・時刻）を格子でそろえ、狭い列では塊ごとに折る。
  * 見出しの右に直せない理由の短い添え（デザインレビュー 4）。見出しの段はシートの題（h2）の下の h3
  */
-function FixedEntries(p: { readonly entries: readonly Entry[] }) {
+function FixedEntries(p: { readonly entries: readonly RecordEntry[] }) {
   return (
     <section class="record__fixed" aria-labelledby={FIXED_ENTRIES_ID}>
       <div class="record__fixedhead">
@@ -496,6 +532,163 @@ function FixedEntries(p: { readonly entries: readonly Entry[] }) {
       </ul>
     </section>
   );
+}
+
+/** 時・分の欄の「i」の中身（日本時間で保存する。P1 = 常には出さない。#393・C116） */
+/** 答えの画面の「時刻（任意）」の段の欄の名前（日付の文字が隣にあるので「の時刻」を付けない。#393 のデザインレビュー 2） */
+export const DAY_CLOCK_SHORT = { entry: 'エントリー', exit: '決済' } as const;
+
+export const DAY_CLOCK_INFO = {
+  label: '時刻',
+  body: '時・分は日本時間で保存します。空のままなら日付だけのまま保存します（判定は時刻を使いません）。',
+  id: 'info-day-clock',
+} as const;
+
+/**
+ * 日付だけだった時刻の時・分の欄（#393・C116）: 欄の名前の下に保存した日付の文字（日本時間）と、時・分だけの欄（type=time・分まで）を
+ * 1 行に並べる（列の幅 320px 未満は 2 行）。日付を打つ欄は無い（日付を打ち直させない）。読み上げの説明に日付と「日本時間」。
+ * Enter はフォーカスを外すだけ（決定キーの並びに入れない = 日時の欄と同じ。#174）
+ */
+export function DayClockField(p: {
+  readonly id: string;
+  readonly label: string;
+  readonly day: string;
+  readonly value: string;
+  readonly onInput: (raw: string) => void;
+  readonly error?: string | undefined;
+  /** 欄の名前の横の「i」（日本時間の説明）。同じ段に 2 つ以上あるときは先頭だけ */
+  readonly info?: boolean;
+  /** 欄の名前に「（任意）」を付けない（答えの画面の「時刻（任意）」の段の中 = 見出しに 1 回だけ。#393 のデザインレビュー 2） */
+  readonly bare?: boolean;
+}) {
+  const dayId = `${p.id}-day`;
+  const errorId = `${p.id}-error`;
+  return (
+    <div class={p.error ? 'field field--error dayclock' : 'field dayclock'}>
+      <div class="field__head">
+        <label class="field__label" for={p.id}>
+          <FieldLabelText text={p.bare ? p.label : `${p.label}（任意）`} />
+        </label>
+        {p.info ? (
+          <InfoTip label={DAY_CLOCK_INFO.label} body={DAY_CLOCK_INFO.body} id={DAY_CLOCK_INFO.id} />
+        ) : null}
+      </div>
+      <div class="dayclock__row">
+        <span id={dayId} class="dayclock__day">
+          <span class="sr-only">{clockFieldDescription(p.day)}</span>
+          <span aria-hidden="true">{slashDay(p.day)}</span>
+        </span>
+        <div class="numfield textfield dayclock__field">
+          <input
+            id={p.id}
+            class={
+              p.value === ''
+                ? 'numfield__input textfield__input textfield__input--empty'
+                : 'numfield__input textfield__input'
+            }
+            type="time"
+            step={60}
+            autoComplete="off"
+            value={p.value}
+            aria-invalid={p.error ? 'true' : undefined}
+            aria-describedby={p.error ? `${dayId} ${errorId}` : dayId}
+            onInput={(ev) => p.onInput(ev.currentTarget.value)}
+            enterKeyHint={ENTER_DONE.enterKeyHint}
+            onKeyDown={(ev) => {
+              if (ev.key !== 'Enter' || ev.isComposing) return;
+              ev.preventDefault();
+              ev.currentTarget.blur();
+            }}
+          />
+        </div>
+      </div>
+      {p.error ? (
+        <p id={errorId} class="field__error">
+          {p.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** 日付だけだったエントリーの時・分の欄（index = エントリーの位置。2 つ以上なら「1 つ目の…」） */
+function EntryClockField(
+  p: TradeFieldsProps & {
+    readonly day: string;
+    readonly index: number;
+    readonly info?: boolean;
+    /** 答えの画面の「時刻」の段: 欄の名前を「エントリー」に縮め「（任意）」を付けない（見出しが「時刻（任意）」） */
+    readonly compact?: boolean;
+  },
+) {
+  const clocks = p.draft.entryClocks ?? [];
+  const many = (p.dayFields?.entries.length ?? 0) >= 2;
+  const errorAt = p.errors.entryTime === undefined ? undefined : (p.errorAt ?? 0);
+  return (
+    <DayClockField
+      id={ENTRY_CLOCK_ID(p.index)}
+      label={
+        p.compact
+          ? many
+            ? `${p.index + 1} つ目のエントリー`
+            : DAY_CLOCK_SHORT.entry
+          : many
+            ? `${p.index + 1} つ目のエントリーの時刻`
+            : FIELD_LABEL.entryTime
+      }
+      day={p.day}
+      value={clocks[p.index] ?? ''}
+      onInput={(raw) => {
+        const next = [...clocks];
+        while (next.length <= p.index) next.push('');
+        next[p.index] = raw;
+        p.onUpdate({ type: 'set', field: 'entryClocks', value: next });
+      }}
+      error={errorAt === p.index ? p.errors.entryTime : undefined}
+      {...(p.info ? { info: true } : {})}
+      {...(p.compact ? { bare: true } : {})}
+    />
+  );
+}
+
+/** 日付だけだった決済の時・分の欄 */
+function ExitClockField(
+  p: TradeFieldsProps & {
+    readonly day: string;
+    readonly info?: boolean;
+    readonly compact?: boolean;
+  },
+) {
+  return (
+    <DayClockField
+      id="record-exit-time"
+      label={p.compact ? DAY_CLOCK_SHORT.exit : FIELD_LABEL.exitTime}
+      day={p.day}
+      value={p.draft.exitClock ?? ''}
+      onInput={(raw) => p.onUpdate({ type: 'set', field: 'exitClock', value: raw })}
+      error={p.errors.exitTime}
+      {...(p.info ? { info: true } : {})}
+      {...(p.compact ? { bare: true } : {})}
+    />
+  );
+}
+
+/**
+ * 答えの画面の「時刻」の段の欄（#393・C116。timesOnPage）: 日付だけだったエントリー（順に）→ 決済の時・分の欄。日付だけの欄が無ければ
+ * 何も出さない
+ */
+export function DayClockFields(p: TradeFieldsProps) {
+  const days = p.dayFields;
+  if (days === undefined) return null;
+  const items: ComponentChildren[] = [];
+  days.entries.forEach((day, i) => {
+    if (day === undefined) return;
+    items.push(<EntryClockField key={`e${i}`} {...p} day={day} index={i} compact />);
+  });
+  if (days.exit !== undefined) {
+    items.push(<ExitClockField key="x" {...p} day={days.exit} compact />);
+  }
+  return items.length === 0 ? null : <div class="record__clocks">{items}</div>;
 }
 
 /**

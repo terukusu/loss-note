@@ -12,6 +12,8 @@ import {
 } from '../base.mjs';
 import {
   ANSWERED_WITH_BARS,
+  DAY_ONLY_ANSWERED,
+  DAY_ONLY_EXIT_END,
   installFakeApi,
   PENDING_BARS_DOC,
   PENDING_BARS_ENTRY_INDEX,
@@ -763,5 +765,86 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。計画の見出し → 当時の足 → LC の欄・押した足の安値が LC の欄に・Enter で選んだ足の安値（保存しない・編集のまま）・足の入口へ書かない`;
+  });
+
+  // E393（#393 PR-C・設計書 C116・AC-14・AC-15）: 答えのある日付だけの取引（t-day）の編集。上の帯「決済 11/05 · 編集中」（時・分なし）、
+  // 取引の欄のシートの時刻は日付の文字と時・分の欄（type=time）。何も変えずに保存 = エントリーは day・決済は dateOnly: true と保存済みの
+  // 時刻のまま。360×780・844×390・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0。--shots は edit-dayonly・edit-dayonly-fields
+  await check('E393', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+          hasTouch: w < 1024,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c, { trades: [...REVIEW_S1, DAY_ONLY_ANSWERED] });
+        const p = await c.newPage();
+        const errors = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        const tag = `${w}×${h} ${theme}`;
+        const look = async (what) => {
+          await settle(p);
+          const m = await measure(p, w <= 390, TAP);
+          const bad = [
+            ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+            ...m.small.map((x) => `当たり<44 ${x}`),
+            ...m.clipped.map((x) => `はみ出し ${x}`),
+          ];
+          if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+          seen.push(what);
+        };
+        const shot = async (slug) => {
+          if (!opts.shots) return;
+          await settle(p);
+          await p.screenshot({
+            path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`),
+            fullPage: w < 1024 && w < h,
+          });
+        };
+        try {
+          await p.goto(`${base}/trades/t-day/edit`);
+          await p.locator('#edit-submit').waitFor({ timeout: 15000 });
+          const sub = ((await p.locator('.appbar__sub').first().textContent()) ?? '').trim();
+          expectEq(sub, '決済 11/05 · 編集中', `${tag} 上の帯`);
+          await look(`${tag} 開いた`);
+          await shot('edit-dayonly');
+          await openEditFields(p);
+          const sheet = p.locator('#edit-fields-sheet');
+          expectEq(
+            await sheet.locator('#record-exit-time').getAttribute('type'),
+            'time',
+            `${tag} 決済の時刻の欄`,
+          );
+          expectEq(
+            await sheet.locator('#record-entry-time').getAttribute('type'),
+            'time',
+            `${tag} エントリーの時刻の欄`,
+          );
+          const st = (await sheet.textContent()) ?? '';
+          for (const want of ['2026/11/02', '2026/11/05'])
+            if (!st.includes(want)) throw new Error(`${tag} 取引の欄の日付 ${want}`);
+          await look(`${tag} 取引の欄`);
+          await shot('edit-dayonly-fields');
+          await closeSheets(p);
+          await p.locator('#edit-submit').click();
+          await expectPollAsync(async () => fake.puts.length === 1, `${tag} PUT`);
+          const body = fake.puts[0].body;
+          expectEq(body.entries[0].day, '2026-11-02', `${tag} エントリーの日付`);
+          expectEq('time' in body.entries[0], false, `${tag} エントリーの時刻なし`);
+          expectEq(body.exit.dateOnly, true, `${tag} 決済は日付だけ`);
+          expectEq(body.exit.time, DAY_ONLY_EXIT_END, `${tag} 決済の時刻`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。上の帯は日付だけ・取引の欄は日付と時・分の欄・何も変えずに保存 = day・dateOnly: true・保存済みの時刻`;
   });
 }

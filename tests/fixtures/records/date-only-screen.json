@@ -1,0 +1,296 @@
+{
+  "scenes": [
+    {
+      "name": "timesOnly",
+      "original": {
+        "status": "closed",
+        "source": "statement",
+        "pendingReview": true,
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "day": "2026-11-02",
+            "price": 1000,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1793890799999,
+          "dateOnly": true,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ]
+      },
+      "body": {
+        "status": "closed",
+        "source": "statement",
+        "pendingReview": true,
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 100,
+            "time": 1793582100000
+          }
+        ],
+        "exit": {
+          "time": 1793890799999,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered",
+          "dateOnly": true
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ]
+      },
+      "query": "?expect=pending"
+    },
+    {
+      "name": "answer",
+      "original": {
+        "status": "closed",
+        "source": "statement",
+        "pendingReview": true,
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "day": "2026-11-02",
+            "price": 1000,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1793890799999,
+          "dateOnly": true,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ]
+      },
+      "body": {
+        "status": "closed",
+        "source": "statement",
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lc": 980,
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": true,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 100,
+            "day": "2026-11-02"
+          }
+        ],
+        "exit": {
+          "time": 1793890799999,
+          "dateOnly": true,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ],
+        "pendingReview": false
+      },
+      "query": "?expect=pending"
+    },
+    {
+      "name": "editUnchanged",
+      "original": {
+        "status": "closed",
+        "source": "statement",
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lc": 980,
+        "brokenCondition": "980 を割ったら押し目の根拠が崩れる",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": true,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "day": "2026-11-02",
+            "price": 1000,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1793890799999,
+          "dateOnly": true,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ]
+      },
+      "body": {
+        "status": "closed",
+        "source": "statement",
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lc": 980,
+        "brokenCondition": "980 を割ったら押し目の根拠が崩れる",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "lcDecidedBeforeEntry": true,
+        "lcMove": {
+          "kind": "none"
+        },
+        "timeframeChange": "none",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 100,
+            "day": "2026-11-02"
+          }
+        ],
+        "exit": {
+          "time": 1793890799999,
+          "dateOnly": true,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ]
+      },
+      "query": ""
+    },
+    {
+      "name": "timesOnlyMulti",
+      "original": {
+        "status": "closed",
+        "source": "statement",
+        "pendingReview": true,
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "day": "2026-11-02",
+            "price": 1000,
+            "quantity": 100
+          },
+          {
+            "day": "2026-11-04",
+            "price": 990,
+            "quantity": 100
+          }
+        ],
+        "exit": {
+          "time": 1793890799999,
+          "dateOnly": true,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered"
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ]
+      },
+      "body": {
+        "status": "closed",
+        "source": "statement",
+        "pendingReview": true,
+        "instrumentId": "INSTRUMENT",
+        "side": "L",
+        "lcBasis": "chart",
+        "stopOrderPlaced": "unanswered",
+        "entries": [
+          {
+            "price": 1000,
+            "quantity": 100,
+            "day": "2026-11-02"
+          },
+          {
+            "price": 990,
+            "quantity": 100,
+            "time": 1793752200000
+          }
+        ],
+        "exit": {
+          "time": 1793858400000,
+          "price": 950,
+          "orderType": "unknown",
+          "reason": "other",
+          "gapSlip": "unanswered",
+          "dateOnly": false
+        },
+        "statementPnlYen": -5120,
+        "fees": [
+          {
+            "label": "手数料",
+            "amountYen": 120
+          }
+        ]
+      },
+      "query": "?expect=pending"
+    }
+  ]
+}

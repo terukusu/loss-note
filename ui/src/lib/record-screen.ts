@@ -8,9 +8,11 @@
 // - 読み取りが終わったとき、どの欄にもフォーカスが無ければ LC へ移す（入力中の欄から奪わない）
 
 import type { Grade } from '../../../core/judge';
+import type { RecordEntry } from '../../../core/record';
 import type { Entry } from '../../../core/trade';
 import { type BatchSummary, batchDoneText } from './batch-read';
 import type { AnySlot } from './charts';
+import { shortDay } from './date-only-view';
 import { toLocalInput } from './datetime';
 import { formatAmount, formatMoney, formatPrice, formatQuantity, totalQuantity } from './format';
 import { hasYearInferred, type LegDraft } from './legs-form';
@@ -353,13 +355,18 @@ export function fixedEntriesTitle(entries: readonly Entry[]): string {
 /**
  * 保存済みのエントリーの読むだけの行（#378。答えの画面の取引の欄のシート）。時刻は端末の時間帯の「M/D HH:mm」（取引の欄と同じ）
  */
-export function fixedEntryRows(entries: readonly Entry[]): readonly FixedEntryRow[] {
+export function fixedEntryRows(entries: readonly RecordEntry[]): readonly FixedEntryRow[] {
   return entries.map((e, i) => ({
     label: `${i + 1} つ目`,
     parts: [
       `イン ${formatPrice(e.price)}`,
       `数量 ${formatQuantity(e.quantity)}`,
-      ...(e.time === undefined ? [] : [timeText(toLocalInput(e.time))]),
+      // 日付だけのエントリー（#393・C116）は日本時間の日付だけ「11/2」
+      ...(e.day !== undefined
+        ? [shortDay(e.day)]
+        : e.time === undefined
+          ? []
+          : [timeText(toLocalInput(e.time))]),
     ],
   }));
 }

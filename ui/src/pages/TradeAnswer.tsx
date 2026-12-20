@@ -34,6 +34,7 @@ import { EmotionSheetBody, type EmotionShort, emotionMoreStartId } from '../comp
 import type { EmptyArtName } from '../components/EmptyArt';
 import { EmptyState } from '../components/EmptyState';
 import { Icon } from '../components/Icon';
+import { InfoTip } from '../components/InfoTip';
 import { LegEditor } from '../components/LegEditor';
 import { LEG_LIST_ID, LEG_UNDO_ID } from '../components/LegList';
 import {
@@ -46,6 +47,7 @@ import {
 import { Segment } from '../components/Segment';
 import { Sheet } from '../components/Sheet';
 import {
+  DayClockFields,
   LcFields,
   LossPlanField,
   MoneyFields,
@@ -72,6 +74,7 @@ import { chartNoticeOf } from '../lib/chart-batch';
 import { type AnySlot, CHART_TIMEFRAME_FIELD, type ExtraSlot, isMainSlot } from '../lib/charts';
 import { FillHostContext } from '../lib/chat-context';
 import { CURRENCY_CLEARED_NOTE, CURRENCY_FX_CLEARED_NOTE, currencyView } from '../lib/currency';
+import { clocksChanged, clocksOf, summaryDraftOf } from '../lib/date-only-view';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
 import { entriesText } from '../lib/detail-view';
 import { editDraftImages, editDraftLabel, editDraftStatus, resumedNote } from '../lib/draft-status';
@@ -117,6 +120,24 @@ export function TradeAnswer({ id }: { readonly id: string }) {
 
 /** ［記録する］ の ID（広い形の ⌘ / Ctrl + Enter が押す = lib/shortcuts.ts の SHORTCUT_TARGET.submit） */
 export const ANSWER_SUBMIT_ID = 'answer-submit';
+/** 日付だけの欄のある振り返り待ちの「時刻」の段（#393・C116） */
+export const ANSWER_TIMES_ID = 'answer-times';
+export const ANSWER_TIMES_TITLE_ID = 'answer-times-title';
+export const ANSWER_TIMES_SAVE_ID = 'answer-times-save';
+/** 「時刻」の段の見出し・ボタン・知らせ（#393・C116） */
+/** 「時刻（任意）」の見出しの横の「i」（#393 のデザインレビュー 3・7）: 主の ［保存］ でも時刻を保存すること・先に保存する理由・日本時間 */
+export const ANSWER_TIMES_INFO = {
+  label: '時刻',
+  body: '日付だけで取り込んだ取引です。時・分は日本時間で入れます。入れた時・分は、答えと一緒に「保存」で保存されます。答えを後にするときは「時刻だけ先に保存」で時・分だけを先に保存できます（当時の足のチャートを付けるときなど）。空のままなら日付だけのまま保存します（判定は時刻を使いません）。',
+  id: 'info-answer-times',
+} as const;
+
+export const ANSWER_TIMES_TEXT = {
+  title: '時刻（任意）',
+  save: '時刻だけ先に保存',
+  saved: '時刻を保存しました',
+  saving: '時刻を保存しています…',
+} as const;
 /** 保存の後・答えられない件の主のボタン（［次へ（残り N 件）］ / ［完了］） */
 export const ANSWER_NEXT_ID = 'answer-next';
 export const ANSWER_VERDICT_LINE_ID = 'answer-verdict-line';
@@ -466,12 +487,24 @@ function TradeAnswerScreen({
           setLegUndo(null);
         controller.update(action);
       }}
+      onSaveTimes={() => {
+        void controller.saveTimes();
+      }}
       onSave={() => {
         const s = controller.getState();
         const press = pressOf(s.read, {
           editing: s.phase === 'editing',
           // 原資産の価格の無い振り返り待ちは L / S・原資産の 2 欄が画面の LC の枠（#377）
           pricesOnPage: s.trade !== null && lacksUnderlyingPrice(s.trade.record),
+          // 日付だけだった時刻の時・分は画面の「時刻」の段（#393・C116）
+          ...(s.dayFields
+            ? {
+                timesOnPage: {
+                  entry: s.dayFields.entries.some((x) => x !== undefined),
+                  exit: s.dayFields.exit !== undefined,
+                },
+              }
+            : {}),
           reading: s.legAdd?.phase === 'reading',
           lossPlanUp: s.read.option?.lossPlanUp === true,
           // 損益・手数料は取引の欄のシート・LC での損失の見込みは LC の後（「ほかの欄」の段が無い = 編集の画面と同じ置き場）
@@ -566,6 +599,8 @@ export interface TradeAnswerViewProps {
   readonly notFound: JSX.Element;
   readonly onUpdate: (action: DraftAction) => void;
   readonly onSave: () => void;
+  /** ［時刻だけ先に保存］（#393・C116。日付だけの欄のある取引だけ。省けばボタンを出さない） */
+  readonly onSaveTimes?: () => void;
   readonly onReload: () => void;
   readonly onRelogin: () => void;
   /** ✕（キャンセル。ADR-0019 の書きかけの規則）。省けば詳細へのリンク */
@@ -759,6 +794,12 @@ function AnswerForm(p: TradeAnswerViewProps) {
   // 原資産の価格の無い振り返り待ち（#377・C108）: 開いた元の記録で決め、入力中は動かさない。L / S（自動の向きが出ないとき）と
   // 原資産の 2 欄を LC の枠の LC の上に置き、取引の欄のシートからは外す
   const pricesOnPage = state.trade !== null && lacksUnderlyingPrice(state.trade.record);
+  const days = state.dayFields;
+  const timesBusy = state.timesSaving === true;
+  const timesDirty =
+    days !== undefined &&
+    state.savedClocks !== undefined &&
+    clocksChanged(days, clocksOf(d), state.savedClocks);
   const legAt = sheet?.kind === 'fields' && sheet.step === 'leg' ? (sheet.leg ?? 0) : null;
   const legIndex = legAt !== null && d.legs[legAt] !== undefined ? legAt : null;
   const openLeg = (i: number) => openSheet({ kind: 'fields', step: 'leg', leg: i });
@@ -772,6 +813,9 @@ function AnswerForm(p: TradeAnswerViewProps) {
     ...(pricesOnPage ? { pricesOnPage: true } : {}),
     // エントリーが 2 つ以上の振り返り待ち（#378）: 取引の欄のシートはエントリーを読むだけの一覧に
     ...(read.fixedEntries ? { fixedEntries: read.fixedEntries } : {}),
+    // 日付だけだった時刻（#393・C116）: 時・分の欄を画面の「時刻」の段に置き、取引の欄のシートからは外す
+    ...(days ? { dayFields: days, timesOnPage: true } : {}),
+    ...(read.dayFields?.errorAt === undefined ? {} : { errorAt: read.dayFields.errorAt }),
     instruments: state.instruments,
     marks: p.aiMarks ?? {},
     onUpdate: p.onUpdate,
@@ -849,7 +893,7 @@ function AnswerForm(p: TradeAnswerViewProps) {
           <SummaryCard
             prefix="answer"
             summary={tradeSummary(
-              d,
+              summaryDraftOf(d, days),
               e,
               {},
               read.option,
@@ -912,6 +956,47 @@ function AnswerForm(p: TradeAnswerViewProps) {
             />
           ) : null}
         </div>
+
+        {/* 日付だけだった時刻（#393・C116）: 日付を見せたまま時・分だけを入れる任意の段。主の入力（LC と 2 つのタップ）の後ろに置く
+            （#393 のデザインレビュー 1）。時・分は主の ［保存］ でも答えと一緒に保存する。［時刻だけ先に保存］ は時・分が保存済みと
+            違う間だけで、保存の後はボタンと同じ位置に結果の 1 行（デザインレビュー 3） */}
+        {days ? (
+          <section
+            id={ANSWER_TIMES_ID}
+            class="record__times"
+            aria-labelledby={ANSWER_TIMES_TITLE_ID}
+          >
+            <div class="record__timeshead">
+              <h2 id={ANSWER_TIMES_TITLE_ID} class="part__title">
+                {ANSWER_TIMES_TEXT.title}
+              </h2>
+              <InfoTip
+                label={ANSWER_TIMES_INFO.label}
+                body={ANSWER_TIMES_INFO.body}
+                id={ANSWER_TIMES_INFO.id}
+              />
+            </div>
+            <DayClockFields {...fields} />
+            {timesDirty && p.onSaveTimes ? (
+              <Button
+                id={ANSWER_TIMES_SAVE_ID}
+                variant="secondary"
+                disabled={timesBusy || saving}
+                onClick={p.onSaveTimes}
+              >
+                {ANSWER_TIMES_TEXT.save}
+              </Button>
+            ) : null}
+            <p class="record__timesnote" role="status">
+              {state.timesSaved ? (
+                <>
+                  <Icon name="check" />
+                  <span>{ANSWER_TIMES_TEXT.saved}</span>
+                </>
+              ) : null}
+            </p>
+          </section>
+        ) : null}
 
         <BatchReadSheet
           id="answer-batch-sheet"
@@ -1044,8 +1129,21 @@ function AnswerForm(p: TradeAnswerViewProps) {
           onOpen={() => openSheet({ kind: 'verdict' })}
         />
         {/* 取引はもう記録済みで、ここでは答えを足すだけ = 編集の画面と同じ ［保存］（#370 のデザインレビュー 6） */}
-        <Button type="submit" id={ANSWER_SUBMIT_ID} icon="check" block disabled={saving}>
-          {saving ? (state.sendingCharts ? 'チャートを送っています…' : '保存しています…') : '保存'}
+        {/* ［時刻だけ先に保存］ の送信中は ［保存］ を押せない（押しても答えは送らない。押せない理由はボタンの文字。#393 のコードレビュー 2） */}
+        <Button
+          type="submit"
+          id={ANSWER_SUBMIT_ID}
+          icon="check"
+          block
+          disabled={saving || state.timesSaving === true}
+        >
+          {saving
+            ? state.sendingCharts
+              ? 'チャートを送っています…'
+              : '保存しています…'
+            : state.timesSaving
+              ? ANSWER_TIMES_TEXT.saving
+              : '保存'}
         </Button>
       </div>
     </form>

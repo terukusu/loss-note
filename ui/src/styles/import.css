@@ -566,7 +566,12 @@
 /* 広い形: 足のシート・取り込まないもののシート・パスワードのシート（#391）は中身の高さで開く（中央のダイアログが 80dvh まで
    伸びて帯が中ほどに浮かない。共通の Sheet は変えず、この 3 つだけ。#377 のデザインレビュー 2） */
 :root[data-form="wide"]
-  :is(#import-legs-sheet, #import-skip-sheet, #import-password-sheet).sheet--form {
+  :is(
+    #import-legs-sheet,
+    #import-skip-sheet,
+    #import-password-sheet,
+    #import-additions-sheet
+  ).sheet--form {
   block-size: fit-content;
 }
 
@@ -865,4 +870,161 @@
   font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* 一覧に無い名前から足す銘柄（#390）: 設定のカードの先頭の押せる行「追加する銘柄 N ›」（取り込まない M 件 › と同じ骨・44px）。
+   乗数待ち・誤りは札だけで示す（面を重ねない = カードの中の面にしない。デザインレビュー 7） */
+.fimport__addrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  inline-size: calc(100% + var(--sp-2) * 2);
+  min-height: var(--tap);
+  margin: calc(var(--sp-1) * -1) calc(var(--sp-2) * -1);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  text-align: start;
+  cursor: pointer;
+}
+
+.fimport__addrow:hover {
+  background: var(--s2);
+}
+
+.fimport__addrow:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.fimport__addrow:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.fimport__addtext {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fimport__addrow .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+:root[data-form="landscape"] .fimport__addrow {
+  margin-block: 0;
+}
+
+/* 追加する銘柄のシートの中身: 添えの 1 行と「i」→ 1 銘柄 1 塊（名前・当てた値・乗数 | 価格の通貨）→ 下に貼り付く ［閉じる］ */
+.fimport__adds {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+
+.fimport__addlead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.fimport__addlist {
+  display: grid;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fimport__add + .fimport__add {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+
+.fimport__addset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.fimport__addhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--sp-2);
+  margin: 0;
+}
+
+.fimport__addname {
+  min-width: 0;
+  color: var(--ink);
+  font-weight: var(--fw-medium);
+  /* 名前は省略しない（長い名前は折る） */
+  overflow-wrap: anywhere;
+}
+
+.fimport__addkind {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+/* 乗数 | 価格の通貨の 2 つ並び（乗数は数桁・通貨は 3 文字なので 1 欄 130px で足りる。幅 360 の窓のシートの中身でも 2 列 =
+   1 銘柄の高さを詰める。中身の幅 280px 未満だけ縦に 1 列。デザインレビュー 4） */
+.fimport__addfields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-3);
+}
+
+@container (min-width: 280px) {
+  .fimport__addfields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* ［閉じる］ の帯: シートの中身の下に貼り付ける（設定の銘柄のシートの帯と同じ置き方） */
+.fimport__addbar {
+  position: sticky;
+  bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  z-index: 1;
+  margin-bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
+  padding-block: var(--sp-3) calc(var(--sp-3) + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--s2);
+}
+
+/* 乗数待ちの銘柄の札「必須」（名前の行の末尾） */
+.fimport__addreq {
+  flex: none;
+}
+
+/* 乗数待ちのオプションのポジションの行の 2 行目: 「足 N 本 ›」と押せる口「乗数を入力 ›」を同じ行に（当たりを重ねない）。
+   口は「足 N 本 ›」と同じ骨で、行は薄くしても口は薄くしない */
+.fimport__posacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-1);
+}
+
+.fimport__posacts .fimport__askmult {
+  margin-left: 0;
+}
+
+.fimport__pos--off .fimport__askmult {
+  opacity: 1;
 }

@@ -7,6 +7,7 @@ import {
   type BuildInput,
   buildImport,
   type ImportModel,
+  importList,
   recordedKeyOf,
   savedRangesOf,
 } from '../../ui/src/lib/fill-import';
@@ -184,15 +185,16 @@ describe('取り込まないもの（AC-3・AC-4・AC-7）', () => {
     expect(skipOf(m)).toEqual({});
   });
 
-  it('E13: 一覧に無い銘柄 → 名前つき 1 件', () => {
+  it('E13: 一覧に無い銘柄で当て方が足さない名前（読めない限月。#390 から足せる名前は候補）→ 名前つき 1 件', () => {
     const m = build([
       [
-        { kind: 'openBuy', at: '09:00', price: 50, qty: 1, symbol: '先物Z' },
-        { kind: 'closeSell', at: '10:00', price: 51, qty: 1, symbol: '先物Z' },
+        { kind: 'openBuy', at: '09:00', price: 50, qty: 1, symbol: '先物Z 99年13月限' },
+        { kind: 'closeSell', at: '10:00', price: 51, qty: 1, symbol: '先物Z 99年13月限' },
       ],
     ]);
     expect(m.candidates).toEqual([]);
-    expect(m.skipped).toEqual([{ kind: 'unlisted', count: 1, names: ['先物Z'] }]);
+    expect(m.additions).toEqual([]);
+    expect(m.skipped).toEqual([{ kind: 'unlisted', count: 1, names: ['先物Z 99年13月限'] }]);
   });
 
   it('E14: オプションの約定 3 行（#377 からはポジションに組む。限月・P / C・行使価格の読めない行として数える）', () => {
@@ -476,6 +478,174 @@ describe('性質: エントリー 1 つの取引の欄の誤りは記録する�
         ]);
         expect(invalid).toEqual(CHECK.filter((f) => fromDraft.has(f)));
         expect(m.candidates.length).toBe(invalid.length === 0 ? 1 : 0);
+      },
+    );
+  });
+});
+
+// ── 一覧に無い名前から足す銘柄（Issue #390 の AC-1・AC-2・KEEP-1・KEEP-2 と契約の性質）。銘柄の一覧は空・口座は円の口座 1 つ ──
+
+/** 足した銘柄（API が写す値 = 仮の銘柄と同じ値で、ID だけ本当の ID） */
+function addedFrom(m: ImportModel, values: BuildInput['additionValues'] = {}) {
+  return m.additions.map((a, i) => ({
+    id: `real-${i}`,
+    name: a.name,
+    ...(a.create.underlying === undefined ? {} : { underlying: a.create.underlying }),
+    underlyingKind: a.create.underlyingKind,
+    productForm: a.create.productForm,
+    priceCurrency:
+      values?.[a.id]?.priceCurrency ?? (a.create.productForm === 'option' ? 'JPY' : null),
+    multiplier: values?.[a.id]?.multiplier ?? 1,
+    quantityStep: 1,
+    createdAt: 1,
+    updatedAt: 1,
+  }));
+}
+
+/** 先物Z の 1 組（限月 MM。新規売 → 決済買） */
+const futZ = (month: string, at: [string, string], pnl: number | null = 10): FillSpec[] => [
+  { kind: 'openSell', at: at[0], price: 100, qty: 1, symbol: `先物Z 27年${month}月限` },
+  { kind: 'closeBuy', at: at[1], price: 99, qty: 1, symbol: `先物Z 27年${month}月限`, pnl },
+];
+
+describe('一覧に無い名前から足す銘柄（#390）', () => {
+  it('E1: 候補 1 件・追加する銘柄 1 つ（先物 · その他）・本文の限月 2027-03・「銘柄が一覧に無い」は無い（AC-1）', () => {
+    const m = build([futZ('03', ['09:00', '10:00'])], { instruments: [] });
+    expect(m.candidates).toHaveLength(1);
+    expect(m.skipped).toEqual([]);
+    expect(m.additions).toEqual([
+      {
+        id: 'new:先物z',
+        name: '先物Z',
+        create: { underlying: 'Z', underlyingKind: 'other', productForm: 'future' },
+        sendCreate: true,
+        candidates: [m.candidates[0]?.id],
+      },
+    ]);
+    const c = m.candidates[0];
+    expect(c?.instrumentId).toBe('new:先物z');
+    expect(c?.body.instrumentId).toBe('new:先物z');
+    expect(c?.body.contractMonth).toBe('2027-03');
+    expect(c?.body.statementPnlYen).toBe(10);
+    expect(c?.view.name).toBe('先物Z');
+  });
+
+  it('E2: 03 と 06 の 1 組と、03 の新規 → 06 の決済だけ → 追加する銘柄 1 つ・取引は限月ごと（03 の新規と 06 の決済は組まない。AC-2）', () => {
+    const rows: FillSpec[] = [
+      ...futZ('03', ['09:00', '10:00']),
+      ...futZ('06', ['09:10', '10:10']),
+      { kind: 'openSell', at: '11:00', price: 100, qty: 1, symbol: '先物Z 27年03月限' },
+      { kind: 'closeBuy', at: '12:00', price: 98, qty: 1, symbol: '先物Z 27年06月限' },
+    ];
+    const m = build([rows], { instruments: [] });
+    expect(m.additions).toHaveLength(1);
+    expect(m.additions[0]?.candidates).toHaveLength(2);
+    expect(m.candidates.map((c) => c.body.contractMonth)).toEqual(['2027-03', '2027-06']);
+    // 一覧に「先物Z」がある今の組み方と同じ件数（03 の新規は保有中・06 の決済は新規の約定が見つからない）
+    const listed = build([rows], {
+      instruments: [{ ...FILL_INSTRUMENTS[0], id: 'i-z', name: '先物Z' } as never],
+    });
+    expect(skipOf(m)).toEqual(skipOf(listed));
+    expect(skipOf(m)).toEqual({ held: 1, orphanClose: 1 });
+    expect(m.candidates).toHaveLength(listed.candidates.length);
+  });
+
+  it('E11・KEEP-1: 一覧に「先物Z」（先物）がある → その銘柄に当て、追加する銘柄は無い', () => {
+    const z = { ...FILL_INSTRUMENTS[0], id: 'i-z', name: '先物Z' } as (typeof FILL_INSTRUMENTS)[0];
+    const m = build([futZ('03', ['09:00', '10:00'])], { instruments: [z] });
+    expect(m.additions).toEqual([]);
+    expect(m.candidates[0]?.instrumentId).toBe('i-z');
+    expect(m.candidates[0]?.body.contractMonth).toBe('2027-03');
+  });
+
+  it('入れた乗数・価格の通貨は見え方の損益だけに効く（本文は同じ）', () => {
+    const rows = futZ('03', ['09:00', '10:00'], null);
+    const plain = build([rows], { instruments: [] });
+    // 明細の損益が無い: 価格の通貨が未設定なら出さない（C43）。JPY・乗数 1 → (100 − 99) × 1 = 1、JPY・乗数 1000 → 1,000
+    expect(plain.candidates[0]?.view.pnl).toBeNull();
+    const yen = build([rows], {
+      instruments: [],
+      additionValues: { 'new:先物z': { multiplier: null, priceCurrency: 'JPY' } },
+    });
+    expect(yen.candidates[0]?.view.pnl).toBe(1);
+    const withValues = build([rows], {
+      instruments: [],
+      additionValues: { 'new:先物z': { multiplier: 1000, priceCurrency: 'JPY' } },
+    });
+    expect(withValues.candidates[0]?.view.pnl).toBe(1000);
+    expect(withValues.candidates[0]?.body).toEqual(plain.candidates[0]?.body);
+  });
+
+  it('足せない名前（41 字）は今と同じ「銘柄が一覧に無い」', () => {
+    const name = `先物${'Z'.repeat(39)}`;
+    const m = build(
+      [
+        [
+          { kind: 'openBuy', at: '09:00', price: 50, qty: 1, symbol: name },
+          { kind: 'closeSell', at: '10:00', price: 51, qty: 1, symbol: name },
+        ],
+      ],
+      { instruments: [] },
+    );
+    expect(m.additions).toEqual([]);
+    expect(m.skipped).toEqual([{ kind: 'unlisted', count: 1, names: [name] }]);
+  });
+
+  it('性質: 追加する銘柄を一覧に足して組み直すと、候補の ID・本文（銘柄の ID を除く）・理由の件数が同じで、追加する銘柄は空。candidates の和 = 仮の銘柄を持つ候補の数', () => {
+    const names = ['先物Z 27年03月限', '先物Z 27年06月限', '指数CFD-A', '商品CFD-B', '先物A'];
+    forAll(
+      390,
+      120,
+      (r) => {
+        const rows: FillSpec[] = [];
+        const n = r.int(1, 6);
+        for (let i = 0; i < n; i++) {
+          const symbol = r.pick(names);
+          const short = r.bool();
+          const h = 9 + i;
+          rows.push({
+            kind: short ? 'openSell' : 'openBuy',
+            at: `${h}:00`,
+            price: 100,
+            qty: r.int(1, 3),
+            symbol,
+          });
+          if (r.bool(0.8))
+            rows.push({
+              kind: short ? 'closeBuy' : 'closeSell',
+              at: `${h}:30`,
+              price: r.int(95, 105),
+              qty: r.int(1, 3),
+              symbol: r.bool(0.85) ? symbol : r.pick(names),
+              pnl: r.bool() ? r.int(-50, 50) : null,
+            });
+        }
+        const multiplier = r.bool() ? r.int(1, 1000) : null;
+        return { rows, multiplier };
+      },
+      ({ rows, multiplier }) => {
+        const first = build([rows]);
+        const values = Object.fromEntries(
+          first.additions.map((a) => [a.id, { multiplier, priceCurrency: null }]),
+        );
+        const m = build([rows], { additionValues: values });
+        const pendingCount = importList(m).filter((c) => c.instrumentId.startsWith('new:')).length;
+        expect(m.additions.reduce((s, a) => s + a.candidates.length, 0)).toBe(pendingCount);
+        const added = addedFrom(m, values);
+        const again = build([rows], {
+          instruments: [...FILL_INSTRUMENTS, ...added],
+          additionValues: values,
+        });
+        expect(again.additions).toEqual([]);
+        expect(again.skipped).toEqual(m.skipped);
+        const strip = (x: ImportModel) =>
+          importList(x).map((c) => {
+            const { instrumentId: _i, ...body } = c.body;
+            return { id: c.id, body, pnl: c.kind === 'trade' ? c.view.pnl : null };
+          });
+        expect(strip(again)).toEqual(strip(m));
+        // 本当の ID は足した銘柄のもの
+        for (const c of importList(again)) expect(c.instrumentId.startsWith('new:')).toBe(false);
       },
     );
   });

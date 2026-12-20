@@ -13,7 +13,9 @@ import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../f
  * ［分ける］ / ［元に戻す］ / ［次のポジションをここに入れる］ → ［取り込む］ 1 回で確認の件数を保存。
  * 決済済み取引の PDF（#391・IM6・IM7）: パスワード付きの PDF と鍵の無い PDF と CSV → パスワードのシート（欄と ［読む］ が最初の
  * 画面・違うパスワードの 1 行）→ 確認（差損益を読めなかった取引の 1 行）/ ［読まない］ → 「パスワードを入れていない PDF」。
- * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空指数QRV）。PDF は合成のファイル tests/fixtures/pdf/ui-check-*.pdf
+ * 一覧に無い名前から足す銘柄（#390・C111。IM8）: 一覧に無い先物とオプションの名前 → 「追加する銘柄 N ›」とシート・乗数待ちの
+ * ポジション → 乗数を入れて ［取り込む］ で銘柄を先に追加してから取引を保存。11 銘柄のシート（IM9）。
+ * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空先物W・架空指数QRV・架空指数VQ）。PDF は合成のファイル tests/fixtures/pdf/ui-check-*.pdf
  * （tests/ui/ui-check-pdf-fixture.test.ts が作る。パスワード fake-ui-pw）。値はすべて架空
  */
 export const id = 'import';
@@ -153,15 +155,51 @@ const FILES_25 = () => [
     ...pairs(1, 70),
     optRow('新規買', 10, 120, 1, 36000, { month: '13' }),
     row('現引', 61, 101, 1),
-    row('新規買', 62, 50, 1, { symbol: '架空先物Z27年03月限' }),
-    row('決済売', 63, 51, 1, { symbol: '架空先物Z27年03月限', lot: { h: 62, price: 50 } }),
+    row('新規買', 62, 50, 1, { symbol: '架空先物Z27年13月限' }),
+    row('決済売', 63, 51, 1, { symbol: '架空先物Z27年13月限', lot: { h: 62, price: 50 } }),
     row('決済売', 66, 103, 5, { lot: { h: 66, price: 90 } }),
     row('新規買', 67, 99, 1),
   ]),
   { name: 'chart.png', mimeType: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
 ];
 
-/** 手順（IM1〜IM4） */
+/**
+ * 一覧に無い名前（#390）: US30 の取引 1 件・一覧に無い先物（架空先物W・限月 27 年 3 月）の取引 1 件・一覧に無い原資産のオプションの
+ * ポジション（架空指数VQ。足 1 本）
+ */
+const FILES_ADD = () => {
+  const vq = '架空指数VQ27年01月限プット36,000円';
+  return [
+    ...pairs(1, 9),
+    row('新規買', 12, 50, 1, { symbol: '架空先物W27年03月限' }),
+    row('決済売', 13, 51, 1, {
+      symbol: '架空先物W27年03月限',
+      lot: { h: 12, price: 50 },
+      pnl: 1000,
+    }),
+    row('新規買', 14, 60, 1, { symbol: vq }),
+    row('決済売', 15, 80, 1, { symbol: vq, lot: { h: 14, price: 60 }, pnl: 20000 }),
+  ];
+};
+
+/** 一覧に無い名前 11 銘柄（#390 のデザインレビュー）: 先物 10 銘柄（架空先物KA〜KJ）の取引 1 件ずつとオプション 1 銘柄（架空指数VQ） */
+const FILES_ADD_11 = () => {
+  const vq = '架空指数VQ27年01月限プット36,000円';
+  const futs = 'ABCDEFGHIJ'.split('').flatMap((x, i) => {
+    const sym = `架空先物K${x}27年03月限`;
+    return [
+      row('新規買', 9 + i, 50, 1, { symbol: sym }),
+      row('決済売', 30 + i, 51, 1, { symbol: sym, lot: { h: 9 + i, price: 50 }, pnl: 1000 }),
+    ];
+  });
+  return [
+    ...futs,
+    row('新規買', 14, 60, 1, { symbol: vq }),
+    row('決済売', 15, 80, 1, { symbol: vq, lot: { h: 14, price: 60 }, pnl: 20000 }),
+  ];
+};
+
+/** 手順（IM1〜IM9） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq } = kit;
 
@@ -794,5 +832,134 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（Esc・［読まない］ → 「パスワードを入れていない PDF」→ 0 件の画面と理由の行から聞き直す）`;
+  });
+
+  // IM8（#390 の AC-1・AC-4・AC-6・AC-7・画面の契約）: 一覧に無い先物の名前とオプションの名前 → 設定のカードの「追加する銘柄 2 ›」
+  // （札「乗数の入力 1」）・乗数待ちのポジションの行は押せず数に入らない → シートで乗数を入れると数に入る → ［取り込む］ で銘柄を
+  // 先に 2 件追加してから取引 3 件を保存（仮の ID を送らない）。4 つの窓 × ダーク / ライトで測って撮る
+  await check('IM8', async () => {
+    const seen = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        try {
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          await pickFiles(p, [csv('adds.csv', FILES_ADD())]);
+          await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+          const label = async () => ((await p.locator(SUBMIT).textContent()) ?? '').trim();
+          expectEq(await label(), '取り込む（2 件）', `${tag} 乗数待ちを数えない`);
+          expectEq(
+            ((await p.locator('#import-additions').textContent()) ?? '').trim(),
+            '追加する銘柄 2乗数の入力 1',
+            `${tag} 追加する銘柄の行`,
+          );
+          expectEq(await p.locator('.fimport__askmult').count(), 1, `${tag} 乗数を入力の口`);
+          expectEq(
+            await p.locator('.fimport__check[disabled]').count(),
+            1,
+            `${tag} 乗数待ちの行は押せない`,
+          );
+          await look(p, `${tag} 追加する銘柄のある確認`, w, seen);
+          await buttonInWindow(p, tag);
+          const first = await p.evaluate(() => {
+            const r = document.querySelector('.fimport__row')?.getBoundingClientRect();
+            const bar = document
+              .querySelector('.fimport .record__submit--bar')
+              ?.getBoundingClientRect();
+            return r && bar
+              ? { bottom: r.bottom, barTop: Math.min(bar.top, window.innerHeight) }
+              : null;
+          });
+          await shot(p, 'import-additions-confirm', w, h, theme);
+          if (!first || first.bottom > first.barTop + 0.5)
+            throw new Error(`${tag}: 最初の画面に取引の行が見えない（${JSON.stringify(first)}）`);
+          await p.locator('#import-additions').click();
+          const sheet = p.locator('dialog#import-additions-sheet[open]');
+          await sheet.waitFor({ timeout: 10000 });
+          expectEq(await sheet.locator('.fimport__add').count(), 2, `${tag} 銘柄の塊`);
+          // 開いたら乗数待ちの乗数の欄へ（必須のオプションが先頭。デザインレビュー 2）
+          await p.waitForFunction(() => document.activeElement?.id === 'import-add-0-mult', null, {
+            timeout: 5000,
+          });
+          await look(p, `${tag} 追加する銘柄のシート`, w, seen);
+          await shot(p, 'import-additions-sheet', w, h, theme);
+          await sheet
+            .locator('.fimport__add', { hasText: 'オプション' })
+            .locator('input')
+            .first()
+            .fill('1000');
+          await p.getByText('取り込む（3 件）').first().waitFor({ timeout: 10000 });
+          await look(p, `${tag} 乗数を入れた後のシート`, w, seen);
+          await p.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'detached', timeout: 10000 });
+          expectEq(await p.locator('.fimport__askmult').count(), 0, `${tag} 乗数を入れた後`);
+          await p.locator(SUBMIT).click();
+          await p
+            .locator('#import-saved-title', { hasText: /3\s*件を振り返り待ちに保存しました/ })
+            .waitFor({ timeout: 20000 });
+          const adds = fake.writes.filter((x) => x.key === 'POST /api/instruments');
+          expectEq(adds.length, 2, `${tag} 銘柄の追加`);
+          const opt = adds.find((x) => x.body.productForm === 'option');
+          expectEq(opt?.body.multiplier, 1000, `${tag} オプションの乗数`);
+          const ids = new Set(fake.instruments.map((i) => i.id));
+          expectEq(
+            fake.posts.filter((b) => !ids.has(b.instrumentId)).length,
+            0,
+            `${tag} 一覧に無い ID を送らない`,
+          );
+          expectEq(
+            fake.trades.filter((t) => t.record.pendingReview === true).length,
+            3,
+            `${tag} 保存した数`,
+          );
+          await look(p, `${tag} 追加して保存した後`, w, seen);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（追加する銘柄の行・シート・乗数待ちのポジション・乗数を入れて数に入る・銘柄 2 件を追加してから取引 3 件を保存）`;
+  });
+
+  // IM9（#390 のデザインレビュー 3・4・未解決の 11 銘柄）: 一覧に無い先物 10 銘柄とオプション 1 銘柄 → 行の「乗数を入力 ›」で
+  // シートのその乗数の欄へ・11 銘柄のシートを 4 つの窓 × ダーク / ライトで測って撮る（1 銘柄の塊の高さを要約に出す）
+  await check('IM9', async () => {
+    const seen = [];
+    const heights = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        try {
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          await pickFiles(p, [csv('adds-11.csv', FILES_ADD_11())]);
+          await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+          expectEq(
+            ((await p.locator('#import-additions').textContent()) ?? '').trim(),
+            '追加する銘柄 11乗数の入力 1',
+            `${tag} 追加する銘柄の行`,
+          );
+          await look(p, `${tag} 11 銘柄の確認`, w, seen);
+          await buttonInWindow(p, tag);
+          await p.locator('.fimport__askmult').click();
+          const sheet = p.locator('dialog#import-additions-sheet[open]');
+          await sheet.waitFor({ timeout: 10000 });
+          await p.waitForFunction(() => document.activeElement?.id === 'import-add-0-mult', null, {
+            timeout: 5000,
+          });
+          expectEq(await sheet.locator('.fimport__add').count(), 11, `${tag} 銘柄の塊`);
+          const first = await sheet.locator('.fimport__add').nth(1).boundingBox();
+          if (first) heights.push(`${w}:${Math.round(first.height)}`);
+          await look(p, `${tag} 11 銘柄のシート`, w, seen);
+          await shot(p, 'import-additions-sheet-11', w, h, theme);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（11 銘柄の行とシート・「乗数を入力 ›」から乗数の欄へ）・先物の 1 銘柄の塊の高さ ${[...new Set(heights)].join(' / ')}px`;
   });
 }

@@ -190,12 +190,39 @@ describe('AC-3: 例 #5・#6', () => {
   });
 });
 
+describe('#390 の E6: 一覧に無い名前から足す銘柄（銘柄の一覧は空）', () => {
+  it('「指数CFD-A」買 1・売 1・「商品CFD-B」買 1 → 候補 3・追加する銘柄 2（現物・CFD）・取引の欄の誤りの行は今と同じに数える', async () => {
+    const rows = await rowsOf(
+      pdf([
+        deal({ id: '100000601', symbol: '指数CFD-A', quantity: '1' }),
+        deal({ id: '100000602', symbol: '指数CFD-A', side: '売', quantity: '1' }),
+        deal({ id: '100000603', symbol: '商品CFD-B', quantity: '1' }),
+        deal({ id: '100000604', symbol: '商品CFD-B', exitPrice: '' }),
+      ]),
+    );
+    const m = buildImport({
+      images: [{ rows }],
+      zone: 'jst',
+      instruments: [],
+      accounts: [defaultAccount(1_000_000)],
+      accountId: 'default',
+      saved: [],
+    });
+    expect(m.candidates).toHaveLength(3);
+    expect(m.additions.map((a) => [a.name, a.create.productForm, a.candidates.length])).toEqual([
+      ['指数CFD-A', 'spotCfd', 2],
+      ['商品CFD-B', 'spotCfd', 1],
+    ]);
+    expect(m.skipped).toEqual([{ kind: 'invalid', count: 1, fields: ['exitPrice'] }]);
+  });
+});
+
 describe('AC-4: 例 #7・#10・#12 の取り込まないもの', () => {
-  it('#7 一覧に無い銘柄・#10 読めない行と取引の欄の誤り', async () => {
+  it('#7 一覧に無い銘柄（当て方が足さない名前 = 読めない限月。#390）・#10 読めない行と取引の欄の誤り', async () => {
     const m = model([
       await rowsOf(
         pdf([
-          deal({ id: '100000070', symbol: '架空株B' }),
+          deal({ id: '100000070', symbol: '架空株B 26年13月限' }),
           deal({ id: '100000101', side: '' }),
           deal({ id: '100000102', exitPrice: '' }),
           deal({
@@ -210,12 +237,12 @@ describe('AC-4: 例 #7・#10・#12 の取り込まないもの', () => {
     expect(m.candidates).toHaveLength(1);
     expect(m.skipped).toEqual([
       { kind: 'unplaceable', count: 1 },
-      { kind: 'unlisted', count: 1, names: ['架空株B'] },
+      { kind: 'unlisted', count: 1, names: ['架空株B 26年13月限'] },
       { kind: 'invalid', count: 2, fields: ['exitPrice', 'exitTime'] },
     ]);
     expect(m.skipped.map((s) => skipLine(s))).toEqual([
       { name: '銘柄・向き・数量・時刻が読めない行', detail: null, count: '1 行' },
-      { name: '銘柄が一覧に無い', detail: '架空株B', count: '1 件' },
+      { name: '銘柄が一覧に無い', detail: '架空株B 26年13月限', count: '1 件' },
       { name: '取引の欄の誤り', detail: '決済・決済の時刻', count: '2 件' },
     ]);
   });

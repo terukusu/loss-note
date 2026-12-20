@@ -19,6 +19,11 @@
 //   開かない分を「パスワードが違います」にして確認へ。skipPassword（［読まない］・閉じる）は鍵の要る PDF を「パスワードを
 //   入れていない PDF」に。パスワードは submitPassword の引数（局所変数）だけで持ち、状態・閉包・ログ・端末の保存先に残さない。
 //   段を出たら鍵の要る PDF の列（閉包のバイト列）を捨てる
+// - 一覧に無い名前から足す銘柄（#390・C111）: 打った乗数・価格の通貨は状態の additionTexts（記憶の中だけ）。値が変わったときだけ
+//   組み直す。保存（submit）は、送る候補が使う仮の銘柄だけを取引より先に 1 つずつ POST /api/instruments で足し（instrument-resolve.ts。
+//   409 は一覧を取り直して名前で当てる）、一覧を足した後の値にして組み直してから（候補の ID は変わらない）、本当の ID の候補を送る。
+//   組み直して消えた候補（409 の先の銘柄に同じ取引が記録済み）は記録済みに数え、足せなかった銘柄の候補は送らずに保存できなかった件
+//   （instrument。ログイン切れは auth と、残りは stopped）。［もう一度］ は銘柄から送り直す
 import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../../core/record';
 import { defaultAccountId, sortAccounts } from './accounts';
 import { answerHref, firstOf, parseQueue, QUEUE_PATH } from './answer-queue';
@@ -31,13 +36,26 @@ import {
   FILL_IMPORT_MAX,
   type FillImageRead,
   type ImportModel,
+  importAccountCurrency,
   importList,
+  isAwaiting,
   recordedCounts,
   recordedKeyOf,
   savedRangesOf,
+  selectedCandidates,
 } from './fill-import';
+import {
+  type AdditionText,
+  additionBody,
+  additionValuesOf,
+  isPendingId,
+  readAddition,
+  sameValues,
+  textOf,
+} from './fill-import-additions';
 import type { PositionEdit } from './fill-import-option';
 import type { SaveFailure, UnreadGroup } from './fill-import-view';
+import { resolveInstrument } from './instrument-resolve';
 import type { ZoneMemory } from './record-controller';
 import {
   type ApiFn,
@@ -158,6 +176,8 @@ export interface ImportState {
    * だけ。確認の画面の知らせの 1 行。#391 の再レビュー R1）
    */
   readonly restored?: { readonly excluded: number; readonly edits: number };
+  /** 追加する銘柄に打った乗数・価格の通貨（仮の銘柄の ID → 打った文字。#390。選び直すと空） */
+  readonly additionTexts: Readonly<Record<string, AdditionText>>;
   /** 決まった文言の失敗（応答の本文・例外の文字を持たない） */
   readonly error: string | null;
   readonly errorKind?: FailureKind;
@@ -190,6 +210,8 @@ export interface ImportController {
   undoEdit(): void;
   /** 直前の操作の知らせを閉じる（足のシートを閉じた） */
   dismissEdit(): void;
+  /** 追加する銘柄の乗数・価格の通貨を打つ（確認の段だけ。#390） */
+  setAddition(id: string, field: keyof AdditionText, text: string): void;
   /** ［取り込む］ と ［もう一度］（できなかった取引だけを送る） */
   submit(): Promise<void>;
   /** 書きかけがあるか（読み取りの後から保存の前まで） */
@@ -210,6 +232,7 @@ const EMPTY: ImportState = {
   model: null,
   excluded: new Set(),
   checking: false,
+  additionTexts: {},
   error: null,
 };
 
@@ -279,6 +302,7 @@ export function createImportController(deps: {
       accountId: state.accountId,
       saved,
       edits,
+      additionValues: additionValuesOf(state.additionTexts),
     });
 
   /** 組み直した後に、取り込まないの印を残る候補の分だけ保つ */
@@ -502,6 +526,7 @@ export function createImportController(deps: {
         unread: [],
         model: null,
         excluded: new Set(),
+        additionTexts: {},
         error: null,
       });
       // 画面の中で 1 つずつ読む（送らない）。読めないファイルは理由を残し、ほかは取り込める
@@ -639,7 +664,14 @@ export function createImportController(deps: {
     setAll(on) {
       if (state.phase !== 'confirm') return;
       set({
-        excluded: on ? new Set() : new Set(importList(state.model).map((c) => c.id)),
+        // 乗数待ちの候補には印を付けない（押せない行なので、乗数を入れた後は選んだ状態で数に入る。#390 のレビュー F4）
+        excluded: on
+          ? new Set()
+          : new Set(
+              importList(state.model)
+                .filter((c) => !isAwaiting(c))
+                .map((c) => c.id),
+            ),
       });
     },
 
@@ -687,14 +719,26 @@ export function createImportController(deps: {
       set({});
     },
 
+    setAddition(id, field, text) {
+      if (state.phase !== 'confirm') return;
+      if (!state.model?.additions.some((a) => a.id === id)) return;
+      const prev = textOf(state.additionTexts, id);
+      if (prev[field] === text) return;
+      const before = additionValuesOf(state.additionTexts);
+      const additionTexts = { ...state.additionTexts, [id]: { ...prev, [field]: text } };
+      set({ additionTexts });
+      // 値が変わったときだけ組み直す（打った文字が同じ数なら組み直さない）。乗数待ちが入れば候補の数が変わる
+      if (!sameValues(before, additionValuesOf(additionTexts))) set({ model: rebuild() });
+    },
+
     async submit() {
       if (state.phase !== 'confirm' && state.phase !== 'saved') return;
       const retry = state.phase === 'saved';
       if (state.checking) return;
-      const wanted: AnyCandidate[] = retry
+      const asked: AnyCandidate[] = retry
         ? failedCands
-        : importList(state.model).filter((c) => !state.excluded.has(c.id));
-      if (wanted.length === 0) return;
+        : selectedCandidates(state.model, state.excluded);
+      if (asked.length === 0) return;
       if (!retry) {
         // 保存に進んだら聞き直しは終わり（PDF のバイト列を閉包に残さない）
         again = null;
@@ -704,12 +748,81 @@ export function createImportController(deps: {
       const prevSaved = state.saved;
       // 組んだときの保存済みの件数（最初の ［取り込む］ で、その後にほかの画面で保存された分を見分ける）
       const before = recordedCounts(saved);
-      set({ phase: 'saving', saving: { done: 0, total: wanted.length }, error: null });
-      // 送る前に記録済みを読み直す（届いたか分からない作成を 2 件にしない）
-      const ok = await refresh(true);
+      const total = asked.length;
+      set({ phase: 'saving', saving: { done: 0, total }, error: null });
+      // 送る候補が使う銘柄を取引より先に 1 つずつ足す（#390 の R5。409 は一覧を取り直して名前で当てる）
+      const instFail = new Map<string, SaveFailure>();
+      let authStop = false;
+      const accountCurrency = importAccountCurrency(state.accounts, state.accountId);
+      for (const a of state.model?.additions ?? []) {
+        if (!asked.some((c) => c.instrumentId === a.id)) continue;
+        if (authStop) {
+          instFail.set(a.id, 'stopped');
+          continue;
+        }
+        const reading = readAddition(a, textOf(state.additionTexts, a.id), accountCurrency);
+        if (!reading.ready) {
+          instFail.set(a.id, 'instrument');
+          continue;
+        }
+        const { name: _n, ...create } = additionBody(a, reading);
+        try {
+          const out = await resolveInstrument(
+            request,
+            a.name,
+            undefined,
+            state.instruments,
+            create,
+          );
+          if (disposed) return;
+          if (out.instruments !== state.instruments) set({ instruments: out.instruments });
+        } catch (e) {
+          if (disposed) return;
+          if (kindOf(e) === 'auth') {
+            authStop = true;
+            instFail.set(a.id, 'auth');
+          } else instFail.set(a.id, 'instrument');
+        }
+      }
+      // 送る前に記録済みを読み直す（届いたか分からない作成を 2 件にしない）。足した銘柄の一覧で組み直す
+      const recordedOf = () => state.model?.skipped.find((x) => x.kind === 'recorded')?.count ?? 0;
+      const recordedBefore = recordedOf();
+      const ok = authStop ? true : await refresh(true);
       if (!ok) {
         set({ phase: retry ? 'saved' : 'confirm' });
         return;
+      }
+      // 仮の銘柄の候補を組み直した候補に当て直す（候補の ID は変わらない）。足せなかった銘柄の候補は送らない。組み直して消えた
+      // 候補は、記録済みの件数が増えた分だけを記録済み（409 の先の銘柄にすでにあった）とし、残り（409 の先が形の違う銘柄・刻みの
+      // 違いで取引の欄の誤りなど）は「銘柄を追加できませんでした」（#390 のレビュー F1）
+      const byId = new Map(importList(state.model).map((c) => [c.id, c]));
+      const wanted: AnyCandidate[] = [];
+      const failed: AnyCandidate[] = [];
+      const reasons: Record<string, SaveFailure> = {};
+      // 増えた記録済みのうち、一覧の銘柄の候補（仮の ID でない）が消えた分はほかの画面での保存（下の extra が扱う）
+      const plainGone = asked.filter((c) => !isPendingId(c.instrumentId) && !byId.has(c.id)).length;
+      let recordable = authStop ? 0 : Math.max(0, recordedOf() - recordedBefore - plainGone);
+      let vanished = 0;
+      for (const c of asked) {
+        if (authStop) {
+          failed.push(c);
+          reasons[c.id] = instFail.get(c.instrumentId) === 'auth' ? 'auth' : 'stopped';
+          continue;
+        }
+        if (!isPendingId(c.instrumentId)) {
+          wanted.push(c);
+          continue;
+        }
+        const f = instFail.get(c.instrumentId);
+        const now = byId.get(c.id);
+        if (f === undefined && now === undefined && recordable > 0) {
+          recordable--;
+          vanished++;
+        } else if (f !== undefined || now === undefined || isPendingId(now.instrumentId)) {
+          // 足せなかった・409 の先の銘柄が形の違う銘柄で当たらなかった
+          failed.push(c);
+          reasons[c.id] = f ?? 'instrument';
+        } else wanted.push(now);
       }
       const now = recordedCounts(saved);
       if (!retry) baseAtSave = now;
@@ -730,19 +843,24 @@ export function createImportController(deps: {
         if (k !== null && left > 0) extra.set(k, left - 1);
         else targets.push(c);
       }
-      // 送らなかった分: 最初は「記録済み」（ほかの画面で保存された）、［もう一度］ は前の要求が届いていた = 保存できた数
+      // 送らなかった分: 最初は「記録済み」（ほかの画面で保存された）、［もう一度］ は前の要求が届いていた = 保存できた数。
+      // 組み直して消えた候補のうち記録済みの件数が増えた分（409 の先の銘柄に記録済み）はどちらも記録済み
       const skipped = wanted.length - targets.length;
       const already = retry ? skipped : 0;
-      const recordedNow = (prevSaved?.recorded ?? 0) + (retry ? 0 : skipped);
-      set({ saving: { done: skipped, total: wanted.length } });
+      const recordedNow = (prevSaved?.recorded ?? 0) + (retry ? 0 : skipped) + vanished;
+      let progress = skipped + vanished + failed.length;
+      set({ saving: { done: progress, total } });
       const run = createBatchRunner();
       let done = already;
-      let progress = skipped;
-      let auth = false;
-      const failed: AnyCandidate[] = [];
-      const reasons: Record<string, SaveFailure> = {};
+      let auth = authStop;
       await Promise.all(
         targets.map(async (c) => {
+          // 仮の銘柄の ID の取引は送らない（守り。組み直しで本当の ID に当たっていなければ銘柄を足せていない）
+          if (isPendingId(c.instrumentId)) {
+            failed.push(c);
+            reasons[c.id] = 'instrument';
+            return;
+          }
           const out = await run.run(
             async () => {
               try {
@@ -769,12 +887,12 @@ export function createImportController(deps: {
           saved = [...saved, out.trade];
           done++;
           progress++;
-          set({ saving: { done: progress, total: wanted.length } });
+          set({ saving: { done: progress, total } });
         }),
       );
       if (disposed) return;
       failedCands = failed;
-      const total = (prevSaved?.saved ?? 0) + done;
+      const savedTotal = (prevSaved?.saved ?? 0) + done;
       let nextHref: string | null = prevSaved?.nextHref ?? null;
       if (done > 0) {
         try {
@@ -791,7 +909,7 @@ export function createImportController(deps: {
         phase: 'saved',
         model: rebuild(),
         saved: {
-          saved: total,
+          saved: savedTotal,
           failed: failed.length,
           recorded: recordedNow,
           nextHref,

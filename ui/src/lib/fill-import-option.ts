@@ -1,7 +1,9 @@
 // 約定の履歴のオプションの約定をポジションにまとめて取り込む候補を組む純関数（#377・設計書 7.5・C109）。DOM・通信・今の時刻に
 // 触れない。fill-import.ts の buildImport が先物の取引と並べる。
 // - 銘柄（R4）: 商品の形がオプションの銘柄の中から、記録する画面の明細のオプションの行と同じ当て方（statement-positions.ts の
-//   optionInstrumentName。原資産の名前 → 無ければ銘柄の名前）。当たらなければ「銘柄が一覧に無い」（名前を出す）
+//   optionInstrumentName。原資産の名前 → 無ければ銘柄の名前）。当たらなければ、#118 と同じ名前（原資産 +「オプション」など）・
+//   原資産の種類（underlyingKindOf）の商品の形 オプションの仮の銘柄で組む（#390 の R3。乗数が入るまでポジションは乗数待ち =
+//   awaiting で、取り込む数に入れず損益を出さない）。その名前の銘柄がオプションでない形で一覧・足す銘柄にあれば「銘柄が一覧に無い」
 // - 足とポジション（R2〜R4）: core/fill-match.ts の matchFills（鍵 = 銘柄 + 限月 + P / C + 行使価格・向き = 足の売買）→
 //   core/fill-positions.ts の legsOfMatch・groupLegs。約定の履歴の CSV の行（#392）は先物と同じく、新規の行の取引日と決済の行が
 //   指す建玉（新規建日・新規建単価・新規建手数料）を渡し、建玉の指定で当てる（csvLotOf。足の新規の分の手数料 = 新規建手数料・
@@ -25,6 +27,7 @@ import {
   legsOfMatch,
   type OptionFill,
 } from '../../../core/fill-positions';
+import { underlyingKindOf, yearMonthOf } from '../../../core/instrument-guess';
 import { MAX_LEGS, positionExitOrderType, positionExitPoint } from '../../../core/option';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
@@ -34,8 +37,17 @@ import {
   type PendingTradeRecord,
 } from '../../../core/record';
 import type { ExitOrderType, Leg } from '../../../core/trade';
+import { toLocalInput } from './datetime';
+import {
+  type AdditionCreate,
+  type AdditionValue,
+  addableName,
+  isPendingId,
+  pendingIdOf,
+  pendingInstrumentOf,
+} from './fill-import-additions';
 import type { FillRow } from './fill-read';
-import { nameKey } from './instrument-name';
+import { findInstrument, nameKey } from './instrument-name';
 import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
 import { pnlFillOf } from './statement-account';
 import { optionInstrumentName } from './statement-positions';
@@ -106,6 +118,8 @@ export interface PositionCandidate {
   readonly view: PositionView;
   /** 一覧の並び（元のポジションの決済の時点・分けた枝の順） */
   readonly sort: readonly [number, number];
+  /** 足すオプションの銘柄の乗数を待っている（取り込む数に入れない・押せない。#390 の R4） */
+  readonly awaiting?: 'multiplier';
 }
 
 /** ポジションの組み立ての結果（理由の件数は fill-import.ts の SkipKind の部分） */
@@ -127,6 +141,13 @@ export interface OptionImport {
   readonly invalidFields: readonly DraftField[];
   /** 記録済みを読む範囲に入れる決済の時刻（一覧に当たった銘柄のポジション） */
   readonly exitTimes: readonly number[];
+  /** 足すオプションの銘柄（#390 の R3。出た順。使う候補の無い銘柄も含む = 呼ぶ側が絞る） */
+  readonly additions: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly create: AdditionCreate;
+    readonly sendCreate: boolean;
+  }[];
 }
 
 export interface OptionBuildInput {
@@ -139,6 +160,10 @@ export interface OptionBuildInput {
   /** 記録済みの鍵ごとの件数（使った分を減らす。先物の鍵とは形が違うので混ざらない） */
   readonly recorded: Map<string, number>;
   readonly edits: readonly PositionEdit[];
+  /** 足す銘柄に入れた乗数・価格の通貨（#390） */
+  readonly additionValues?: Readonly<Record<string, AdditionValue>>;
+  /** 口座の通貨（足すオプションの銘柄の価格の通貨の既定。#118 と同じ） */
+  readonly accountCurrency?: string;
 }
 
 const MINUTE = 60_000;
@@ -226,14 +251,50 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
 
   // 銘柄の当て方（名前の同一視ごとに 1 回）
   const groups = new Map<string, Group>();
-  const groupOf = (name: string): Group => {
+  /** 足すオプションの銘柄（仮の銘柄の ID → 仮の銘柄。同じ名前になる原資産の書き方は 1 つの銘柄） */
+  const adds = new Map<string, InstrumentRecord>();
+  const additions: OptionImport['additions'][number][] = [];
+  const groupOf = (name: string, ms: number | null): Group => {
     const nk = nameKey(name);
     const hit = groups.get(nk);
     if (hit) return hit;
     const m = optionInstrumentName(name, instruments);
-    const instrument = m.matched
+    let instrument = m.matched
       ? instruments.find((i) => i.productForm === 'option' && nameKey(i.name) === nameKey(m.name))
       : undefined;
+    // 当たらなければ明細のポジション（#118）と同じ名前・原資産の種類で足す（その名前がオプションでない形で一覧・足す銘柄にあれば足さない =
+    // 足すと 409 で形の違う銘柄に当たる）
+    if (
+      instrument === undefined &&
+      !m.matched &&
+      findInstrument(m.name, instruments) === undefined
+    ) {
+      const id = pendingIdOf(m.name);
+      const made = adds.get(id);
+      if (made) instrument = made;
+      else {
+        const underlying = m.name.replace(/オプション$/u, '').trim();
+        const ref = (ms === null ? null : yearMonthOf(toLocalInput(ms))) ?? {
+          year: 2000,
+          month: 1,
+        };
+        const create: AdditionCreate = {
+          ...(underlying === '' || underlying === m.name ? {} : { underlying }),
+          underlyingKind: underlyingKindOf(underlying, instruments, ref),
+          productForm: 'option',
+        };
+        if (addableName(m.name, create.underlying)) {
+          instrument = pendingInstrumentOf(
+            m.name,
+            create,
+            input.additionValues?.[id],
+            input.accountCurrency ?? 'JPY',
+          );
+          adds.set(id, instrument);
+          additions.push({ id, name: m.name, create, sendCreate: true });
+        }
+      }
+    }
     const g: Group = {
       key: instrument ? `id:${instrument.id}` : `name:${nk}`,
       instrument,
@@ -242,6 +303,9 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
     groups.set(nk, g);
     return g;
   };
+  /** 乗数を待っている銘柄か（足すオプションの銘柄で、乗数が入っていない） */
+  const awaitingOf = (i: InstrumentRecord): boolean =>
+    isPendingId(i.id) && (input.additionValues?.[i.id]?.multiplier ?? null) === null;
 
   const fills: OptionFill[] = [];
   /** fills の ref → 入力の行 */
@@ -254,7 +318,7 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
       counts.unplaceable++;
       continue;
     }
-    const g = groupOf(name);
+    const g = groupOf(name, r.ms);
     const o = row.option;
     if (row.action === null) {
       loose.push({ group: g.key, ms: r.ms, reason: 'unreadableAction' });
@@ -423,12 +487,14 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
       return;
     }
     const next = work[nexts[seq] as number];
+    const awaiting = awaitingOf(instrument);
     candidates.push({
       kind: 'position',
       id: w.id,
       instrumentId: instrument.id,
       body: built.body,
       sort: [w.root, seq],
+      ...(awaiting ? { awaiting: 'multiplier' as const } : {}),
       view: {
         name: instrument.name,
         // 足の行の値と鍵は同じ並び（bodyOf が並べ直した sorted）から取る
@@ -448,7 +514,8 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
         start: built.body.entries[0].time as number,
         exit: built.exit,
         expiry: built.body.exit.orderType === 'expiry',
-        pnl: built.pnl,
+        // 乗数を待っている間は損益を出さない（満期で消えた足の損益が乗数で決まる）
+        pnl: awaiting ? null : built.pnl,
         currency: built.currency,
         canSplit: w.legs.length >= 2,
         next:
@@ -470,6 +537,7 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
     unlistedNames,
     invalidFields: (['legs', 'pnlYen', 'feeYen'] as const).filter((f) => invalidFields.has(f)),
     exitTimes,
+    additions,
   };
 }
 

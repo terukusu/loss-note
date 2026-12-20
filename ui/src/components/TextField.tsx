@@ -21,6 +21,8 @@ export interface TextFieldProps {
   readonly disabled?: boolean;
   /** スマホのキーボード（限月は数字。#117 のデザインレビュー N4）。省けば文字 */
   readonly inputMode?: 'text' | 'numeric';
+  /** スマホのキーボードを大文字で始める（通貨の 3 文字。#390 のデザインレビュー 5）。省けばブラウザの既定 */
+  readonly autoCapitalize?: 'characters';
   /** スマホのキーボードの決定キーの表示（LC = 次へ・一言 = 完了。#172） */
   readonly enterKeyHint?: 'next' | 'done';
   /** 決定キー（変換の確定を除く）。渡したときだけ既定の動き（フォームの送信）を止めて呼ぶ（#172） */
@@ -65,6 +67,7 @@ export function TextField(p: TextFieldProps) {
           placeholder={p.placeholder}
           disabled={p.disabled}
           {...(p.inputMode ? { inputMode: p.inputMode } : {})}
+          {...(p.autoCapitalize ? { autoCapitalize: p.autoCapitalize } : {})}
           aria-invalid={p.error ? 'true' : undefined}
           aria-describedby={describedBy || undefined}
           onInput={(e) => p.onInput(e.currentTarget.value)}

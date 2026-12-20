@@ -3,11 +3,15 @@
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import { buildImport } from '../../ui/src/lib/fill-import';
+import { ADDITION_MSG, additionValuesOf } from '../../ui/src/lib/fill-import-additions';
 import type { ImportState } from '../../ui/src/lib/fill-import-controller';
 import { passwordDismiss, restoredText } from '../../ui/src/lib/fill-import-view';
 import { Link } from '../../ui/src/lib/router';
 import {
+  additionInputId,
   IMPORT_ACCEPT,
+  IMPORT_ADDITIONS_ID,
+  IMPORT_ADDITIONS_SHEET_ID,
   IMPORT_ASK_ID,
   IMPORT_SUBMIT_ID,
   RecordImportView,
@@ -84,6 +88,7 @@ function stateOf(specs: readonly FillSpec[], over: Partial<ImportState> = {}): I
     model,
     excluded: new Set(),
     checking: false,
+    additionTexts: {},
     error: null,
     ...over,
   };
@@ -839,5 +844,149 @@ describe('聞き直しで保てなかった印の知らせ（#391 の再レビ�
       expect(input.props.autoCapitalize).toBe('off');
       expect(input.props.spellcheck).toBe(false);
     }
+  });
+});
+
+// ── 一覧に無い名前から足す銘柄（#390 の AC-4・AC-5・画面の契約）。銘柄の一覧は空・値はすべて架空 ──
+describe('追加する銘柄の行とシート（#390）', () => {
+  const futZ: FillSpec[] = [
+    { kind: 'openSell', at: '09:00', price: 100, qty: 1, symbol: '先物Z 27年03月限' },
+    { kind: 'closeBuy', at: '10:00', price: 99, qty: 1, symbol: '先物Z 27年03月限', pnl: 10 },
+  ];
+  const optZ: OptSpec[] = [
+    { at: '2026-12-01 10:00', kind: 'openBuy', underlying: '指数Z', strike: 100, qty: 1, price: 5 },
+    {
+      at: '2026-12-02 10:00',
+      kind: 'closeSell',
+      underlying: '指数Z',
+      strike: 100,
+      qty: 1,
+      price: 7,
+      pnl: 2000,
+    },
+  ];
+  function addState(
+    specs: readonly (OptSpec | FillSpec)[],
+    texts: ImportState['additionTexts'] = {},
+  ): ImportState {
+    const model = buildImport({
+      images: [{ rows: specs.map((r) => fill('strike' in r ? optSpec(r) : r)) }],
+      zone: 'jst',
+      instruments: [],
+      accounts: ACC,
+      accountId: 'default',
+      saved: [],
+      additionValues: additionValuesOf(texts),
+    });
+    return { ...stateOf(E1), instruments: [], model, additionTexts: texts };
+  }
+  const row = (tree: Node[]) => all(tree, (e) => e.props.id === IMPORT_ADDITIONS_ID)[0];
+
+  it('設定のカードの先頭に「追加する銘柄 2 ›」（札「乗数の入力 1」）・シートに 1 銘柄 1 塊（必須のオプションが先・置き文字なしで「空なら」の添え・通貨の候補）', () => {
+    const calls: unknown[][] = [];
+    const tree = view(addState([...futZ, ...optZ]), {
+      additionsOpen: true,
+      onAdditions: (...a: unknown[]) => calls.push(a),
+    });
+    const r = row(tree) as El;
+    expect(r.props['aria-haspopup']).toBe('dialog');
+    expect(text(r)).toBe('追加する銘柄 2乗数の入力 1');
+    // 押すと最初の乗数待ちの乗数の欄へ（デザインレビュー 2）
+    (r.props.onClick as () => void)();
+    expect(calls).toEqual([[true, additionInputId(0, 'multiplier')]]);
+    const sheet = all(tree, (e) => e.props['data-sheet'] === IMPORT_ADDITIONS_SHEET_ID)[0] as El;
+    expect(sheet.props['data-open']).toBe('true');
+    expect(all(sheet.children, (e) => e.props.class === 'sheet__title').map(text)).toEqual([
+      '追加する銘柄（2）',
+    ]);
+    expect(all(sheet.children, (e) => e.props.class === 'fimport__addname').map(text)).toEqual([
+      '指数Zオプション',
+      '先物Z',
+    ]);
+    expect(all(sheet.children, (e) => e.props.class === 'fimport__addkind').map(text)).toEqual([
+      'オプション · その他',
+      '先物 · その他',
+    ]);
+    expect(
+      all(sheet.children, (e) => String(e.props.class).includes('fimport__addreq')).map(text),
+    ).toEqual(['必須']);
+    const inputs = all(sheet.children, (e) => e.type === 'input');
+    expect(inputs.map((i) => i.props.id)).toEqual([
+      additionInputId(0, 'multiplier'),
+      additionInputId(0, 'priceCurrency'),
+      additionInputId(1, 'multiplier'),
+      additionInputId(1, 'priceCurrency'),
+    ]);
+    // 置き文字を値の代わりに使わず、欄の下の添えで「空なら」（デザインレビュー 1・6）
+    expect(inputs.map((i) => i.props.placeholder)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(all(sheet.children, (e) => e.props.class === 'field__hint').map(text)).toEqual([
+      '入力が必要です',
+      '空なら JPY',
+      '空なら 1',
+      '空なら 未設定',
+    ]);
+    // 通貨は大文字のキーボードと候補（デザインレビュー 5）
+    expect(inputs[1]?.props.autoCapitalize).toBe('characters');
+    const list = all(sheet.children, (e) => e.type === 'datalist')[0] as El;
+    expect(inputs[1]?.props.list).toBe(list.props.id);
+    expect(all(list.children, (e) => e.type === 'option').map((o) => o.props.value)).toEqual([
+      'JPY',
+      'USD',
+    ]);
+  });
+
+  it('E7: 乗数待ちのポジションの行は押せず・数に入らず「乗数を入力すると取り込めます」。選んでいる件が乗数待ちだけなら主のボタンの理由も同じ文', () => {
+    const tree = view(addState(optZ));
+    const check = all(tree, (e) => e.type === 'input' && e.props.type === 'checkbox')[0] as El;
+    expect(check.props.disabled).toBe(true);
+    expect(check.props.checked).toBe(false);
+    // 2 行目の押せる口「乗数を入力 ›」→ 追加する銘柄のシートのその乗数の欄へ（デザインレビュー 3）。理由は読み上げの説明に
+    const desc = all(tree, (e) => e.props.id === check.props['aria-describedby'])[0] as El;
+    expect(text(desc)).toContain(ADDITION_MSG.awaiting);
+    const calls: unknown[][] = [];
+    const t2 = view(addState(optZ), { onAdditions: (...a: unknown[]) => calls.push(a) });
+    const ask = all(t2, (e) => String(e.props.class).includes('fimport__askmult'))[0] as El;
+    expect(text(ask)).toBe('乗数を入力');
+    expect(ask.props['aria-label']).toBe('指数Zオプションの乗数を入力');
+    (ask.props.onClick as () => void)();
+    expect(calls).toEqual([[true, additionInputId(0, 'multiplier')]]);
+    expect(text(submit(tree))).toBe('取り込む（0 件）');
+    expect(submit(tree).props.disabled).toBe(true);
+    expect(all(tree, (e) => e.props.class === 'fimport__blocked').map(text)).toEqual([
+      ADDITION_MSG.multiplierRequired,
+    ]);
+    // 乗数を入れると数に入る
+    const id = 'new:指数zオプション';
+    const after = view(addState(optZ, { [id]: { multiplier: '1000', priceCurrency: '' } }));
+    expect(text(submit(after))).toBe('取り込む（1 件）');
+    expect(submit(after).props.disabled).toBe(false);
+  });
+
+  it('E5: 価格の通貨だけ → 主のボタンは押せず「乗数を入力してください」・欄の下に誤り・行の札「直す 1」', () => {
+    const id = 'new:先物z';
+    const tree = view(addState(futZ, { [id]: { multiplier: '', priceCurrency: 'USD' } }), {
+      additionsOpen: true,
+    });
+    expect(submit(tree).props.disabled).toBe(true);
+    expect(all(tree, (e) => e.props.class === 'fimport__blocked').map(text)).toEqual([
+      '乗数を入力してください',
+    ]);
+    expect(text(row(tree) as El)).toBe('追加する銘柄 1直す 1');
+    const mult = all(tree, (e) => e.props.id === additionInputId(0, 'multiplier'))[0] as El;
+    expect(mult.props['aria-invalid']).toBe('true');
+    expect(all(tree, (e) => e.props.class === 'field__error').map(text)).toEqual([
+      '乗数を入力してください',
+    ]);
+  });
+
+  it('一覧にある銘柄だけなら行もシートも無い（KEEP-1）', () => {
+    const tree = view(stateOf(E1));
+    expect(row(tree)).toBeUndefined();
+    expect(all(tree, (e) => e.props['data-sheet'] === IMPORT_ADDITIONS_SHEET_ID)).toEqual([]);
   });
 });

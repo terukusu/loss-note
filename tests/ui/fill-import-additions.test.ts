@@ -1,0 +1,183 @@
+// 約定の履歴から取り込むときに足す銘柄の値の読みと本文（ui/src/lib/fill-import-additions.ts。Issue #390 の AC-4・AC-5 の R4）。
+// 値はすべて架空
+import { describe, expect, it } from 'vitest';
+import {
+  ADDITION_MSG,
+  addableName,
+  additionBody,
+  additionValuesOf,
+  type InstrumentAddition,
+  isPendingId,
+  pendingIdOf,
+  pendingInstrumentOf,
+  readAddition,
+} from '../../ui/src/lib/fill-import-additions';
+import { SETTINGS_MSG } from '../../ui/src/lib/settings-form';
+
+const FUT: InstrumentAddition = {
+  id: 'new:先物z',
+  name: '先物Z',
+  create: { underlying: 'Z', underlyingKind: 'other', productForm: 'future' },
+  sendCreate: true,
+  candidates: ['fill-0-1'],
+};
+const OPT: InstrumentAddition = {
+  id: 'new:指数zオプション',
+  name: '指数Zオプション',
+  create: { underlying: '指数Z', underlyingKind: 'other', productForm: 'option' },
+  sendCreate: true,
+  candidates: ['opt-0-0'],
+};
+const t = (multiplier: string, priceCurrency: string) => ({ multiplier, priceCurrency });
+
+describe('readAddition（R4）', () => {
+  it.each([
+    // [銘柄, 乗数, 価格の通貨, 乗数, 通貨, 誤り, 乗数待ち, 足せる]
+    ['先物・空 / 空 → 既定（送らない）', FUT, '', '', null, null, {}, false, true],
+    ['先物・1000 / 空', FUT, '1,000', '', 1000, null, {}, false, true],
+    ['先物・1000 / jpy → 大文字', FUT, '1000', 'jpy', 1000, 'JPY', {}, false, true],
+    [
+      'E5: 先物・空 / USD → 乗数の誤り',
+      FUT,
+      '',
+      'USD',
+      null,
+      'USD',
+      { multiplier: ADDITION_MSG.multiplierRequired },
+      false,
+      false,
+    ],
+    [
+      '先物・0 → 正の数の誤り',
+      FUT,
+      '0',
+      '',
+      null,
+      null,
+      { multiplier: SETTINGS_MSG.notPositive },
+      false,
+      false,
+    ],
+    [
+      '先物・数でない',
+      FUT,
+      'abc',
+      '',
+      null,
+      null,
+      { multiplier: SETTINGS_MSG.notNumber },
+      false,
+      false,
+    ],
+    [
+      '先物・1e12 超',
+      FUT,
+      '2000000000000',
+      '',
+      null,
+      null,
+      { multiplier: SETTINGS_MSG.tooLarge },
+      false,
+      false,
+    ],
+    [
+      '先物・通貨の形',
+      FUT,
+      '1',
+      'US',
+      1,
+      null,
+      { priceCurrency: SETTINGS_MSG.currency },
+      false,
+      false,
+    ],
+    [
+      'E7: オプション・空 / 空 → 乗数待ち（誤りでない）・通貨は口座の通貨',
+      OPT,
+      '',
+      '',
+      null,
+      'JPY',
+      {},
+      true,
+      false,
+    ],
+    ['オプション・1000 / 空 → 口座の通貨', OPT, '1000', '', 1000, 'JPY', {}, false, true],
+    ['オプション・1000 / USD', OPT, '1000', 'USD', 1000, 'USD', {}, false, true],
+  ] as const)('%s', (_n, a, m, c, mult, cur, errors, awaiting, ready) => {
+    const r = readAddition(a, t(m, c), 'JPY');
+    expect(r).toEqual({ multiplier: mult, priceCurrency: cur, errors, awaiting, ready });
+  });
+});
+
+describe('additionBody（E3・E4・E7）', () => {
+  it('E3: 空なら名前と当てた欄だけ（乗数・刻み・価格の通貨を送らない）', () => {
+    expect(additionBody(FUT, readAddition(FUT, t('', ''), 'JPY'))).toEqual({
+      name: '先物Z',
+      underlying: 'Z',
+      underlyingKind: 'other',
+      productForm: 'future',
+    });
+  });
+  it('名前だけで足す名前（当てた値が既定）は名前だけ', () => {
+    const plain: InstrumentAddition = {
+      ...FUT,
+      name: '架空株B',
+      create: { underlyingKind: 'other', productForm: 'spotCfd' },
+      sendCreate: false,
+    };
+    expect(additionBody(plain, readAddition(plain, t('', ''), 'JPY'))).toEqual({ name: '架空株B' });
+  });
+  it('E4: 乗数 1000・JPY', () => {
+    expect(additionBody(FUT, readAddition(FUT, t('1000', 'JPY'), 'JPY'))).toMatchObject({
+      multiplier: 1000,
+      priceCurrency: 'JPY',
+    });
+  });
+  it('E7: オプション・乗数 1000 → 商品の形 オプション・価格の通貨 JPY（原資産の種類 その他は送らない = #118 と同じ）', () => {
+    expect(additionBody(OPT, readAddition(OPT, t('1000', ''), 'JPY'))).toEqual({
+      name: '指数Zオプション',
+      underlying: '指数Z',
+      productForm: 'option',
+      multiplier: 1000,
+      priceCurrency: 'JPY',
+    });
+  });
+});
+
+describe('仮の銘柄', () => {
+  it('ID は「new:」+ 名前の同一視。仮の銘柄の値は API が写す値と同じ（既定 = 乗数 1・刻み 1・通貨 未設定、オプションは口座の通貨）', () => {
+    expect(pendingIdOf('先物Z')).toBe('new:先物z');
+    expect(isPendingId('new:先物z')).toBe(true);
+    expect(isPendingId('i-a')).toBe(false);
+    expect(pendingInstrumentOf('先物Z', FUT.create, undefined, 'JPY')).toMatchObject({
+      id: 'new:先物z',
+      multiplier: 1,
+      quantityStep: 1,
+      priceCurrency: null,
+      productForm: 'future',
+      underlying: 'Z',
+    });
+    expect(
+      pendingInstrumentOf(
+        '指数Zオプション',
+        OPT.create,
+        { multiplier: 1000, priceCurrency: null },
+        'USD',
+      ),
+    ).toMatchObject({ multiplier: 1000, priceCurrency: 'USD' });
+  });
+  it('additionValuesOf: 形の誤りの欄は null', () => {
+    expect(additionValuesOf({ a: t('1,000', 'usd'), b: t('x', 'US'), c: t('', '') })).toEqual({
+      a: { multiplier: 1000, priceCurrency: 'USD' },
+      b: { multiplier: null, priceCurrency: null },
+      c: { multiplier: null, priceCurrency: null },
+    });
+  });
+  it('addableName: 40 字まで・制御文字なし', () => {
+    expect(addableName('Z'.repeat(40))).toBe(true);
+    expect(addableName('Z'.repeat(41))).toBe(false);
+    expect(addableName('先物\u0007Z')).toBe(false);
+    expect(addableName('先物Z', 'Z'.repeat(41))).toBe(false);
+  });
+});

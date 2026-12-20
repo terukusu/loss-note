@@ -138,13 +138,15 @@ def test_detach_removes_only_manifest_trades(api):
     before = {t: raw_trade(api, t) for t in (tid, other)}
     _, written = run(api)
     assert {w["tradeId"] for w in written} == {tid, other}
+    # 書いた順は保存先の一覧の順で決まる（エミュレーターでは作った順と限らない）ので ID で引く
+    summary = {w["tradeId"]: w["summary"] for w in written}
     clock = Clock()
     clock.now += 10_000
     # 要約が manifest と違う取引は触らない
-    changed = {**written[1]["summary"], "count": written[1]["summary"]["count"] + 1}
+    changed = {**summary[other], "count": summary[other]["count"] + 1}
     assert bars_write.remove(api.store, A, other, changed, clock) == "changed"
-    assert bars_write.remove(api.store, A, tid, written[0]["summary"], clock) == "removed"
-    assert bars_write.remove(api.store, A, "noSuchTrade000000000", written[0]["summary"], clock) == "missing"
+    assert bars_write.remove(api.store, A, tid, summary[tid], clock) == "removed"
+    assert bars_write.remove(api.store, A, "noSuchTrade000000000", summary[tid], clock) == "missing"
     assert api.get(f"/api/trades/{tid}/bars", A).status_code == 404
     assert stored_bars(api, A, tid) is None
     after = raw_trade(api, tid)

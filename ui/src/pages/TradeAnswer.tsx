@@ -70,6 +70,7 @@ import { type AnySlot, CHART_TIMEFRAME_FIELD, type ExtraSlot, isMainSlot } from 
 import { FillHostContext } from '../lib/chat-context';
 import { CURRENCY_CLEARED_NOTE, CURRENCY_FX_CLEARED_NOTE, currencyView } from '../lib/currency';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
+import { entriesText } from '../lib/detail-view';
 import { editDraftImages, editDraftLabel, editDraftStatus, resumedNote } from '../lib/draft-status';
 import { answerKey } from '../lib/drafts';
 import { DraftsContext } from '../lib/drafts-context';
@@ -91,7 +92,6 @@ import { loadEmotionCounts } from '../lib/emotion-history';
 import { savedCandidates } from '../lib/emotion-tags';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
 import { FormContext } from '../lib/form-context';
-import { formatPrice, formatQuantity } from '../lib/format';
 import { type LegUndo, legRemovedText, nextLeg, undoLegRemove } from '../lib/legs-form';
 import { reasonText } from '../lib/reasons';
 import { type DraftAction, type DraftField, FIELD_LABEL, summarize } from '../lib/record-form';
@@ -609,7 +609,7 @@ function TradeAnswerBody(p: TradeAnswerViewProps) {
   const { state } = p;
   if (state.phase === 'saved') return <AnswerSaved {...p} />;
   if (state.phase === 'blocked') {
-    // 答えられない件（ほかの画面で答えが入った・削除された・エントリーが複数）: 空の状態の形で理由を中央に、流れの主のボタンは
+    // 答えられない件（ほかの画面で答えが入った・削除された）: 空の状態の形で理由を中央に、流れの主のボタンは
     // ほかの画面と同じ下の帯（#370 のデザインレビュー 5）
     const b = blockedView(state.block);
     return (
@@ -758,6 +758,8 @@ function AnswerForm(p: TradeAnswerViewProps) {
       option: read.option !== undefined,
     }),
     ...(pricesOnPage ? { pricesOnPage: true } : {}),
+    // エントリーが 2 つ以上の振り返り待ち（#378）: 取引の欄のシートはエントリーを読むだけの一覧に
+    ...(read.fixedEntries ? { fixedEntries: read.fixedEntries } : {}),
     instruments: state.instruments,
     marks: p.aiMarks ?? {},
     onUpdate: p.onUpdate,
@@ -843,6 +845,7 @@ function AnswerForm(p: TradeAnswerViewProps) {
               'record',
               p.factPnl,
               pricesOnPage ? PRICES_ON_PAGE : undefined,
+              read.fixedEntries,
             )}
             accountChip={choice === 'select' && account ? account.name : null}
             attempted={p.attempted === true}
@@ -1044,7 +1047,6 @@ export function AnswerSaved(p: TradeAnswerViewProps) {
   if (!t || !isAnswered(t)) return null;
   const summary = summarize(t);
   const r = t.record;
-  const entry = r.entries[0];
   const name = answerHeading(t, p.state.instruments, null).title.split(' · ')[0] ?? '';
   const first = summary.judgment?.reasons[0];
   const reason = first
@@ -1057,7 +1059,7 @@ export function AnswerSaved(p: TradeAnswerViewProps) {
         side={r.side}
         titleId={ANSWER_SAVED_TITLE_ID}
         status={p.flow.cleared ? clearedStatus(p.flow.cleared) : ANSWER_SAVED_TEXT}
-        caption={`${name} · ${sideTextOf(t, 'full')} · イン ${entry ? formatPrice(entry.price) : '—'} → 決済 ${formatPrice(r.exit.price)}${entry && !r.legs ? ` · 数量 ${formatQuantity(entry.quantity)}` : ''}`}
+        caption={`${name} · ${sideTextOf(t, 'full')} · ${entriesText(r)}`}
       />
       {p.emotion?.error && p.sheet?.kind !== 'emotion' ? (
         <p class="notice notice--error" role="alert">

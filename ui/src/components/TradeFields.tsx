@@ -10,7 +10,7 @@
 // その下に通しの 1 行（1 USD = ? 円）。損益・手数料（記録する画面は「ほかの欄」、編集の画面は取引のシート。#282）の単位は口座の通貨、その下に注記（外貨の口座・付け替え）
 import type { ComponentChildren } from 'preact';
 import type { AccountRecord, InstrumentRecord } from '../../../core/record';
-import type { ExitReason, TimeframeChange } from '../../../core/trade';
+import type { Entry, ExitReason, TimeframeChange } from '../../../core/trade';
 import { ENTER_DONE, type EnterProps, enterChain, enterPropsOf } from '../lib/enter-chain';
 import { lcMovePicto, timeframePicto } from '../lib/pictogram';
 import {
@@ -28,6 +28,7 @@ import {
   type ReadingOption,
   UNDERLYING_LABEL,
 } from '../lib/record-form';
+import { fixedEntriesTitle, fixedEntryRows } from '../lib/record-screen';
 import { MARK_LABEL, type Marks } from '../lib/statement-fill';
 import { AccountField } from './AccountField';
 import { Icon } from './Icon';
@@ -88,7 +89,17 @@ export interface TradeFieldsProps {
    * 無い。#282・設計書 C83）。「i」は上げたときだけ。省けば記録する画面の今の形（上げないときはほかの欄）
    */
   readonly lossPlanInPlan?: boolean;
+  /**
+   * 保存済みのエントリー（#378。答えの画面でエントリーが 2 つ以上の振り返り待ち = readDraft の fixedEntries）。渡すと数量・イン・
+   * エントリーの時刻の欄を出さず、読むだけのエントリーの一覧を置く（この画面では直せない）。省けば今の形
+   */
+  readonly fixedEntries?: readonly Entry[];
 }
+
+/** 読むだけのエントリーの一覧の見出しの ID（#378） */
+export const FIXED_ENTRIES_ID = 'record-fixed-entries';
+/** 読むだけのエントリーの一覧の見出しの右の添え（直せない理由。#378 のデザインレビュー 4） */
+export const FIXED_ENTRIES_NOTE = '明細のとおり';
 
 export interface OptionFields {
   readonly reading: ReadingOption;
@@ -223,11 +234,12 @@ export function TradeCoreFields(p: TradeFieldsProps) {
   const fx = p.currency?.fx;
   // 決定キーの並び（#174。表の例 #1〜#3）: 銘柄 → 数量 → イン → 決済 →（為替）。オプションは数量の代わりに足す銘柄の乗数。
   // 口座（選ぶ欄）・L / S（選ぶ欄）・時刻（日時の欄）は飛ばす。時刻の Enter はフォーカスを外すだけ（フォームを送らない）
+  const fixed = p.fixedEntries !== undefined && p.fixedEntries.length >= 2 ? p.fixedEntries : null;
   const chain = enterChain([
     'record-instrument',
-    !p.option && 'record-quantity',
+    !p.option && !fixed && 'record-quantity',
     p.option?.reading.newInstrument !== undefined && NEW_MULTIPLIER_ID,
-    'record-entry',
+    !fixed && 'record-entry',
     'record-exit',
     fx !== undefined && 'record-fx',
   ]);
@@ -257,8 +269,21 @@ export function TradeCoreFields(p: TradeFieldsProps) {
       {...(e.instrumentName ? { error: e.instrumentName } : {})}
     />
   );
-  // エントリーの時刻（任意）と決済の時刻を並べる（エントリー → 決済の順。左右はイン / 決済の列とそろう。#58）
-  const times = (
+  const exitTime = (
+    <TextField
+      id="record-exit-time"
+      label={FIELD_LABEL.exitTime}
+      type="datetime-local"
+      value={d.exitTime}
+      onInput={set('exitTime')}
+      {...ENTER_DONE}
+      {...mark('exitTime')}
+      {...(e.exitTime ? { error: e.exitTime } : {})}
+    />
+  );
+  // エントリーの時刻（任意）と決済の時刻を並べる（エントリー → 決済の順。左右はイン / 決済の列とそろう。#58）。保存済みの
+  // エントリー（#378）は決済の時刻を決済の価格の隣に置くので、ここには出さない
+  const times = fixed ? null : (
     <div class="record__pair">
       <TextField
         id="record-entry-time"
@@ -270,16 +295,7 @@ export function TradeCoreFields(p: TradeFieldsProps) {
         {...mark('entryTime')}
         {...(e.entryTime ? { error: e.entryTime } : {})}
       />
-      <TextField
-        id="record-exit-time"
-        label={FIELD_LABEL.exitTime}
-        type="datetime-local"
-        value={d.exitTime}
-        onInput={set('exitTime')}
-        {...ENTER_DONE}
-        {...mark('exitTime')}
-        {...(e.exitTime ? { error: e.exitTime } : {})}
-      />
+      {exitTime}
     </div>
   );
   return (
@@ -325,6 +341,8 @@ export function TradeCoreFields(p: TradeFieldsProps) {
             </>
           ) : null}
         </>
+      ) : fixed ? (
+        instrument
       ) : (
         <div class="record__pair record__pair--prices">
           {instrument}
@@ -336,7 +354,12 @@ export function TradeCoreFields(p: TradeFieldsProps) {
           <option key={i.id} value={i.name} />
         ))}
       </datalist>
-      {p.pricesOnPage ? null : <SideAndPrices {...p} enter={enter} />}
+      {p.pricesOnPage ? null : fixed ? (
+        // 保存済みのエントリー（#378 のデザインレビュー 3）: 時刻の順に L / S → エントリーの一覧 → 決済 | 決済の時刻
+        <SideAndPrices {...p} enter={enter} fixed={{ entries: fixed, exitTime }} />
+      ) : (
+        <SideAndPrices {...p} enter={enter} />
+      )}
       {fx ? (
         // 通貨が違うときだけ「為替 | 1 USD = ? 円」の段を足す（どの幅でも 2 列。右の 1 行は為替の欄の読み上げの説明）
         <div class="record__pair record__pair--prices">
@@ -370,6 +393,11 @@ function SideAndPrices(
      * 置く（自動の向きが出ないと後から出るので、入力の途中で 2 欄を下へずらさない）
      */
     readonly onPage?: boolean;
+    /**
+     * 保存済みのエントリー（#378）: イン の欄の代わりに、L / S の後に読むだけのエントリーの一覧を置き、決済の価格の隣に決済の時刻
+     * （TradeCoreFields が作る欄）を並べる
+     */
+    readonly fixed?: { readonly entries: readonly Entry[]; readonly exitTime: ComponentChildren };
   },
 ) {
   const { d, e, set, mark } = fieldHelpers(p);
@@ -391,6 +419,32 @@ function SideAndPrices(
         ]}
       />
     );
+  const exitField = (
+    <NumberField
+      id="record-exit"
+      label={labels ? labels.exitPrice : '決済'}
+      size="lg"
+      value={d.exitPrice}
+      onInput={set('exitPrice')}
+      placeholder="0.00"
+      {...enter('record-exit')}
+      {...mark('exitPrice')}
+      {...(e.exitPrice ? { error: e.exitPrice } : {})}
+    />
+  );
+  if (p.fixed) {
+    // 決済 | 決済の時刻は記録する画面のイン | 決済と同じ 2 列の格子（列の幅 448px 未満は 1 列 = 日時の欄を狭くしない）
+    return (
+      <>
+        {side}
+        <FixedEntries entries={p.fixed.entries} />
+        <div class="record__pair record__pair--exit">
+          {exitField}
+          {p.fixed.exitTime}
+        </div>
+      </>
+    );
+  }
   return (
     <>
       {p.onPage ? null : side}
@@ -406,20 +460,41 @@ function SideAndPrices(
           {...mark('entryPrice')}
           {...(e.entryPrice ? { error: e.entryPrice } : {})}
         />
-        <NumberField
-          id="record-exit"
-          label={labels ? labels.exitPrice : '決済'}
-          size="lg"
-          value={d.exitPrice}
-          onInput={set('exitPrice')}
-          placeholder="0.00"
-          {...enter('record-exit')}
-          {...mark('exitPrice')}
-          {...(e.exitPrice ? { error: e.exitPrice } : {})}
-        />
+        {exitField}
       </div>
       {p.onPage ? side : null}
     </>
+  );
+}
+
+/**
+ * 保存済みのエントリーの読むだけの一覧（#378。答えの画面のエントリーが 2 つ以上の振り返り待ち）。入力の欄に見えない形（枠線なし・
+ * 押せない。面はシートから 1 段ずらした地）で、エントリーごとに 1 行。列（番号・イン・数量・時刻）を格子でそろえ、狭い列では塊ごとに折る。
+ * 見出しの右に直せない理由の短い添え（デザインレビュー 4）。見出しの段はシートの題（h2）の下の h3
+ */
+function FixedEntries(p: { readonly entries: readonly Entry[] }) {
+  return (
+    <section class="record__fixed" aria-labelledby={FIXED_ENTRIES_ID}>
+      <div class="record__fixedhead">
+        <h3 id={FIXED_ENTRIES_ID} class="field__label">
+          {fixedEntriesTitle(p.entries)}
+        </h3>
+        <span class="record__fixednote">{FIXED_ENTRIES_NOTE}</span>
+      </div>
+      <ul class="record__fixedlist">
+        {fixedEntryRows(p.entries).map((row) => (
+          <li key={row.label} class="record__fixedrow">
+            <span class="record__fixedname">{row.label}</span>
+            {/* 列をそろえるため、時刻の無いエントリーも時刻の列の空の塊を置く */}
+            {[0, 1, 2].map((i) => (
+              <span key={i} class="record__fixedpart">
+                {row.parts[i] ?? ''}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -477,8 +552,9 @@ export function LcFields(p: TradeFieldsProps) {
   const stopShown = !d.lcNone && !maxLossOn;
   // 編集の画面の前からの「価格あり・決めていなかった」の取引だけ、LC の行の下で LC を入る前に決めていたかを問う（#202）
   const askDecided = p.askLcDecided === true && !d.lcNone;
-  // LC の行の下の添えは、価格を入れる間だけ（「LC なし」の後は出さない。#251）
-  const lateShown = !askDecided && !d.lcNone;
+  // LC の行の下の添えは、価格を入れる間だけ（「LC なし」の後は出さない。#251）。LC の欄に誤りがある間も出さず、誤りの 1 行を欄の
+  // すぐ下に置く（いま決める 1 行を 1 つに。P1・#378 のデザインレビュー 2）
+  const lateShown = !askDecided && !d.lcNone && !e.lc;
   return (
     <>
       <div class={o ? 'lcrow lcrow--option' : 'lcrow'}>

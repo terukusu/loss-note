@@ -8,9 +8,11 @@
 // - 読み取りが終わったとき、どの欄にもフォーカスが無ければ LC へ移す（入力中の欄から奪わない）
 
 import type { Grade } from '../../../core/judge';
+import type { Entry } from '../../../core/trade';
 import { type BatchSummary, batchDoneText } from './batch-read';
 import type { AnySlot } from './charts';
-import { formatAmount, formatMoney, formatPrice, formatQuantity } from './format';
+import { toLocalInput } from './datetime';
+import { formatAmount, formatMoney, formatPrice, formatQuantity, totalQuantity } from './format';
 import { hasYearInferred, type LegDraft } from './legs-form';
 import { directionText, VIEW_TEXT } from './option-view';
 import type { RecordPhase } from './record-controller';
@@ -105,6 +107,11 @@ export interface TradeSummary {
    */
   readonly line2Parts: readonly string[];
   /**
+   * 2 行目の小さな札（#378 のデザインレビュー 1: エントリーが 2 つ以上の振り返り待ちの「エントリー 2」）。line2Parts の at 番目の塊の
+   * 前に置く（向きの後）。line2 の文字には入れない（読み上げは spoken が「エントリー 2 つ」と読む）。無ければ札なし
+   */
+  readonly line2Mark?: { readonly text: string; readonly at: number };
+  /**
    * 3 行目: 「3/4 10:00 決済」と、明細の損益が読めていれば「· 明細の損益 −800円」（時刻を先に書き、2 行目の価格と分ける）。
    * 編集の形（#282）は時刻の行「3/3 09:00 → 3/4 10:00」（エントリーの時刻が無ければ「3/4 10:00 決済」）
    */
@@ -179,6 +186,11 @@ export function tradeSummary(
    * 外す（欄が直下にあり、押した後は欄の赤と下の帯が名指す）。省けば今の形
    */
   onPage: ReadonlySet<'side' | 'entryPrice' | 'exitPrice'> = NONE_ON_PAGE,
+  /**
+   * 保存済みのエントリー（#378。readDraft の fixedEntries = エントリーが 2 つ以上の振り返り待ち）。渡すとイン を「100 / 102」・数量を
+   * 合計にし（詳細の事実の段と同じ書き方）、数量・イン は名指さない（この画面では直せない）。省けば今の形
+   */
+  fixed?: readonly Entry[],
 ): TradeSummary {
   const name =
     errors.instrumentName !== undefined
@@ -198,8 +210,12 @@ export function tradeSummary(
           ? null
           : VIEW_TEXT[letter]
       : (letter ?? `${FIELD_LABEL.side} ${SUMMARY_MISSING}`);
-  const qty = numText(draft.quantity, formatQuantity);
-  const entry = numText(draft.entryPrice, formatPrice);
+  const qty = fixed
+    ? formatQuantity(totalQuantity(fixed))
+    : numText(draft.quantity, formatQuantity);
+  const entry = fixed
+    ? fixed.map((e) => formatPrice(e.price)).join(' / ')
+    : numText(draft.entryPrice, formatPrice);
   const exit = numText(draft.exitPrice, formatPrice);
   // 見出しを付ける（「100 → 99.2」だけでは何の数か分からない。#164）。画面は塊ごとに次の行へ回す（区切りは塊の末尾）
   const size = option ? `足 ${draft.legs.length}` : `数量 ${qty}`;
@@ -210,8 +226,16 @@ export function tradeSummary(
     ? [
         ...(side === null ? [] : [`${side} ·`]),
         `${size} ·`,
-        `${inLabel} ${entry} →`,
-        `決済 ${exit}`,
+        // 固定のエントリー（#378）は価格ごとの塊で、区切りを塊の前に付ける（「イン 100」「/ 102」「→ 決済 103」。3 つ以上でも
+        // 折れた行の頭が「/」「→」になり、行末に区切りが残らない。#378 のデザインレビュー 1）
+        ...(fixed
+          ? [
+              ...fixed.map((e, i) =>
+                i === 0 ? `${inLabel} ${formatPrice(e.price)}` : `/ ${formatPrice(e.price)}`,
+              ),
+              `→ 決済 ${exit}`,
+            ]
+          : [`${inLabel} ${entry} →`, `決済 ${exit}`]),
       ]
     : [...(side === null ? [] : [`${side} ·`]), size];
   const time = errors.exitTime !== undefined ? DASH : timeText(draft.exitTime);
@@ -230,6 +254,7 @@ export function tradeSummary(
   const say = (t: string) => (t === DASH ? SUMMARY_MISSING : t);
   const head = [
     ...(side === null ? [] : [side]),
+    ...(fixed ? [fixedEntriesCount(fixed)] : []),
     option ? size : `数量 ${say(qty)}`,
     ...(prices ? [`${inLabel} ${say(entry)}`, `決済 ${say(exit)}`] : []),
   ];
@@ -254,6 +279,8 @@ export function tradeSummary(
     if (option && (f === 'quantity' || (f === 'side' && !option.askSide))) continue;
     // 画面に置いた欄は名指さない（#377）
     if ((f === 'side' || f === 'entryPrice' || f === 'exitPrice') && onPage.has(f)) continue;
+    // 固定のエントリー（#378）の数量・イン は直せないので名指さない
+    if (fixed && (f === 'quantity' || f === 'entryPrice')) continue;
     const label = FIELD_LABEL[f];
     if (errors[f] !== undefined) named.push({ field: f, label, kind: 'error' });
     else if (isEmpty(draft, f)) {
@@ -261,6 +288,7 @@ export function tradeSummary(
     }
   }
   for (const f of NAMED_EXTRA_FIELDS) {
+    if (fixed && f === 'entryTime') continue;
     if (errors[f] !== undefined) named.push({ field: f, label: FIELD_LABEL[f], kind: 'error' });
   }
   if (edit) {
@@ -285,6 +313,9 @@ export function tradeSummary(
     name,
     line2: line2Parts.join(' '),
     line2Parts,
+    ...(fixed && prices
+      ? { line2Mark: { text: fixedEntriesMark(fixed), at: side === null ? 0 : 1 } }
+      : {}),
     line3: line3Parts.join(' '),
     line3Parts,
     ...(edit ? { line4: edit.line4Parts.join(' '), line4Parts: edit.line4Parts } : {}),
@@ -294,6 +325,43 @@ export function tradeSummary(
     named,
     ...(option && hasYearInferred(draft.legs) ? { yearInferred: true } : {}),
   };
+}
+
+/** 取引の欄のシートの読むだけのエントリーの 1 行（#378） */
+export interface FixedEntryRow {
+  /** 「1 つ目」 */
+  readonly label: string;
+  /** 塊ごとに折れる値（「イン 100」「数量 100」「12/1 10:00」。時刻の無いエントリーは時刻の塊なし） */
+  readonly parts: readonly string[];
+}
+
+/** 要約の 2 行目の小さな札（#378 のデザインレビュー 1）: 「エントリー 2」 */
+export function fixedEntriesMark(entries: readonly Entry[]): string {
+  return `エントリー ${entries.length}`;
+}
+
+/** 要約の読み上げの「エントリー 2 つ」（#378） */
+function fixedEntriesCount(entries: readonly Entry[]): string {
+  return `エントリー ${entries.length} つ`;
+}
+
+/** 取引の欄のシートの読むだけの見出し（#378） */
+export function fixedEntriesTitle(entries: readonly Entry[]): string {
+  return `エントリー（${entries.length} つ）`;
+}
+
+/**
+ * 保存済みのエントリーの読むだけの行（#378。答えの画面の取引の欄のシート）。時刻は端末の時間帯の「M/D HH:mm」（取引の欄と同じ）
+ */
+export function fixedEntryRows(entries: readonly Entry[]): readonly FixedEntryRow[] {
+  return entries.map((e, i) => ({
+    label: `${i + 1} つ目`,
+    parts: [
+      `イン ${formatPrice(e.price)}`,
+      `数量 ${formatQuantity(e.quantity)}`,
+      ...(e.time === undefined ? [] : [timeText(toLocalInput(e.time))]),
+    ],
+  }));
 }
 
 /** 足を編集して明細の損益を本文から外したときの 4 行目の損益の読み上げ（見える文字は「—」。#282 のレビュー F2） */

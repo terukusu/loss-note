@@ -1,5 +1,6 @@
 // 振り返り待ちに答えを入れる（#370・設計書 C106）: 編集の controller の answer の形と、埋める本文（edit-form.ts の
-// draftFromPending・mergeAnswer）。例 E1〜E8・AC-3・AC-4・AC-12・X1〜X4 と、エントリーが複数・答えのある取引。
+// draftFromPending・mergeAnswer）。例 E1〜E8・AC-3・AC-4・AC-12・X1〜X4 と、答えのある取引（エントリーが 2 つ以上は
+// answer-multi-entry.test.ts。#378）。
 // 値はすべて架空。比べる元は記録する画面の下書きの読み（readDraft。base なし）で、同じ事実・同じ答えを入れた本文
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,7 +12,6 @@ import {
 } from '../../core/record';
 import {
   ANSWER_DELETED,
-  ANSWER_MULTI,
   ANSWER_TAKEN,
   createEditController,
 } from '../../ui/src/lib/edit-controller';
@@ -455,20 +455,6 @@ describe('開いた時点で答えられない取引', () => {
     await c.load();
     expect(c.getState().phase).toBe('blocked');
     expect(c.getState().block).toBe(ANSWER_TAKEN);
-  });
-
-  it('エントリーが複数の振り返り待ち → 理由の 1 行', async () => {
-    const multi = pending('m1', {
-      entries: [
-        { price: 100, quantity: 1 },
-        { price: 101, quantity: 1 },
-      ],
-    });
-    const { make } = setup([multi]);
-    const c = make('m1');
-    await c.load();
-    expect(c.getState().phase).toBe('blocked');
-    expect(c.getState().block).toBe(ANSWER_MULTI);
   });
 
   it('無い取引 → 「この取引は見つかりません」の面（読み込みの 404 は今どおり）', async () => {

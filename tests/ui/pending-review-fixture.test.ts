@@ -20,8 +20,15 @@ import {
   type TradeSnapshot,
   toTradeInput,
 } from '../../core/record';
+import { draftFromPending, editContext, mergeAnswer } from '../../ui/src/lib/edit-form';
 import { EMPTY_LEG } from '../../ui/src/lib/legs-form';
-import { type Draft, EMPTY_DRAFT, readDraft, summarize } from '../../ui/src/lib/record-form';
+import {
+  applyDraft,
+  type Draft,
+  EMPTY_DRAFT,
+  readDraft,
+  summarize,
+} from '../../ui/src/lib/record-form';
 import { recordFields, tapAnswers } from '../../ui/src/lib/trade-view';
 import { accountsOf } from './helpers/accounts';
 
@@ -142,6 +149,20 @@ interface Fixture {
   readonly noKey: { readonly of: string; readonly body: TradeRecord };
   /** 向き・原資産の価格を持たない足つきの振り返り待ち（#377・C108。例 E20・E21・E24） */
   readonly noUnderlying: NoUnderlying;
+  /** エントリーが 2 つ以上の振り返り待ち（#378 の例 E1。買い増し）と、答えの画面が作る埋める PUT の本文 */
+  readonly multiEntry: MultiEntry;
+}
+
+/**
+ * エントリーが 2 つ以上の振り返り待ち（#378・C106 の改訂）。answer = 答えの画面（editContext → readDraft → mergeAnswer）が LC 99・
+ * 一言・2 つのタップで作る本文（pendingReview: false）。API の test_answer_multi_entry が 200・エントリー 2 件のままを確かめる
+ */
+interface MultiEntry {
+  readonly instrument: InstrumentBody;
+  readonly body: PendingTradeRecord;
+  readonly snapshot: TradeSnapshot;
+  readonly answer: TradeRecord & { readonly pendingReview: false };
+  readonly expect: Expect;
 }
 
 /**
@@ -309,6 +330,60 @@ function noUnderlyingOf(): NoUnderlying {
   };
 }
 
+/** 乗数 10 の銘柄（#378 の例 E1） */
+const SPOT10: InstrumentBody = {
+  name: '架空指数PRW',
+  underlying: 'PRW',
+  underlyingKind: 'index',
+  productForm: 'spotCfd',
+  priceCurrency: 'JPY',
+  multiplier: 10,
+  quantityStep: 1,
+};
+
+/**
+ * #378 の例 E1: L・100 × 100（10:00）→ 102 × 100（10:20。買い増し）・決済 103（指値・TP。11:00）・明細の損益 38,000 / 手数料 2,000。
+ * 答え LC 99 → 計画どおりの勝ち · +1.0R · 1R = ((100 − 99) + (102 − 99)) × 100 × 10 = 4,000
+ */
+function multiEntryOf(): MultiEntry {
+  const open = Date.UTC(2026, 11, 1, 1, 0);
+  const body = {
+    status: 'closed',
+    source: 'statement',
+    pendingReview: true,
+    instrumentId: PLACEHOLDER,
+    side: 'L',
+    lcBasis: 'chart',
+    stopOrderPlaced: 'unanswered',
+    entries: [
+      { price: 100, quantity: 100, time: open },
+      { price: 102, quantity: 100, time: open + 20 * 60_000 },
+    ],
+    exit: {
+      time: open + 60 * 60_000,
+      price: 103,
+      orderType: 'limit',
+      reason: 'tp',
+      gapSlip: 'unanswered',
+    },
+    statementPnlYen: 38_000,
+    fees: [{ amountYen: 2_000 }],
+  } satisfies PendingTradeRecord;
+  const snapshot = snapshotOf(SPOT10);
+  const t = stored(body, snapshot) as StoredTrade<PendingTradeRecord>;
+  const instruments = [recordOf(SPOT10)];
+  const ctx = editContext(t, instruments, accountsOf(settings));
+  const initial = draftFromPending(t, instruments);
+  const d = applyDraft(initial, {
+    type: 'fill',
+    values: { lc: '99', brokenCondition: '99 を割る', lcMove: 'none', timeframeChange: 'none' },
+  });
+  const read = readDraft(d, ctx);
+  if (!read.body) throw new Error(`答えの画面で本文が作れない: ${JSON.stringify(read.errors)}`);
+  const answer = mergeAnswer(body, initial, d, read.body, PLACEHOLDER);
+  return { instrument: SPOT10, body, snapshot, answer, expect: expectOf(answer, SPOT10) };
+}
+
 function build(): Fixture {
   const e2 = bodyOf(SPOT, { ...E1_FACTS, ...PLANNED, lc: '99.50' });
   const e3 = bodyOf(SPOT, { ...E1_FACTS, ...PLANNED, lcNone: true });
@@ -382,6 +457,7 @@ function build(): Fixture {
     factEdit,
     noKey: { of: 'E1', body: e2 },
     noUnderlying: noUnderlyingOf(),
+    multiEntry: multiEntryOf(),
   };
 }
 
@@ -515,5 +591,21 @@ describe('振り返り待ちの共有の fixture（pending-review.json。#363）
       ['notPending', false, true],
       ['noLegs', true, false],
     ]);
+  });
+
+  it('#378 エントリーが 2 つ以上（例 E1）: 埋める本文はエントリー 2 件のまま・LC は取引に 1 つ・計画どおりの勝ち +1.0R', () => {
+    const m = built.multiEntry;
+    expect(m.answer.entries).toEqual(m.body.entries);
+    for (const e of m.answer.entries) expect('lc' in e).toBe(false);
+    expect(m.answer.lc).toBe(99);
+    expect(m.answer.pendingReview).toBe(false);
+    expect(m.answer.lcDecidedBeforeEntry).toBe(true);
+    expect(m.expect.grade).toBe('safeWin');
+    expect(m.expect.reasons).toEqual([]);
+    expect(m.expect.r).toBeCloseTo(1, 12);
+    expect(m.expect.oneR).toBeCloseTo(4_000, 9);
+    // 埋める本文の事実の欄は振り返り待ちの本文と同じ（答えの欄と印だけが変わる）
+    const { pendingReview: _p, ...answered } = m.answer;
+    expect(pendingOf(answered as TradeRecord)).toEqual(m.body);
   });
 });

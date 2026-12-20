@@ -7,18 +7,22 @@ import type {
   AnsweredTrade,
   InstrumentBody,
   InstrumentRecord,
+  PendingTradeRecord,
   SettingsBody,
+  StoredTrade,
   TradeRecord,
   TradeSnapshot,
 } from '../../core/record';
 import {
   asksLcDecided,
+  draftFromPending,
   draftFromStored,
   EDIT_BLOCKED,
   editBlock,
   editContext,
   editPreview,
   editSnapshot,
+  mergeAnswer,
   mergeEdit,
   orphanTimeframes,
 } from '../../ui/src/lib/edit-form';
@@ -31,7 +35,18 @@ import {
   summarize,
 } from '../../ui/src/lib/record-form';
 import { defaultAccount } from './helpers/accounts';
-import { CAPITAL_NOW, D1, E1, E2, L1, L3, SNAP_1M, stored, US30 } from './helpers/trade-examples';
+import {
+  CAPITAL_NOW,
+  D1,
+  E1,
+  E2,
+  L1,
+  L3,
+  pendingOf,
+  SNAP_1M,
+  stored,
+  US30,
+} from './helpers/trade-examples';
 
 const node = (
   globalThis as unknown as {
@@ -536,5 +551,44 @@ describe('前からの「価格あり・決めていなかった」の取引（#
     const { merged, grade } = save(imported, draftFromStored(imported, [US30]));
     expect(merged).toEqual(imported.record);
     expect(grade).toBe('C');
+  });
+});
+
+describe('#378 エントリーが 2 つ以上の振り返り待ち: 読みの文脈と保存の本文', () => {
+  // 架空: L・100 × 100（10:00）→ 101 × 50（10:20）→ 99.5 × 30（10:45:20）・決済 100.5（10:45:40。E9）
+  const T0 = Date.UTC(2026, 2, 4, 1, 0);
+  const entries = [
+    { price: 100, quantity: 100, time: T0 },
+    { price: 101, quantity: 50, time: T0 + 20 * 60_000 },
+    // 秒を持つ時刻（取り込み）。決済の時刻と同じ分の中でも、決済の時刻の欄（分まで）を誤りにしない
+    { price: 99.5, quantity: 30, time: T0 + 45 * 60_000 + 20_000 },
+  ];
+  const t = pendingOf(
+    stored('m3', {
+      entries: entries as unknown as TradeRecord['entries'],
+      exit: { ...L1.record.exit, time: T0 + 45 * 60_000 + 40_000, price: 100.5 },
+    }),
+  ) as StoredTrade<PendingTradeRecord>;
+
+  it('editContext は保存済みのエントリーを渡す（1 つの取引は渡さない）', () => {
+    expect(editContext(t, [US30]).entries).toEqual(entries);
+    expect(editContext(L1, [US30]).entries).toBeUndefined();
+  });
+
+  it('AC-3: mergeAnswer の entries は保存済みのエントリーのまま（数・価格・数量・時刻）', () => {
+    const ctx = { ...editContext(t, [US30], [defaultAccount(1_000_000)]) };
+    const initial = draftFromPending(t, [US30]);
+    const d = applyDraft(initial, {
+      type: 'fill',
+      values: { lc: '99', lcMove: 'none', timeframeChange: 'none' },
+    });
+    const read = readDraft(d, ctx);
+    expect(read.canSave).toBe(true);
+    const out = mergeAnswer(t.record, initial, d, read.body as never, US30.id);
+    expect(out.entries).toEqual(entries);
+    // 触っていない決済の時刻は秒まで保存済みのまま
+    expect(out.exit.time).toBe(t.record.exit.time);
+    expect(out.lc).toBe(99);
+    expect(out.pendingReview).toBe(false);
   });
 });

@@ -10,8 +10,12 @@ import type {
   TradeRecord,
 } from '../../core/record';
 import {
+  FIXED_ENTRIES_ID,
+  FIXED_ENTRIES_NOTE,
+  LC_LATE_ID,
+} from '../../ui/src/components/TradeFields';
+import {
   ANSWER_DELETED,
-  ANSWER_MULTI,
   ANSWER_TAKEN,
   createEditController,
   type EditState,
@@ -276,17 +280,37 @@ describe('保存の後（AC-6・AC-7）', () => {
     expect(text(tree)).not.toContain(ANSWER_SAVED_TEXT);
   });
 
-  it('最後の件でも、エントリーが複数の振り返り待ちが残っていれば「保存しました」', () => {
+  it('#378 F2: エントリーが 2 つ以上の件を保存した後も、次の件へ進む（残りに数える）', () => {
     const f = flowOf(
       {
         phase: 'ready',
-        items: [{ id: 'm1', exitTime: T_1110, entryTime: null, entries: 2 }],
+        items: [
+          { id: 'q', exitTime: T_1110 + 1, entryTime: null, entries: 1 },
+          { id: 'r', exitTime: T_1110 + 2, entryTime: null, entries: 3 },
+        ],
         truncated: false,
       },
-      { id: 'e1', done: 0, hidden: new Set(), saved: true },
+      { id: 'p', done: 0, hidden: new Set(), saved: true },
+    );
+    expect(f.label).toBe('次へ（残り 2 件）');
+    expect(f.next).toBe('q');
+    expect(f.cleared).toBeNull();
+  });
+
+  it('#378 F3: Q だけ残り R（エントリー 3）は削除済み → Q を保存した後は「完了」と片づいた 1 行', () => {
+    const f = flowOf(
+      {
+        phase: 'ready',
+        items: [
+          { id: 'q', exitTime: T_1110 + 1, entryTime: null, entries: 1 },
+          { id: 'r', exitTime: T_1110 + 2, entryTime: null, entries: 3 },
+        ],
+        truncated: false,
+      },
+      { id: 'q', done: 1, hidden: new Set(['r']), saved: true },
     );
     expect(f.label).toBe('完了');
-    expect(f.cleared).toBeNull();
+    expect(f.cleared).toBe('振り返り待ちにすべて答えを入れました（2 件）');
   });
 
   it('保存の前は cleared を出さない・進み具合の線の割合 = 済んだ件数 ÷ 全件', () => {
@@ -400,11 +424,6 @@ describe('答えられない件', () => {
       description: null,
     });
     expect(blockedView(ANSWER_DELETED).art).toBe('notFound');
-    expect(blockedView(ANSWER_MULTI)).toEqual({
-      art: 'noTrades',
-      title: 'エントリーが複数の取引は、まだ答えを入れられません',
-      description: '削除して、もう一度記録することはできます。',
-    });
   });
 });
 
@@ -599,5 +618,98 @@ describe('#377 原資産の価格の無い振り返り待ちの答えの画面',
     const c = await openNu(T);
     const h = answerHeading(c.getState().trade, [OPT_K], '1 / 3 件');
     expect([h.title, h.sub]).toEqual(['架空指数QRVオプション', '1 / 3 件']);
+  });
+});
+
+describe('#378 エントリーが 2 つ以上の振り返り待ち（AC-7 の自動の部分・仮定 A3）', () => {
+  // 架空: L・100 × 100 → 102 × 100・決済 103・乗数 1（US30）
+  const T = T_1110;
+  const MULTI = pendingOf(
+    stored(
+      'm2',
+      {
+        statementPnlYen: undefined,
+        entries: [
+          { price: 100, quantity: 100, time: T - 60 * 60_000 },
+          { price: 102, quantity: 100, time: T - 40 * 60_000 },
+        ] as unknown as TradeRecord['entries'],
+        exit: exit(103),
+      },
+      { snapshot: SNAP_JPY },
+    ),
+  );
+
+  it('開くと答えの欄が出て、要約は「イン 100 / 102」・数量の合計', async () => {
+    const { c } = await open(MULTI);
+    expect(c.getState().phase).toBe('editing');
+    const tree = view(c.getState());
+    expect(byId(tree, 'record-lc')).toBeDefined();
+    const card = text(all(tree, (e) => String(e.props.class ?? '').includes('rstmt__card--sum')));
+    expect(card).toContain('イン 100 /');
+    expect(card).toContain('102 →');
+    expect(card).toContain('数量 200');
+    // 2 行目の向きの後に小さな札「エントリー 2」（デザインレビュー 1）
+    const marks = all(tree, (e) => String(e.props.class ?? '').includes('rsum__count')).map(text);
+    expect(marks).toEqual(['エントリー 2']);
+  });
+
+  it('取引の欄のシート: イン・数量・エントリーの時刻の欄を出さず、読むだけのエントリーの一覧', async () => {
+    const { c } = await open(MULTI);
+    const tree = view(c.getState(), { sheet: { kind: 'fields' } as never });
+    expect(byId(tree, 'record-entry')).toBeUndefined();
+    expect(byId(tree, 'record-quantity')).toBeUndefined();
+    expect(byId(tree, 'record-entry-time')).toBeUndefined();
+    // 決済・決済の時刻は今どおり直せる
+    expect(byId(tree, 'record-exit')).toBeDefined();
+    expect(byId(tree, 'record-exit-time')).toBeDefined();
+    expect(text(byId(tree, FIXED_ENTRIES_ID) as El)).toBe('エントリー（2 つ）');
+    const rows = all(tree, (e) => e.props.class === 'record__fixedrow').map(text);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('1 つ目');
+    expect(rows[0]).toContain('イン 100');
+    expect(rows[1]).toContain('イン 102');
+    expect(all(tree, (e) => e.type === 'ul' && e.props.class === 'record__fixedlist')).toHaveLength(
+      1,
+    );
+    // 並びは L / S → エントリーの一覧 → 決済 | 決済の時刻（同じ 2 列の段。デザインレビュー 3）
+    const order = all(tree, (e) =>
+      ['record-side', FIXED_ENTRIES_ID, 'record-exit', 'record-exit-time'].includes(
+        String(e.props.id ?? ''),
+      ),
+    ).map((e) => e.props.id);
+    expect(order.filter((id, i) => order.indexOf(id) === i)).toEqual([
+      'record-side',
+      FIXED_ENTRIES_ID,
+      'record-exit',
+      'record-exit-time',
+    ]);
+    const pair = all(tree, (e) => String(e.props.class ?? '').includes('record__pair--exit'));
+    expect(pair).toHaveLength(1);
+    expect(byId((pair[0] as El).children, 'record-exit')).toBeDefined();
+    expect(byId((pair[0] as El).children, 'record-exit-time')).toBeDefined();
+    // 見出しの右に直せない理由の添え
+    expect(text(tree)).toContain(FIXED_ENTRIES_NOTE);
+  });
+
+  it('LC がエントリーの逆側なら、LC の欄の赤の 1 行がそのエントリーを名指す', async () => {
+    const { c } = await open(MULTI);
+    c.update({ type: 'fill', values: { lc: '101', lcMove: 'none', timeframeChange: 'none' } });
+    const want = 'ロングの LC は 1 つ目のイン 100 より下にしてください';
+    expect(c.getState().read.errors.lc).toBe(want);
+    const tree = view(c.getState(), { attempted: true });
+    expect(text(tree)).toContain(want);
+    // 誤りの間は LC の行の下の添えを出さない（いま決める 1 行を 1 つに。デザインレビュー 2）
+    expect(byId(tree, LC_LATE_ID)).toBeUndefined();
+    c.update({ type: 'fill', values: { lc: '99' } });
+    expect(byId(view(c.getState(), { attempted: true }), LC_LATE_ID)).toBeDefined();
+  });
+
+  it('保存の後の判定のカードの添えは「イン 100 / 102 → 決済 103 · 数量 200」', async () => {
+    const { c } = await open(MULTI);
+    c.update({ type: 'fill', values: { lc: '99', lcMove: 'none', timeframeChange: 'none' } });
+    await c.save();
+    expect(c.getState().phase).toBe('saved');
+    const tree = view(c.getState());
+    expect(text(tree)).toContain('イン 100 / 102 → 決済 103 · 数量 200');
   });
 });

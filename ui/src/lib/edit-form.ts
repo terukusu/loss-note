@@ -35,7 +35,7 @@ import {
   isPendingReview,
   lacksUnderlyingPrice,
 } from '../../../core/record';
-import type { Timeframe } from '../../../core/trade';
+import type { Entry, Timeframe } from '../../../core/trade';
 import { badgeModel } from './badge';
 import { CHART_SLOTS, CHART_TIMEFRAME_FIELD, type ChartSlot } from './charts';
 import { toLocalInput } from './datetime';
@@ -167,6 +167,7 @@ export function editContext(
   accounts: readonly AccountRecord[] = [],
   charts?: { readonly entry: boolean; readonly exit: boolean },
 ): DraftContext {
+  const fixed = fixedEntriesFrom(t.record);
   return {
     instruments,
     accounts,
@@ -182,7 +183,23 @@ export function editContext(
     },
     // 原資産の価格の無い振り返り待ち（#377・C108）: 答えの画面の欄の名前を詳細と同じ「イン（原資産）」「決済（原資産）」に
     ...(lacksUnderlyingPrice(t.record) ? { underlyingAsk: true } : {}),
+    // エントリーが 2 つ以上（足なし）の取引（#378・C106）: 保存済みのエントリーで読む（イン・数量・時刻を下書きの欄から読まない）
+    ...(fixed === undefined ? {} : { entries: fixed }),
   };
+}
+
+/**
+ * 読みの文脈に渡す保存済みのエントリー（#378）: エントリーが 2 つ以上で足の無い取引だけ（足を持つ取引のエントリーは 1 つ = 原資産）。
+ * 足の無い振り返り待ちのエントリーは価格を持つ（API の facts_required）
+ */
+export function fixedEntriesFrom(r: StoredRecord): readonly Entry[] | undefined {
+  if (r.legs !== undefined || r.entries.length < 2) return undefined;
+  if (!r.entries.every((e) => typeof e.price === 'number')) return undefined;
+  return r.entries.map((e) => ({
+    price: e.price as number,
+    quantity: e.quantity,
+    ...(e.time === undefined ? {} : { time: e.time }),
+  }));
 }
 
 export interface OrphanTimeframe {
@@ -282,17 +299,21 @@ function mergeRecord(
     lcDecidedBeforeEntry: answers.lcDecidedBeforeEntry,
     lcMove: answers.lcMove,
     timeframeChange: body.timeframeChange,
-    entries: [
-      {
-        price: be.price,
-        quantity: be.quantity,
-        ...(keepEntryTime
-          ? { time: e0.time as number }
-          : be.time === undefined
-            ? {}
-            : { time: be.time }),
-      },
-    ],
+    // エントリーが 2 つ以上の取引（#378）: 保存済みのエントリーのまま（数・価格・数量・時刻。答えの画面では直せない）
+    entries:
+      original.entries.length >= 2
+        ? (original.entries as TradeRecord['entries'])
+        : [
+            {
+              price: be.price,
+              quantity: be.quantity,
+              ...(keepEntryTime
+                ? { time: e0.time as number }
+                : be.time === undefined
+                  ? {}
+                  : { time: be.time }),
+            },
+          ],
     exit: {
       ...pick(original.exit, KEPT_EXIT_KEYS),
       time: keepExitTime ? original.exit.time : body.exit.time,

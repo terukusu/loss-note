@@ -143,6 +143,15 @@
   flex: none;
 }
 
+/* 2 行目の「エントリー 2」の小さな札（#378 のデザインレビュー 1。エントリーが 2 つ以上の振り返り待ち）。押せない中立の札で、
+   向きの後に置く。中で折らない */
+.rsum__count {
+  display: inline-block;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  vertical-align: 0.1em;
+}
+
 /* 明細の行の状態の 1 行（読み取り中… / 完了の文 / キャンセル。#166 R1）: 名前の上。［編集］・［キャンセル］ は 2 行の高さの
    真ん中に置く（行を 1 つ足さずに、名前の行と重ねる）。長い文（件数 + 入力が必要な欄）は折り返す（省略記号で切らない。AC-7） */
 .rsum__status {
@@ -596,9 +605,14 @@
   gap: var(--sp-1);
 }
 
+/* LC の欄の誤りは欄のすぐ下（誤りの間は「入る前に」の添えを出さない。#378 のデザインレビュー 2）。語の途中で折らず、空白の所で
+   折る（入らない長い語だけどこでも） */
 .record__lc .lcrow > .field > .field__error {
-  grid-row: 4;
+  grid-row: 3;
   grid-column: 1 / -1;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .record--one .record__lc .field {
@@ -1310,4 +1324,89 @@
 /* 答えられない件（taken・削除）の空の状態は、上の帯から離す */
 .answer__blocked .empty {
   margin-top: var(--sp-4);
+}
+
+/* 答えの画面の取引の欄のシートの読むだけのエントリーの一覧（#378。エントリーが 2 つ以上の振り返り待ち）。入力の欄に見えない形
+   （枠線なし・押せない。面はシートから 1 段ずらした地。デザインレビュー 4）で、エントリーごとに 1 行。列（番号・イン・数量・時刻）は格子で
+   そろえ（行は subgrid）、一覧の幅が足りないときだけ塊ごとに折る（360px でも切らない） */
+.record__fixed {
+  container: fixed / inline-size;
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-radius: var(--radius-sm);
+  /* シートの面（s2）から 1 段ずらした地（入力の欄の枠線は付けない = 押せない） */
+  background: var(--s3);
+}
+
+.record__fixedhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px var(--sp-2);
+}
+
+.record__fixedhead > .field__label {
+  margin: 0;
+}
+
+.record__fixednote {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.record__fixedlist {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record__fixedrow {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-3);
+  row-gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+
+.record__fixedpart:empty {
+  display: none;
+}
+
+@container fixed (min-width: 300px) {
+  .record__fixedlist {
+    grid-template-columns: auto auto auto 1fr;
+    column-gap: var(--sp-3);
+  }
+
+  .record__fixedrow {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+
+  .record__fixedpart:empty {
+    display: inline;
+  }
+}
+
+.record__fixedname {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.record__fixedpart {
+  white-space: nowrap;
+}
+
+/* 決済 | 決済の時刻（#378 のデザインレビュー 3。保存済みのエントリーの取引の欄のシート）: 欄の高さが違うので入力の段をそろえる */
+.record__pair--exit {
+  align-items: end;
 }

@@ -128,7 +128,7 @@ export function SummaryCard(p: SummaryCardProps) {
         </div>
         {/* 見える 2 行は記号つき。読み上げは記号の無い文（#164 のレビュー N4） */}
         <p class="rsum__l2" aria-hidden="true">
-          <Parts parts={sum.line2Parts} />
+          <Parts parts={sum.line2Parts} mark={sum.line2Mark} />
         </p>
         <p class="rsum__l3" aria-hidden="true">
           <Parts parts={sum.line3Parts} pnl={sum.line4Parts ? undefined : sum.pnl} />
@@ -171,9 +171,12 @@ export function SummaryCard(p: SummaryCardProps) {
 function Parts({
   parts,
   pnl,
+  mark,
 }: {
   readonly parts: readonly string[];
   readonly pnl?: string | undefined;
+  /** at 番目の塊の前に置く小さな札（#378 の「エントリー 2」） */
+  readonly mark?: { readonly text: string; readonly at: number } | undefined;
 }) {
   // 損益の数を持つ塊（記録する画面の 3 行目は最後の塊の末尾、編集の 4 行目は先頭の塊の「 ·」の前。#282）
   const at = pnl === undefined ? -1 : parts.findIndex((t) => t.includes(pnl));
@@ -182,6 +185,11 @@ function Parts({
       {parts.map((t, i) => (
         <Fragment key={i}>
           {i > 0 ? ' ' : null}
+          {mark !== undefined && mark.at === i ? (
+            <>
+              <span class="field__mark rsum__count">{mark.text}</span>{' '}
+            </>
+          ) : null}
           {pnl !== undefined && i === at ? (
             <span class="rsum__part">
               {t.slice(0, t.lastIndexOf(pnl))}

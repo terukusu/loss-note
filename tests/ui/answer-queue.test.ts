@@ -134,15 +134,35 @@ describe('AC-2: 開く順（例 F1〜F4）', () => {
     const start = firstOf(sortQueue([P2e, P4]), NONE);
     expect(walk(start as string, [P2e, P4])).toEqual(['p4', 'p2']);
   });
-  it('エントリーが複数の件は次の件から外す（ループしない）・ホームの N には数える', () => {
-    const M = item('m1', P2.exitTime - H, null, 2);
-    const items = sortQueue([M, P2, P1]);
+});
+
+describe('#378 AC-5: エントリーの数で分けない（例 F1〜F3）', () => {
+  // 列は決済の古い順: P（エントリー 2）・Q（1）・R（3）
+  const P = item('p', T_1201_15, null, 2);
+  const Q = item('q', T_1201_15 + H, null, 1);
+  const R = item('r', T_1201_15 + 2 * H, null, 3);
+  it('F1: ホームの行 → P（エントリー 2）が開き、進み具合は「1 / 3 件」', () => {
+    const items = sortQueue([R, Q, P]);
     expect(pendingCount(items, NONE, false).n).toBe(3);
-    expect(firstOf(items, NONE)).toBe('p2');
-    expect(nextOf(items, { hidden: NONE, current: 'p2' })).toBe('p1');
-    expect(remainingOf(items, { hidden: NONE, current: 'p2' })).toBe(1);
-    // 全部が複数なら最古（理由の画面）
-    expect(firstOf([M], NONE)).toBe('m1');
+    expect(firstOf(items, NONE)).toBe('p');
+    expect(progressText(0, items.length)).toBe('1 / 3 件');
+  });
+  it('F2: P を保存した後は「次へ（残り 2 件）」で、次は Q', () => {
+    const left = [Q, R];
+    expect(remainingOf(left, { hidden: NONE, current: 'p' })).toBe(2);
+    expect(nextLabel(remainingOf(left, { hidden: NONE, current: 'p' }))).toBe('次へ（残り 2 件）');
+    expect(nextOf(left, { hidden: NONE, current: 'p' })).toBe('q');
+  });
+  it('F3: Q だけ残る（R は削除済み）→ Q を保存した後は「完了」', () => {
+    expect(remainingOf([], { hidden: NONE, current: 'q' })).toBe(0);
+    expect(nextLabel(0)).toBe('完了');
+    expect(nextOf([], { hidden: NONE, current: 'q' })).toBeNull();
+  });
+  it('エントリーが 2 つ以上の件も次の件・残りに数える（消した件は除く）', () => {
+    const items = sortQueue([P, Q, R]);
+    expect(nextOf(items, { hidden: NONE, current: 'q' })).toBe('p');
+    expect(nextOf(items, { hidden: new Set(['p']), current: 'q' })).toBe('r');
+    expect(remainingOf(items, { hidden: new Set(['r']), current: 'p' })).toBe(1);
   });
 });
 

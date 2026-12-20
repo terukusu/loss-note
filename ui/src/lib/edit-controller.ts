@@ -176,9 +176,6 @@ export const EDIT_NETWORK_FAILED =
 export const ANSWER_TAKEN = 'この取引はほかの画面で答えが入りました。';
 /** 答えを入れる形で、保存しようとした取引が消えていた */
 export const ANSWER_DELETED = 'この取引は削除されています。';
-/** 答えを入れる形で、エントリーが複数の振り返り待ち（下書きで表せない。編集の EDIT_BLOCKED と同じ理由） */
-export const ANSWER_MULTI =
-  'エントリーが複数の取引は、まだ答えを入れられません。削除して、もう一度記録することはできます。';
 /** 埋める PUT の前提のクエリ（#370。API の routes.py の EXPECT_PENDING） */
 export const EXPECT_PENDING_QUERY = '?expect=pending';
 
@@ -586,13 +583,11 @@ export function createEditController(deps: {
       if (my !== gen || disposed) return;
       const accounts = sortAccounts(acc.items);
       // 直せない取引・振り返り待ち（#363）は下書きを作らず、保存を送らない。答えを入れる形（#370）は振り返り待ちでない取引
-      // （ほかの画面で答えが入った）・エントリーが複数の取引を開かない
+      // （ほかの画面で答えが入った）を開かない。エントリーが 2 つ以上の振り返り待ちも開く（保存済みのエントリーで読む。#378）
       const block = answerMode
         ? !isPendingReview(trade.record)
           ? ANSWER_TAKEN
-          : trade.record.entries.length > 1
-            ? ANSWER_MULTI
-            : null
+          : null
         : editBlock(trade);
       if (block !== null || (!answerMode && !isAnswered(trade))) {
         set({

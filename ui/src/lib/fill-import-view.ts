@@ -2,15 +2,17 @@
 // - 取り込まないものは理由ごとの件数（黙って捨てない）。行の単位: 取引に組んだもの = 件、組めなかった行 = 行
 // - 読めなかったファイル（#392 から入力は約定の履歴の CSV、#391 から決済済み取引の PDF も）は理由ごとの件数と、何番目か
 // - 取り込む取引の 1 行: 銘柄 · L / S（エントリーが 2 つ以上なら札「エントリー N」）・決済の時刻（日本時間）・イン → 決済 ·
-//   数量・損益（口座の通貨）
+//   数量・損益（口座の通貨）。日付だけの取引（株の約定履歴。#393・C115）は時・分を出さず日付「11/02 → 11/05」・「決済 11/05」
 // - オプションのポジションの 1 行（#377 の R7）: 銘柄（1 行で省略）・エントリーの時刻 → 決済の時点（満期は日付だけ）· 足 N 本 ›・
 //   損益。向きと原資産の価格は出さない。足の一覧は下のシート（題の下にどのポジションか・足ごとに建てた / 決済した時刻と価格・
 //   2 本目からの ［分ける］（その足だけを別のポジションにする）と、同じ銘柄の次のポジションを ［次のポジションをここに入れる］。
 //   分けた・入れた後は知らせの 1 行と ［元に戻す］）
 // - 追加する銘柄（#390・C111）: 設定のカードの行「追加する銘柄 N ›」（乗数待ち・誤りの札）と下のシート（1 銘柄 1 塊 = 名前・
 //   当てた値・乗数 | 価格の通貨の欄）。乗数待ちのオプションのポジションの行は押せず「乗数を入力すると取り込めます」
+import { jstDayOf } from '../../../core/date-only';
 import type { AccountRecord } from '../../../core/record';
 import { LONG_NAME_WIDTH, nameWidth } from './accounts';
+import { padDay, shortDay } from './date-only-view';
 import type { FileReadFailure } from './fill-csv';
 import type { AnyCandidate, CandidateView, ImportModel, SkipItem, SkipKind } from './fill-import';
 import { importList, isAwaiting } from './fill-import';
@@ -29,6 +31,7 @@ import { LEG_SIDE_LABEL } from './legs-form';
 import type { DraftField } from './record-form';
 import type { SheetDismiss } from './sheet';
 import { jstText } from './statement-tz';
+import { monthTitle } from './trade-list';
 
 export const IMPORT_TITLE = '約定の履歴から取り込む';
 /** 記録する画面の 1 段目の入口（#364） */
@@ -54,7 +57,7 @@ export const IMPORT_PICK = {
 
 /** 選ぶ画面の「i」の中身（CSV と PDF の扱いと組み方。#392・#391） */
 export const IMPORT_PICK_INFO =
-  'ファイルはこの端末の中で読み、送りません。1 回に 30 ファイルまで選べ、CSV と PDF を混ぜても選べます。約定の履歴の CSV は、決済の行に書かれた建玉（新規建日・新規建単価）の新規の約定に当てて取引に組み、1 つの決済の約定が建玉ごとに分かれた行は 1 件にまとめます。決済済み取引の PDF は 1 行を 1 件の取引にし、GMT の日時を日本時間に直します。パスワード付きの PDF はパスワードを聞き、その回の読みにだけ使います（保存・送信しません）。取り込んだ取引は振り返り待ちで保存し、LC・一言・2 つのタップは後から 1 件ずつ入れます。';
+  'ファイルはこの端末の中で読み、送りません。1 回に 30 ファイルまで選べ、CSV と PDF を混ぜても選べます。約定の履歴の CSV は、決済の行に書かれた建玉（新規建日・新規建単価）の新規の約定に当てて取引に組み、1 つの決済の約定が建玉ごとに分かれた行は 1 件にまとめます。決済済み取引の PDF は 1 行を 1 件の取引にし、GMT の日時を日本時間に直します。パスワード付きの PDF はパスワードを聞き、その回の読みにだけ使います（保存・送信しません）。株の約定履歴の CSV は時刻が無いので日付だけで取り込み、時刻は答えの画面で後から入れられます。投資信託の行は読みません。取り込んだ取引は振り返り待ちで保存し、LC・一言・2 つのタップは後から 1 件ずつ入れます。';
 
 /** パスワード付きの PDF を読む前に聞くシート（#391 の R2） */
 export const IMPORT_PASSWORD = {
@@ -264,17 +267,33 @@ export function candidateLines(v: CandidateView): {
   readonly dated: string;
 } {
   const prices = `${v.entries.map((e) => formatPrice(e.price)).join(' / ')} → ${formatPrice(v.exit.price)} · 数量 ${formatQuantity(v.quantity)}`;
-  const time = `決済 ${shortJst(v.exit.time)}`;
-  const first = v.entries[0]?.time ?? v.exit.time;
+  const e0 = v.entries[0];
+  // 日付だけの取引（#393）: 時・分を出さず、保存した日本時間の日付を出す。行の頭は月の束の中なので短い「11/5」で、
+  // エントリーと決済が同じ日なら日付 1 つ（「11/10」。#393 の PR-B のデザインレビュー 2・3）。束の外の文は「11/05」
+  const dated = v.exit.dateOnly === true || v.entries.some((e) => e.day !== undefined);
+  const exitText = v.exit.dateOnly === true ? padDay(jstDayOf(v.exit.time)) : shortJst(v.exit.time);
+  const headOf = (day: string | undefined, time: number) =>
+    day !== undefined ? shortDay(day) : shortJst(time);
+  const exitHead = headOf(
+    v.exit.dateOnly === true ? jstDayOf(v.exit.time) : undefined,
+    v.exit.time,
+  );
+  const entryHead = e0 === undefined ? exitHead : headOf(e0.day, e0.time as number);
+  const clock = dated
+    ? entryHead === exitHead
+      ? exitHead
+      : `${entryHead} → ${exitHead}`
+    : clockSpan(e0?.time ?? v.exit.time, v.exit.time);
+  const time = `決済 ${exitText}`;
   return {
-    clock: clockSpan(first, v.exit.time),
+    clock,
     head: `${v.name} · ${v.side}`,
     entries: v.entryCount >= 2 ? `エントリー ${v.entryCount}` : null,
     time,
     prices,
     sub: prices,
-    dated: `${shortJst(v.exit.time)} · ${prices}`,
-    label: `${v.name} ${v.side} ${shortJst(v.exit.time)} 決済を取り込む`,
+    dated: `${exitText} · ${prices}`,
+    label: `${v.name} ${v.side} ${exitText} 決済を取り込む`,
     detail: [
       v.entryCount >= 2 ? `エントリー ${v.entryCount}` : null,
       prices,
@@ -454,10 +473,44 @@ export function additionHints(
   accountCurrency: string,
 ): { readonly multiplier: string | null; readonly priceCurrency: string } {
   const option = a.create.productForm === 'option';
+  // 株の約定履歴の足す銘柄は当てた既定（#393・C117）
+  const d = a.create.defaults;
   return {
-    multiplier: option ? (r.awaiting ? ADDITION_REQUIRED : null) : '空なら 1',
-    priceCurrency: `空なら ${option ? accountCurrency : '未設定'}`,
+    multiplier: option
+      ? r.awaiting
+        ? ADDITION_REQUIRED
+        : null
+      : `空なら ${d === undefined ? '1' : formatPlain(d.multiplier)}`,
+    priceCurrency: `空なら ${option ? accountCurrency : (d?.priceCurrency ?? '未設定')}`,
   };
+}
+
+/**
+ * 追加する銘柄の欄の置き文字（空のまま使う既定値を見せる。値の代わりにしない = 欄の下の添えは残す。#393 の PR-B のデザインレビュー 4）。
+ * 乗数: オプションでなければ既定の乗数（株 = 1・ほか = 1）。価格の通貨: 既定のある銘柄（株 = JPY）だけ。無ければ null
+ */
+export function additionPlaceholders(a: Pick<InstrumentAddition, 'create'>): {
+  readonly multiplier: string | null;
+  readonly priceCurrency: string | null;
+} {
+  if (a.create.productForm === 'option') return { multiplier: null, priceCurrency: null };
+  const d = a.create.defaults;
+  return {
+    multiplier: d === undefined ? '1' : formatPlain(d.multiplier),
+    priceCurrency: d?.priceCurrency ?? null,
+  };
+}
+
+/**
+ * 追加する銘柄の行の添え（入れなくてよいとき = 誤りも乗数待ちも無いとき、足す銘柄の名前を 2 つまで +「ほか N」と
+ * 「そのまま追加」。札の色は付けない = 乗数待ちの札と分ける。#393 の PR-B のデザインレビュー 5）
+ */
+export function additionsRowNote(s: AdditionsStatus): string | null {
+  if (s.errors > 0 || s.waiting > 0 || s.readings.length === 0) return null;
+  const names = s.readings.map((r) => r.addition.name);
+  const head = names.slice(0, 2).join('・');
+  const rest = names.length > 2 ? ` ほか ${names.length - 2}` : '';
+  return `${head}${rest} · そのまま追加`;
 }
 
 /** 乗数待ちの銘柄の札（名前の横） */
@@ -479,7 +532,7 @@ export function currencyChoices(
 
 /** 追加する銘柄のシートの「i」の中身 */
 export const ADDITIONS_INFO =
-  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数・価格の通貨が空のままなら乗数 1・価格の通貨 未設定で追加し、明細の損益の無い取引の損益と 1R は、価格の通貨を入力するまで表示されません。オプションは乗数を入力するまで取り込めません。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
+  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数・価格の通貨が空のままなら乗数 1・価格の通貨 未設定（株の約定履歴の銘柄は JPY）で追加し、明細の損益の無い取引の損益と 1R は、価格の通貨を入力するまで表示されません。オプションは乗数を入力するまで取り込めません。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
 
 /** 追加する銘柄の様子（行の札・主のボタンの押せない理由） */
 export interface AdditionsStatus {
@@ -626,7 +679,7 @@ export function confirmSummary(
 export interface ImportDay {
   /** 「2026-12-01」 */
   readonly key: string;
-  /** 「12/01（火）」 */
+  /** 「12/01（火）」。日付だけの取引の月の束は「2026年11月」 */
   readonly title: string;
   /** 「13 件」 */
   readonly summary: string;
@@ -642,23 +695,42 @@ export function exitOfCandidate(c: AnyCandidate): number {
   return c.kind === 'position' ? c.view.exit : c.view.exit.time;
 }
 
-/** 一覧（決済の古い順）を決済の日の束に分ける（並びはそのまま。同じ日が離れていれば別の束にしない = 並びが日の順なので起きない） */
+/** 日付だけの取引の候補か（月で束ねる。#393 の PR-B のデザインレビュー 1） */
+function isDateOnlyCandidate(c: AnyCandidate): boolean {
+  return c.kind !== 'position' && c.view.exit.dateOnly === true;
+}
+
+/**
+ * 一覧（決済の古い順）を決済の日の束に分ける（並びはそのまま。同じ日が離れていれば別の束にしない = 並びが日の順なので起きない）。
+ * 日付だけの取引（株。持ち越しが多く 1 日 1 件になりやすい）は決済の日本時間の月で束ね、見出しは取引のタブの月の区切りと同じ
+ * 「2026年11月」（#393 の PR-B のデザインレビュー 1）。時刻のある取引と並びで交互になれば同じ月でも別の束（鍵に番号を足す）
+ */
 export function importDays(list: readonly AnyCandidate[]): ImportDay[] {
-  const days: { key: string; title: string; items: AnyCandidate[] }[] = [];
+  const days: { key: string; base: string; title: string; items: AnyCandidate[] }[] = [];
+  const used = new Map<string, number>();
   for (const c of list) {
     const local = exitOfCandidate(c) + JST_OFFSET_MS;
     const d = new Date(Math.floor(local / DAY_MS) * DAY_MS);
-    const key = d.toISOString().slice(0, 10);
+    const iso = d.toISOString().slice(0, 10);
+    const month = isDateOnlyCandidate(c);
+    const base = month ? `m-${iso.slice(0, 7)}` : iso;
     const last = days[days.length - 1];
-    if (last && last.key === key) last.items.push(c);
-    else
-      days.push({
-        key,
-        title: `${key.slice(5, 7)}/${key.slice(8, 10)}（${WEEKDAY[d.getUTCDay()]}）`,
-        items: [c],
-      });
+    if (last && last.base === base) {
+      last.items.push(c);
+      continue;
+    }
+    const n = (used.get(base) ?? 0) + 1;
+    used.set(base, n);
+    days.push({
+      key: n === 1 ? base : `${base}-${n}`,
+      base,
+      title: month
+        ? monthTitle(iso.slice(0, 7))
+        : `${iso.slice(5, 7)}/${iso.slice(8, 10)}（${WEEKDAY[d.getUTCDay()]}）`,
+      items: [c],
+    });
   }
-  return days.map((d) => ({ ...d, summary: `${d.items.length} 件` }));
+  return days.map(({ base: _b, ...d }) => ({ ...d, summary: `${d.items.length} 件` }));
 }
 
 /**

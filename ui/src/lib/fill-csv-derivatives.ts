@@ -105,7 +105,8 @@ function hasBadChar(s: string): boolean {
   return false;
 }
 
-function nameOf(v: string | undefined): string | null {
+/** 銘柄の名前のセル（空・「--」・40 字超・使えない文字は null。株の約定履歴の形と共有。#393） */
+export function nameOf(v: string | undefined): string | null {
   const s = (v ?? '').trim();
   if (s === '' || s === '--' || [...s].length > NAME_MAX || hasBadChar(s)) return null;
   return s;

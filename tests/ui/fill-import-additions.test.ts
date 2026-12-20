@@ -181,3 +181,61 @@ describe('仮の銘柄', () => {
     expect(addableName('先物Z', 'Z'.repeat(41))).toBe(false);
   });
 });
+
+describe('株の約定履歴の既定（defaults。#393・C117）', () => {
+  const STOCK: InstrumentAddition = {
+    id: 'new:架空株x',
+    name: '架空株X',
+    create: {
+      underlying: '9999',
+      underlyingKind: 'stock',
+      productForm: 'spotCfd',
+      defaults: { multiplier: 1, priceCurrency: 'JPY' },
+    },
+    sendCreate: true,
+    candidates: ['fill-0-1'],
+  };
+  it('空の欄は既定（乗数 1・JPY）・待たない・本文に入れる', () => {
+    const r = readAddition(STOCK, t('', ''), 'USD');
+    expect(r).toEqual({
+      multiplier: 1,
+      priceCurrency: 'JPY',
+      errors: {},
+      awaiting: false,
+      ready: true,
+    });
+    expect(additionBody(STOCK, r)).toEqual({
+      name: '架空株X',
+      underlying: '9999',
+      underlyingKind: 'stock',
+      productForm: 'spotCfd',
+      multiplier: 1,
+      priceCurrency: 'JPY',
+    });
+  });
+  it('価格の通貨だけ入れても誤りにしない・入れた値が既定より先', () => {
+    expect(readAddition(STOCK, t('', 'usd'), 'JPY')).toMatchObject({
+      multiplier: 1,
+      priceCurrency: 'USD',
+      errors: {},
+      ready: true,
+    });
+    expect(readAddition(STOCK, t('100', ''), 'JPY')).toMatchObject({
+      multiplier: 100,
+      priceCurrency: 'JPY',
+    });
+  });
+  it('仮の銘柄も既定で組む（足した後に組み直しても本文が変わらない）', () => {
+    const i = pendingInstrumentOf(STOCK.name, STOCK.create, undefined, 'USD');
+    expect([i.multiplier, i.priceCurrency, i.underlyingKind, i.productForm]).toEqual([
+      1,
+      'JPY',
+      'stock',
+      'spotCfd',
+    ]);
+    expect(
+      pendingInstrumentOf(STOCK.name, STOCK.create, { multiplier: 100, priceCurrency: null }, 'USD')
+        .multiplier,
+    ).toBe(100);
+  });
+});

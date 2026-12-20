@@ -12,6 +12,11 @@
 //   （並びの順 = 古い順。決済の分より後の新規はまだ列に無い）だけから当てる。足りなければ行ごと orphans（新規は減らさない）。
 //   新規建日・新規建単価のどちらかが読めなければ orphans。エントリーの手数料 = 新規建手数料 × 当てた数量 ÷ 決済の数量
 //   （その決済の最後のエントリーは残りの額。新規建手数料が読めなければ null）。lot の無い決済は FIFO のまま
+// - 移す（Issue #393・C117 の現引）: action = move の行は、鍵の列（移す元）から FIFO と同じ取り方で数量を外し、外した分を移す先の
+//   列（to。向きは同じ）の後ろに新規として積む（ref・価格・日・分は元の新規のまま・数量 = 外した分・手数料 = 元の新規の割り振りの分 +
+//   移す行の手数料 × 外した分 ÷ 移す行の数量（移す行の最後の当ては残りの額）。どちらかが読めなければ null）。取引にしない。外す
+//   数量が足りなければ行ごと orphans（何も移さない）。並びの 2 つ目は 新規 0 / 移す 1 / 決済 2（同じ分は新規 → 移す → 決済。移す
+//   先の列から見れば移すは新規なので新規の側に寄せ、同じ分の決済より先に数える）。移した新規の残りは held に別の 1 件で入る
 // - 重なりの除き方（dedupeFills）: 鍵ごとの行の数 = 画像ごとの数の最大（違う画像の同じ行は 1 行・同じ画像の 2 行は 2 行）
 // 時刻・乱数・DOM・通信を持たない。
 import { TOL } from './numeric';
@@ -23,7 +28,10 @@ export interface Fill {
   readonly ref: number;
   /** 組む鍵（銘柄） */
   readonly key: string;
-  readonly action: 'open' | 'close';
+  /** move = 鍵の列から to の列へ建玉を移す（現引。#393） */
+  readonly action: 'open' | 'close' | 'move';
+  /** 移す先の列の鍵（move の行だけ） */
+  readonly to?: string;
   /** 建玉の向き（新規買 = L・新規売 = S・決済売 = L・決済買 = S） */
   readonly side: Side;
   /** 約定の時刻（epoch の分 = ms / 60000 の切り捨て） */
@@ -85,7 +93,7 @@ const tolOf = (q: number) => TOL * Math.max(1, Math.abs(q));
 
 const sortKey = (f: Fill): readonly number[] => [
   f.minute,
-  f.action === 'open' ? 0 : 1,
+  f.action === 'open' ? 0 : f.action === 'move' ? 1 : 2,
   f.order[0],
   f.order[1],
 ];
@@ -137,23 +145,16 @@ export function matchFills(fills: readonly Fill[]): MatchResult {
       orphans.push(f);
       continue;
     }
-    let need = f.quantity;
-    const entries: MatchedEntry[] = [];
-    while (need > tolOf(f.quantity) && q.length > 0) {
-      const o = q[0] as Open;
-      const take = Math.min(o.remaining, need);
-      const left = round15(o.remaining - take);
-      const last = left <= tolOf(o.fill.quantity);
-      let fee: number | null = null;
-      if (o.fill.fee !== null) {
-        fee = last ? o.fill.fee - o.allocated : (o.fill.fee * take) / o.fill.quantity;
-        o.allocated += fee;
-      }
-      entries.push({ ref: o.fill.ref, quantity: take, fee });
-      o.remaining = last ? 0 : left;
-      if (last) q.shift();
-      need = round15(need - take);
+    const taken = takeFifo(q, f.quantity);
+    if (f.action === 'move') {
+      moveTo(f, taken, queues, opens);
+      continue;
     }
+    const entries: MatchedEntry[] = taken.map((t) => ({
+      ref: t.open.fill.ref,
+      quantity: t.quantity,
+      fee: t.fee,
+    }));
     // 読めない手数料（null）が 1 つでもあれば取引の手数料は null（読めた分だけの和で少なく保存しない。#364 のレビュー N4）
     const parts = [f.fee, ...entries.map((e) => e.fee)];
     const fees = parts.some((x) => x === null) ? [] : (parts as number[]);
@@ -176,6 +177,68 @@ export function matchFills(fills: readonly Fill[]): MatchResult {
       .map((o) => ({ ref: o.fill.ref, remaining: o.remaining })),
     orphans: orphans.map((f) => f.ref),
   };
+}
+
+/** 列の先頭（古い順）から数量を外す（呼ぶ側が足りることを確かめてある）。外した新規ごとの数量と割り振った手数料 */
+function takeFifo(
+  q: Open[],
+  quantity: number,
+): { readonly open: Open; readonly quantity: number; readonly fee: number | null }[] {
+  let need = quantity;
+  const out: { open: Open; quantity: number; fee: number | null }[] = [];
+  while (need > tolOf(quantity) && q.length > 0) {
+    const o = q[0] as Open;
+    const take = Math.min(o.remaining, need);
+    const left = round15(o.remaining - take);
+    const last = left <= tolOf(o.fill.quantity);
+    let fee: number | null = null;
+    if (o.fill.fee !== null) {
+      fee = last ? o.fill.fee - o.allocated : (o.fill.fee * take) / o.fill.quantity;
+      o.allocated += fee;
+    }
+    out.push({ open: o, quantity: take, fee });
+    o.remaining = last ? 0 : left;
+    if (last) q.shift();
+    need = round15(need - take);
+  }
+  return out;
+}
+
+/**
+ * 移す行（#393）: 外した新規ごとに、移す先の列の後ろへ新規を積む（ref・価格・日・分は元のまま・数量 = 外した分・手数料 = 元の
+ * 新規の割り振りの分 + 移す行の手数料の割り振りの分。移す行の最後の当ては残りの額）
+ */
+function moveTo(
+  f: Fill,
+  taken: readonly { readonly open: Open; readonly quantity: number; readonly fee: number | null }[],
+  queues: Map<string, Open[]>,
+  opens: Open[],
+): void {
+  const dk = `${f.side}\u0000${f.to ?? f.key}`;
+  let dest = queues.get(dk);
+  if (!dest) {
+    dest = [];
+    queues.set(dk, dest);
+  }
+  let moveLeft = f.fee;
+  taken.forEach((t, i) => {
+    let moveFee: number | null = null;
+    if (f.fee !== null && moveLeft !== null) {
+      moveFee = i === taken.length - 1 ? moveLeft : (f.fee * t.quantity) / f.quantity;
+      moveLeft -= moveFee;
+    }
+    const src = t.open.fill;
+    const fill: Fill = {
+      ...src,
+      key: f.to ?? f.key,
+      action: 'open',
+      quantity: t.quantity,
+      fee: t.fee === null || moveFee === null ? null : t.fee + moveFee,
+    };
+    const o: Open = { fill, remaining: t.quantity, allocated: 0 };
+    (dest as Open[]).push(o);
+    opens.push(o);
+  });
 }
 
 /** 価格が誤差の内で等しいか */

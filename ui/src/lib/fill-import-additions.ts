@@ -5,6 +5,8 @@
 // - 乗数・価格の通貨は当てず、取り込む前の 1 回だけ本人が入れる（R4）: 先物・現物・CFD はどちらも任意（空 = C93 の既定 =
 //   乗数 1・価格の通貨 未設定）・価格の通貨だけは誤り。オプションは乗数が必須（入れるまでポジションを取り込む数に入れない）・
 //   価格の通貨の既定は口座の通貨（#118 と同じ）
+// - 株の約定履歴（#393・C117）の足す銘柄は当てた既定（defaults = 乗数 1・価格の通貨 JPY）を持ち、空の欄はその既定で足す
+//   （CSV の形が株・円を決めている。乗数の入力を待たない・価格の通貨だけを入れても誤りにしない）
 import type {
   InstrumentBody,
   InstrumentRecord,
@@ -29,6 +31,8 @@ export interface AdditionCreate {
   readonly underlying?: string;
   readonly underlyingKind: UnderlyingKind;
   readonly productForm: ProductForm;
+  /** 空の欄の既定（株の約定履歴だけ。#393）。無ければ今の既定（乗数 1・価格の通貨 未設定 / オプションは口座の通貨） */
+  readonly defaults?: { readonly multiplier: number; readonly priceCurrency: string };
 }
 
 /** 確認の画面の追加する銘柄 1 つ */
@@ -100,7 +104,14 @@ export function readAddition(
   const c = readCurrency(cText);
   if (c.ok) priceCurrency = c.value;
   else errors.priceCurrency = c.error;
-  if (!option && mText === '' && cText !== '') errors.multiplier = ADDITION_MSG.multiplierRequired;
+  const defaults = a.create.defaults;
+  if (defaults !== undefined) {
+    if (mText === '') multiplier = defaults.multiplier;
+    if (priceCurrency === null && errors.priceCurrency === undefined)
+      priceCurrency = defaults.priceCurrency;
+  }
+  if (!option && mText === '' && cText !== '' && defaults === undefined)
+    errors.multiplier = ADDITION_MSG.multiplierRequired;
   if (option && priceCurrency === null && errors.priceCurrency === undefined)
     priceCurrency = accountCurrency;
   const awaiting = option && mText === '';
@@ -170,8 +181,9 @@ export function pendingInstrumentOf(
     ...(create.underlying === undefined ? {} : { underlying: create.underlying }),
     underlyingKind: create.underlyingKind,
     productForm: create.productForm,
-    priceCurrency: value?.priceCurrency ?? (option ? accountCurrency : null),
-    multiplier: value?.multiplier ?? 1,
+    priceCurrency:
+      value?.priceCurrency ?? create.defaults?.priceCurrency ?? (option ? accountCurrency : null),
+    multiplier: value?.multiplier ?? create.defaults?.multiplier ?? 1,
     quantityStep: 1,
     createdAt: 0,
     updatedAt: 0,

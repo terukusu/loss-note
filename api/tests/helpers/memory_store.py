@@ -16,6 +16,7 @@ StoreUnavailable になる。
 FirestoreStore の order_by("date") と同じ）。
 両建てのまとまり（Issue #266）は ``users[uid]["positionGroups"]``。まとまりとメンバーの取引の書き込みは
 FirestoreStore と同じく、読み・検査を先に済ませてから全部を書く（途中で例外なら何も書かない）。
+足のデータ（Issue #365）は ``users[uid]["bars"][tradeId]``。取引の要約と一緒に書き、取引の削除で一緒に消す。
 """
 
 import copy
@@ -207,6 +208,7 @@ class MemoryStore:
             del trades[trade_id]
             for slot in SLOTS:
                 self._col(uid, "charts").pop(chart_doc_id(trade_id, slot), None)
+            self.users.get(uid, {}).get("bars", {}).pop(trade_id, None)
             return True
 
     def get_trades(self, uid, trade_ids):
@@ -348,6 +350,27 @@ class MemoryStore:
             new = mutate(copy.deepcopy(trades[trade_id]))
             self._chart_write()
             self._col(uid, "charts").pop(key, None)
+            trades[trade_id] = copy.deepcopy(new)
+            return new
+
+    # ── 足のデータ（#365）──
+    def get_bars(self, uid, trade_id):
+        with self._lock:
+            doc = self._col(uid, "trades").get(trade_id)
+            if doc is None or not doc.get("bars"):
+                return None
+            # 読むだけでは空の bars のコレクションを作らない
+            return copy.deepcopy(self.users.get(uid, {}).get("bars", {}).get(trade_id))
+
+    def put_bars(self, uid, trade_id, bars_doc, mutate):
+        with self._lock:
+            trades = self._col(uid, "trades")
+            if trade_id not in trades:
+                return None
+            check_known_version(trades[trade_id])
+            new = mutate(copy.deepcopy(trades[trade_id]))
+            # ここから下は失敗しない（足と取引を一緒に書く = トランザクションと同じ）
+            self._col(uid, "bars")[trade_id] = copy.deepcopy(bars_doc)
             trades[trade_id] = copy.deepcopy(new)
             return new
 

@@ -56,6 +56,13 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 ``PUT`` / ``DELETE /api/notes/{id}``。本文 ``{date, text, tradeIds}``。結ぶ取引は本人の今ある取引だけ（無い・ほかの
 利用者の取引は 404 で何も書かない）。取引の文書は書かない（取引の削除・PUT の経路は変えない）。一覧は日付の新しい順で、
 結ぶ取引のうち今あるものを ``trades`` に一覧の API と同じ形で添える（消えた取引は画面が数える）。
+
+足のデータ（OHLCV。Issue #365・設計書 4.9・C110・ADR-0034）: ``PUT`` / ``GET /api/trades/{id}/bars``。1 取引に足 1 本
+（時間足 1 つ）で、付け直すと置き換わる。本文 ``{timeframe, symbol, source?, bars}``（``schema.validate_bars``。この入口
+だけ本文 2 MiB まで）。足の範囲が取引の最初のエントリーの時刻を含まなければ 400（保存先のトランザクションの中で見る）。
+足の文書 ``users/{uid}/bars/{tradeId}`` と取引の文書の最上位の要約 ``bars``（``record`` の外。版は上げない）を
+1 トランザクションで書き、取引の応答（取引 1 件・一覧・書き出し）は要約があるときだけ ``bars`` を返す。取引の DELETE は
+足の文書も同じトランザクションで消す。足だけを外す入口は無い。判定・R・集計は足を使わない。
 """
 
 from collections.abc import Callable
@@ -67,6 +74,7 @@ from loss_note_api import (
     accounts,
     ai_usage,
     allowlist,
+    bars,
     chart_read,
     charts,
     chat,
@@ -191,6 +199,9 @@ def trade_response(trade_id: str, doc: dict) -> dict:
     # 両建てのまとまりの逆参照（#266）: メンバーの取引だけ。無い取引は今と同じ形
     if doc.get(position_groups.KEY):
         res[position_groups.KEY] = doc[position_groups.KEY]
+    # 足のデータの要約（#365）: 足を付けた取引だけ。無い取引は今と同じ形（KEEP-1）
+    if doc.get(bars.KEY):
+        res[bars.KEY] = doc[bars.KEY]
     return res
 
 
@@ -264,6 +275,18 @@ def read_chart_body() -> tuple[bytes | None, Response | None]:
     if kind is not None:
         return None, invalid([{"field": "chart", "kind": kind}])
     return data, None
+
+
+def read_bars_body() -> tuple[object | None, Response | None]:
+    """足のデータの本文（JSON）。この入口だけ本文の上限を bars.MAX_BODY_BYTES に上げる（ほかの入口は 64 KiB のまま）"""
+    request.max_content_length = bars.MAX_BODY_BYTES
+    try:
+        raw = request.get_data(cache=False)
+        return schema.parse_json_body(raw, request.headers.get("Content-Type"), bars.MAX_BODY_BYTES), None
+    except RequestEntityTooLarge:
+        return None, invalid([{"field": "", "kind": "tooLarge"}])
+    except schema.BodyError as e:
+        return None, invalid([{"field": "", "kind": e.kind}])
 
 
 def with_chart_summary(doc: dict, chart_docs: dict[str, dict]) -> dict:
@@ -637,6 +660,54 @@ def make_blueprint(
         if doc is None:
             return error(404, "not_found")
         return trade_response(trade_id, doc)
+
+    # ── 足のデータ（Issue #365・ADR-0034）──
+    # 経路は /trades/<path:trade_id> より先に当たる。ID の形が違えば保存先に触れずに 404。DELETE …/bars は取引の DELETE
+    # の経路に落ち、ID の形で 404（足だけを外す入口は無い）
+    @bp.put("/trades/<path:trade_id>/bars")
+    def put_bars(trade_id: str):
+        if not valid_id(trade_id):
+            return error(404, "not_found")
+        body, err = read_bars_body()
+        if err:
+            return err
+        value, issues = schema.validate_bars(body)
+        if value is None:
+            return invalid(issues)
+        try:
+            bars_doc = bars.stored_doc(value, clock())
+        except bars.TooLarge:
+            return invalid([{"field": bars.KEY, "kind": "tooLarge"}])
+        summary = bars.summary_of(value)
+
+        def mutate(doc: dict) -> dict:
+            # 取引に合う範囲（R2）は保存済みのエントリーの時刻で見る。外れたら何も書かない
+            range_issues = bars.range_issues(doc["record"], value)
+            if range_issues:
+                raise InvalidRecord(range_issues)
+            # record・snapshot・charts・schemaVersion・心理のタグ・Good / More・逆参照は変えない
+            return {**doc, bars.KEY: summary, "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}
+
+        try:
+            doc = store.put_bars(g.uid, trade_id, bars_doc, mutate)
+        except InvalidRecord as e:
+            return invalid(e.issues)
+        except UnknownSchemaVersion:
+            return unknown_version()
+        if doc is None:
+            return error(404, "not_found")
+        return trade_response(trade_id, doc)
+
+    @bp.get("/trades/<path:trade_id>/bars")
+    def get_bars(trade_id: str):
+        doc = store.get_bars(g.uid, trade_id) if valid_id(trade_id) else None
+        if doc is None:
+            return error(404, "not_found")
+        try:
+            return bars.bars_response(doc)
+        except bars.UnknownBarsVersion:
+            log_event(event="bars_unknown_version")
+            return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
 
     # ── 心理のタグ（Issue #156・ADR-0022）──
     # 取引の集合（1〜20 件。複数行の明細なら保存した行すべて）のタグを 1 トランザクションで置き換える。
@@ -1152,6 +1223,7 @@ def make_unconfigured_blueprint() -> Blueprint:
     @bp.route("/trades", methods=["GET", "POST"])
     @bp.route("/trades/<path:_id>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/trades/<path:_id>/charts/<_slot>", methods=["GET", "PUT", "DELETE"])
+    @bp.route("/trades/<path:_id>/bars", methods=["GET", "PUT"])
     @bp.route("/instruments", methods=["GET", "POST"])
     @bp.route("/instruments/<path:_id>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/accounts", methods=["GET", "POST"])

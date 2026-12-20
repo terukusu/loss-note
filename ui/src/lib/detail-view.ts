@@ -10,12 +10,13 @@ import {
   isPendingReview,
   lacksUnderlyingPrice,
   type StoredTrade,
+  type TradeRecord,
 } from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
 import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
 import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
-import { formatMoney, formatPrice, formatQuantity } from './format';
+import { formatMoney, formatPrice, formatQuantity, totalQuantity } from './format';
 import type { GroupDetail } from './trade-detail-controller';
 import type { ChartSlotView } from './trade-view';
 
@@ -141,13 +142,22 @@ export function pendingFacts(
       pnlRow,
     ];
   }
-  const quantity = Number(r.entries.reduce((sum, e) => sum + e.quantity, 0).toPrecision(15));
+  const quantity = totalQuantity(r.entries);
   return [
     { label: 'イン', value: entry },
     { label: '決済', value: exit },
     { label: '数量', value: formatQuantity(quantity) },
     pnlRow,
   ];
+}
+
+/**
+ * 保存の後の判定のカードの添えのイン・決済・数量（#378）: 買い増し（エントリーが 2 つ以上）のインは「 / 」でつなぎ、数量は合計
+ * （事実の段 pendingFacts と同じ書き方）。足を持つ取引は数量を出さない。エントリーが 1 つなら今の「イン 100 → 決済 103 · 数量 100」
+ */
+export function entriesText(r: Pick<TradeRecord, 'entries' | 'exit' | 'legs'>): string {
+  const entry = r.entries.map((e) => formatPrice(e.price)).join(' / ');
+  return `イン ${entry} → 決済 ${formatPrice(r.exit.price)}${r.legs ? '' : ` · 数量 ${formatQuantity(totalQuantity(r.entries))}`}`;
 }
 
 /** 削除の行の文字 */

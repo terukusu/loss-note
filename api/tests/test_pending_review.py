@@ -511,3 +511,32 @@ def test_export_no_underlying(api):
     assert "price" not in record["exit"]
     again = post(api, copy.deepcopy(record))
     assert read(api, again["id"])["record"] == record
+
+
+# ── エントリーが 2 つ以上の振り返り待ち（#378・設計書 C106 の改訂） ──
+
+MULTI_ENTRY = FIXTURE["multiEntry"]
+
+
+def test_answer_multi_entry(api):
+    """AC-6: エントリーが 2 つ以上の振り返り待ちに、答えの画面が作る本文で ?expect=pending の PUT → 200・
+    振り返り待ちでなく、エントリーは 2 件のまま（LC は取引に 1 つ・エントリーに LC なし）。読み直しも同じ"""
+    put_default_account(api, A, FIXTURE["settings"])
+    iid = add_instrument(api, A, MULTI_ENTRY["instrument"])
+    tid = post(api, with_iid(MULTI_ENTRY["body"], iid))["id"]
+    assert read(api, tid)["schemaVersion"] == 3
+    res = api.put(f"/api/trades/{tid}?expect=pending", A, with_iid(MULTI_ENTRY["answer"], iid))
+    assert res.status_code == 200, res.get_json()
+    got = read(api, tid)
+    record = got["record"]
+    assert "pendingReview" not in record
+    assert record["lc"] == 99
+    assert record["entries"] == MULTI_ENTRY["body"]["entries"]
+    assert len(record["entries"]) == 2
+    assert all("lc" not in e for e in record["entries"])
+    assert got["snapshot"] == MULTI_ENTRY["snapshot"]
+    assert got["schemaVersion"] == 1
+    # 2 回目の答え（ほかの画面で先に答えが入った）は 409 notPending で何も書かない
+    again = api.put(f"/api/trades/{tid}?expect=pending", A, with_iid(MULTI_ENTRY["answer"], iid))
+    assert again.status_code == 409
+    assert read(api, tid) == got

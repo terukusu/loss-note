@@ -1138,5 +1138,109 @@
       ]
     },
     "pnlYen": 58000
+  },
+  "multiEntry": {
+    "instrument": {
+      "name": "架空指数PRW",
+      "underlying": "PRW",
+      "underlyingKind": "index",
+      "productForm": "spotCfd",
+      "priceCurrency": "JPY",
+      "multiplier": 10,
+      "quantityStep": 1
+    },
+    "body": {
+      "status": "closed",
+      "source": "statement",
+      "pendingReview": true,
+      "instrumentId": "INSTRUMENT",
+      "side": "L",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "entries": [
+        {
+          "price": 100,
+          "quantity": 100,
+          "time": 1796086800000
+        },
+        {
+          "price": 102,
+          "quantity": 100,
+          "time": 1796088000000
+        }
+      ],
+      "exit": {
+        "time": 1796090400000,
+        "price": 103,
+        "orderType": "limit",
+        "reason": "tp",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 38000,
+      "fees": [
+        {
+          "amountYen": 2000
+        }
+      ]
+    },
+    "snapshot": {
+      "instrument": {
+        "multiplier": 10,
+        "quantityStep": 1,
+        "priceCurrency": "JPY",
+        "underlyingKind": "index",
+        "productForm": "spotCfd"
+      },
+      "capitalYen": 1000000,
+      "riskTolerancePct": 1,
+      "accountCurrency": "JPY"
+    },
+    "answer": {
+      "status": "closed",
+      "source": "statement",
+      "instrumentId": "INSTRUMENT",
+      "side": "L",
+      "lc": 99,
+      "brokenCondition": "99 を割る",
+      "lcBasis": "chart",
+      "stopOrderPlaced": "unanswered",
+      "lcDecidedBeforeEntry": true,
+      "lcMove": {
+        "kind": "none"
+      },
+      "timeframeChange": "none",
+      "entries": [
+        {
+          "price": 100,
+          "quantity": 100,
+          "time": 1796086800000
+        },
+        {
+          "price": 102,
+          "quantity": 100,
+          "time": 1796088000000
+        }
+      ],
+      "exit": {
+        "time": 1796090400000,
+        "price": 103,
+        "orderType": "limit",
+        "reason": "tp",
+        "gapSlip": "unanswered"
+      },
+      "statementPnlYen": 38000,
+      "fees": [
+        {
+          "amountYen": 2000
+        }
+      ],
+      "pendingReview": false
+    },
+    "expect": {
+      "grade": "safeWin",
+      "reasons": [],
+      "r": 1,
+      "oneR": 4000
+    }
   }
 }

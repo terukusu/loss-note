@@ -150,6 +150,11 @@ export function formatPrice(n: number): string {
   return formatNumber(n);
 }
 
+/** エントリーの数量の合計（15 桁に丸める。詳細の事実の段・答えの画面の要約・「すべての欄」が共有する。#378） */
+export function totalQuantity(entries: readonly { readonly quantity: number }[]): number {
+  return Number(entries.reduce((sum, e) => sum + e.quantity, 0).toPrecision(15));
+}
+
 /** 数量の表示（詳細・判定の枠の数量の 1 行など）。`formatNumber` と同じ（10,000・0.01） */
 export function formatQuantity(n: number): string {
   return formatNumber(n);

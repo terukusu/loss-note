@@ -102,9 +102,15 @@ export function rawOf(draft: Draft, field: SuggestField): string {
   return v === null ? '' : String(v);
 }
 
-/** この下書きで案にできる欄か（オプションの形の L / S・数量、欄が出ていない為替は聞かない） */
+/** この下書きで案にできる欄か（オプションの形の L / S・数量、欄が出ていない為替、固定のエントリーのイン・数量・時刻は聞かない） */
 export function applicable(field: SuggestField, read: DraftReading): boolean {
   if (read.option !== undefined && (field === 'side' || field === 'quantity')) return false;
+  // エントリーが 2 つ以上の振り返り待ち（#378）: イン・数量・エントリーの時刻は保存済みのまま（下書きの欄は 1 つ目の値だけ）
+  if (
+    read.fixedEntries !== undefined &&
+    (field === 'entryPrice' || field === 'quantity' || field === 'entryTime')
+  )
+    return false;
   if (field === 'fxRate') return read.currency?.fxShown === true;
   return true;
 }

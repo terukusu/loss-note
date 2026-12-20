@@ -19,6 +19,7 @@ import {
   PENDING_MANY_ENTRIES,
   PENDING_NO_UNDERLYING,
   PENDING_TRADES,
+  PENDING_TWO_ENTRIES,
   REVIEW_S1,
 } from '../fixtures.mjs';
 import { backOutOfRecord, seg, toReview } from '../helpers.mjs';
@@ -344,7 +345,7 @@ export async function flows(kit) {
   });
 
   // T-A3（AC-12・AC-13）: 開いている間にほかで答えが入った（409 notPending）→ 書かずに 1 行と ［次へ］。答えの入った取引を直接開く
-  // → 同じ 1 行。エントリーが 3 つの取引 → まだ入れられない旨の 1 行
+  // → 同じ 1 行。エントリーが 3 つの取引も答えの欄が開き、要約のインが 3 つとも読める（#378）
   await check('T-A3', async () => {
     const seen = [];
     for (const theme of THEMES) {
@@ -397,18 +398,125 @@ export async function flows(kit) {
           `${theme} 答えの入った取引`,
         );
         await p.goto(`${base}/trades/px-3/answer`);
-        await p.locator('.answer__blocked').waitFor({ timeout: 15000 });
-        const multi = await text(p, '.answer__blocked [role="status"]');
-        if (!multi.includes('まだ答えを入れられません'))
-          throw new Error(`${theme} エントリーが複数: ${multi}`);
-        await lookOf(p, seen)(`${theme} エントリーが複数`, 390);
-        await shotOf(p)('answer-multi', 390, 844, theme);
+        await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+        expectEq(
+          await p.locator('.answer__blocked').count(),
+          0,
+          `${theme} エントリー 3 つの空の状態`,
+        );
+        const three = await text(p, '.rsum__l2');
+        for (const want of ['12,345.5', '12,360', '12,380.25'])
+          if (!three.includes(want)) throw new Error(`${theme} エントリー 3 つの要約: ${three}`);
+        await lookOf(p, seen)(`${theme} エントリーが 3 つ`, 390);
+        await shotOf(p)('answer-multi-three', 390, 844, theme);
         expectEq(errors.length, 0, `${theme} ページのエラー`);
       } finally {
         await c.close();
       }
     }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。409 は書かずに 1 行と ［次へ］・答えの入った取引・エントリーが複数`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。409 は書かずに 1 行と ［次へ］・答えの入った取引・エントリーが 3 つの答えの欄`;
+  });
+
+  // T-A10（#378 の AC-7）: エントリーが 2 つの振り返り待ち（例 E1）。要約に札「エントリー 2」・「イン 100」「/ 102」「→ 決済 103」・数量の合計、取引の欄のシートは読むだけの
+  // エントリーの一覧、逆側の LC は LC の欄の赤の 1 行がエントリーを名指して保存しない、LC 99 と 2 つのタップで判定の 1 行が
+  // 「計画どおりの勝ち」→ 保存。360×780・390×844・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0
+  await check('T-A10', async () => {
+    const seen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [390, 844],
+      [1440, 900],
+    ]) {
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {
+          trades: [...REVIEW_S1, ...PENDING_TRADES, PENDING_TWO_ENTRIES],
+        });
+        const tag = `${w} ${theme}`;
+        const cols = w > h;
+        const look = lookOf(p, seen);
+        const shot = shotOf(p);
+        try {
+          await p.goto(`${base}/trades/px-4/answer`);
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          const l2 = await text(p, '.rsum__l2');
+          for (const want of ['エントリー 2', '数量 200', 'イン 100', '/ 102', '→ 決済 103'])
+            if (!l2.includes(want)) throw new Error(`${tag} 要約: ${l2}`);
+          // 2 行目の塊は区切りが前（折れた行の末尾に「/」が残らない。デザインレビュー 1）
+          const l2Parts = (await p.locator('.rsum__l2 .rsum__part').allTextContents()).map((t) =>
+            t.trim(),
+          );
+          if (l2Parts.some((t) => t.endsWith('/'))) throw new Error(`${tag} 要約の塊: ${l2Parts}`);
+          await look(`${tag} 開いた`, w);
+          await shot('answer-multi', w, h, theme);
+          // 取引の欄のシート: イン・数量・エントリーの時刻の欄が無く、読むだけの一覧
+          await p.locator('#answer-edit-fields').click();
+          await p.locator('#record-fixed-entries').waitFor({ timeout: 15000 });
+          expectEq(await p.locator('#record-entry').count(), 0, `${tag} イン の欄`);
+          expectEq(await p.locator('#record-quantity').count(), 0, `${tag} 数量の欄`);
+          expectEq(await p.locator('#record-entry-time').count(), 0, `${tag} エントリーの時刻の欄`);
+          expectEq(await p.locator('.record__fixedrow').count(), 2, `${tag} 読むだけの行`);
+          // 並び: エントリーの一覧 → 決済 | 決済の時刻（同じ段。デザインレビュー 3）。シートの開く動きの間の位置に依らないよう、
+          // 文書の中の順で見る
+          const exitAfter = await p.locator('#record-fixed-entries').evaluate((el) => {
+            const exit = document.getElementById('record-exit');
+            return (
+              exit !== null &&
+              (el.compareDocumentPosition(exit) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+            );
+          });
+          if (!exitAfter) throw new Error(`${tag} 決済がエントリーの一覧より上`);
+          expectEq(
+            await p.locator('.record__pair--exit #record-exit-time').count(),
+            1,
+            `${tag} 決済の時刻が決済の隣`,
+          );
+          await look(`${tag} 取引の欄のシート`, w);
+          await shot('answer-multi-fields', w, h, theme);
+          await p.keyboard.press('Escape');
+          await p.locator('#record-fixed-entries').waitFor({ state: 'hidden', timeout: 15000 });
+          // 逆側の LC（1 つ目のイン 100 より上）→ 押しても保存しない・LC の欄の赤の 1 行が名指す
+          await p.locator('#record-lc').fill('101');
+          await p.locator('#record-broken').fill('架空の崩れの条件');
+          await seg(p, 'LC を動かしたか', 'そのまま').click();
+          await seg(p, '時間足を変えたか', 'そのまま').click();
+          await p.locator(SUBMIT).click();
+          const err = p.locator('#record-lc-error');
+          await err.waitFor({ timeout: 15000 });
+          const errText = ((await err.textContent()) ?? '').trim();
+          if (!errText.includes('1 つ目のイン 100'))
+            throw new Error(`${tag} LC の誤り: ${errText}`);
+          // 誤りの間は「入る前に」の添えを出さず、誤りが欄のすぐ下（デザインレビュー 2）
+          expectEq(await p.locator('#record-lc-late').count(), 0, `${tag} 誤りの間の添え`);
+          const lcBottom = await p
+            .locator('#record-lc')
+            .evaluate((el) => el.getBoundingClientRect().bottom);
+          const errTop = await err.evaluate((el) => el.getBoundingClientRect().top);
+          if (errTop - lcBottom > 16) throw new Error(`${tag} LC の誤りが欄から離れている`);
+          expectEq(fake.puts.length, 0, `${tag} 逆側の LC で PUT`);
+          await look(`${tag} 逆側の LC`, w);
+          await shot('answer-multi-lc-error', w, h, theme);
+          await p.locator('#record-lc').fill('99');
+          const line = await text(p, cols ? '.record__aside .verdict' : '#answer-verdict-line');
+          if (!line.includes('計画どおりの勝ち')) throw new Error(`${tag} 判定: ${line}`);
+          await look(`${tag} 答えを入れた`, w);
+          await shot('answer-multi-typed', w, h, theme);
+          await p.locator(SUBMIT).click();
+          await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
+          const put = fake.puts.filter((x) => x.id === 'px-4');
+          expectEq(put.length, 1, `${tag} PUT の数`);
+          expectEq(put[0].query, '?expect=pending', `${tag} PUT の検索部分`);
+          expectEq(
+            JSON.stringify(put[0].body.entries),
+            JSON.stringify(PENDING_TWO_ENTRIES.record.entries),
+            `${tag} 本文のエントリー`,
+          );
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。エントリー 2 つの要約・読むだけの一覧・逆側の LC の名指し・判定の 1 行`;
   });
 
   // T-A4（AC-11）: 振り返り待ちの編集の画面の URL を開くと 1 件の画面に付け替える

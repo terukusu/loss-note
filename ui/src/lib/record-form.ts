@@ -55,6 +55,7 @@ import {
 import { type NoLcRuler, noLcRulerOf, type Ruler, rulerOf } from '../../../core/ruler';
 import { reviewSizing } from '../../../core/sizing';
 import type {
+  Entry,
   ExitOrderType,
   ExitReason,
   LcMove,
@@ -65,6 +66,7 @@ import type {
 } from '../../../core/trade';
 import { fxFieldVisible } from './currency';
 import { fromLocalInput } from './datetime';
+import { formatPrice } from './format';
 import { guessLine } from './instrument-guess-line';
 import { findInstrument } from './instrument-name';
 import {
@@ -264,6 +266,17 @@ export interface DraftContext {
    * 名前を詳細の表と同じ UNDERLYING_LABEL にする（「イン（原資産）」「決済（原資産）」「LC」）。省けば今の名前
    */
   readonly underlyingAsk?: boolean;
+  /**
+   * 保存済みのエントリー（#378・設計書 C106。2 つ以上のときだけ効く。edit-form.ts の editContext が、エントリーが 2 つ以上で足の無い
+   * 振り返り待ちを開いたときだけ渡す）。下書きのイン・数量・エントリーの時刻を読まず、本文のエントリーはこの値のまま（文字を経由しない）。
+   * LC の向きはエントリーごとに見る（C11）。1 つ以下・省けば今の読み（下書きの欄）
+   */
+  readonly entries?: readonly Entry[];
+}
+
+/** 読みの文脈の固定のエントリー（2 つ以上のときだけ。#378） */
+export function fixedEntriesOf(ctx: Pick<DraftContext, 'entries'>): readonly Entry[] | undefined {
+  return ctx.entries !== undefined && ctx.entries.length >= 2 ? ctx.entries : undefined;
 }
 
 /** 口座が見つからないときの資金・許容リスク・通貨（資金なし・1%・JPY。API の既定の口座の既定と同じ） */
@@ -358,6 +371,11 @@ export interface DraftReading {
   readonly currency?: ReadingCurrency;
   /** オプションの形（#117）のときだけ: 足の欄の誤り・自動の向き・選べる LC の形 */
   readonly option?: ReadingOption;
+  /**
+   * 保存済みのまま本文に入れたエントリー（#378。DraftContext.entries が 2 つ以上のときだけ）。画面は要約・取引の欄のシートに
+   * 読むだけで出し、AI に聞くの案からイン・数量・エントリーの時刻を外す
+   */
+  readonly fixedEntries?: readonly Entry[];
 }
 
 export interface ReadingOption {
@@ -493,6 +511,16 @@ export const MSG = {
     side === 'L'
       ? 'ロングの LC はインより下にしてください'
       : 'ショートの LC はインより上にしてください',
+  /**
+   * エントリーが 2 つ以上の取引の LC の向き（#378・C11）。index = 逆側だった最初のエントリーの番号（0 から）。欄のすぐ下の 1 行に
+   * 収まるよう短く（「2 つ目のイン 98.5」= 2 つ目のエントリーのイン。#378 のデザインレビュー 2）
+   */
+  lcDirectionAt: (side: Side, index: number, price: number) =>
+    side === 'L'
+      ? `ロングの LC は ${index + 1} つ目のイン ${formatPrice(price)} より下にしてください`
+      : `ショートの LC は ${index + 1} つ目のイン ${formatPrice(price)} より上にしてください`,
+  /** エントリーが 2 つ以上の取引で、決済の時刻がいちばん遅いエントリーの時刻（分まで）より前（#378。エントリーの時刻はこの画面で直せない） */
+  exitBeforeEntry: '決済の時刻は、いちばん遅いエントリーの時刻以後にしてください',
   legs: '足の欄に誤りがあります',
   legsTooMany: '足は 10 本までです。1 本を削除してください',
   /** 足の時刻がポジションの時刻の外（API の outOfPosition を保存の前に止める。4.7・#118） */
@@ -826,12 +854,16 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   const optLabel = ctx.underlyingAsk === true ? UNDERLYING_LABEL : OPTION_LABEL;
   let sideChoice = draft.side;
   if (sideChoice === null && !optionMode) missing.push(MISSING_LABEL.side);
-  const entry = num(
-    'entryPrice',
-    draft.entryPrice,
-    'positive',
-    optionMode ? optLabel.entryPrice : MISSING_LABEL.entryPrice,
-  );
+  // エントリーが 2 つ以上の振り返り待ち（#378）: イン・数量・エントリーの時刻は保存済みの値（下書きの欄を読まない）
+  const fixed = optionMode ? undefined : fixedEntriesOf(ctx);
+  const entry = fixed
+    ? (fixed[0] as Entry).price
+    : num(
+        'entryPrice',
+        draft.entryPrice,
+        'positive',
+        optionMode ? optLabel.entryPrice : MISSING_LABEL.entryPrice,
+      );
   const exit = num(
     'exitPrice',
     draft.exitPrice,
@@ -840,7 +872,9 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
   );
   const quantity = optionMode
     ? 1
-    : num('quantity', draft.quantity, 'positive', MISSING_LABEL.quantity);
+    : fixed
+      ? (fixed[0] as Entry).quantity
+      : num('quantity', draft.quantity, 'positive', MISSING_LABEL.quantity);
 
   let exitTime: number | undefined;
   if (draft.exitTime.trim() === '') missing.push(MISSING_LABEL.exitTime);
@@ -909,7 +943,15 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
     };
   }
   const side = sideChoice;
-  if (lc !== undefined && side !== null && entry !== undefined) {
+  if (lc !== undefined && side !== null && fixed) {
+    // すべてのエントリーに同じ LC を当てる（#378・Q1 の A）。逆側の最初のエントリーを名指す
+    const v = lc;
+    const at = fixed.findIndex((e) => (side === 'L' ? !(v < e.price) : !(v > e.price)));
+    if (at >= 0) {
+      errors.lc = MSG.lcDirectionAt(side, at, (fixed[at] as Entry).price);
+      lc = undefined;
+    }
+  } else if (lc !== undefined && side !== null && entry !== undefined) {
     const ok = side === 'L' ? lc < entry : lc > entry;
     if (!ok) {
       errors.lc = MSG.lcDirection(side);
@@ -944,7 +986,18 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
 
   // 任意の欄
   let entryTime: number | undefined;
-  if (draft.entryTime.trim() !== '') {
+  if (fixed) {
+    // エントリーの時刻は直せないので、決済の時刻の側に誤りを出す（#378）。決済の時刻の欄は分までなので、いちばん遅いエントリーの
+    // 時刻を分に切り捨てて比べる（取り込みの取引の秒の違いで、触っていない決済の時刻を誤りにしない）。同じ分なら、本文の決済の時刻を
+    // そのエントリーの時刻にそろえる（分までの「10:45」は 10:45 台のどこか = 10:45:20 のエントリーより前にはならない。記録の時刻の順を
+    // 逆にしない。触っていない決済の時刻は edit-form.ts の mergeRecord が保存済みの値のまま）
+    const times = fixed.flatMap((e) => (e.time === undefined ? [] : [e.time]));
+    const latest = times.length === 0 ? undefined : Math.max(...times);
+    if (exitTime !== undefined && !errors.exitTime && latest !== undefined && latest > exitTime) {
+      if (Math.floor(latest / 60_000) * 60_000 > exitTime) errors.exitTime = MSG.exitBeforeEntry;
+      else exitTime = latest;
+    }
+  } else if (draft.entryTime.trim() !== '') {
     entryTime = fromLocalInput(draft.entryTime.trim());
     if (entryTime === undefined) errors.entryTime = MSG.notDateTime;
     else if (exitTime !== undefined && entryTime > exitTime) {
@@ -1096,9 +1149,13 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       lcDecidedBeforeEntry: lcNone ? false : taps.lcDecided,
       lcMove: move,
       timeframeChange: taps.timeframeChange,
-      entries: [
-        { price: en, quantity: q, ...(entryTime === undefined ? {} : { time: entryTime }) },
-      ],
+      entries: fixed
+        ? (fixed.map((e) => ({
+            price: e.price,
+            quantity: e.quantity,
+            ...(e.time === undefined ? {} : { time: e.time }),
+          })) as [Entry, ...Entry[]])
+        : [{ price: en, quantity: q, ...(entryTime === undefined ? {} : { time: entryTime }) }],
       // 注文の種類は明細の証拠だけ（手の記録は「不明」のまま。手で選んだ「逆指値」は証拠にならない。C26）。
       // 足を持つ取引は足の決済の時点から導く（満期で消えた売りなら満期（SQ）。C54）
       exit: {
@@ -1190,6 +1247,7 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
     instrument,
     preview,
     currency,
+    ...(fixed === undefined ? {} : { fixedEntries: fixed }),
     ...(option === undefined
       ? {}
       : {

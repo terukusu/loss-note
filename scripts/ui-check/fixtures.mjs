@@ -389,6 +389,37 @@ export const PENDING_MANY_ENTRIES = pendingTrade('px-3', 1700000004003, {
   },
   statementPnlYen: undefined,
 });
+/**
+ * 買い増しでエントリーが 2 つの振り返り待ち（#378 の例 E1）: L・100 × 100 → 102 × 100・決済 103（指値・TP）・明細の損益 38,000 /
+ * 手数料 2,000・乗数 10・円建て。答えの単位の文脈だけに入れる（ホームの件数・ほかの単位の件数を変えない）。LC 99 と 2 つのタップで
+ * 計画どおりの勝ち +1.0R
+ */
+export const PENDING_TWO_ENTRIES = pendingTrade(
+  'px-4',
+  1700000004004,
+  {
+    source: 'statement',
+    entries: [
+      { price: 100, quantity: 100, time: reviewExit(2) - 7200000 },
+      { price: 102, quantity: 100, time: reviewExit(2) - 6000000 },
+    ],
+    exit: {
+      time: reviewExit(2) - 3600000,
+      price: 103,
+      orderType: 'limit',
+      reason: 'tp',
+      gapSlip: 'unanswered',
+    },
+    statementPnlYen: 38000,
+    fees: [{ amountYen: 2000 }],
+  },
+  {
+    snapshot: {
+      ...SNAP,
+      instrument: { ...SNAP.instrument, multiplier: 10, priceCurrency: 'JPY' },
+    },
+  },
+);
 export const PENDING_TRADES = [
   pendingTrade('px-1', 1700000004001, {
     exit: {

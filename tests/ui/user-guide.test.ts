@@ -151,6 +151,21 @@ describe('振り返り待ち（#369 の AC-11・設計書 C105）', () => {
   });
 });
 
+describe('#378 使い方 5.5（エントリーが 2 つ以上の振り返り待ち）', () => {
+  it('「まだ答えを入れられません」が無く、LC を 1 つ入れるとすべてのエントリーに当たる 1 文がある・6 KiB 以内', () => {
+    expect(GUIDE.get('5.5')).toBe('振り返り待ちに答えを入れる');
+    const body = sectionBody(guideMd, '5.5');
+    expect(body).not.toContain('まだ答えを入れられません');
+    expect(body).toContain('LC は 1 つだけ入れ、すべてのエントリーに当たります');
+    // 「どれか 1 つ」と読めないように、すべてのエントリーと向きを書く（レビュー 1）
+    expect(body).toContain(
+      'LC は、すべてのエントリーのインより不利な側（ロングは下・ショートは上）に入れます',
+    );
+    expect(body).not.toContain('どれかのエントリーのインより不利な側');
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+  });
+});
+
 // ── 使わない言葉（wording.test.ts と同じ表の読み方） ──
 
 function tableRows(heading: string): string[][] {

@@ -184,6 +184,27 @@ describe('文脈の下書き wireDraftOf（AC-6）', () => {
   });
 });
 
+describe('#378 エントリーが 2 つ以上の振り返り待ち（保存済みのエントリーで読む）', () => {
+  const ctx: DraftContext = {
+    ...CAPITAL_1M,
+    entries: [
+      { price: 100, quantity: 100 },
+      { price: 102, quantity: 100 },
+    ],
+  };
+  it('文脈の下書きにイン・数量・エントリーの時刻を入れず、案は not_applicable', () => {
+    const read = readDraft(BASE, ctx);
+    expect(read.fixedEntries).toHaveLength(2);
+    const fields = wireDraftOf('edit', BASE, read).fields.map((f) => f.field);
+    for (const f of ['entryPrice', 'quantity', 'entryTime'] as const) {
+      expect(fields).not.toContain(f);
+      expect(checkSuggestion({ field: f, value: '101' }, viewOf(BASE, ctx))).toBe('not_applicable');
+    }
+    // 決済・時刻・損益・手数料などは今どおり案にできる
+    expect(fields).toEqual(expect.arrayContaining(['exitPrice', 'exitTime', 'feeYen']));
+  });
+});
+
 // ── 案の検査（AC-2・AC-3）──
 
 describe('案の道具の入力 parseSuggestInput', () => {

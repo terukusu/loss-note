@@ -1,5 +1,6 @@
 // 記録する画面の 1 画面の形の純関数（#130。lib/record-screen.ts）。値はすべて架空
 import { describe, expect, it } from 'vitest';
+import { totalQuantity } from '../../ui/src/lib/format';
 import { EMPTY_LEG } from '../../ui/src/lib/legs-form';
 import {
   POSITION_MERGED,
@@ -12,6 +13,8 @@ import {
   chartSlotLine,
   chartSlotParts,
   editingStageOf,
+  fixedEntriesTitle,
+  fixedEntryRows,
   focusLcAfterRead,
   joinParts,
   NAMED_LEAD,
@@ -53,6 +56,77 @@ describe('明細の場所の 3 つの状態（AC-2・AC-3）', () => {
     expect(statementArea({ statement: { phase: 'failed' }, manual: true })).toBe('summary');
     // 読み取り中は手入力の後でも読み取り中（骨組みとキャンセル）
     expect(statementArea({ statement: { phase: 'reading' }, manual: true })).toBe('reading');
+  });
+});
+
+describe('#378 保存済みのエントリー（2 つ以上）の要約と読むだけの行', () => {
+  const T10 = new Date(2026, 2, 4, 10, 0).getTime();
+  const fixed = [
+    { price: 100, quantity: 100, time: T10 },
+    { price: 102, quantity: 100, time: T10 + 20 * 60_000 },
+  ];
+  it('2 行目のインは「100 / 102」を価格ごとの塊（区切りは塊の前）・数量は合計・札「エントリー 2」。数量・イン は名指さない', () => {
+    // 下書きのイン・数量は 1 つ目の値（factsDraftOf）でも、空でも、要約は保存済みのエントリーから
+    const d = draft({ side: 'L', entryPrice: '', quantity: '', exitPrice: '103' });
+    const s = tradeSummary(d, {}, {}, undefined, 'JPY', 'record', undefined, undefined, fixed);
+    expect(s.line2Parts).toEqual(['L ·', '数量 200 ·', 'イン 100', '/ 102', '→ 決済 103']);
+    expect(s.line2).toBe('L · 数量 200 · イン 100 / 102 → 決済 103');
+    // 札は向きの後（2 つ目の塊の前）。line2 の文字には入れず、読み上げは「エントリー 2 つ」
+    expect(s.line2Mark).toEqual({ text: 'エントリー 2', at: 1 });
+    expect(s.spoken).toContain('L、エントリー 2 つ、数量 200');
+    expect(s.spoken).toContain('イン 100 / 102');
+    // L / S が空でも、札は数量の塊の前
+    const noSide = tradeSummary(
+      draft({ side: null, exitPrice: '103' }),
+      {},
+      {},
+      undefined,
+      'JPY',
+      'record',
+      undefined,
+      undefined,
+      fixed,
+    );
+    expect(noSide.line2Mark?.at).toBe(noSide.line2Parts.findIndex((t) => t.startsWith('数量')));
+    expect(s.named.map((n) => n.field)).not.toContain('quantity');
+    expect(s.named.map((n) => n.field)).not.toContain('entryPrice');
+  });
+  it('3 つのエントリーは「イン 100」「/ 101」「/ 99.5」「→ 決済 100.5」（折れた行の頭が区切り・行末に残らない）', () => {
+    const three = [
+      ...fixed.slice(0, 1),
+      { price: 101, quantity: 50 },
+      { price: 99.5, quantity: 30 },
+    ];
+    const s = tradeSummary(
+      draft({ side: 'L', exitPrice: '100.5' }),
+      {},
+      {},
+      undefined,
+      'JPY',
+      'record',
+      undefined,
+      undefined,
+      three,
+    );
+    expect(s.line2Parts).toEqual([
+      'L ·',
+      '数量 180 ·',
+      'イン 100',
+      '/ 101',
+      '/ 99.5',
+      '→ 決済 100.5',
+    ]);
+  });
+  it('読むだけの行: 番号・イン・数量・時刻（時刻の無いエントリーは時刻なし）', () => {
+    expect(fixedEntriesTitle(fixed)).toBe('エントリー（2 つ）');
+    expect(fixedEntryRows([...fixed, { price: 10_000, quantity: 0.5 }])).toEqual([
+      { label: '1 つ目', parts: ['イン 100', '数量 100', '3/4 10:00'] },
+      { label: '2 つ目', parts: ['イン 102', '数量 100', '3/4 10:20'] },
+      { label: '3 つ目', parts: ['イン 10,000', '数量 0.5'] },
+    ]);
+  });
+  it('数量の合計は 15 桁に丸める（0.1 + 0.2 = 0.3）', () => {
+    expect(totalQuantity([{ quantity: 0.1 }, { quantity: 0.2 }])).toBe(0.3);
   });
 });
 

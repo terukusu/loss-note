@@ -2,8 +2,8 @@
 // - 列は API の `GET /api/trades?pending=true`（ID・決済の時刻・最も早いエントリーの時刻・エントリーの数。決済の古い順 →
 //   エントリーの早い順（時刻なしは最後）→ ID の順に並べて返す = api/src/loss_note_api/pending_queue.py の sort_key）
 // - ホームの行「振り返り待ち N 件」の数は消した印（［元に戻す］ の間）を除いた全件。500 件を超えたら「500 件以上」
-// - ホームの行を押した先 = エントリーが 1 つの最古（全部が複数なら最古 = 理由の画面）。［次へ］ = 今の件・消した件・エントリーが
-//   複数の件を除いた先頭（ほかの画面で埋めた件は読み直した列に無い）
+// - ホームの行を押した先 = 最古。［次へ］ = 今の件・消した件を除いた先頭（ほかの画面で埋めた件は読み直した列に無い）。エントリーの数
+//   で分けない（エントリーが 2 つ以上の件も答えを入れられる。#378）
 // - 流れの状態は URL の検索部分 `?done=<この流れで保存した件数>` だけ（殻に入れ物を足さない）
 
 /** 列の 1 件（API の pending_queue.queue_item） */
@@ -73,28 +73,25 @@ export function pendingRowText(count: { readonly n: number; readonly more: boole
   return count.more ? `振り返り待ち ${count.n} 件以上` : `振り返り待ち ${count.n} 件`;
 }
 
-/** ホームの行を押した先の取引（エントリーが 1 つの最古。無ければ最古。空なら null） */
+/** ホームの行を押した先の取引（最古。空なら null） */
 export function firstOf(items: readonly QueueItem[], hidden: ReadonlySet<string>): string | null {
-  const q = queueOf(items, hidden);
-  return (q.find((x) => x.entries === 1) ?? q[0])?.id ?? null;
+  return queueOf(items, hidden)[0]?.id ?? null;
 }
 
-/** 次の件（今の件・消した件・エントリーが複数の件を除いた先頭。無ければ null） */
+/** 次の件（今の件・消した件を除いた先頭。無ければ null） */
 export function nextOf(
   items: readonly QueueItem[],
   opts: { readonly hidden: ReadonlySet<string>; readonly current: string },
 ): string | null {
-  return (
-    queueOf(items, opts.hidden).find((x) => x.id !== opts.current && x.entries === 1)?.id ?? null
-  );
+  return queueOf(items, opts.hidden).find((x) => x.id !== opts.current)?.id ?? null;
 }
 
-/** 次に進める残りの件数（今の件・消した件・エントリーが複数の件を除く） */
+/** 次に進める残りの件数（今の件・消した件を除く） */
 export function remainingOf(
   items: readonly QueueItem[],
   opts: { readonly hidden: ReadonlySet<string>; readonly current: string },
 ): number {
-  return queueOf(items, opts.hidden).filter((x) => x.id !== opts.current && x.entries === 1).length;
+  return queueOf(items, opts.hidden).filter((x) => x.id !== opts.current).length;
 }
 
 /** 保存の後の主のボタンの文字（残り 0 = 完了） */
@@ -118,7 +115,7 @@ export function progressRatio(done: number, remaining: number, saved: boolean): 
 
 /**
  * 最後の件を保存した後の 1 行（#370 のデザインレビュー 4）: 振り返り待ちが残っていなければ「振り返り待ちにすべて答えを入れました
- * （N 件）」（N = この流れで保存した件数）。エントリーが複数の件など、まだ残っていれば null（今の「保存しました」）
+ * （N 件）」（N = この流れで保存した件数）。まだ残っていれば null（今の「保存しました」）
  */
 export function clearedText(
   items: readonly QueueItem[],

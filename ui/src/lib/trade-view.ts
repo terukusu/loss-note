@@ -41,6 +41,7 @@ import {
   formatQuantity,
   formatR,
   formatTimes,
+  totalQuantity,
 } from './format';
 import { GROUP_MARK, ROLE_TEXT } from './group-text';
 import {
@@ -554,12 +555,17 @@ export function recordFields(
       ? // 向きの無い振り返り待ち（#377・C108）は原資産の価格と同じく「未入力」（空の値の行を作らない。コードレビュー 1）
         { label: '向き', value: sideTextOf(t, 'full', sum.option?.direction) || UNFILLED }
       : { label: 'L / S', value: sideTextOf(t, 'full') },
-    // 原資産の価格の無い振り返り待ち（#377・C108）は「未入力」
-    { label: legs ? OPTION_LABEL.entryPrice : 'イン', value: priceOrUnfilled(e.price) },
+    // 原資産の価格の無い振り返り待ち（#377・C108）は「未入力」。買い増し（エントリーが 2 つ以上）は「100 / 102」（#378。詳細の
+    // 振り返り待ちのカードの事実の段と同じ書き方）
+    {
+      label: legs ? OPTION_LABEL.entryPrice : 'イン',
+      value: r.entries.map((en) => priceOrUnfilled(en.price)).join(' / '),
+    },
     { label: legs ? OPTION_LABEL.exitPrice : '決済', value: priceOrUnfilled(x.price) },
     legs
       ? { label: '足', value: `${legs.length} 本` }
-      : { label: '数量', value: formatQuantity(e.quantity) },
+      : // 数量はエントリーの合計（#378）
+        { label: '数量', value: formatQuantity(totalQuantity(r.entries)) },
   );
   // 建てたときの Δ・ベガの数（C86。出せないときは理由を 1 行）
   const dir = sum.option?.direction;
@@ -608,7 +614,20 @@ export function recordFields(
     }
   }
   rows.push({ label: '決済の時刻', value: formatDateTime(x.time) });
-  if (e.time !== undefined) rows.push({ label: 'エントリーの時刻', value: formatDateTime(e.time) });
+  // エントリーが 2 つ以上は全エントリーを同じ並びで（#378。イン・数量の行と数を合わせ、時刻の無いエントリーは「—」。
+  // 全部に時刻が無ければ行を出さない）
+  if (r.entries.length > 1) {
+    if (r.entries.some((en) => en.time !== undefined)) {
+      rows.push({
+        label: 'エントリーの時刻',
+        value: r.entries
+          .map((en) => (en.time === undefined ? '—' : formatDateTime(en.time)))
+          .join(' / '),
+      });
+    }
+  } else if (e.time !== undefined) {
+    rows.push({ label: 'エントリーの時刻', value: formatDateTime(e.time) });
+  }
   // 振り返り待ち（#363）は LC と答えの行を出さない（「なし」「そのまま」と読めないように）
   const answered = isAnswered(t) ? t : undefined;
   if (answered !== undefined) {

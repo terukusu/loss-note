@@ -626,3 +626,54 @@ describe('recordFields の通貨と為替（#47 PR-2・U32・D2・D3・AC-20）'
     expect(f['1R']).toBe('5,000円');
   });
 });
+
+describe('#378 「すべての欄」: エントリーが 2 つ以上の取引', () => {
+  it('イン は「100 / 102」・数量は合計・エントリーの時刻はすべて（1 つの取引は今のまま）', () => {
+    // 架空: L・100 × 100（T）→ 102 × 50（T + 20 分）・LC 99・決済 103
+    const T = L1.record.exit.time - 60 * 60_000;
+    const t: AnsweredTrade = {
+      ...L1,
+      record: {
+        ...L1.record,
+        lc: 99,
+        entries: [
+          { price: 100, quantity: 100, time: T },
+          { price: 102, quantity: 50, time: T + 20 * 60_000 },
+        ],
+        exit: { ...L1.record.exit, price: 103 },
+      },
+    };
+    const f = Object.fromEntries(recordFields(t, 'X').map((r) => [r.label, r.value]));
+    expect(f.イン).toBe('100 / 102');
+    expect(f.数量).toBe('150');
+    expect(f.エントリーの時刻).toBe(`${formatDateTime(T)} / ${formatDateTime(T + 20 * 60_000)}`);
+    const one = Object.fromEntries(recordFields(L1, 'X').map((r) => [r.label, r.value]));
+    expect(one.イン).toBe('100');
+    expect(one.数量).toBe('10,000');
+  });
+
+  it('時刻が一部のエントリーにしか無ければ、無いエントリーは「—」で並びを保つ・全部に無ければ行を出さない（レビュー 2）', () => {
+    const T = L1.record.exit.time - 60 * 60_000;
+    const withEntries = (entries: AnsweredTrade['record']['entries']): AnsweredTrade => ({
+      ...L1,
+      record: { ...L1.record, lc: 99, entries, exit: { ...L1.record.exit, price: 103 } },
+    });
+    const fieldsOf = (t: AnsweredTrade) =>
+      Object.fromEntries(recordFields(t, 'X').map((r) => [r.label, r.value]));
+    const part = fieldsOf(
+      withEntries([
+        { price: 100, quantity: 100 },
+        { price: 102, quantity: 50, time: T },
+      ]),
+    );
+    expect(part.イン).toBe('100 / 102');
+    expect(part.エントリーの時刻).toBe(`— / ${formatDateTime(T)}`);
+    const none = fieldsOf(
+      withEntries([
+        { price: 100, quantity: 100 },
+        { price: 102, quantity: 50 },
+      ]),
+    );
+    expect(none.エントリーの時刻).toBeUndefined();
+  });
+});

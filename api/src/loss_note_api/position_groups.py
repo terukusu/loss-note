@@ -16,6 +16,8 @@ API の検査は形だけ（ADR-0027 の決定 3。2〜10 件・重なりなし�
 
 from collections.abc import Iterable
 
+from loss_note_api import date_only
+
 # 取引の文書の最上位の逆参照の鍵
 KEY = "positionGroupId"
 # まとまりの文書の版（知らない版の PUT・DELETE は 409。ADR-0020 の決定 7 の (a) と同じ守り）
@@ -38,6 +40,10 @@ PENDING_REVIEW = "pendingReview"
 
 class MemberSideChanged(Exception):
     """まとまりのメンバーの向きを変える取引の PUT（409 ``inPositionGroup``。何も書かない）"""
+
+
+class MemberDateOnly(Exception):
+    """まとまりのメンバーの取引を日付だけの時刻にする PUT（#393・C115。409 ``inPositionGroup``。何も書かない）"""
 
 
 def is_known(doc: dict) -> bool:
@@ -64,6 +70,12 @@ def member_ids(group: dict) -> list[str]:
 def has_pending_member(members: list[dict], trades: dict[str, dict]) -> bool:
     """メンバーに振り返り待ちの取引（``record.pendingReview: true``）があるか（#363。409）"""
     return any(trades[m["tradeId"]]["record"].get("pendingReview") is True for m in members)
+
+
+def date_only_issues(members: list[dict], trades: dict[str, dict]) -> list[dict]:
+    """日付だけの時刻（#393・C115）を持つメンバーの取引（400。固定の時点を時刻で決める = 5.8）。道筋と種類だけ"""
+    return [{"field": f"members[{i}].tradeId", "kind": "dateOnly"}
+            for i, m in enumerate(members) if date_only.has_date_only(trades[m["tradeId"]]["record"])]  # fmt: skip
 
 
 def shape_issues(members: list[dict], trades: dict[str, dict]) -> list[dict]:
@@ -159,7 +171,8 @@ def after_trade_removed(group: dict, trade_id: str, now: int) -> tuple[str, dict
 
 
 def after_trade_updated(group: dict, trade_id: str, old: dict, new: dict, now: int) -> dict | None:
-    """メンバーの取引を直した後のまとまり（None = 書かない）。向きを変えたら ``MemberSideChanged``。
+    """メンバーの取引を直した後のまとまり（None = 書かない）。向きを変えたら ``MemberSideChanged``、日付だけの時刻に
+    したら ``MemberDateOnly``（#393）。
 
     知らない版のまとまり・この取引をメンバーに持たないまとまり（崩れた逆参照）は見ない
     """
@@ -167,6 +180,8 @@ def after_trade_updated(group: dict, trade_id: str, old: dict, new: dict, now: i
         return None
     if new["record"].get("side") != old["record"].get("side"):
         raise MemberSideChanged()
+    if date_only.has_date_only(new["record"]):
+        raise MemberDateOnly()
     times = member_times(new["record"])
     members = [{**m, **times} if m["tradeId"] == trade_id else m for m in group["members"]]
     if members == group["members"]:

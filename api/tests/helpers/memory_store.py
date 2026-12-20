@@ -17,6 +17,7 @@ FirestoreStore の order_by("date") と同じ）。
 両建てのまとまり（Issue #266）は ``users[uid]["positionGroups"]``。まとまりとメンバーの取引の書き込みは
 FirestoreStore と同じく、読み・検査を先に済ませてから全部を書く（途中で例外なら何も書かない）。
 足のデータ（Issue #365）は ``users[uid]["bars"][tradeId]``。取引の要約と一緒に書き、取引の削除で一緒に消す。
+管理用の道具の切り戻し（Issue #366）の ``remove_bars`` は足の文書を消して取引の要約を外す。
 """
 
 import copy
@@ -371,6 +372,19 @@ class MemoryStore:
             new = mutate(copy.deepcopy(trades[trade_id]))
             # ここから下は失敗しない（足と取引を一緒に書く = トランザクションと同じ）
             self._col(uid, "bars")[trade_id] = copy.deepcopy(bars_doc)
+            trades[trade_id] = copy.deepcopy(new)
+            return new
+
+    def remove_bars(self, uid, trade_id, mutate):
+        with self._lock:
+            trades = self._col(uid, "trades")
+            if trade_id not in trades:
+                return None
+            check_known_version(trades[trade_id])
+            new = mutate(copy.deepcopy(trades[trade_id]))
+            if new is None:
+                return copy.deepcopy(trades[trade_id])
+            self._col(uid, "bars").pop(trade_id, None)
             trades[trade_id] = copy.deepcopy(new)
             return new
 

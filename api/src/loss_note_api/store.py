@@ -203,6 +203,10 @@ class Store(Protocol):
     # 取引が無ければ None
     def get_bars(self, uid: str, trade_id: str) -> Doc | None: ...
     def put_bars(self, uid: str, trade_id: str, bars_doc: Doc, mutate: Mutate) -> Doc | None: ...
+    # 管理用の道具の切り戻しだけ（#366・ADR-0035。API の入口は無い）: 取引を読み、知らない版なら UnknownSchemaVersion、
+    # mutate が None を返せば何も書かずに今の文書を返し、文書を返せば足の文書を消して取引を書く（1 トランザクション）。
+    # 取引が無ければ None
+    def remove_bars(self, uid: str, trade_id: str, mutate: Callable[[Doc], Doc | None]) -> Doc | None: ...
     # 心理のタグ（#156・ADR-0022）: trade_ids の取引をすべて読み、1 件でも無ければ何も書かずに None。
     # 知らない版が 1 件でもあれば何も書かずに UnknownSchemaVersion。mutate は 1 件の文書を受けて新しい文書を返す。
     # 全件を 1 トランザクションで書く。Good / More（#123・ADR-0024）の入口も同じ口を使う（触る鍵は mutate が決める）
@@ -284,9 +288,10 @@ def _guard(fn):
 
 
 class FirestoreStore:
-    def __init__(self, project_id: str):
+    def __init__(self, project_id: str, client=None):
+        # client: 作ったクライアントを渡す（管理用の道具 bars_attach が資格情報を決める。#366）。既定は起動のときに作る
         self._project_id = project_id
-        self._client = None
+        self._client = client
         self._client_lock = threading.Lock()
 
     def _db(self):
@@ -702,6 +707,26 @@ class FirestoreStore:
             check_known_version(doc)  # #115
             new = mutate(doc)
             tx.set(bars_ref, bars_doc)
+            tx.set(ref, new)
+            return new
+
+        return self._transaction(body)
+
+    @_guard
+    def remove_bars(self, uid, trade_id, mutate):
+        ref = self._user(uid).collection("trades").document(trade_id)
+        bars_ref = self._bars_ref(uid, trade_id)
+
+        def body(tx):
+            snap = ref.get(transaction=tx)
+            if not snap.exists:
+                return None
+            doc = snap.to_dict()
+            check_known_version(doc)  # #115
+            new = mutate(doc)
+            if new is None:
+                return doc
+            tx.delete(bars_ref)
             tx.set(ref, new)
             return new
 

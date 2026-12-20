@@ -75,6 +75,7 @@ from loss_note_api import (
     ai_usage,
     allowlist,
     bars,
+    bars_write,
     chart_read,
     charts,
     chat,
@@ -674,22 +675,11 @@ def make_blueprint(
         value, issues = schema.validate_bars(body)
         if value is None:
             return invalid(issues)
+        # 範囲（C110）の検査と 1 トランザクションの書き込みは bars_write（管理用の道具 bars_attach と共有。#366）
         try:
-            bars_doc = bars.stored_doc(value, clock())
+            doc = bars_write.put(store, g.uid, trade_id, value, clock)
         except bars.TooLarge:
             return invalid([{"field": bars.KEY, "kind": "tooLarge"}])
-        summary = bars.summary_of(value)
-
-        def mutate(doc: dict) -> dict:
-            # 取引に合う範囲（R2）は保存済みのエントリーの時刻で見る。外れたら何も書かない
-            range_issues = bars.range_issues(doc["record"], value)
-            if range_issues:
-                raise InvalidRecord(range_issues)
-            # record・snapshot・charts・schemaVersion・心理のタグ・Good / More・逆参照は変えない
-            return {**doc, bars.KEY: summary, "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}
-
-        try:
-            doc = store.put_bars(g.uid, trade_id, bars_doc, mutate)
         except InvalidRecord as e:
             return invalid(e.issues)
         except UnknownSchemaVersion:

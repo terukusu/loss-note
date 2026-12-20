@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES, waitReady } from '../base.mjs';
 import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../fixtures.mjs';
@@ -10,12 +11,23 @@ import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../f
  * AI の読み取りの要求 0 本。--shots は撮る（import-*）。
  * オプションのポジション（#377・C109・#392。IM5）: 先物とオプションの混ざった CSV 2 つ → ポジションの行「足 N」・足のシート・
  * ［分ける］ / ［元に戻す］ / ［次のポジションをここに入れる］ → ［取り込む］ 1 回で確認の件数を保存。
- * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空指数QRV）。値はすべて架空
+ * 決済済み取引の PDF（#391・IM6・IM7）: パスワード付きの PDF と鍵の無い PDF と CSV → パスワードのシート（欄と ［読む］ が最初の
+ * 画面・違うパスワードの 1 行）→ 確認（差損益を読めなかった取引の 1 行）/ ［読まない］ → 「パスワードを入れていない PDF」。
+ * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空指数QRV）。PDF は合成のファイル tests/fixtures/pdf/ui-check-*.pdf
+ * （tests/ui/ui-check-pdf-fixture.test.ts が作る。パスワード fake-ui-pw）。値はすべて架空
  */
 export const id = 'import';
 export const title = '約定の履歴から取り込む';
 
 const SUBMIT = '#import-submit';
+/** 合成の決済済み取引の PDF（#391） */
+const PDF_DIR = new URL('../../../tests/fixtures/pdf/', import.meta.url);
+const pdfFile = (name) => ({
+  name,
+  mimeType: 'application/pdf',
+  buffer: readFileSync(new URL(name, PDF_DIR)),
+});
+const PDF_PASSWORD = 'fake-ui-pw';
 const SIZES = [
   [360, 780],
   [390, 844],
@@ -230,7 +242,7 @@ export async function flows(kit) {
           await waitReady(p, '約定の履歴から取り込む');
           expectEq(
             await p.locator('#import-file').getAttribute('accept'),
-            '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel',
+            '.csv,text/csv,text/comma-separated-values,application/vnd.ms-excel,.pdf,application/pdf',
             `${tag} 選べる種類`,
           );
           const pickText = (await p.locator('.fimport').textContent()) ?? '';
@@ -309,12 +321,12 @@ export async function flows(kit) {
           await p.locator('.fimport__done').waitFor({ timeout: 20000 });
           await p.getByText('取り込める取引はありません').first().waitFor();
           const again = ((await p.locator(SUBMIT).textContent()) ?? '').trim();
-          expectEq(again, '別の CSV を選ぶ', `${tag} 0 件の主のボタン`);
+          expectEq(again, '別のファイルを選ぶ', `${tag} 0 件の主のボタン`);
           expectEq(fake.fillReadCount, 0, `${tag} AI の読み取りの要求`);
           await buttonInWindow(p, tag);
           await look(p, `${tag} 0 件`, w, seen);
           await shot(p, 'import-confirm-0', w, h, theme);
-          // 0 件の画面の ［別の CSV を選ぶ］ から選び直す → 押したボタンが消えてもフォーカスは body に落ちず、読み終えたら確認の
+          // 0 件の画面の ［別のファイルを選ぶ］ から選び直す → 押したボタンが消えてもフォーカスは body に落ちず、読み終えたら確認の
           // 見出し（#392 のレビュー N7）
           await pickFiles(p, [csv('three.csv', pairs(3, 9))], `${SUBMIT} input[type=file]`);
           await p.getByText('取り込む（3 件）').first().waitFor({ timeout: 20000 });
@@ -329,7 +341,7 @@ export async function flows(kit) {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（0 件の空の状態・［別の CSV を選ぶ］）`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（0 件の空の状態・［別のファイルを選ぶ］）`;
   });
 
   // IM4（AC-11・AC-14）: 3 件のうち 2 件目の保存が失敗 → 「1 件を保存できませんでした」・［もう一度］ → 3 件・［答えを入れる］ で 1 件の画面
@@ -500,5 +512,287 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（ポジションの行・足のシート・分けた後の帯）と ［取り込む］ 1 回で 4 件（足 3・2 本・向きと原資産の価格なし）`;
+  });
+
+  /** パスワードの欄と ［読む］ が最初の画面（窓の中）にあるか（#391 の AC-13） */
+  const passwordInWindow = async (p, tag) => {
+    const g = await p.evaluate(() => {
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      const box = (el) => el?.getBoundingClientRect() ?? null;
+      const input = box(document.querySelector('#import-password'));
+      const read = box(
+        [
+          ...document.querySelectorAll(
+            'dialog#import-password-sheet[open] .fimport__pwactions .btn',
+          ),
+        ].find((b) => b.textContent?.trim() === '読む'),
+      );
+      return { input, read, vh };
+    });
+    for (const [what, b] of [
+      ['パスワードの欄', g.input],
+      ['［読む］', g.read],
+    ]) {
+      if (!b) throw new Error(`${tag}: ${what}が無い`);
+      if (b.top < 0 || b.bottom > g.vh + 0.5)
+        throw new Error(
+          `${tag}: ${what}が窓の外（${Math.round(b.top)}〜${Math.round(b.bottom)}/${g.vh}）`,
+        );
+    }
+  };
+  const sheetOpen = (p) => p.locator('dialog#import-password-sheet[open]');
+
+  // IM6（#391 の AC-7・AC-13・R2）: パスワード付きの PDF・鍵の無い PDF・CSV を選ぶ → パスワードのシート（欄へフォーカス・欄と ［読む］ が
+  // 最初の画面）→ 違うパスワード（誤りの 1 行・欄へフォーカス）→ 正しいパスワード → 確認（4 件・差損益を読めなかった取引の 1 行）→
+  // 保存。要求は記録済みの GET と保存の POST だけで、パスワードは要求・端末の保存先に出ない
+  await check('IM6', async () => {
+    const seen = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        /** 選んだ後の /api への要求（方法・パス・本文） */
+        const sent = [];
+        let tracking = false;
+        p.on('request', (r) => {
+          const u = new URL(r.url());
+          if (tracking && u.pathname.startsWith('/api/'))
+            sent.push({
+              kind: `${r.method()} ${u.pathname}`,
+              all: `${u.search} ${r.postData() ?? ''}`,
+            });
+        });
+        try {
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          // 利用者はファイルの欄を押して選ぶ（setInputFiles は操作に数えない。最初の操作で履歴の並びを組み直す = router.tsx の
+          // runBoot が、シートの段を積んだ後に走らないように、選ぶ前に 1 回押す）
+          await p.locator('#import-pick-title').click();
+          tracking = true;
+          await pickFiles(p, [
+            pdfFile('ui-check-locked.pdf'),
+            pdfFile('ui-check-open.pdf'),
+            csv('three.csv', pairs(1, 30)),
+          ]);
+          await sheetOpen(p).waitFor({ timeout: 20000 });
+          await p.waitForFunction(() => document.activeElement?.id === 'import-password', null, {
+            timeout: 5000,
+          });
+          const lead = ((await p.locator('.fimport__pwlead').textContent()) ?? '').trim();
+          expectEq(
+            lead,
+            '「ui-check-locked.pdf」にパスワードがかかっています。この回の読みにだけ使い、保存・送信しません。',
+            `${tag} 添え`,
+          );
+          expectEq(
+            ((await p.locator('.fimport__pick [role="status"]').textContent()) ?? '').trim(),
+            'パスワードを待っています',
+            `${tag} 選ぶ画面の 1 行`,
+          );
+          await look(p, `${tag} パスワード`, w, seen);
+          await passwordInWindow(p, tag);
+          await shot(p, 'import-password', w, h, theme);
+          // 違うパスワード → 段のまま・誤りの 1 行・欄は空でフォーカス
+          await p.locator('#import-password').fill('fake-wrong');
+          await p.keyboard.press('Enter');
+          await p.locator('#import-password-error').waitFor({ timeout: 20000 });
+          await p.waitForFunction(
+            () => {
+              const el = document.querySelector('#import-password');
+              return document.activeElement === el && el.value === '' && !el.disabled;
+            },
+            null,
+            { timeout: 5000 },
+          );
+          expectEq(
+            await p.locator('#import-password').getAttribute('aria-describedby'),
+            'import-password-error',
+            `${tag} 誤りの説明`,
+          );
+          await look(p, `${tag} 違うパスワード`, w, seen);
+          await passwordInWindow(p, tag);
+          await shot(p, 'import-password-wrong', w, h, theme);
+          // 後ろの暗い面を押しても閉じない（読まないにしない。レビュー N2）
+          await p.mouse.click(4, 4);
+          await settle(p);
+          expectEq(await sheetOpen(p).count(), 1, `${tag} 暗い面を押した後もシート`);
+          // 目のボタンで文字を見せる・伏せる（値は欄のまま。デザインレビュー 4）
+          await p.locator('#import-password').fill(PDF_PASSWORD);
+          const eye = sheetOpen(p).locator('.fimport__pwshow');
+          await eye.click();
+          expectEq(
+            await p.locator('#import-password').getAttribute('type'),
+            'text',
+            `${tag} 見せる`,
+          );
+          expectEq(await eye.getAttribute('aria-pressed'), 'true', `${tag} 押した状態`);
+          expectEq(await p.locator('#import-password').inputValue(), PDF_PASSWORD, `${tag} 値`);
+          await look(p, `${tag} パスワードを見せる`, w, seen);
+          await shot(p, 'import-password-shown', w, h, theme);
+          await eye.click();
+          expectEq(
+            await p.locator('#import-password').getAttribute('type'),
+            'password',
+            `${tag} 伏せる`,
+          );
+          await sheetOpen(p).getByRole('button', { name: '読む', exact: true }).click();
+          await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+          await sheetOpen(p).waitFor({ state: 'detached', timeout: 10000 });
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            '取り込む（5 件）',
+            `${tag} 主のボタン`,
+          );
+          expectEq(await p.locator('#import-skip').count(), 0, `${tag} 取り込まないものなし`);
+          expectEq(
+            ((await p.locator('.fimport__summary .fimport__note').textContent()) ?? '').trim(),
+            '差損益を読めなかった取引 1 件 · 明細の損益なしで取り込みます',
+            `${tag} 差損益の 1 行`,
+          );
+          // その行の右は札「損益なし」（デザインレビュー 2）
+          expectEq(
+            (await p.locator('.fimport__pnlbadge').allTextContents())
+              .map((t) => t.trim())
+              .join(','),
+            '損益なし',
+            `${tag} 損益なしの札`,
+          );
+          await look(p, `${tag} PDF の確認`, w, seen);
+          await buttonInWindow(p, tag);
+          await shot(p, 'import-confirm-pdf', w, h, theme);
+          await p.locator(SUBMIT).click();
+          await p
+            .locator('#import-saved-title', { hasText: /5\s*件を振り返り待ちに保存しました/ })
+            .waitFor({ timeout: 20000 });
+          // 選んでから保存の後までの要求は、記録済み・振り返り待ちを読む GET と保存の POST だけ（AC-11）
+          const kinds = [...new Set(sent.map((x) => x.kind))].sort();
+          expectEq(
+            kinds.join(' / '),
+            'GET /api/trades / POST /api/trades',
+            `${tag} 取り込みの間の要求`,
+          );
+          const leaked = sent.filter(
+            (x) =>
+              x.all.includes(PDF_PASSWORD) ||
+              x.all.includes('fake-wrong') ||
+              x.all.includes('87654321'),
+          );
+          expectEq(leaked.length, 0, `${tag} パスワード・口座番号を送った要求`);
+          const stored = await p.evaluate(() =>
+            JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+          );
+          if (stored.includes(PDF_PASSWORD)) throw new Error(`${tag}: 端末の保存先にパスワード`);
+          expectEq(fake.fillReadCount, 0, `${tag} AI の読み取りの要求`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（パスワードのシート・違うパスワード・PDF の確認と差損益の 1 行）・欄と ［読む］ が窓の中・パスワードを送らない・残さない`;
+  });
+
+  // IM7（#391 の例 #15・R2・デザインレビュー 1）: パスワード付きの PDF だけ → Esc（［読まない］ と同じ）→ 0 件の画面（主のボタンは
+  // ［パスワードを入れる］）→ 押すとシートを開き直す → Esc → ［別のファイルを選ぶ］ で CSV とパスワード付きの PDF → ［読まない］ →
+  // CSV の取引と「パスワードを入れていない PDF」（ファイルの名前つき）→ 理由の行の ［パスワードを入れる］ → 読んで候補に足す
+  await check('IM7', async () => {
+    const seen = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        try {
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          await p.locator('#import-pick-title').click();
+          await pickFiles(p, [pdfFile('ui-check-locked.pdf')]);
+          await sheetOpen(p).waitFor({ timeout: 20000 });
+          await p.keyboard.press('Escape');
+          await p.locator('.fimport__done').waitFor({ timeout: 20000 });
+          await p.getByText('取り込める取引はありません').first().waitFor();
+          const reason = ((await p.locator('.fimport__donedesc').textContent()) ?? '').trim();
+          expectEq(reason, 'パスワードを入れていない PDF が 1 件ありました', `${tag} 0 件の説明`);
+          expectEq(
+            ((await p.locator(SUBMIT).textContent()) ?? '').trim(),
+            'パスワードを入れる',
+            `${tag} 0 件の主のボタン`,
+          );
+          await look(p, `${tag} Esc で読まない`, w, seen);
+          await buttonInWindow(p, tag);
+          await shot(p, 'import-confirm-0-nopassword', w, h, theme);
+          // 主のボタンで同じ PDF のシートを開き直す（後ろは 0 件の画面のまま）→ Esc で戻る
+          await p.locator(SUBMIT).click();
+          await sheetOpen(p).waitFor({ timeout: 10000 });
+          expectEq(await p.locator('.fimport__done').count(), 1, `${tag} 聞き直しの後ろ`);
+          await p.keyboard.press('Escape');
+          await sheetOpen(p).waitFor({ state: 'detached', timeout: 10000 });
+          await p.locator('.fimport__done').waitFor({ timeout: 10000 });
+          // 読まないで戻ったら、押した主のボタンへフォーカス（続けて押せる。再レビュー R3）
+          await p.waitForFunction(() => document.activeElement?.id === 'import-submit', null, {
+            timeout: 5000,
+          });
+          expectEq(new URL(p.url()).pathname, '/record/import', `${tag} 聞き直しを閉じた後のパス`);
+          await pickFiles(
+            p,
+            [csv('three.csv', pairs(3, 9)), pdfFile('ui-check-locked.pdf')],
+            '#import-pick-again-file',
+          );
+          await sheetOpen(p).waitFor({ timeout: 20000 });
+          await sheetOpen(p).getByRole('button', { name: '読まない', exact: true }).click();
+          await p.getByText('取り込む（3 件）').first().waitFor({ timeout: 20000 });
+          expectEq(
+            ((await p.locator('#import-skip').textContent()) ?? '').trim(),
+            '取り込まない 1 件',
+            `${tag} 要約の行`,
+          );
+          await look(p, `${tag} 読まなかった PDF の確認`, w, seen);
+          // 1 件を取り込まないにしておく（聞き直して開けても印を保つ。再レビュー R1）
+          await p.locator('.fimport__row').first().click();
+          await p.getByText('取り込む（2 件）').first().waitFor({ timeout: 10000 });
+          await p.locator('#import-skip').click();
+          await p.locator('dialog#import-skip-sheet[open]').waitFor({ timeout: 10000 });
+          const reasons = (
+            (await p.locator('dialog#import-skip-sheet .fimport__reason').textContent()) ?? ''
+          ).trim();
+          if (!reasons.includes('パスワードを入れていない PDF（ui-check-locked.pdf）'))
+            throw new Error(`${tag}: 理由「${reasons}」`);
+          await look(p, `${tag} 読まなかった PDF の理由`, w, seen);
+          await shot(p, 'import-skip-nopassword', w, h, theme);
+          // 理由の行の ［パスワードを入れる］ → 取り込まないもののシートを閉じてパスワードのシート → 読むと候補に足す
+          await p.locator('#import-ask-password').click();
+          await sheetOpen(p).waitFor({ timeout: 10000 });
+          await p.waitForFunction(() => document.activeElement?.id === 'import-password', null, {
+            timeout: 5000,
+          });
+          expectEq(
+            await p.locator('dialog#import-skip-sheet[open]').count(),
+            0,
+            `${tag} 取り込まないもののシートを閉じた`,
+          );
+          await look(p, `${tag} 聞き直し`, w, seen);
+          await shot(p, 'import-password-again', w, h, theme);
+          await p.locator('#import-password').fill(PDF_PASSWORD);
+          await p.keyboard.press('Enter');
+          // 6 件のうち取り込まないにした 1 件は外れたまま・知らせなし
+          await p.getByText('取り込む（5 件）').first().waitFor({ timeout: 20000 });
+          expectEq(
+            await p.locator('.fimport__row--off').count(),
+            1,
+            `${tag} 聞き直しの後も取り込まないの印`,
+          );
+          expectEq(
+            ((await p.locator('.fimport__summary .fimport__restored').textContent()) ?? '').trim(),
+            '',
+            `${tag} 聞き直しの後の知らせ`,
+          );
+          await sheetOpen(p).waitFor({ state: 'detached', timeout: 10000 });
+          expectEq(await p.locator('#import-skip').count(), 0, `${tag} 聞き直しの後の取り込まない`);
+          expectEq(new URL(p.url()).pathname, '/record/import', `${tag} 聞き直しの後のパス`);
+          await look(p, `${tag} 聞き直しの後の確認`, w, seen);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（Esc・［読まない］ → 「パスワードを入れていない PDF」→ 0 件の画面と理由の行から聞き直す）`;
   });
 }

@@ -1,5 +1,6 @@
 // 約定の履歴から一括で取り込む画面（/record/import。#364・設計書 7.5・C107）の通信と状態。DOM を持たない。
-// 段: loading → pick（CSV を選ぶ）→ reading（CSV を読んでいる間。選ぶ画面のまま）→ confirm（確かめ）→ saving → saved
+// 段: loading → pick（ファイルを選ぶ）→ reading（読んでいる間。選ぶ画面のまま）→（password = パスワード付きの PDF のパスワードを
+// 聞く。#391）→ confirm（確かめ）→ saving → saved
 // - 開いたら銘柄・口座・最後に記録した取引（既定の口座 = 記録する画面と同じ defaultAccountId）を読む
 // - 選んだファイルは 30 まで（超えた分は読まずに「1 回に 30 ファイルまで」）。CSV は画面の中で読み（fill-csv.ts の readFillFile）、
 //   AI・サーバーへ送らない（#392。AI の読み取りの入口は画面から呼ばない）。読めなかったファイルは理由と何番目か
@@ -13,6 +14,11 @@
 // - オプションのポジション（#377 の R7）: ［分ける］ split（押した足だけ）・［次のポジションをここに入れる］ merge は直す操作の列（edits）に
 //   足して組み直す。保存の前だけの操作で、時間帯を替えて組み直す・選び直すと空に戻る。取り込まないの印は残る候補の分だけ保ち、
 //   取り込まないにしたポジションを分けたら分けた側にも付ける。直前の 1 回は ［元に戻す］ undoEdit（列の最後を外す）で戻せる
+// - パスワード付きの PDF（#391 の R2）: 1 周目で全部を読み、鍵の要る PDF が 1 つ以上あれば password の段で 1 回だけ聞く。
+//   submitPassword はそのパスワードで鍵の要る PDF すべてを開き直し、1 つも開かなければ wrong のまま聞き直す。1 つ以上開けば
+//   開かない分を「パスワードが違います」にして確認へ。skipPassword（［読まない］・閉じる）は鍵の要る PDF を「パスワードを
+//   入れていない PDF」に。パスワードは submitPassword の引数（局所変数）だけで持ち、状態・閉包・ログ・端末の保存先に残さない。
+//   段を出たら鍵の要る PDF の列（閉包のバイト列）を捨てる
 import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../../core/record';
 import { defaultAccountId, sortAccounts } from './accounts';
 import { answerHref, firstOf, parseQueue, QUEUE_PATH } from './answer-queue';
@@ -47,6 +53,23 @@ import {
 import type { TzId } from './statement-tz';
 import { tradesPath } from './trade-pages';
 
+type LockedRead = Extract<FileRead, { readonly kind: 'locked' }>;
+
+/** 読めなかったファイルの枠（行なし。ファイルの番号をそろえる） */
+const EMPTY_READ: FillImageRead = { rows: [] };
+
+/**
+ * パスワードを聞く読み: results = ファイルの順の読めた行（null = 読めない・鍵が要る）・reasons = 読めなかった理由・locked = 鍵の
+ * 要る PDF（何番目かと開き直す口）・again = 確認の段からの聞き直し（読まないなら確認へそのまま戻る）
+ */
+interface Pending {
+  readonly names: readonly string[];
+  readonly results: readonly (FillImageRead | null)[];
+  readonly reasons: readonly (FileReadFailure | null)[];
+  readonly locked: readonly { readonly index: number; readonly unlock: LockedRead['unlock'] }[];
+  readonly again?: boolean;
+}
+
 /**
  * 書きかけの置き場に見せる状態。保存できなかった取引が残っている間は「入力中」（閉じたら書きかけの知らせ = ［もう一度］ を
  * 押せる画面へ戻れる。#364 のレビュー N3）
@@ -67,6 +90,7 @@ export type ImportPhase =
   | 'loadFailed'
   | 'pick'
   | 'reading'
+  | 'password'
   | 'confirm'
   | 'saving'
   | 'saved';
@@ -113,6 +137,27 @@ export interface ImportState {
   readonly saved?: ImportSaved;
   /** 直前の分ける・入れる（取り消せる間だけ。時間帯を替える・選び直す・シートを閉じると無し） */
   readonly lastEdit?: LastPositionEdit;
+  /**
+   * パスワードを聞いている間（password の段だけ。#391）。files = パスワード付きの PDF の数・wrong = 前に入れたパスワードで
+   * 1 つも開かなかった（開き直している間は false = 次の誤りを読み上げ直す）・busy = 開き直している・names = その PDF の
+   * ファイルの名前（選んだ順）。パスワードそのものは持たない
+   */
+  readonly password?: {
+    readonly files: number;
+    readonly names: readonly string[];
+    readonly wrong: boolean;
+    readonly busy: boolean;
+  };
+  /**
+   * 確認の段で、パスワードを入れずに進んだ・開かなかった PDF をもう一度聞けるときの数（［パスワードを入れる］。#391 の
+   * デザインレビュー 1）。無ければ鍵ごと無い
+   */
+  readonly askAgain?: number;
+  /**
+   * 聞き直して開けた PDF を足して組み直したときに、保てなかった取り込まないの印・まとめ方の直しの数（どちらかが 1 以上のとき
+   * だけ。確認の画面の知らせの 1 行。#391 の再レビュー R1）
+   */
+  readonly restored?: { readonly excluded: number; readonly edits: number };
   /** 決まった文言の失敗（応答の本文・例外の文字を持たない） */
   readonly error: string | null;
   readonly errorKind?: FailureKind;
@@ -124,7 +169,13 @@ export interface ImportController {
   load(): Promise<void>;
   /** 選んだ CSV を読む（読み終えるまで待つ） */
   pick(files: readonly PickedFile[]): Promise<void>;
-  /** 読むのをやめて選ぶ前に戻る（書きかけの stop） */
+  /** パスワード付きの PDF をこのパスワードで開いて読む（password の段だけ。読み終えるまで待つ。#391） */
+  submitPassword(password: string): Promise<void>;
+  /** パスワードを入れずに進む（パスワード付きの PDF は読まない。password の段だけ） */
+  skipPassword(): Promise<void>;
+  /** 確認の段から、読まなかったパスワード付きの PDF のパスワードをもう一度聞く（askAgain がある間だけ） */
+  askPassword(): void;
+  /** 読むのをやめて選ぶ前に戻る（書きかけの stop。password の段でも） */
   cancelRead(): void;
   setZone(id: TzId): Promise<void>;
   setAccount(id: string): void;
@@ -176,6 +227,8 @@ export function createImportController(deps: {
   let disposed = false;
   /** 読めたファイルの行（記憶の中だけ） */
   let reads: FillImageRead[] = [];
+  /** 読めたファイルの数（reads は読めなかったファイルの空の枠も持つ） */
+  let readCount = 0;
   /** 保存済みの取引（記録済みの見分けの入力。読んだ範囲の分と、この取り込みで保存した分） */
   let saved: StoredTrade[] = [];
   let savedHere: StoredTrade[] = [];
@@ -190,6 +243,18 @@ export function createImportController(deps: {
   /** 最初の ［取り込む］ で送る直前の保存済みの鍵ごとの件数（［もう一度］ で届いていた作成を見分ける。多重集合。N1） */
   let baseAtSave = new Map<string, number>();
   let readGen = 0;
+  /**
+   * password の段で待っている読み（1 周目の結果）。results = ファイルの順の読めた行（null = 読めない・鍵が要る）・reasons =
+   * 読めなかった理由・locked = 鍵の要る PDF（何番目かと開き直す口）。段を出たら null（バイト列を閉包に残さない）
+   */
+  let pending: Pending | null = null;
+  /**
+   * 確認の段で聞き直せる読み（パスワードを入れずに進んだ・開かなかった PDF が残った回の結果。#391 のデザインレビュー 1）。
+   * 開き直す口（PDF のバイト列）は持つが、パスワードは持たない。選び直す・やめる・保存する・dispose で null
+   */
+  let again: Pending | null = null;
+  /** password の段の操作の世代（読まない・やめるで、開き直しの途中の結果を捨てる） */
+  let passwordGen = 0;
 
   const set = (patch: Partial<ImportState>) => {
     state = { ...state, ...patch };
@@ -286,6 +351,92 @@ export function createImportController(deps: {
     }));
   };
 
+  /** 状態から password・askAgain の鍵を外す（set は呼ぶ側） */
+  const dropPasswordKeys = () => {
+    const { password: _p, askAgain: _a, ...rest } = state;
+    state = rest as ImportState;
+  };
+
+  /**
+   * 読み終えた（1 周目・パスワードの後）: 行を持ち、確認へ進んで記録済みを読む。開かなかった PDF が残れば聞き直せる読みに
+   * 残す。行はファイルの順のまま持ち、読めなかったファイルは空の行の枠にする（候補の ID = ファイルの番号 + 行の番号が、後から
+   * 聞き直して開けた PDF でずれない）。keep = 確認の段からの聞き直し: 取り込まないの印とまとめ方の直しを保ち、保てなかった
+   * ものがあれば数を知らせる（#391 の再レビュー R1）
+   */
+  const finishRead = async (
+    results: readonly (FillImageRead | null)[],
+    reasons: readonly (FileReadFailure | null)[],
+    names: readonly string[],
+    locked: Pending['locked'],
+    keep = false,
+  ) => {
+    pending = null;
+    const before = keep
+      ? {
+          excluded: state.excluded,
+          positions: new Set((state.model?.positions ?? []).map((c) => c.id)),
+        }
+      : null;
+    const left = locked.filter(
+      (l) => reasons[l.index] === 'pdfNoPassword' || reasons[l.index] === 'pdfWrongPassword',
+    );
+    again =
+      left.length > 0
+        ? { names, results: [...results], reasons: [...reasons], locked: left }
+        : null;
+    reads = results.map((r) => r ?? EMPTY_READ);
+    readCount = results.filter((r) => r !== null).length;
+    if (!keep) edits = [];
+    dropLastEdit();
+    dropPasswordKeys();
+    dropRestored();
+    set({
+      phase: 'confirm',
+      unread: groupUnread([...reasons], names),
+      excluded: before ? before.excluded : new Set(),
+      ...(again ? { askAgain: again.locked.length } : {}),
+    });
+    await refresh(true);
+    if (before === null || state.model === null) return;
+    // 組み直した後に残らない印・直しを数える（同じ取引番号の行が前のファイルと開けた PDF の両方にあって、代表の行が替わった
+    // ときなど）。残る印はそのまま
+    const model = state.model;
+    const excluded = pruneExcluded(model);
+    const lostExcluded = before.excluded.size - excluded.size;
+    const ids = new Set(model.positions.map((c) => c.id));
+    const lostEdits = edits.filter(
+      (e) => before.positions.has(e.position) && !ids.has(e.position),
+    ).length;
+    set({
+      excluded,
+      ...(lostExcluded > 0 || lostEdits > 0
+        ? { restored: { excluded: lostExcluded, edits: lostEdits } }
+        : {}),
+    });
+  };
+
+  /** 状態から restored の鍵を外す（set は呼ぶ側） */
+  function dropRestored() {
+    if (state.restored === undefined) return;
+    const { restored: _r, ...rest } = state;
+    state = rest as ImportState;
+  }
+
+  /** password の段を開く（1 周目・聞き直し） */
+  const openPassword = (p: Pending) => {
+    pending = p;
+    passwordGen++;
+    set({
+      phase: 'password',
+      password: {
+        files: p.locked.length,
+        names: p.locked.map((l) => p.names[l.index] ?? ''),
+        wrong: false,
+        busy: false,
+      },
+    });
+  };
+
   return {
     getState: () => state,
     subscribe(fn) {
@@ -335,11 +486,15 @@ export function createImportController(deps: {
         i < FILL_IMPORT_MAX ? null : 'overCap',
       );
       reads = [];
+      readCount = 0;
+      dropRestored();
       saved = [];
       covered = null;
       failedCands = [];
       edits = [];
+      again = null;
       dropLastEdit();
+      dropPasswordKeys();
       baseAtSave = new Map();
       set({
         phase: 'reading',
@@ -351,6 +506,7 @@ export function createImportController(deps: {
       });
       // 画面の中で 1 つずつ読む（送らない）。読めないファイルは理由を残し、ほかは取り込める
       const results: (FillImageRead | null)[] = [];
+      const locked: { index: number; unlock: LockedRead['unlock'] }[] = [];
       for (const [i, file] of taken.entries()) {
         let out: FileRead;
         try {
@@ -363,26 +519,93 @@ export function createImportController(deps: {
           reasons[i] = out.reason;
           results.push(null);
         } else if (out.kind === 'locked') {
-          // パスワード付きの PDF（#391）。パスワードを聞く段を画面に足すまでは、読まずに「パスワードを入れていない PDF」
-          reasons[i] = 'pdfNoPassword';
+          // パスワード付きの PDF（#391）: 全部を読んだ後に 1 回だけパスワードを聞く
+          locked.push({ index: i, unlock: out.unlock });
           results.push(null);
         } else results.push({ rows: out.rows });
       }
-      reads = results.filter((r): r is FillImageRead => r !== null);
-      set({
-        phase: 'confirm',
-        unread: groupUnread(
-          reasons,
-          files.map((f) => f.name),
-        ),
-      });
-      await refresh(true);
+      const names = files.map((f) => f.name);
+      if (locked.length > 0) {
+        openPassword({ names, results, reasons, locked, again: false });
+        return;
+      }
+      await finishRead(results, reasons, names, []);
+    },
+
+    async submitPassword(password) {
+      const p = pending;
+      if (state.phase !== 'password' || p === null || state.password?.busy) return;
+      const my = ++passwordGen;
+      const shown = state.password;
+      if (shown === undefined) return;
+      // 開き直している間は誤りの 1 行を外す（次も違えば alert を作り直して読み上げ直す。レビュー N3）
+      set({ password: { ...shown, wrong: false, busy: true } });
+      const opened: { index: number; out: FileRead | 'wrong' }[] = [];
+      for (const l of p.locked) {
+        let out: FileRead | 'wrong';
+        try {
+          out = await l.unlock(password);
+        } catch {
+          out = { kind: 'failed', reason: 'unreadable' };
+        }
+        if (my !== passwordGen || p !== pending || disposed) return;
+        opened.push({ index: l.index, out });
+      }
+      // 1 つも開かなければ聞き直す（R2）
+      if (opened.every((o) => o.out === 'wrong')) {
+        set({ password: { ...shown, wrong: true, busy: false } });
+        return;
+      }
+      const results = [...p.results];
+      const reasons = [...p.reasons];
+      for (const { index, out } of opened) {
+        if (out === 'wrong' || out.kind === 'locked') reasons[index] = 'pdfWrongPassword';
+        else if (out.kind === 'failed') reasons[index] = out.reason;
+        else {
+          results[index] = { rows: out.rows };
+          // 聞き直しで開いた PDF は前の理由（パスワードを入れていない・違う）を外す
+          reasons[index] = null;
+        }
+      }
+      await finishRead(results, reasons, p.names, p.locked, p.again === true);
+    },
+
+    async skipPassword() {
+      const p = pending;
+      if (state.phase !== 'password' || p === null) return;
+      passwordGen++;
+      if (p.again) {
+        // 聞き直しで読まない: 確認の段へそのまま戻る（行も理由も前のまま。聞き直せる読みも残す）
+        pending = null;
+        again = p;
+        dropPasswordKeys();
+        set({ phase: 'confirm', askAgain: p.locked.length });
+        return;
+      }
+      const reasons = [...p.reasons];
+      for (const l of p.locked) reasons[l.index] = 'pdfNoPassword';
+      await finishRead(p.results, reasons, p.names, p.locked);
+    },
+
+    askPassword() {
+      const a = again;
+      if (state.phase !== 'confirm' || a === null || state.checking) return;
+      again = null;
+      dropPasswordKeys();
+      dropRestored();
+      openPassword({ ...a, again: true });
     },
 
     cancelRead() {
-      if (state.phase !== 'reading') return;
+      if (state.phase !== 'reading' && state.phase !== 'password') return;
       readGen++;
+      passwordGen++;
+      pending = null;
+      again = null;
       reads = [];
+      readCount = 0;
+      dropRestored();
+      dropPasswordKeys();
       set({ phase: 'pick', files: 0, unread: [], model: null });
     },
 
@@ -472,6 +695,12 @@ export function createImportController(deps: {
         ? failedCands
         : importList(state.model).filter((c) => !state.excluded.has(c.id));
       if (wanted.length === 0) return;
+      if (!retry) {
+        // 保存に進んだら聞き直しは終わり（PDF のバイト列を閉包に残さない）
+        again = null;
+        dropPasswordKeys();
+        dropRestored();
+      }
       const prevSaved = state.saved;
       // 組んだときの保存済みの件数（最初の ［取り込む］ で、その後にほかの画面で保存された分を見分ける）
       const before = recordedCounts(saved);
@@ -573,12 +802,17 @@ export function createImportController(deps: {
       });
     },
 
-    hasInput: () => reads.length > 0 && (state.phase === 'confirm' || state.phase === 'reading'),
+    hasInput: () =>
+      state.phase === 'password' ||
+      (readCount > 0 && (state.phase === 'confirm' || state.phase === 'reading')),
     savedTrades: () => savedHere,
 
     dispose() {
       disposed = true;
       readGen++;
+      passwordGen++;
+      pending = null;
+      again = null;
       listeners.clear();
     },
   };

@@ -188,11 +188,30 @@ describe('#392 使い方 3.17（約定の履歴の CSV から取り込む）と 
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
     expect(sectionBody(guideMd, '3.17')).not.toContain('まだ取り込めません');
   });
-  it('README の一括取り込みの 1 行も CSV', () => {
+  it('3.19（決済済み取引の PDF。#391）に 1 行 = 1 取引・GMT・取引番号・パスワードの扱い・読めなかった理由 3 つがある・6 KiB 以内', () => {
+    expect(GUIDE.get('3.19')).toBe('決済済み取引の PDF');
+    const body = sectionBody(guideMd, '3.19');
+    for (const w of [
+      '1 件の取引',
+      'GMT',
+      '取引番号が同じ行は 1 件',
+      '差損益を読めなかった取引',
+      'PDF のパスワード',
+      '保存も送信もしません',
+      '決済済み取引の PDF として読めません',
+      'パスワードが違います',
+      'パスワードを入れていない PDF',
+    ])
+      expect(body).toContain(w);
+    expect(body).not.toMatch(/スクショ|AI の提供元|Anthropic/);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+  });
+  it('README の一括取り込みの 1 行も CSV（#391 から PDF も）', () => {
     const readme = fs.readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
     const line = readme.split('\n').find((l) => l.includes('溜めた取引をまとめて')) ?? '';
     expect(line).toContain('CSV');
     expect(line).not.toContain('スクショ');
+    expect(line).toContain('PDF');
   });
 });
 

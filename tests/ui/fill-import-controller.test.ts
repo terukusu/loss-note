@@ -526,3 +526,74 @@ describe('オプションのポジション（#377 の AC-6・AC-15）', () => {
     expect((posts(fake)[0]?.body as { legs?: unknown[] } | undefined)?.legs).toHaveLength(2);
   });
 });
+
+// ── パスワード付きの PDF を確認の段から聞き直したとき（#391 の再レビュー R1）。読みを差し替えて、locked-N の名前のファイルは
+// 鍵が要り（パスワード fake-pw で images[N] の行が開く）、ほかは rowsReader と同じ。値はすべて架空 ──
+describe('聞き直して開けても外した印と分け方を保つ（#391 の再レビュー R1）', () => {
+  const lockedReader = (images: readonly (readonly FillSpec[])[]) => {
+    const rows = rowsReader(images);
+    const read = async (file: PickedFile): Promise<FileRead> => {
+      const m = /locked-(\d+)/.exec(file.name);
+      if (m === null) return rows.read(file);
+      const specs = images[Number(m[1])] ?? [];
+      return {
+        kind: 'locked',
+        unlock: async (pw) =>
+          pw === 'fake-pw' ? { kind: 'fills', rows: specs.map(fill) } : 'wrong',
+      };
+    };
+    return read;
+  };
+  const withLocked = async (images: readonly (readonly FillSpec[])[]) =>
+    opened({ instruments: [...FILL_INSTRUMENTS, OPT_XYZ, ...INSTRUMENTS] }, lockedReader(images));
+
+  it('前に鍵の要る PDF があっても、開けた後に外した取引・分けたポジションの ID は同じで、印と直しは残り知らせは出ない', async () => {
+    const { c } = await withLocked([E3, [...E1, ...OPT_E2.map(optSpec)]]);
+    await c.pick([
+      picked('locked-0.pdf', new Uint8Array()),
+      picked('rows-1.csv', new Uint8Array()),
+    ]);
+    await c.skipPassword();
+    let s = c.getState();
+    const trade = s.model?.candidates[0]?.id as string;
+    const base = s.model?.positions[0];
+    if (!base) throw new Error('position');
+    c.split(base.id, base.view.legs[2]?.key as string);
+    const child = c.getState().model?.positions[1]?.id as string;
+    c.toggle(trade);
+    c.toggle(child);
+    c.askPassword();
+    await c.submitPassword('fake-pw');
+    s = c.getState();
+    expect(s.phase).toBe('confirm');
+    expect(s.unread).toEqual([]);
+    // E3 の取引が足され、外した取引と分けたポジションはそのまま
+    expect(s.model?.candidates.length).toBeGreaterThan(1);
+    expect(s.model?.positions.map((p) => p.body.legs?.length)).toEqual([2, 1]);
+    expect(s.model?.positions[1]?.id).toBe(child);
+    expect([...s.excluded].sort()).toEqual([trade, child].sort());
+    expect(s.restored).toBeUndefined();
+  });
+
+  it('保てなかった印があれば数を知らせる（同じ約定が開けた PDF にもあって、代表の行が替わった）', async () => {
+    const { c } = await withLocked([E1, E1]);
+    await c.pick([
+      picked('locked-0.pdf', new Uint8Array()),
+      picked('rows-1.csv', new Uint8Array()),
+    ]);
+    await c.skipPassword();
+    const id = c.getState().model?.candidates[0]?.id as string;
+    c.toggle(id);
+    c.askPassword();
+    await c.submitPassword('fake-pw');
+    const s = c.getState();
+    expect(s.model?.candidates).toHaveLength(1);
+    // 重なりの代表は前のファイル（開けた PDF）の行に替わり、ID が替わる → 印は外れ、数を知らせる（黙って戻さない）
+    expect(s.model?.candidates[0]?.id).not.toBe(id);
+    expect(s.excluded.size).toBe(0);
+    expect(s.restored).toEqual({ excluded: 1, edits: 0 });
+    // 選び直すと知らせは消える
+    await c.pick([picked('rows-1.csv', new Uint8Array())]);
+    expect(c.getState().restored).toBeUndefined();
+  });
+});

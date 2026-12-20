@@ -157,7 +157,7 @@
   max-width: 28em;
   margin: 0;
   color: var(--ink-2);
-  text-wrap: balance;
+  text-wrap: pretty;
   word-break: auto-phrase;
 }
 
@@ -198,10 +198,14 @@
   text-align: center;
 }
 
-.fimport__note {
+.fimport__note,
+.fimport__restored {
   margin: 0;
   color: var(--ink-2);
   font-size: var(--fs-sm);
+  /* 語の途中で折らない（「明細の損益な / しで」。#391 のデザインレビュー 5） */
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .fimport__error {
@@ -559,9 +563,10 @@
   cursor: default;
 }
 
-/* 広い形: 足のシート・取り込まないもののシートは中身の高さで開く（中央のダイアログが 80dvh まで伸びて帯が中ほどに浮かない。
-   共通の Sheet は変えず、この 2 つだけ。#377 のデザインレビュー 2） */
-:root[data-form="wide"] :is(#import-legs-sheet, #import-skip-sheet).sheet--form {
+/* 広い形: 足のシート・取り込まないもののシート・パスワードのシート（#391）は中身の高さで開く（中央のダイアログが 80dvh まで
+   伸びて帯が中ほどに浮かない。共通の Sheet は変えず、この 3 つだけ。#377 のデザインレビュー 2） */
+:root[data-form="wide"]
+  :is(#import-legs-sheet, #import-skip-sheet, #import-password-sheet).sheet--form {
   block-size: fit-content;
 }
 
@@ -815,4 +820,49 @@
   margin: calc(var(--sp-1) * -1) calc(var(--sp-2) * -1) calc(var(--sp-2) * -1);
   padding: 0 var(--sp-2);
   font-size: var(--fs-sm);
+}
+
+/* パスワード付きの PDF のパスワードを聞くシート（#391 の R2）: 添えの 1 行 → 欄（誤りは欄のすぐ下）→ ［読む］ / ［読まない］。
+   中身は短いので帯を貼り付けず、本文の続きに置く（キーボードが出ても欄と ［読む］ が近い = AC-13） */
+.fimport__pwform {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.fimport__pwlead {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  /* 長いファイルの名前を折る（#391 のデザインレビュー 3） */
+  overflow-wrap: anywhere;
+}
+
+.fimport__pwactions {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+/* パスワードの欄の右の表示の切り替え（#391 のデザインレビュー 4）: 欄の枠の内側の右端に当たり 44px のボタンを並べる（欄は flex。
+   文字はボタンの下に潜らない） */
+.fimport__pwfield {
+  gap: var(--sp-1);
+  padding-inline-end: var(--sp-1);
+}
+
+.fimport__pwshow {
+  color: var(--ink-2);
+}
+
+/* 取り込まないもののシートの ［パスワードを入れる］（理由の行の下・左に寄せる） */
+.fimport__reasonact {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-top: var(--sp-2);
+}
+
+/* 差損益を読めなかった取引の行の右の札（「—」の代わり。#391 のデザインレビュー 2） */
+.fimport__pnlbadge {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
 }

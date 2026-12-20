@@ -4,8 +4,14 @@ import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import { buildImport } from '../../ui/src/lib/fill-import';
 import type { ImportState } from '../../ui/src/lib/fill-import-controller';
+import { passwordDismiss, restoredText } from '../../ui/src/lib/fill-import-view';
 import { Link } from '../../ui/src/lib/router';
-import { IMPORT_ACCEPT, IMPORT_SUBMIT_ID, RecordImportView } from '../../ui/src/pages/RecordImport';
+import {
+  IMPORT_ACCEPT,
+  IMPORT_ASK_ID,
+  IMPORT_SUBMIT_ID,
+  RecordImportView,
+} from '../../ui/src/pages/RecordImport';
 import { account, defaultAccount } from './helpers/accounts';
 import {
   E1,
@@ -130,7 +136,7 @@ describe('確かめの画面', () => {
     expect(text(tree)).toContain('2 件は記録済みのため保存しませんでした');
   });
 
-  it('E9: 0 件なら空の状態（見出し・理由の要約）と ［別の CSV を選ぶ］・［閉じる］（デザイン 8）', () => {
+  it('E9: 0 件なら空の状態（見出し・理由の要約）と ［別のファイルを選ぶ］・［閉じる］（デザイン 8）', () => {
     const closed: string[] = [];
     const tree = view(stateOf([{ kind: 'openBuy', at: '09:00', price: 100, qty: 1 }]), {
       onCancel: () => closed.push('x'),
@@ -141,10 +147,10 @@ describe('確かめの画面', () => {
     expect(all(tree, (e) => e.props.id === 'import-skip')).toHaveLength(0);
     const pick = submit(tree);
     expect(pick.type).toBe('label');
-    expect(text(pick)).toContain('別の CSV を選ぶ');
+    expect(text(pick)).toContain('別のファイルを選ぶ');
     const files = all([pick], (e) => e.type === 'input' && e.props.type === 'file');
     expect(files).toHaveLength(1);
-    // 0 件の画面の選び直しも CSV だけ（#392 の AC-1）
+    // 0 件の画面の選び直しも選ぶ画面と同じ種類（#392 の AC-1・#391 の R1）
     expect(files[0]?.props.accept).toBe(IMPORT_ACCEPT);
     const close = all(tree, (e) => e.type === 'button' && text(e) === '閉じる')[0] as El;
     (close.props.onClick as () => void)();
@@ -325,7 +331,7 @@ describe('保存の後（AC-14）', () => {
 describe('選ぶ画面（#392 の AC-1）', () => {
   const NO_IMAGE_WORDS = /スクショ|AI の提供元|Anthropic|画像/;
 
-  it('CSV だけ: ファイルの欄は複数選べる CSV（.csv と CSV の MIME 3 つ。画像を受けない）・題とボタン・「i」は CSV の扱い', () => {
+  it('CSV と PDF: ファイルの欄は複数選べる CSV（.csv と CSV の MIME 3 つ）と PDF（.pdf と MIME。画像を受けない）・題とボタン', () => {
     const tree = view(stateOf([], { phase: 'pick', model: null }));
     const file = all(tree, (e) => e.type === 'input' && e.props.type === 'file')[0];
     expect(file?.props.multiple).toBe(true);
@@ -336,23 +342,26 @@ describe('選ぶ画面（#392 の AC-1）', () => {
       'text/csv',
       'text/comma-separated-values',
       'application/vnd.ms-excel',
+      '.pdf',
+      'application/pdf',
     ]);
     expect(String(file?.props.accept)).not.toMatch(/image/);
     expect(file?.props.disabled).toBe(false);
-    expect(text(tree)).toContain('約定の履歴の CSV を選ぶ');
-    expect(text(tree)).toContain('CSV を選ぶ');
+    expect(text(tree)).toContain('約定の履歴を選ぶ');
+    expect(text(tree)).toContain('約定の履歴の CSV か、決済済み取引の PDF');
+    expect(text(tree)).toContain('ファイルを選ぶ');
     expect(text(tree)).not.toMatch(NO_IMAGE_WORDS);
     // 読み上げの領域は先に置き、読み込み中だけ 1 行を出す
     const status = all(tree, (e) => e.props.role === 'status')[0] as El;
     expect(text(status)).toBe('');
   });
 
-  it('読み込み中は ［CSV を選ぶ］ を押せない・「CSV を読んでいます…」', () => {
+  it('読み込み中は ［ファイルを選ぶ］ を押せない・「ファイルを読んでいます…」', () => {
     const tree = view(stateOf([], { phase: 'reading', model: null }));
     const file = all(tree, (e) => e.type === 'input' && e.props.type === 'file')[0];
     expect(file?.props.disabled).toBe(true);
     const status = all(tree, (e) => e.props.role === 'status')[0] as El;
-    expect(text(status)).toBe('CSV を読んでいます…');
+    expect(text(status)).toBe('ファイルを読んでいます…');
   });
 
   it('確認・保存の後の画面の文字に「スクショ」と AI の提供元の注意が無い', () => {
@@ -552,5 +561,283 @@ describe('オプションのポジションの行と足のシート', () => {
       (e) => e.type === 'dialog' && e.props.id === 'import-legs-sheet',
     )[0] as El;
     expect(all(sheet.children, (e) => e.type === 'button' && text(e) === '分ける')).toEqual([]);
+  });
+});
+
+// ── パスワード付きの PDF（#391 の R2・AC-7・AC-13 の契約）。値はすべて架空 ──
+describe('パスワードのシート', () => {
+  const asking = (password: ImportState['password']): ImportState =>
+    stateOf([], { phase: 'password', model: null, files: 3, ...(password ? { password } : {}) });
+  const sheetOf = (tree: Node[]) =>
+    all(tree, (e) => e.props['data-sheet'] === 'import-password-sheet')[0] as El;
+
+  it('選ぶ画面・読み込み中はシートを閉じている', () => {
+    for (const phase of ['pick', 'reading'] as const) {
+      const sheet = sheetOf(view(stateOf([], { phase, model: null })));
+      expect(sheet.props['data-open']).toBe('false');
+    }
+  });
+
+  it('聞く段: 題・添え（PDF の数）・パスワードの欄（type=password・覚えない・値を持たない）・［読む］ / ［読まない］', () => {
+    const tree = view(asking({ files: 2, names: ['a.pdf', 'b.pdf'], wrong: false, busy: false }));
+    const sheet = sheetOf(tree);
+    expect(sheet.props['data-open']).toBe('true');
+    expect(text(sheet)).toContain('PDF のパスワード');
+    // どの PDF か（先頭の名前と「ほか N 件」。数え方はほかの文と同じ「件」。デザインレビュー 3）
+    expect(text(sheet)).toContain(
+      '「a.pdf」ほか 1 件にパスワードがかかっています。この回の読みにだけ使い、保存・送信しません。',
+    );
+    expect(
+      text(sheetOf(view(asking({ files: 1, names: ['one.pdf'], wrong: false, busy: false })))),
+    ).toContain('「one.pdf」にパスワードがかかっています。');
+    const input = all([sheet], (e) => e.type === 'input')[0] as El;
+    expect(input.props.type).toBe('password');
+    expect(input.props.autoComplete).toBe('off');
+    expect(input.props.enterKeyHint).toBe('go');
+    expect('value' in input.props).toBe(false);
+    expect(input.props['aria-invalid']).toBeUndefined();
+    const label = all([sheet], (e) => e.type === 'label' && e.props.for === input.props.id)[0];
+    expect(text(label as El)).toBe('パスワード');
+    expect(all([sheet], (e) => e.type === 'button').map(text)).toEqual(
+      expect.arrayContaining(['読む', '読まない']),
+    );
+    // 後ろの選ぶ画面の 1 行は「パスワードを待っています」
+    const status = all(tree, (e) => e.props.role === 'status')[0] as El;
+    expect(text(status)).toBe('パスワードを待っています');
+  });
+
+  it('違うパスワード: 誤りの 1 行を欄のすぐ下に出し、欄の説明と aria-invalid で指す', () => {
+    const sheet = sheetOf(view(asking({ files: 1, names: ['a.pdf'], wrong: true, busy: false })));
+    const input = all([sheet], (e) => e.type === 'input')[0] as El;
+    expect(input.props['aria-invalid']).toBe('true');
+    const err = all([sheet], (e) => e.props.id === input.props['aria-describedby'])[0] as El;
+    expect(text(err)).toBe('パスワードが違います');
+  });
+
+  it('送ると欄の値を渡して欄を空にする・［読まない］ と ✕ は onSkipPassword', () => {
+    const got: string[] = [];
+    let skipped = 0;
+    const tree = view(asking({ files: 1, names: ['a.pdf'], wrong: false, busy: false }), {
+      onPassword: (pw: string) => got.push(pw),
+      onSkipPassword: () => {
+        skipped++;
+      },
+    });
+    const sheet = sheetOf(tree);
+    const form = all([sheet], (e) => e.type === 'form')[0] as El;
+    const input = { value: 'fake-typed-pw' };
+    (form.props.onSubmit as (ev: unknown) => void)({
+      preventDefault: noop,
+      currentTarget: { elements: { namedItem: () => input } },
+    });
+    expect(got).toEqual(['fake-typed-pw']);
+    expect(input.value).toBe('');
+    const skip = all([sheet], (e) => e.type === 'button' && text(e) === '読まない')[0] as El;
+    (skip.props.onClick as () => void)();
+    const close = all(
+      [sheet],
+      (e) => e.type === 'button' && String(e.props.class).includes('sheet__close'),
+    )[0] as El;
+    (close.props.onClick as () => void)();
+    expect(skipped).toBe(2);
+  });
+
+  it('開き直している間は欄と 2 つのボタンを押せず、送っても渡さない・後ろの 1 行は「ファイルを読んでいます…」', () => {
+    const got: string[] = [];
+    const tree = view(asking({ files: 1, names: ['a.pdf'], wrong: false, busy: true }), {
+      onPassword: (pw: string) => got.push(pw),
+    });
+    const sheet = sheetOf(tree);
+    expect((all([sheet], (e) => e.type === 'input')[0] as El).props.disabled).toBe(true);
+    const buttons = all(
+      [sheet],
+      (e) => e.type === 'button' && /読んでいます…|読まない/.test(text(e)),
+    );
+    expect(buttons.map((b) => [text(b), b.props.disabled])).toEqual([
+      ['読んでいます…', true],
+      ['読まない', true],
+    ]);
+    const form = all([sheet], (e) => e.type === 'form')[0] as El;
+    (form.props.onSubmit as (ev: unknown) => void)({
+      preventDefault: noop,
+      currentTarget: { elements: { namedItem: () => ({ value: 'x' }) } },
+    });
+    expect(got).toEqual([]);
+    const status = all(tree, (e) => e.props.role === 'status')[0] as El;
+    expect(text(status)).toBe('ファイルを読んでいます…');
+  });
+
+  it('後ろの暗い面を押しても閉じない（読まないにしない）・✕・Esc・戻る・close watcher は ［読まない］（レビュー N2）', () => {
+    expect(passwordDismiss('backdrop')).toBe('stay');
+    for (const r of ['button', 'escape', 'back', 'native'] as const) {
+      expect(passwordDismiss(r)).toBe('skip');
+    }
+  });
+
+  it('欄の右の目のボタンで文字を見せる・伏せる（aria-pressed。値は欄の DOM のまま。デザインレビュー 4）', () => {
+    const shown: boolean[] = [];
+    const pw = { files: 1, names: ['a.pdf'], wrong: false, busy: false };
+    const hidden = sheetOf(view(asking(pw), { onPwShown: (v: boolean) => shown.push(v) }));
+    const input = all([hidden], (e) => e.type === 'input')[0] as El;
+    expect(input.props.type).toBe('password');
+    const eye = all(
+      [hidden],
+      (e) => e.type === 'button' && e.props['aria-label'] === 'パスワードを表示',
+    )[0] as El;
+    expect(eye.props['aria-pressed']).toBe(false);
+    expect(eye.props.type).toBe('button');
+    (eye.props.onClick as () => void)();
+    const open = sheetOf(
+      view(asking(pw), { pwShown: true, onPwShown: (v: boolean) => shown.push(v) }),
+    );
+    expect((all([open], (e) => e.type === 'input')[0] as El).props.type).toBe('text');
+    const eye2 = all(
+      [open],
+      (e) => e.type === 'button' && e.props['aria-label'] === 'パスワードを表示',
+    )[0] as El;
+    expect(eye2.props['aria-pressed']).toBe(true);
+    (eye2.props.onClick as () => void)();
+    expect(shown).toEqual([true, false]);
+  });
+
+  it('確認の段から聞き直すときは確認の画面の上に開く（選ぶ画面に替えない）', () => {
+    const s = stateOf(E3, {
+      phase: 'password',
+      password: { files: 1, names: ['a.pdf'], wrong: false, busy: false },
+    });
+    const tree = view(s);
+    expect(sheetOf(tree).props['data-open']).toBe('true');
+    expect(all(tree, (e) => e.props.id === 'import-confirm-title')).toHaveLength(1);
+    expect(all(tree, (e) => e.props.id === 'import-pick-title')).toHaveLength(0);
+  });
+});
+
+describe('パスワードを入れなかった PDF の聞き直し（#391 のデザインレビュー 1）', () => {
+  const noPw = { reason: 'pdfNoPassword' as const, files: [1], names: ['a.pdf'] };
+  it('0 件で理由がパスワードの PDF だけなら主のボタンは ［パスワードを入れる］・選び直しは 2 番目', () => {
+    let asked = 0;
+    const s = stateOf([], { unread: [noPw], askAgain: 1 });
+    const tree = view(s, {
+      onAskPassword: () => {
+        asked++;
+      },
+    });
+    expect(text(tree)).toContain('パスワードを入れていない PDF が 1 件ありました');
+    const main = all(tree, (e) => e.props.id === IMPORT_SUBMIT_ID)[0] as El;
+    expect(text(main)).toBe('パスワードを入れる');
+    (main.props.onClick as () => void)();
+    expect(asked).toBe(1);
+    const pick = all(tree, (e) => e.type === 'label' && text(e) === '別のファイルを選ぶ')[0] as El;
+    expect(String(pick.props.class)).toContain('btn--secondary');
+    // 聞き直せない（読みが残っていない）・ほかの理由もあるときは今のまま（選び直しが主）
+    for (const st of [
+      stateOf([], { unread: [noPw] }),
+      stateOf([], {
+        unread: [noPw, { reason: 'notFillCsv', files: [2], names: ['b.csv'] }],
+        askAgain: 1,
+      }),
+    ]) {
+      const t = view(st, { onAskPassword: noop });
+      expect(text(all(t, (e) => e.props.id === IMPORT_SUBMIT_ID)[0] as El)).toBe(
+        '別のファイルを選ぶ',
+      );
+    }
+  });
+
+  it('取り込まないもののシートのパスワードの PDF の行に ［パスワードを入れる］（聞き直せるときだけ）', () => {
+    let asked = 0;
+    const s = stateOf(E3, { unread: [noPw], askAgain: 1 });
+    const tree = view(s, {
+      onAskPassword: () => {
+        asked++;
+      },
+    });
+    const sheet = all(tree, (e) => e.props['data-sheet'] === 'import-skip-sheet')[0] as El;
+    const btn = all([sheet], (e) => e.props.id === IMPORT_ASK_ID)[0] as El;
+    expect(text(btn)).toBe('パスワードを入れる');
+    (btn.props.onClick as () => void)();
+    expect(asked).toBe(1);
+    const none = view(stateOf(E3, { unread: [noPw] }), { onAskPassword: noop });
+    expect(all(none, (e) => e.props.id === IMPORT_ASK_ID)).toHaveLength(0);
+  });
+
+  it('空の状態の文: 英字の後を空け、括弧の塊は折らない（デザインレビュー 6）', () => {
+    const tree = view(stateOf([], { unread: [noPw], askAgain: 1 }), { onAskPassword: noop });
+    expect(text(tree)).toContain('PDF が 1 件ありました');
+    const held = view(stateOf([{ kind: 'openBuy', at: '11:30', price: 100, qty: 1 }]));
+    const nowrap = all(held, (e) => String(e.props.class) === 'fimport__nowrap').map(text);
+    expect(nowrap).toContain('（決済の約定が無い新規）');
+  });
+});
+
+describe('差損益を読めなかった取引の 1 行（#391）', () => {
+  it('印のある候補があれば要約のカードに 1 行・無ければ出さない', () => {
+    const base = stateOf(E3);
+    expect(text(view(base))).not.toContain('差損益を読めなかった');
+    const model = base.model;
+    if (!model) throw new Error('model');
+    const marked = {
+      ...model,
+      candidates: model.candidates.map((c, i) =>
+        i === 0 ? { ...c, pnlUnread: true as const } : c,
+      ),
+    };
+    const tree = view({ ...base, model: marked });
+    expect(text(tree)).toContain('差損益を読めなかった取引 1 件 · 明細の損益なしで取り込みます');
+    // 行の右は「—」でなく札「損益なし」・読み上げの説明に差損益を読めなかったこと（デザインレビュー 2）
+    const first = marked.candidates[0];
+    if (!first) throw new Error('candidate');
+    const badges = all(tree, (e) => String(e.props.class).includes('fimport__pnlbadge'));
+    expect(badges.map(text)).toEqual(['損益なし']);
+    expect(String(badges[0]?.props.class)).toContain('badge--pending');
+    const detail = all(tree, (e) => e.props.id === `${first.id}-detail`)[0] as El;
+    expect(text(detail)).toContain('差損益を読めませんでした');
+    // 取り込まないに外した候補は数えない（取り込む件数と合わせる。レビュー N6）
+    expect(text(view({ ...base, model: marked, excluded: new Set([first.id]) }))).not.toContain(
+      '差損益を読めなかった',
+    );
+  });
+});
+
+describe('聞き直しで保てなかった印の知らせ（#391 の再レビュー R1）', () => {
+  it('数があれば要約のカードに role=status の 1 行・無ければ空の読み上げの領域だけ', () => {
+    expect(restoredText(undefined)).toBeNull();
+    expect(restoredText({ excluded: 0, edits: 0 })).toBeNull();
+    expect(restoredText({ excluded: 2, edits: 0 })).toBe(
+      'PDF を読んだので、取り込まないにした取引 2 件の選択を元に戻しました',
+    );
+    expect(restoredText({ excluded: 1, edits: 1 })).toBe(
+      'PDF を読んだので、取り込まないにした取引 1 件の選択とポジションの分け方 1 件を元に戻しました',
+    );
+    const tree = view(stateOf(E3, { restored: { excluded: 1, edits: 0 } }));
+    const st = all(
+      tree,
+      (e) => e.props.role === 'status' && String(e.props.class).includes('fimport__restored'),
+    );
+    expect(st.map(text)).toEqual([
+      'PDF を読んだので、取り込まないにした取引 1 件の選択を元に戻しました',
+    ]);
+    const quiet = all(
+      view(stateOf(E3)),
+      (e) => e.props.role === 'status' && String(e.props.class).includes('fimport__restored'),
+    );
+    expect(quiet.map(text)).toEqual(['']);
+  });
+
+  it('パスワードの欄は文字で見せる間もキーボードの直し・大文字・綴りの確かめを切る（再レビュー R2）', () => {
+    const s = stateOf([], {
+      phase: 'password',
+      model: null,
+      password: { files: 1, names: ['a.pdf'], wrong: false, busy: false },
+    });
+    for (const shown of [false, true]) {
+      const input = all(
+        view(s, { pwShown: shown }),
+        (e) => e.props.id === 'import-password',
+      )[0] as El;
+      expect(input.props.autoCorrect).toBe('off');
+      expect(input.props.autoCapitalize).toBe('off');
+      expect(input.props.spellcheck).toBe(false);
+    }
   });
 });

@@ -13,11 +13,12 @@ import {
   type TradeRecord,
 } from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
+import { type BarsBands, barsBandsOf } from './bars-chart';
 import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
 import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
 import { formatPrice, formatQuantity, totalQuantity } from './format';
-import type { GroupDetail } from './trade-detail-controller';
+import type { DetailState, GroupDetail } from './trade-detail-controller';
 import { type ChartSlotView, factPnlText } from './trade-view';
 
 /** 開いているシート（TradeDetailScreen が持つ。View は受けて描くだけ） */
@@ -204,6 +205,24 @@ export function shownJudgment(
   if (g.phase !== 'ready') return undefined;
   if (g.state.kind === 'broken') return own;
   return g.state.ev.ok ? g.state.ev.judgment : undefined;
+}
+
+/**
+ * 単独の判定のカード（LC の物差しを含む）を出すか（両建てのまとまりのメンバーは出さない。崩れたまとまりは出す = 画面の分け方と同じ。
+ * 当時の足の物差しの帯（#415 R5）が同じ条件で出す）
+ */
+export function singleVerdictShown(group: GroupDetail | undefined): boolean {
+  const g = group ?? { phase: 'none' as const };
+  return g.phase === 'none' || (g.phase === 'ready' && g.state.kind === 'broken');
+}
+
+/**
+ * 取引の詳細の当時の足に重ねる物差しの帯（#415 R5）: 判定のカードを出す取引だけ（振り返り待ちのカード・両建てのまとまりへの 1 行の
+ * 取引は出さない）。読めていなければ null
+ */
+export function detailBarsBands(state: DetailState): BarsBands | null {
+  if (state.phase !== 'ready' || isPendingReview(state.trade.record)) return null;
+  return barsBandsOf(state.summary, singleVerdictShown(state.group));
 }
 
 /** 詳細の次の画面の URL（#131。「すべての欄」「総評」） */

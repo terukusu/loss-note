@@ -574,6 +574,55 @@ export const ANSWERED_WITH_BARS = (() => {
   return { ...t, bars: summary };
 })();
 /**
+ * 物差しの帯の崩れの形（#415 R5・AC-14 の T-D4）: ANSWERED_WITH_BARS と同じ足・同じ時刻・同じイン / 決済の価格で向きを S にし、LC を
+ * イン + 0.64 に置く（決済がイン + 1.4 = LC を約 1.2R 越えた = 持ち続けた B）。計画の帯（イン〜LC）と越えた帯（LC〜決済・崩れの塗り）が出る。
+ * 架空の値。詳細の単位の T-D4 の文脈だけに入れる
+ */
+export const ANSWERED_BARS_BREAK = (() => {
+  const { record, bars: summary } = PENDING_WITH_BARS;
+  const entry = record.entries[0].price;
+  const t = exampleTrade(
+    'tx-bars-b',
+    1700000004007,
+    {
+      side: 'S',
+      entries: record.entries,
+      exit: record.exit,
+      lc: Math.round((entry + 0.64) * 100) / 100,
+      statementPnlYen: undefined,
+    },
+    { snapshot: { ...SNAP, instrument: { ...SNAP.instrument, priceCurrency: 'JPY' } } },
+  );
+  return { ...t, bars: summary };
+})();
+/**
+ * 物差しの帯の窓・滑りの形（#415 R5 のデザインレビュー）: ANSWERED_BARS_BREAK と同じで、決済の理由を窓・滑り（はい）にしたもの = 計画どおり（A）。
+ * 越えた帯は本文の色（段の塗りなし）。架空の値。詳細の単位の T-D4 の文脈だけに入れる
+ */
+export const ANSWERED_BARS_GAP = (() => {
+  const t = ANSWERED_BARS_BREAK;
+  return {
+    ...t,
+    id: 'tx-bars-g',
+    createdAt: 1700000004008,
+    record: { ...t.record, exit: { ...t.record.exit, reason: 'gapSlip', gapSlip: 'yes' } },
+  };
+})();
+/**
+ * 物差しの帯の LC なしの形（#415 R5 のデザインレビュー）: ANSWERED_BARS_BREAK と同じで LC なし（入る前に決めていない）= 極悪（C）。
+ * 物差しは価格の位置の図で、当時の足に帯は出ない。架空の値。詳細の単位の T-D4 の文脈だけに入れる
+ */
+export const ANSWERED_BARS_NOLC = (() => {
+  const t = ANSWERED_BARS_BREAK;
+  const { lc: _lc, ...rest } = t.record;
+  return {
+    ...t,
+    id: 'tx-bars-n',
+    createdAt: 1700000004009,
+    record: { ...rest, lcDecidedBeforeEntry: false },
+  };
+})();
+/**
  * 足の依頼（#404・設計書 C121 の T-D5）: 足の要約の無い答えのある取引。エントリーに時刻あり（10:10）・印なし / 依頼中 /
  * 付けられなかった（priceMismatch）。詳細の単位の手順の文脈だけに入れる（ほかの手順の件数を変えない）
  */

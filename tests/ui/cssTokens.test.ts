@@ -1168,6 +1168,40 @@ describe('#415 当時の足の足（設計書 C123）', () => {
     expect(low).toEqual([]);
   });
 
+  it('#415 R5 AC-12 物差しの帯: 計画の帯は無彩色・越えた帯は本文の色、段の塗りは越えた帯の段の選択子だけ（その段の solid）', () => {
+    const bandRules = blocks(barsCss).filter((b) => /\.bars__band/.test(b.selector));
+    const hasRule = (sel: string) =>
+      bandRules.some((b) => b.selector.split(',').some((x) => x.trim() === sel));
+    const rule = (sel: string) =>
+      decls(bandRules.find((b) => b.selector.replace(/\s+/g, ' ') === sel)?.body ?? '');
+    expect(rule('.bars__band--plan').get('fill')).toBe('var(--line-2)');
+    expect(rule('.bars__band--over').get('fill')).toBe('var(--ink)');
+    expect(rule('.bars__band--over.bars__band--break').get('fill')).toBe('var(--tier-break-solid)');
+    expect(rule('.bars__band--over.bars__band--worst').get('fill')).toBe('var(--tier-worst-solid)');
+    const shared = bandRules.find((b) =>
+      b.selector.split(',').some((x) => x.trim() === '.bars__band'),
+    );
+    expect(decls(shared?.body ?? '').get('pointer-events')).toBe('none');
+    for (const sel of ['.bars__bandedge', '.bars__bandtag', '.bars__bandmark'])
+      expect(hasRule(sel), sel).toBe(true);
+    // 札は文字の色だけ（段の色を文字に使わない）
+    expect(rule('.bars__bandtag--plan').get('fill')).toBe('var(--ink-3)');
+    expect(rule('.bars__bandtag--over').get('fill')).toBe('var(--ink-2)');
+    expect(rule('.bars__bandtag').get('font-size')).toBe('var(--fs-xs)');
+    // bars.css で段のトークンを使うのは越えた帯・その辺・越えた足の印の段の選択子だけ（足・札・保有の面には使わない）
+    const tierSel = /^\.bars__(band|bandedge|bandmark)--over\.bars__\1--(break|worst)$/;
+    expect(tierRuleViolations(barsCss, tierSel)).toEqual([]);
+    for (const b of blocks(barsCss)) {
+      const t = /\.bars__(?:band|bandedge|bandmark)--(break|worst)\b/.exec(b.selector)?.[1];
+      for (const m of b.body.matchAll(/--tier-([a-z]+)-([a-z]+)/g)) {
+        expect(m[1], b.selector).toBe(t);
+        expect(m[2], b.selector).toBe('solid');
+      }
+    }
+    for (const b of bandRules)
+      expect(colorHits(`${b.selector}{${b.body}}`), b.selector).toEqual([]);
+  });
+
   it('図の中の読み出しが避ける価格の帯の幅 --bars-axis は AXIS_W と同じ', () => {
     const bars = blocks(barsCss).find((b) => b.selector === '.bars');
     expect(decls(bars?.body ?? '').get('--bars-axis')).toBe(`${AXIS_W}px`);

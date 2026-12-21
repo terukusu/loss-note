@@ -20,6 +20,7 @@ import {
   storedFacts,
 } from '../../ui/src/lib/bars-chart';
 import { type BarsController, createBarsController } from '../../ui/src/lib/bars-controller';
+import { detailBarsBands } from '../../ui/src/lib/detail-view';
 import { createRequest } from '../../ui/src/lib/request';
 import {
   createTradeDetailController,
@@ -409,5 +410,43 @@ describe('#415 押しても見出しの行が変わらない（AC-8・AC-9 #4）
     expect(text(r)).toBe(barsReadout(B[0] as (typeof B)[number], '09:00'));
     expect(within(all(after, hasClass('bars__frame'))[0] as El, r)).toBe(true);
     expect(within(headOf(after), r)).toBe(false);
+  });
+});
+
+describe('#415 PR-2 物差しの帯（詳細 = 見るだけでも同じ規則）', () => {
+  it('答えのある取引（入る前に決めた LC）は計画の帯・振り返り待ちは帯なし', async () => {
+    // V1: L・イン 100.6（足 2）・決済 100.3（足 4）・LC 100.0 → 計画の帯 100〜100.6・越えていない
+    const { c, bc } = await open(V1);
+    const s = c.getState();
+    const b = detailBarsBands(s);
+    expect(b?.items).toEqual([
+      { kind: 'plan', lo: 100, hi: 100.6, lc: 100, far: 100.6, label: '−1R' },
+    ]);
+    const props = barsProps(c, bc);
+    if (!props) throw new Error('足が無い');
+    const tree = expand(
+      <TradeDetailView
+        id="v1"
+        state={s}
+        bars={{ ...props, bands: b }}
+        hidden={new Set()}
+        notFound={notFoundState()}
+        onDelete={noop}
+        onReloadChart={noop}
+        onReload={noop}
+        onRelogin={noop}
+      />,
+    );
+    const rects = all(tree, (e) => e.type === 'rect' && cls(e).includes('bars__band'));
+    expect(rects.map((r) => r.props.class)).toEqual(['bars__band bars__band--plan']);
+    const p = await open(V5);
+    expect(detailBarsBands(p.c.getState())).toBeNull();
+  });
+
+  it('LC を越えた答えのある取引（LC 100.4）は越えた帯も（段 = 崩れ）', async () => {
+    const { c } = await open(answeredPlain('v9', { lc: 100.4 }));
+    const b = detailBarsBands(c.getState());
+    expect(b?.items.map((x) => x.kind)).toEqual(['plan', 'over']);
+    expect(b?.tier).toBe('break');
   });
 });

@@ -956,7 +956,8 @@ export async function flows(kit) {
   // エントリーより前の足を押すと LC の欄にその安値・選んだ足の安値と LC の破線の高さが 1px 以内・› で隣の足の安値・
   // 押す前・押した後・› の後で LC の欄の位置（当時の足の section の上端から）の差が 1px 以下（AC-7）・見出しの行に記号と出どころが
   // 残る（AC-8）・広い形はマウスで足を指しても見出しの行の高さの差 1px 以下で、読み出しは図の枠の中（AC-9）・広い形は高さ 280・
-  // 入れ物を右端まで動かすと最後の足が見える・足の入口へ書かない。360×800・844×390・1440×900 × ダーク / ライト。
+  // 入れ物を右端まで動かすと最後の足が見える・足の入口へ書かない・物差しの帯は 2 つのタップの前は無く、答えると計画の帯（#415 R5）。
+  // 360×800・844×390・1440×900 × ダーク / ライト。
   // --shots は answer-bars（開いた所）・answer-bars-picked（押した後）・answer-bars-end（右端）
   await check('T-A11', async () => {
     const seen = [];
@@ -1128,6 +1129,12 @@ export async function flows(kit) {
             `${tag} › で隣の足の安値`,
           );
           await sameLayout('› の後');
+          // 物差しの帯（#415 R5 の B7）: LC を足から入れても 2 つのタップの前は判定が出ない = 帯なし
+          expectEq(
+            await p.locator('#answer-bars .bars__band').count(),
+            0,
+            `${tag} タップの前は帯なし`,
+          );
           // 広い形: マウスで足を指す → 図の中の左上に読み出し（見出しの行は変わらない。#415 の AC-9 #3）
           if (w >= 1024) {
             const sb = await p.locator('#answer-bars-surface').boundingBox();
@@ -1151,6 +1158,28 @@ export async function flows(kit) {
           );
           await lookOf(p, seen)(`${tag} 右端`, w);
           await shotOf(p)('answer-bars-end', w, h, theme);
+          // 2 つのタップを答えると判定が出て、物差しと同じ計画の帯（決めた LC〜イン）。px-bars は勝ち = 越えた帯なし（#415 R5）。
+          // › で入れた足の安値はインより上のことがある（L の LC の向きの誤り = 判定が出ない）ので、LC はインより下の値を打ち直す（架空の値）
+          const lcBelow = String(
+            Math.round((PENDING_WITH_BARS.record.entries[0].price - 0.12) * 100) / 100,
+          );
+          await p.locator('#record-lc').fill(lcBelow);
+          await seg(p, 'LC を動かしたか', 'そのまま').click();
+          await seg(p, '時間足を変えたか', 'そのまま').click();
+          await expectPollAsync(
+            async () => (await p.locator('#answer-bars .bars__band--plan').count()) === 1,
+            `${tag} 答えた後に計画の帯`,
+          );
+          expectEq(
+            await p.locator('#answer-bars .bars__band--plan').getAttribute('data-lo'),
+            lcBelow,
+            `${tag} 計画の帯の下の端 = LC`,
+          );
+          expectEq(
+            await p.locator('#answer-bars .bars__band--over').count(),
+            0,
+            `${tag} 越えた帯なし`,
+          );
           expectEq(fake.barsGets.includes('px-bars'), true, `${tag} 足を読んだ`);
           expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);
           expectEq(errors.length, 0, `${tag} ページのエラー`);
@@ -1158,7 +1187,7 @@ export async function flows(kit) {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足は LC の枠の前・見出しと添えと押せることの 1 行・広い形は高さ 280・初めの見え方にイン・決済の両方の印とエントリーの前の 3 本以上・押す・› ・指す前後で LC の欄と見出しの行が動かない（記号と出どころが残る・読み出しは図の中）・押した足の安値が LC の欄に（ひげと破線のずれ 1px 以内）・› で隣の足・右端で最後の足・足の入口へ書かない`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足は LC の枠の前・見出しと添えと押せることの 1 行・広い形は高さ 280・初めの見え方にイン・決済の両方の印とエントリーの前の 3 本以上・押す・› ・指す前後で LC の欄と見出しの行が動かない（記号と出どころが残る・読み出しは図の中）・押した足の安値が LC の欄に（ひげと破線のずれ 1px 以内）・› で隣の足・右端で最後の足・足の入口へ書かない・帯はタップの前に無く答えると計画の帯`;
   });
 
   // T-A12（#393 PR-C・設計書 C116・AC-12・AC-13・KEEP-6）: 日付だけの振り返り待ち（px-day）の 1 件の画面。要約の下に「時刻（任意）」の段

@@ -79,17 +79,23 @@ export function rulerItems(ruler: Ruler | NoLcRuler): readonly RulerItem[] {
 }
 
 /**
- * 「LC を 0.6R 越えて決済」。決済が決めた LC を越えていなければ null。幅は決済の R の文字（小数 1 桁）から 1.0 を引いた値。
- * 決済の R の文字が「−1.0R」になる小さな越え（例 −1.03R）は「0.1R 未満」
+ * 越えた幅の文字「0.6R」（決済が決めた LC を越えていなければ null）。幅は決済の R の文字（小数 1 桁）から 1.0 を引いた値。
+ * 決済の R の文字が「−1.0R」になる小さな越え（例 −1.03R）は「0.1R 未満」。物差しの文と当時の足の越えた帯の札（#415）が共有する
  */
-export function overshootText(ruler: Ruler | NoLcRuler): string | null {
+export function overshootAmount(ruler: Ruler | NoLcRuler): string | null {
   if (ruler.basis !== 'r' || ruler.overshootR === undefined) return null;
   const exit = ruler.points.find((p) => p.kind === 'exit');
   if (exit === undefined) return null;
   // formatR と同じ丸め（0 から遠い側。2 進の誤差の寄せ 1e-9）で 10 分の 1 の単位の整数にする
   const n = Math.round(Math.abs(exit.r) * 10 + 1e-9) - 10;
-  if (n <= 0) return 'LC を 0.1R 未満超えて決済';
-  return `LC を ${Math.floor(n / 10)}.${n % 10}R 超えて決済`;
+  if (n <= 0) return '0.1R 未満';
+  return `${Math.floor(n / 10)}.${n % 10}R`;
+}
+
+/** 「LC を 0.6R 超えて決済」（越えていなければ null） */
+export function overshootText(ruler: Ruler | NoLcRuler): string | null {
+  const a = overshootAmount(ruler);
+  return a === null ? null : `LC を ${a}${a.endsWith('未満') ? '' : ' '}超えて決済`;
 }
 
 /** 線の上の x（SVG の属性の百分率。例 "23.08%"） */
@@ -135,6 +141,53 @@ export function rulerSegments(ruler: Ruler | NoLcRuler): readonly Segment[] {
   push('exec', arcBetween(ruler, 'entry', 'exit'));
   push('widen', widenArc(ruler));
   push('over', overArc(ruler));
+  return out;
+}
+
+/**
+ * 当時の足に重ねる物差しの帯（#415 R5・設計書 C123）: 物差しの区間のうち計画（決めた LC〜イン）と越えた（決めた LC〜決済）を、
+ * 価格の区間に戻したもの。`rulerSegments` の plan / over を写す（同じ順 = 判定のカードの物差しと 1 対 1）。ただし越えた帯は価格でも
+ * 決済が決めた LC の向こう側（イン と逆の側）にあるときだけ（足を持つ取引は R が損益から出るので、原資産が LC の内側のまま R < −1 に
+ * なることがある。その区間は価格の上では LC の内側 = 越えた帯にしない）。
+ * 価格の無い点（オプションの計画の上限）・LC なしの図・物差しなしは描かない（[]）。価格は入力のまま（丸めない）
+ */
+export interface RulerBand {
+  readonly kind: 'plan' | 'over';
+  readonly lo: number;
+  readonly hi: number;
+  /** 決めた LC の価格（帯の LC の側の辺） */
+  readonly lc: number;
+  /** 帯の LC と逆の辺（計画 = イン・越えた = 決済） */
+  readonly far: number;
+  /** 札の文字（計画 = 「−1R」・越えた = 「1.2R 超え」。物差しと同じ計算） */
+  readonly label: string;
+}
+
+export function rulerBands(ruler: Ruler | NoLcRuler | undefined): readonly RulerBand[] {
+  if (ruler === undefined || ruler.basis !== 'r' || ruler.bound !== undefined) return [];
+  const price = (k: RulerPointKind) => ruler.points.find((p) => p.kind === k)?.price;
+  const lc = price('plannedLc');
+  const entry = price('entry');
+  if (lc === undefined || entry === undefined || !Number.isFinite(lc) || !Number.isFinite(entry))
+    return [];
+  const out: RulerBand[] = [];
+  for (const s of rulerSegments(ruler)) {
+    if (s.kind !== 'plan' && s.kind !== 'over') continue;
+    const far = s.kind === 'plan' ? entry : price('exit');
+    if (far === undefined || !Number.isFinite(far)) continue;
+    // 越えた帯は価格でも LC の向こう側（イン と逆の側）にあるときだけ
+    if (s.kind === 'over' && !((far - lc) * (entry - lc) < 0)) continue;
+    const amount = s.kind === 'over' ? overshootAmount(ruler) : null;
+    out.push({
+      kind: s.kind,
+      lo: Math.min(lc, far),
+      hi: Math.max(lc, far),
+      lc,
+      far,
+      label:
+        s.kind === 'plan' ? '−1R' : `${amount ?? ''}${amount?.endsWith('未満') ? '' : ' '}超え`,
+    });
+  }
   return out;
 }
 

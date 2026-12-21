@@ -10,6 +10,8 @@
 // Enter / Space は扱わない。id は画面ごとの接頭辞（barsIds。分割で一覧と詳細が並んでも重ならない）。
 // 押す・指す前後で高さを変えない（#415・C123）: 読み出しは見出しの行ではなく図の枠の中の左上に重ね、見出しの行は題・時間足・出どころのまま。
 // 押せる 1 行は文の 2 行分の高さを持つ（‹ › の有無で高さが変わらない）
+// 物差しの帯（#415 R5・C123）: 判定のカードが LC の物差しを出している取引だけ、計画（決めた LC〜イン）と越えた（決めた LC〜決済）の
+// 価格の帯を保有の区間に、足・印・LC の線の下に重ねる（押せない・読み上げない。帯を出すかは画面の hook の層が barsBandsOf で決める）
 import '../styles/bars.css';
 import type { JSX, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -28,9 +30,12 @@ import {
   BARS_TITLE,
   BARS_UI_START,
   BARS_VIEW_SURFACE_LABEL,
+  type BarsBands,
   type BarsInput,
   type BarsUi,
   type BarsView,
+  bandClass,
+  bandGeometry,
   barAtX,
   barsHint,
   barsLoadTarget,
@@ -60,6 +65,7 @@ import {
   scrollToShow,
   shownPriceTicks,
   shownTimeTicks,
+  spanX,
   stackTagYs,
   stepSelection,
   TAG_TICK,
@@ -115,6 +121,8 @@ export interface BarsChartViewProps {
   readonly height?: number;
   /** マウスで指している足（十字線と図の中の読み出し。無ければ null） */
   readonly hover?: number | null;
+  /** 物差しの帯（#415 R5。判定のカードが物差しを出していなければ null / 省く） */
+  readonly bands?: BarsBands | null;
   /** 保存中（押せない） */
   readonly disabled?: boolean;
   readonly scrollRef?: RefObject<HTMLDivElement>;
@@ -337,12 +345,65 @@ function BarsSurface(
     model.exit && holdFrom !== null && model.exit.index >= holdFrom ? (
       <rect
         class="bars__hold"
-        x={holdFrom * BAR_PITCH}
+        x={spanX(holdFrom, model.exit.index).x}
         y={PLOT_TOP}
-        width={(model.exit.index - holdFrom + 1) * BAR_PITCH}
+        width={spanX(holdFrom, model.exit.index).width}
         height={baseY - PLOT_TOP}
       />
     ) : null;
+  // 物差しの帯（#415 R5）: 保有の面の上・選んだ足の柱・十字線・印・足の下に面と辺、足の上に札「−1R」/「1.2R 超え」と越えた足の印。
+  // 横は保有の区間（越えた帯は LC を初めて越えた足から）、縦は価格の区間を図の中で切る
+  const tier = p.bands?.tier ?? 'neutral';
+  const bandShapes = (p.bands?.items ?? [])
+    .map((b) => ({ b, g: bandGeometry(b, model, bars, y, PLOT_TOP, baseY) }))
+    .filter((x): x is { b: (typeof x)['b']; g: NonNullable<(typeof x)['g']> } => x.g !== null);
+  const bandFaces = bandShapes.map(({ b, g }) => (
+    <g key={`band-${b.kind}`} class="bars__bandset">
+      <rect
+        class={bandClass(b.kind, tier)}
+        data-band={b.kind}
+        data-lo={b.lo}
+        data-hi={b.hi}
+        x={g.x}
+        y={g.y}
+        width={g.width}
+        height={g.height}
+      />
+      {g.edges.map((ey, k) => (
+        <line
+          key={`e${k}`}
+          class={bandClass(b.kind, tier).replaceAll('bars__band', 'bars__bandedge')}
+          x1={g.x}
+          x2={g.x + g.width}
+          y1={ey}
+          y2={ey}
+        />
+      ))}
+    </g>
+  ));
+  const bandTags = bandShapes.map(({ b, g }) => (
+    <g key={`bandtag-${b.kind}`} class="bars__bandtags">
+      <text
+        class={`bars__bandtag bars__bandtag--${b.kind} num`}
+        data-band-tag={b.kind}
+        x={g.label.x}
+        y={g.label.y}
+        dy="0.35em"
+      >
+        {g.label.text}
+      </text>
+      {g.mark ? (
+        <line
+          class={bandClass('over', tier).replaceAll('bars__band', 'bars__bandmark')}
+          data-band-mark={Math.round((g.mark.x - BAR_PITCH / 2) / BAR_PITCH)}
+          x1={g.mark.x}
+          x2={g.mark.x}
+          y1={g.mark.y - 4}
+          y2={g.mark.y + 4}
+        />
+      ) : null}
+    </g>
+  ));
   // 印: 縦の点線（全高）・時刻の帯の札「イン」/「決済」・価格があれば短い横の目盛りと三角（L のイン = ▲・決済 = ▼）
   const markLines = marks.map(({ kind, m }, k) => (
     <line
@@ -504,6 +565,8 @@ function BarsSurface(
               y2={y(t)}
             />
           ))}
+          {holdFace}
+          {bandFaces}
           {sel !== null && sel >= 0 && sel < n ? (
             <rect
               class="bars__sel"
@@ -524,10 +587,10 @@ function BarsSurface(
               y2={baseY}
             />
           ) : null}
-          {holdFace}
           {markLines}
           {items}
           {markGlyphs}
+          {bandTags}
           {shownTimeTicks(
             range,
             p.scroll,
@@ -595,7 +658,7 @@ function BarsSurface(
 /** 画面の hook の層が渡すもの（スクロールの位置・幅は BarsChart の中で持つ） */
 export type BarsChartProps = Pick<
   BarsChartViewProps,
-  'view' | 'mode' | 'prefix' | 'ui' | 'disabled' | 'onInput'
+  'view' | 'mode' | 'prefix' | 'ui' | 'disabled' | 'onInput' | 'bands'
 >;
 
 /**
@@ -697,9 +760,11 @@ export function useBarsChart(
     readonly api: ApiFn;
     readonly onLc?: (action: DraftAction) => void;
     readonly prefix: BarsPrefix;
+    /** 物差しの帯（#415 R5。barsBandsOf。無ければ帯なし） */
+    readonly bands?: BarsBands | null;
   },
 ): Omit<BarsChartProps, 'disabled'> | null {
-  const { api, onLc, prefix } = deps;
+  const { api, onLc, prefix, bands = null } = deps;
   const controller = useMemo(() => createBarsController({ request: createRequest(api) }), [api]);
   const [load, setLoad] = useState<BarsState>(controller.getState());
   useEffect(() => {
@@ -732,6 +797,7 @@ export function useBarsChart(
     mode,
     prefix,
     ui,
+    bands,
     onInput: (input) => {
       if (view.kind !== 'chart') return;
       const r = barsStep(ui, input, view, { pick: mode === 'pick' });

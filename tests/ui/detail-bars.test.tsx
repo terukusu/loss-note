@@ -384,3 +384,30 @@ describe('デザインレビューの直し（#387）', () => {
     expect(all(tree, hasClass('dchart'))).toHaveLength(2);
   });
 });
+
+describe('#415 押しても見出しの行が変わらない（AC-8・AC-9 #4）', () => {
+  const within = (root: El, target: El): boolean =>
+    root === target || root.children.some((c) => typeof c !== 'string' && within(c, target));
+
+  it('押す前後で見出しの行は 題・時間足・記号 · 出どころのまま、押した足の読み出しは図の枠の中', async () => {
+    const { c, bc } = await open(V1);
+    const headOf = (tree: Node[]) => all(tree, hasClass('bars__head'))[0] as El;
+    const before = view(c, bc);
+    expect(all(before, hasClass('bars__readout'))).toHaveLength(0);
+    let ui = BARS_UI_START;
+    const run = (input: BarsInput) => {
+      const props = barsProps(c, bc, ui);
+      if (props?.view.kind !== 'chart') throw new Error('描いていない');
+      ui = barsStep(ui, input, props.view, { pick: false }).ui;
+    };
+    pressSurface(view(c, bc, ui, run), IDS.surface, 0);
+    const after = view(c, bc, ui, run);
+    expect(text(headOf(after))).toBe(text(headOf(before)));
+    expect(text(headOf(after))).toContain('EXAMPLE:IDX1!');
+    expect(text(headOf(after))).toContain('TradingView');
+    const r = all(after, hasClass('bars__readout'))[0] as El;
+    expect(text(r)).toBe(barsReadout(B[0] as (typeof B)[number], '09:00'));
+    expect(within(all(after, hasClass('bars__frame'))[0] as El, r)).toBe(true);
+    expect(within(headOf(after), r)).toBe(false);
+  });
+});

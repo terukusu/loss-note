@@ -441,6 +441,40 @@ export function initialScrollSpan(
 }
 
 /**
+ * 押して LC の画面（答え・編集。#415・設計書 C123）の初めのスクロールの位置: イン〜決済の区間と左右 3 本の余白が窓に収まれば、
+ * 決済の足と右の余白 3 本が窓の右端に入るまでエントリーを左から 70%（initialScroll）より右へずらす（70% のままで見えていればそのまま。
+ * 収まるので、エントリーの前の 3 本はいつも見える）。収まらない・決済の印が無い・決済がエントリーより前なら initialScroll。端で切る。
+ * 区間を中央にしない = 崩れの足はイン前後にあるので、エントリーの前の足を減らしすぎない
+ */
+export function initialScrollPick(
+  entryIndex: number,
+  exitIndex: number | null,
+  n: number,
+  width: number,
+): number {
+  const base = initialScroll(entryIndex, n, width);
+  if (exitIndex === null || exitIndex < entryIndex) return base;
+  const from = entryIndex - SPAN_MARGIN_BARS;
+  const to = exitIndex + SPAN_MARGIN_BARS + 1;
+  if ((to - from) * BAR_PITCH > width) return base;
+  const max = Math.max(0, plotWidthOf(n) - width);
+  return Math.min(max, Math.max(0, base, to * BAR_PITCH - width));
+}
+
+/** 部品の初めのスクロールの位置: 押して LC（答え・編集）は initialScrollPick、見るだけ（取引の詳細）は initialScrollSpan（#415） */
+export function barsStartScroll(
+  mode: 'pick' | 'view',
+  entryIndex: number,
+  exitIndex: number | null,
+  n: number,
+  width: number,
+): number {
+  return mode === 'view'
+    ? initialScrollSpan(entryIndex, exitIndex, n, width)
+    : initialScrollPick(entryIndex, exitIndex, n, width);
+}
+
+/**
  * 時刻の帯の札の x（入れ物の中身の座標）: 見えている印の札を、見える幅 [scroll + 半分, scroll + width − 半分] に収める（端で切れない）。
  * 見えていない印はそのまま
  */
@@ -544,6 +578,18 @@ export function priceScale(
   return { min: lo - pad, max: hi + pad };
 }
 
+/** 図の上の端に空ける高さ（px。読み出し「時刻 O H L C」の 1 行と決済の ▽ が足・見出しに接しない。#415 のデザインレビュー） */
+export const TOP_ROOM = 20;
+
+/**
+ * 値幅の上を広げて、図の上の端から room px に足を描かない（読み出しの帯。#415）。広げるのは上だけ（下の時刻の帯・LC の端の札はそのまま）。
+ * plotH ≤ room なら広げない
+ */
+export function withTopRoom(s: PriceScale, plotH: number, room: number = TOP_ROOM): PriceScale {
+  if (!(plotH > room) || !(s.max > s.min)) return s;
+  return { min: s.min, max: s.max + ((s.max - s.min) * room) / (plotH - room) };
+}
+
 /** 価格 → 図の y（px） */
 export const yOf = (s: PriceScale, price: number, plotH: number = PLOT_H) =>
   PLOT_TOP + ((s.max - price) / (s.max - s.min)) * plotH;
@@ -583,6 +629,18 @@ export function lcPlacement(
 export const axisTagWidth = (text: string) => text.length * 7 + 10;
 
 /** 札の高さの半分（px）。価格の目盛りの文字はこの 2 倍より札に近ければ描かない（重ならない） */
+/** ずらした札の元の高さの短い横の目盛りの長さ（px。#415） */
+export const TAG_TICK = 8;
+
+/**
+ * 価格の帯の左の端（入れ物の中の x。px）: 目盛りの帯（AXIS_W）と、いちばん広い札（右の端から 2px・左に 2px の余白）の左の大きいほうの
+ * 幅を帯にする。足は帯の手前まで見え、押す・指すのも帯の手前まで（足が札の下に潜らない。#415 のデザインレビュー 5）
+ */
+export function axisBandX(width: number, tagTexts: readonly string[]): number {
+  const widest = tagTexts.reduce((m, t) => Math.max(m, axisTagWidth(t)), 0);
+  return Math.max(0, Math.min(viewWidthOf(width), width - 4 - widest));
+}
+
 export const AXIS_TAG_HALF = 8;
 
 /** 描く価格の目盛り: 札（LC・イン）の y から AXIS_TAG_HALF × 2 より近い目盛りを除く */
@@ -602,6 +660,10 @@ export function markGlyphDir(kind: 'entry' | 'exit', side: 'L' | 'S' | null): 'u
   const up = side === 'S' ? kind === 'exit' : kind === 'entry';
   return up ? 'up' : 'down';
 }
+
+/** 価格のある印の三角の幅・高さ（px。#415・C123。先は価格から 2px 離す） */
+export const MARK_TRI_W = 12;
+export const MARK_TRI_H = 10;
 
 /** 読み出し（マウスで指した足。「05:45 O 99.92 H 99.95 L 99.78 C 99.8」） */
 export function barsReadout(bar: Bar, label: string): string {

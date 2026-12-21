@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { TIMEFRAMES, type Timeframe } from '../../core/trade';
 import {
   AXIS_TAG_HALF,
+  AXIS_W,
+  axisBandX,
   BAR_MS,
   BAR_PITCH,
   BARS_FAILED,
@@ -31,9 +33,12 @@ import {
   firstEntryTime,
   freshAnnounce,
   initialScroll,
+  initialScrollPick,
   initialScrollSpan,
   lcActionOf,
   lcPlacement,
+  MARK_TRI_H,
+  MARK_TRI_W,
   markGlyphDir,
   markPricesIn,
   PICK_BOTTOM,
@@ -54,8 +59,11 @@ import {
   storedFacts,
   TAG_GAP,
   TIME_LABEL_HALF,
+  TOP_ROOM,
   timeTicks,
   visibleRange,
+  withTopRoom,
+  yOf,
 } from '../../ui/src/lib/bars-chart';
 import { toLocalInput } from '../../ui/src/lib/datetime';
 import { EMPTY_DRAFT } from '../../ui/src/lib/record-form';
@@ -1035,6 +1043,98 @@ describe('見るだけの初めの位置（initialScrollSpan。#387 のデザイ
         if (n * BAR_PITCH > w) expect(visible(s, w, exit)).toBe(true);
       },
     );
+  });
+});
+
+describe('#415 押して LC の画面の初めの位置（initialScrollPick）', () => {
+  // 足 120 本・1 本 8px・足の見える幅 268px（縦 360 の窓）。base = initialScroll = エントリーの足の中心を左から 70%
+  //   = round(80 × 8 + 4 − 268 × 0.7) = round(456.4) = 456
+  const visible = (s: number, w: number, i: number) => {
+    const x = i * BAR_PITCH + BAR_PITCH / 2 - s;
+    return x >= 0 && x <= w;
+  };
+
+  it('例の表 #1〜#5', () => {
+    // #1 決済 92: 区間 77〜96（19 本 = 152px ≤ 268）。右端 = 96 × 8 − 268 = 500 ＞ 456 → 500
+    expect(initialScrollPick(80, 92, 120, 268)).toBe(500);
+    // #2 決済 85: 89 × 8 − 268 = 444 ＜ 456 → 456（70% のままで決済 + 3 本が見える）
+    expect(initialScrollPick(80, 85, 120, 268)).toBe(456);
+    // #3 足 200 本・決済 119: 区間 77〜123（46 本 = 368px ＞ 268）→ 456
+    expect(initialScrollPick(80, 119, 200, 268)).toBe(456);
+    // #4 決済なし → 456
+    expect(initialScrollPick(80, null, 120, 268)).toBe(456);
+    // #5 エントリー 110・決済 117: max(696, 121 × 8 − 268 = 700) を右端 960 − 268 = 692 で切る → 692
+    expect(initialScrollPick(110, 117, 120, 268)).toBe(692);
+  });
+
+  it('決済がエントリーより前なら initialScroll と同じ', () => {
+    expect(initialScrollPick(80, 70, 120, 268)).toBe(initialScroll(80, 120, 268));
+  });
+
+  it('印の三角は幅 12・高さ 10', () => {
+    expect(MARK_TRI_W).toBe(12);
+    expect(MARK_TRI_H).toBe(10);
+  });
+
+  it('性質: 0〜右端の間・収まらない / 決済なしは initialScroll・収まればイン・決済の両方と前の 3 本が見える', () => {
+    forAll(
+      41501,
+      300,
+      (r) => {
+        const n = r.int(5, 600);
+        const entry = r.int(0, n - 1);
+        const kind = r.int(0, 3);
+        const exit =
+          kind === 0 ? null : kind === 1 && entry > 0 ? r.int(0, entry - 1) : r.int(entry, n - 1);
+        return { n, entry, exit, w: r.int(120, 1300) };
+      },
+      ({ n, entry, exit, w }) => {
+        const s = initialScrollPick(entry, exit, n, w);
+        const base = initialScroll(entry, n, w);
+        const max = Math.max(0, n * BAR_PITCH - w);
+        expect(Number.isInteger(s)).toBe(true);
+        expect(s).toBeGreaterThanOrEqual(0);
+        expect(s).toBeLessThanOrEqual(max);
+        const fits =
+          exit !== null &&
+          exit >= entry &&
+          (exit + SPAN_MARGIN_BARS + 1 - (entry - SPAN_MARGIN_BARS)) * BAR_PITCH <= w;
+        if (!fits) {
+          expect(s).toBe(base);
+          return;
+        }
+        if (n * BAR_PITCH <= w) return;
+        expect(visible(s, w, entry)).toBe(true);
+        expect(visible(s, w, exit as number)).toBe(true);
+        // 端で切られない限り、エントリーの前に 3 本以上見え、70% より右へだけずらす
+        if (s < max) {
+          expect(s).toBeGreaterThanOrEqual(base);
+          if (entry >= SPAN_MARGIN_BARS) {
+            expect(s).toBeLessThanOrEqual((entry - SPAN_MARGIN_BARS) * BAR_PITCH);
+          }
+        }
+      },
+    );
+  });
+});
+
+describe('#415 デザインレビューの直し（withTopRoom・axisBandX）', () => {
+  it('withTopRoom: 元の値幅の上の端が図の上から PLOT_TOP + TOP_ROOM に来る・下の端はそのまま', () => {
+    const s0 = { min: 99, max: 101 };
+    const plotH = 164;
+    const s1 = withTopRoom(s0, plotH);
+    expect(s1.min).toBe(99);
+    expect(yOf(s1, 101, plotH)).toBeCloseTo(PLOT_TOP + TOP_ROOM, 9);
+    expect(yOf(s1, 99, plotH)).toBeCloseTo(PLOT_TOP + plotH, 9);
+    expect(withTopRoom(s0, TOP_ROOM)).toEqual(s0);
+    expect(withTopRoom({ min: 1, max: 1 }, plotH)).toEqual({ min: 1, max: 1 });
+  });
+
+  it('axisBandX: 目盛りの帯（AXIS_W）より広い札があれば、その札の左の 2px 手前まで帯を広げる', () => {
+    expect(axisBandX(360, [])).toBe(360 - AXIS_W);
+    expect(axisBandX(360, ['LC 100'])).toBe(360 - 4 - 52); // 6 × 7 + 10 = 52 + 左右の余白 2px ずつ
+    expect(axisBandX(360, ['LC 100', 'イン 100.6'])).toBe(360 - 4 - 66);
+    expect(axisBandX(40, ['決済 100.66'])).toBe(0);
   });
 });
 

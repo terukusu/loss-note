@@ -6,8 +6,10 @@
 // 描くのは見えている足 ± 20 本だけ。位置は SVG の属性だけで決める（style 属性を使わない = CSP）。
 // BarsChartView は hook を持たない。足の読み込み・選ぶ足・読み上げは useBarsChart（画面の hook の層。足の本体は bars-controller.ts の
 // 記憶の中だけ）、スクロールの位置と入れ物の幅は BarsChart（この部品の中だけ = 払う間に答えの画面の全体を描き直さない）が持つ。
-// mode = 'view'（取引の詳細）: 押せることの 1 行・‹ › を出さず、押す・← → は足を選んで見出しの行に時刻と OHLC（LC に入れない）、
-// Enter / Space は扱わない。id は画面ごとの接頭辞（barsIds。分割で一覧と詳細が並んでも重ならない）
+// mode = 'view'（取引の詳細）: 押せることの 1 行・‹ › を出さず、押す・← → は足を選んで図の中の左上に時刻と OHLC（LC に入れない）、
+// Enter / Space は扱わない。id は画面ごとの接頭辞（barsIds。分割で一覧と詳細が並んでも重ならない）。
+// 押す・指す前後で高さを変えない（#415・C123）: 読み出しは見出しの行ではなく図の枠の中の左上に重ね、見出しの行は題・時間足・出どころのまま。
+// 押せる 1 行は文の 2 行分の高さを持つ（‹ › の有無で高さが変わらない）
 import '../styles/bars.css';
 import type { JSX, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -15,6 +17,7 @@ import type { StoredTrade } from '../../../core/record';
 import {
   AXIS_TAG_HALF,
   AXIS_W,
+  axisBandX,
   axisTagWidth,
   BAR_BODY,
   BAR_PITCH,
@@ -32,6 +35,7 @@ import {
   barsHint,
   barsLoadTarget,
   barsReadout,
+  barsStartScroll,
   barsStep,
   barsViewOf,
   barTimeLabel,
@@ -40,10 +44,10 @@ import {
   DRAW_MARGIN,
   type DraftFacts,
   firstEntryTime,
-  initialScroll,
-  initialScrollSpan,
   lcPlacement,
   MARK_TAG,
+  MARK_TRI_H,
+  MARK_TRI_W,
   markGlyphDir,
   markPricesIn,
   PLOT_TOP,
@@ -58,8 +62,10 @@ import {
   shownTimeTicks,
   stackTagYs,
   stepSelection,
+  TAG_TICK,
   viewWidthOf,
   visibleRange,
+  withTopRoom,
   yOf,
 } from '../lib/bars-chart';
 import { type BarsState, createBarsController } from '../lib/bars-controller';
@@ -107,7 +113,7 @@ export interface BarsChartViewProps {
   readonly scroll: number;
   readonly width: number;
   readonly height?: number;
-  /** マウスで指している足（十字線と読み出し。無ければ null） */
+  /** マウスで指している足（十字線と図の中の読み出し。無ければ null） */
   readonly hover?: number | null;
   /** 保存中（押せない） */
   readonly disabled?: boolean;
@@ -132,7 +138,8 @@ export function BarsChartView(p: BarsChartViewProps) {
   const [tf, ...meta] = v.sub;
   const chart = v.kind === 'chart' ? v : null;
   const sel = p.ui.selected;
-  // 見出しの行の読み出し: マウスで指した足（優先）。見るだけでは、押した・← → で選んだ足も（指・キーで読む道。#387）
+  // 図の中の左上の読み出し: マウスで指した足（優先）。見るだけでは、押した・← → で選んだ足も（指・キーで読む道。#387）。
+  // 見出しの行には置かない = 指す・押す前後で見出しの行の高さと出どころが変わらない（#415）
   const hover =
     chart && p.hover !== undefined && p.hover !== null
       ? p.hover
@@ -163,9 +170,7 @@ export function BarsChartView(p: BarsChartViewProps) {
             {BARS_TITLE}
           </h2>
           {tf ? <span class="bars__tf">{tf}</span> : null}
-          {hoverBar && hover !== null ? (
-            <span class="bars__readout num">{barsReadout(hoverBar, label(hover))}</span>
-          ) : meta.length > 0 ? (
+          {meta.length > 0 ? (
             <p class="bars__sub">
               {meta.map((s, i) => (
                 // 添えの並びは固定（記号と出どころが同じ文字でも key が重ならない）
@@ -188,7 +193,11 @@ export function BarsChartView(p: BarsChartViewProps) {
             {v.text}
           </p>
         ) : (
-          <BarsSurface {...p} view={v} />
+          <BarsSurface
+            {...p}
+            view={v}
+            readout={hoverBar && hover !== null ? barsReadout(hoverBar, label(hover)) : null}
+          />
         )}
       </div>
       {v.kind !== 'chart' ? null : viewOnly ? (
@@ -197,6 +206,7 @@ export function BarsChartView(p: BarsChartViewProps) {
         </p>
       ) : (
         <div class="bars__pickrow">
+          {/* 押す前は文を左の端からそろえる。押した後に ‹ › が並んでも行の高さは変えない（CSS の .bars__hint の 2 行分の高さ。#415） */}
           {picked ? (
             <IconButton
               id={ids.prev}
@@ -227,7 +237,11 @@ export function BarsChartView(p: BarsChartViewProps) {
 }
 
 function BarsSurface(
-  p: BarsChartViewProps & { readonly view: Extract<BarsView, { kind: 'chart' }> },
+  p: BarsChartViewProps & {
+    readonly view: Extract<BarsView, { kind: 'chart' }>;
+    /** 図の中の左上に重ねる読み出し「時刻 O H L C」（無ければ null） */
+    readonly readout: string | null;
+  },
 ) {
   const { data, model, facts } = p.view;
   const bars = data.bars;
@@ -239,8 +253,8 @@ function BarsSurface(
   const timeY = baseY + (chartH - baseY) / 2;
   const viewW = viewWidthOf(width);
   const range = visibleRange(p.scroll, viewW, n);
-  // 見えている印の価格は値幅に含める（印が図の外に出ない）
-  const scale = priceScale(bars, range, markPricesIn(model, range));
+  // 見えている印の価格は値幅に含める（印が図の外に出ない）。上の端は TOP_ROOM px 空ける（読み出しの帯。#415）
+  const scale = withTopRoom(priceScale(bars, range, markPricesIn(model, range)), plotH);
   const y = (price: number) => yOf(scale, price, plotH);
   const from = Math.max(0, range.from - DRAW_MARGIN);
   const to = Math.min(n - 1, range.to + DRAW_MARGIN);
@@ -270,6 +284,26 @@ function BarsSurface(
     baseY - AXIS_TAG_HALF,
   );
   const tagYs = [...stacked.values()];
+  // 価格の帯の札の文字（幅は札ごと）。いちばん広い札の左までを価格の帯にする = 足が札の下に潜らない（#415 のデザインレビュー 5）。
+  // 押す・指すのも帯の手前まで
+  const entryText =
+    entryTagY !== null && entryPrice !== undefined
+      ? `${MARK_TAG.entry} ${formatPlain(entryPrice)}`
+      : null;
+  const exitText =
+    exitTagY !== null && exitPrice !== undefined
+      ? `${MARK_TAG.exit} ${formatPlain(exitPrice)}`
+      : null;
+  const lcText =
+    lcAt === null
+      ? null
+      : lcAt.kind === 'line'
+        ? `LC ${formatPlain(model.lc as number)}`
+        : `LC ${formatPlain(model.lc as number)} ${lcAt.side === 'above' ? '↑' : '↓'}`;
+  const bandX = axisBandX(
+    width,
+    [entryText, exitText, lcText].filter((t): t is string => t !== null),
+  );
   const ticks = shownPriceTicks(priceTicks(scale.min, scale.max), y, tagYs);
   const gridTicks = priceTicks(scale.min, scale.max);
   const cx = (i: number) => i * BAR_PITCH + BAR_PITCH / 2;
@@ -297,6 +331,18 @@ function BarsSurface(
     ...model.entries.map((m) => ({ kind: 'entry' as const, m })),
     ...(model.exit ? [{ kind: 'exit' as const, m: model.exit }] : []),
   ].filter(({ m }) => m.index >= from && m.index <= to);
+  // 保有した区間（最初のエントリーの足〜決済の足）の薄い面（アクセントの系統。判定・損益の色は使わない。#415 のデザインレビュー 1）
+  const holdFrom = model.entryIndex;
+  const holdFace =
+    model.exit && holdFrom !== null && model.exit.index >= holdFrom ? (
+      <rect
+        class="bars__hold"
+        x={holdFrom * BAR_PITCH}
+        y={PLOT_TOP}
+        width={(model.exit.index - holdFrom + 1) * BAR_PITCH}
+        height={baseY - PLOT_TOP}
+      />
+    ) : null;
   // 印: 縦の点線（全高）・時刻の帯の札「イン」/「決済」・価格があれば短い横の目盛りと三角（L のイン = ▲・決済 = ▼）
   const markLines = marks.map(({ kind, m }, k) => (
     <line
@@ -314,14 +360,16 @@ function BarsSurface(
     const x = cx(m.index);
     const py = y(m.price);
     const dir = markGlyphDir(kind, facts.side);
+    // 三角は幅 MARK_TRI_W・高さ MARK_TRI_H（#415）。先は価格から 2px 離す
     const tip = dir === 'up' ? py + 2 : py - 2;
-    const base = dir === 'up' ? py + 9 : py - 9;
+    const base = dir === 'up' ? tip + MARK_TRI_H : tip - MARK_TRI_H;
+    const half = MARK_TRI_W / 2;
     return (
       <g key={`g-${kind}-${k}`} class={`bars__mark bars__mark--${kind}`}>
         <line class="bars__mtick" x1={x - BAR_PITCH} x2={x + BAR_PITCH} y1={py} y2={py} />
         <path
           class="bars__tri"
-          d={`M${x} ${tip}L${x + 4.5} ${base}H${x - 4.5}Z`}
+          d={`M${x} ${tip}L${x + half} ${base}H${x - half}Z`}
           data-mark={kind}
           data-index={m.index}
           data-price={m.price}
@@ -337,7 +385,7 @@ function BarsSurface(
       <g key={`t-${kind}-${k}`} class={`bars__mtag bars__mtag--${kind}`}>
         <rect
           class="bars__mtagbg"
-          x={clampTagX(cx(m.index), w / 2, p.scroll, viewW) - w / 2}
+          x={clampTagX(cx(m.index), w / 2, p.scroll, bandX) - w / 2}
           y={timeY - AXIS_TAG_HALF}
           width={w}
           height={AXIS_TAG_HALF * 2}
@@ -345,7 +393,7 @@ function BarsSurface(
         />
         <text
           class="bars__mtagtext"
-          x={clampTagX(cx(m.index), w / 2, p.scroll, viewW)}
+          x={clampTagX(cx(m.index), w / 2, p.scroll, bandX)}
           y={timeY}
           dy="0.35em"
           text-anchor="middle"
@@ -367,8 +415,9 @@ function BarsSurface(
     const y0 = stacked.get(key) ?? at;
     return (
       <g class={`bars__tag ${cls}`} data-tag-y={y0} {...extra}>
+        {/* ずらした札: 元の価格の高さに帯の左の端から短い横の目盛り（斜めの線をやめる。#415 のデザインレビュー 7） */}
         {Math.abs(y0 - at) >= 0.5 ? (
-          <path class="bars__tagleader" d={`M${x0 - 6} ${at}L${x0} ${y0}`} />
+          <path class="bars__tagleader" d={`M${bandX} ${at}H${bandX + TAG_TICK}`} />
         ) : null}
         <rect
           class="bars__tagbg"
@@ -390,6 +439,7 @@ function BarsSurface(
   const viewOnly = p.mode === 'view';
   return (
     <div class="bars__frame">
+      {p.readout !== null ? <p class="bars__readout num">{p.readout}</p> : null}
       {/* biome-ignore lint/a11y/useSemanticElements: 欄の束（fieldset）ではなく、足を選ぶ 1 つの押す面の名前づけ */}
       <div
         class="bars__scroll"
@@ -410,7 +460,7 @@ function BarsSurface(
           const box = el.getBoundingClientRect();
           const at = ev.clientX - box.left;
           p.onHover(
-            at < 0 || at > viewW || ev.clientY - box.top > baseY
+            at < 0 || at > bandX || ev.clientY - box.top > baseY
               ? null
               : barAtX(at + el.scrollLeft, n),
           );
@@ -422,7 +472,7 @@ function BarsSurface(
           const box = el.getBoundingClientRect();
           const at = ev.clientX - box.left;
           // 右の価格の目盛りの帯の下の足は見えないので押さない。下の時刻の目盛りの帯も押さない（目盛りを読む指で LC を変えない）
-          if (at < 0 || at > viewW) return;
+          if (at < 0 || at > bandX) return;
           if (ev.clientY - box.top > baseY) return;
           p.onInput({ type: 'pick', index: barAtX(at + el.scrollLeft, n) });
         }}
@@ -474,13 +524,14 @@ function BarsSurface(
               y2={baseY}
             />
           ) : null}
+          {holdFace}
           {markLines}
           {items}
           {markGlyphs}
           {shownTimeTicks(
             range,
             p.scroll,
-            viewW,
+            bandX,
             marks.map(({ m }) => m.index),
           ).map((i) => (
             <text
@@ -503,12 +554,12 @@ function BarsSurface(
             class="bars__lc"
             data-lc={model.lc ?? undefined}
             x1={0}
-            x2={viewW}
+            x2={bandX}
             y1={lcAt.y}
             y2={lcAt.y}
           />
         ) : null}
-        <rect class="bars__axisbg" x={viewW} y={0} width={AXIS_W} height={chartH} />
+        <rect class="bars__axisbg" x={bandX} y={0} width={width - bandX} height={chartH} />
         {ticks.map((t) => (
           <text
             key={t}
@@ -521,30 +572,18 @@ function BarsSurface(
             {formatPlain(t)}
           </text>
         ))}
-        {entryTagY !== null && entryPrice !== undefined
-          ? axisTag(
-              'bars__tag--entry',
-              entryTagY,
-              'entry',
-              `${MARK_TAG.entry} ${formatPlain(entryPrice)}`,
-            )
+        {entryTagY !== null && entryText !== null
+          ? axisTag('bars__tag--entry', entryTagY, 'entry', entryText)
           : null}
-        {exitTagY !== null && exitPrice !== undefined
-          ? axisTag(
-              'bars__tag--exit',
-              exitTagY,
-              'exit',
-              `${MARK_TAG.exit} ${formatPlain(exitPrice)}`,
-            )
+        {exitTagY !== null && exitText !== null
+          ? axisTag('bars__tag--exit', exitTagY, 'exit', exitText)
           : null}
-        {lcAt !== null
+        {lcAt !== null && lcText !== null
           ? axisTag(
               'bars__tag--lc bars__lclabel',
               lcAt.y,
               'lc',
-              lcAt.kind === 'line'
-                ? `LC ${formatPlain(model.lc as number)}`
-                : `LC ${formatPlain(model.lc as number)} ${lcAt.side === 'above' ? '↑' : '↓'}`,
+              lcText,
               lcAt.kind === 'edge' ? { 'data-lc-edge': lcAt.side } : {},
             )
           : null}
@@ -561,7 +600,8 @@ export type BarsChartProps = Pick<
 
 /**
  * スクロールの位置と入れ物の幅を持つ部品（払う間の描き直しはこの部品の中だけ・1 フレームに 1 回）。描き始めた（読み終えた・範囲の
- * 中に戻った・別の足を読んだ）ときだけ、最初のエントリーの足を窓の左から 70% の所へ（見るだけはイン〜決済の区間へ）寄せる（描いている間にエントリーの時刻を範囲の中で
+ * 中に戻った・別の足を読んだ）ときだけ、初めの位置（barsStartScroll。押して LC = エントリーを左から 70% から決済 + 3 本が入るまで右へ・
+ * 見るだけ = イン〜決済の区間）へ寄せる（描いている間にエントリーの時刻を範囲の中で
  * 直しても寄せ直さない = 本人が払って見ている位置を動かさない）。キー・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす
  */
 export function BarsChart(p: BarsChartProps) {
@@ -570,11 +610,10 @@ export function BarsChart(p: BarsChartProps) {
   const n = data?.bars.length ?? 0;
   const entryIndex = chart?.model.entryIndex ?? 0;
   const exitIndex = chart?.model.exit?.index ?? null;
-  // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）、見るだけはイン〜決済の区間（#387 のデザインレビュー）
+  // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）から、区間が収まれば決済 + 3 本が右端に入るまで右へ
+  // （#415・C123）。見るだけはイン〜決済の区間（#387 のデザインレビュー）
   const startAt = (viewW: number) =>
-    p.mode === 'view'
-      ? initialScrollSpan(entryIndex, exitIndex, n, viewW)
-      : initialScroll(entryIndex, n, viewW);
+    barsStartScroll(p.mode === 'view' ? 'view' : 'pick', entryIndex, exitIndex, n, viewW);
   const [scroll, setScroll] = useState<number | null>(null);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);

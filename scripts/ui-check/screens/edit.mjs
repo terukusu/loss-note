@@ -675,7 +675,8 @@ export async function flows(kit) {
 
   // T-E11（#387・設計書 C113・AC-8 の自動の部分・KEEP-7）: 足のデータを付けた答えのある取引（tx-bars）の編集を「計画と実行を編集」
   // （?part=plan）で開く。計画の見出し → 当時の足（押せることの 1 行つき）→ LC の欄の順、足を押すと LC の欄にその安値、押す面に
-  // フォーカスして Enter で選んでいる足の安値が入り保存しない（URL は編集のまま・PUT 0 件）、窓の横スクロール 0、足の入口へ書かない。
+  // フォーカスして Enter で選んでいる足の安値が入り保存しない（URL は編集のまま・PUT 0 件）、押す前・押した後・Enter の後で LC の欄の
+  // 位置（当時の足の section の上端から）の差が 1px 以下（#415・C123 の AC-7 の補い）、窓の横スクロール 0、足の入口へ書かない。
   // 360×780・844×390・1440×900 × ダーク / ライト。足のある取引はこの手順の文脈だけに入れる。--shots は edit-bars
   await check('T-E11', async () => {
     const seen = [];
@@ -733,6 +734,18 @@ export async function flows(kit) {
               fullPage: w < 1024 && w < h,
             });
           }
+          // LC の欄の位置（当時の足の section の上端から。押しても動かない。#415）
+          const lcTop = () =>
+            p.evaluate(
+              () =>
+                document.getElementById('record-lc').getBoundingClientRect().top -
+                document.getElementById('edit-bars').getBoundingClientRect().top,
+            );
+          const top0 = await lcTop();
+          const sameTop = async (when) => {
+            const d = Math.abs((await lcTop()) - top0);
+            if (!(d <= 1)) throw new Error(`${tag} ${when}: LC の欄が ${d}px 動く`);
+          };
           // 押す: エントリーの 5 本前の足 → LC の欄にその安値
           const left = await p.evaluate(
             () => document.getElementById('edit-bars-surface').scrollLeft,
@@ -746,6 +759,7 @@ export async function flows(kit) {
             `${tag} 押した足の安値が LC の欄に`,
           );
           await look(`${tag} 押した後`);
+          await sameTop('押した後');
           // キー: ← で 1 本前 → Enter でその足の安値（フォームを送らない）
           await p.locator('#edit-bars-surface').focus();
           await p.keyboard.press('ArrowLeft');
@@ -755,6 +769,7 @@ export async function flows(kit) {
             `${tag} Enter で選んだ足の安値`,
           );
           await settle(p);
+          await sameTop('Enter の後');
           expectEq(new URL(p.url()).pathname, '/trades/tx-bars/edit', `${tag} Enter の後も編集`);
           expectEq(fake.puts.length, 0, `${tag} 保存の要求`);
           expectEq(fake.barsGets.includes('tx-bars'), true, `${tag} 足を読んだ`);
@@ -764,7 +779,7 @@ export async function flows(kit) {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。計画の見出し → 当時の足 → LC の欄・押した足の安値が LC の欄に・Enter で選んだ足の安値（保存しない・編集のまま）・足の入口へ書かない`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。計画の見出し → 当時の足 → LC の欄・押した足の安値が LC の欄に・Enter で選んだ足の安値（保存しない・編集のまま）・押す前後で LC の欄が動かない・足の入口へ書かない`;
   });
 
   // E393（#393 PR-C・設計書 C116・AC-14・AC-15）: 答えのある日付だけの取引（t-day）の編集。上の帯「決済 11/05 · 編集中」（時・分なし）、

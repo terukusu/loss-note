@@ -952,9 +952,11 @@ export async function flows(kit) {
 
   // T-A11（#386・設計書 C112・AC-8 の自動の部分・KEEP-6）: 足のデータ（5 分足 120 本）を付けた振り返り待ち（px-bars）の 1 件の画面。
   // LC の枠の前に当時の足（見出し「当時の足」と時間足の札・記号 · 出どころ・押せることの 1 行）・窓の横スクロール 0・
-  // 初めの見え方に最初のエントリーの足と、その前の足が後ろの足より多く入る・エントリーより前の足を押すと LC の欄にその安値・
-  // 選んだ足の安値と LC の破線の高さが 1px 以内・› で隣の足の安値・広い形は高さ 280・入れ物を右端まで動かすと最後の足が見える・
-  // 足の入口へ書かない。360×800・844×390・1440×900 × ダーク / ライト。
+  // 初めの見え方にイン・決済（イン + 12 本）の両方の印の足と、エントリーの前の 3 本以上が入る（#415・C123 の AC-6）・
+  // エントリーより前の足を押すと LC の欄にその安値・選んだ足の安値と LC の破線の高さが 1px 以内・› で隣の足の安値・
+  // 押す前・押した後・› の後で LC の欄の位置（当時の足の section の上端から）の差が 1px 以下（AC-7）・見出しの行に記号と出どころが
+  // 残る（AC-8）・広い形はマウスで足を指しても見出しの行の高さの差 1px 以下で、読み出しは図の枠の中（AC-9）・広い形は高さ 280・
+  // 入れ物を右端まで動かすと最後の足が見える・足の入口へ書かない。360×800・844×390・1440×900 × ダーク / ライト。
   // --shots は answer-bars（開いた所）・answer-bars-picked（押した後）・answer-bars-end（右端）
   await check('T-A11', async () => {
     const seen = [];
@@ -989,7 +991,10 @@ export async function flows(kit) {
             () =>
               document.querySelector('#answer-bars .bars__frame').getBoundingClientRect().height,
           );
-          expectEq(Math.round(frameH), w >= 1024 ? 280 : 200, `${tag} 図の高さ`);
+          // 横の形（高さ 500 未満・幅 600 以上）は窓の高さ − 200px を 120〜200px に（#415 のデザインレビュー 6）
+          const wantH =
+            w >= 1024 ? 280 : h < 500 && w >= 600 ? Math.min(200, Math.max(120, h - 200)) : 200;
+          expectEq(Math.round(frameH), wantH, `${tag} 図の高さ`);
           // 並び: スクショの 2 枠 → 当時の足 → LC の枠（見てから選ぶ順）
           const order = await p.evaluate(() =>
             [...document.querySelectorAll('.rcharts, .record__lc, #answer-bars')]
@@ -1014,9 +1019,13 @@ export async function flows(kit) {
               const entry = Number(
                 el.querySelector('[data-mark="entry"]')?.getAttribute('data-index') ?? -1,
               );
+              const exit = Number(
+                el.querySelector('[data-mark="exit"]')?.getAttribute('data-index') ?? -1,
+              );
               return {
                 vis,
                 entry,
+                exit,
                 left: el.scrollLeft,
                 max: el.scrollWidth - el.clientWidth,
                 viewW,
@@ -1024,10 +1033,59 @@ export async function flows(kit) {
             });
           const g0 = await geo();
           expectEq(g0.entry, PENDING_BARS_ENTRY_INDEX, `${tag} エントリーの印の足`);
+          expectEq(g0.exit, PENDING_BARS_ENTRY_INDEX + 12, `${tag} 決済の印の足`);
           expectEq(g0.vis.includes(g0.entry), true, `${tag} 最初のエントリーの足が見える`);
+          // イン〜決済（左右 3 本の余白）が窓に収まる窓では、決済の印も初めから見える（#415 の AC-6。360×800 は必ず収まる）
+          const fits = (g0.exit + 4 - (g0.entry - 3)) * 8 <= g0.viewW;
+          if (w === 360 && !fits)
+            throw new Error(`${tag}: 区間が窓に収まらない（見える幅 ${g0.viewW}）`);
+          if (fits) expectEq(g0.vis.includes(g0.exit), true, `${tag} 決済の足が見える`);
           const before = g0.vis.filter((i) => i < g0.entry).length;
-          const after = g0.vis.filter((i) => i > g0.entry).length;
-          if (!(before > after)) throw new Error(`${tag}: 前 ${before} 本 ≤ 後ろ ${after} 本`);
+          if (!(before >= 3)) throw new Error(`${tag}: エントリーの前に ${before} 本`);
+          // LC の欄の位置（当時の足の section の上端から）と見出しの行の高さ（押す・指す前後で変わらない。#415 の AC-7・AC-9）
+          const layout = () =>
+            p.evaluate(() => {
+              const sec = document.getElementById('answer-bars').getBoundingClientRect();
+              const lc = document.getElementById('record-lc').getBoundingClientRect();
+              const head = document
+                .querySelector('#answer-bars .bars__head')
+                .getBoundingClientRect();
+              const frame = document
+                .querySelector('#answer-bars .bars__frame')
+                .getBoundingClientRect();
+              const ro = document.querySelector('#answer-bars .bars__readout');
+              const r = ro ? ro.getBoundingClientRect() : null;
+              return {
+                lcTop: lc.top - sec.top,
+                headH: head.height,
+                readout: r
+                  ? {
+                      inFrame:
+                        r.left >= frame.left - 0.5 &&
+                        r.right <= frame.right + 0.5 &&
+                        r.top >= frame.top - 0.5 &&
+                        r.bottom <= frame.bottom + 0.5,
+                      inHead: !!ro.closest('.bars__head'),
+                    }
+                  : null,
+              };
+            });
+          const l0 = await layout();
+          const sameLayout = async (when) => {
+            const l = await layout();
+            const d = Math.abs(l.lcTop - l0.lcTop);
+            if (!(d <= 1)) throw new Error(`${tag} ${when}: LC の欄が ${d}px 動く`);
+            const dh = Math.abs(l.headH - l0.headH);
+            if (!(dh <= 1)) throw new Error(`${tag} ${when}: 見出しの行の高さが ${dh}px 変わる`);
+            const hd = await text(p, '#answer-bars .bars__head');
+            for (const s of ['EXAMPLE:IDX1!', 'TradingView'])
+              expectEq(hd.includes(s), true, `${tag} ${when} 見出しの行に ${s}`);
+            if (l.readout) {
+              expectEq(l.readout.inFrame, true, `${tag} ${when} 読み出しは図の枠の中`);
+              expectEq(l.readout.inHead, false, `${tag} ${when} 読み出しは見出しの行の外`);
+            }
+            return l;
+          };
           await shotOf(p)('answer-bars', w, h, theme);
           // エントリーより前の見えている足のうち安値のいちばん低い足（端の足を除く）を押す → LC の欄にその安値
           const k = g0.vis
@@ -1056,6 +1114,7 @@ export async function flows(kit) {
             return Math.abs(wick.bottom - (lc.top + lc.height / 2));
           }, k);
           if (!(gap <= 1)) throw new Error(`${tag}: 選んだ足の安値と LC の破線が ${gap}px ずれる`);
+          await sameLayout('押した後');
           await lookOf(p, seen)(`${tag} 押した後`, w);
           await shotOf(p)('answer-bars-picked', w, h, theme);
           // › で隣の足の安値（当たり 44px）
@@ -1068,6 +1127,19 @@ export async function flows(kit) {
             async () => (await p.locator('#record-lc').inputValue()) === String(bars[k + 1].low),
             `${tag} › で隣の足の安値`,
           );
+          await sameLayout('› の後');
+          // 広い形: マウスで足を指す → 図の中の左上に読み出し（見出しの行は変わらない。#415 の AC-9 #3）
+          if (w >= 1024) {
+            const sb = await p.locator('#answer-bars-surface').boundingBox();
+            await p.mouse.move(sb.x + 40, sb.y + 100);
+            await expectPollAsync(
+              async () => (await p.locator('#answer-bars .bars__readout').count()) === 1,
+              `${tag} 指した足の読み出し`,
+            );
+            const lh = await sameLayout('指した後');
+            expectEq(lh.readout !== null, true, `${tag} 指した後の読み出し`);
+            await p.mouse.move(0, 0);
+          }
           // 入れ物を右端まで動かす → 最後の足が見える（窓の横スクロールは 0 のまま）
           await p.evaluate(() => {
             const el = document.getElementById('answer-bars-surface');
@@ -1086,7 +1158,7 @@ export async function flows(kit) {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足は LC の枠の前・見出しと添えと押せることの 1 行・広い形は高さ 280・初めの見え方にエントリーの足と前の足が多く・押した足の安値が LC の欄に（ひげと破線のずれ 1px 以内）・› で隣の足・右端で最後の足・足の入口へ書かない`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足は LC の枠の前・見出しと添えと押せることの 1 行・広い形は高さ 280・初めの見え方にイン・決済の両方の印とエントリーの前の 3 本以上・押す・› ・指す前後で LC の欄と見出しの行が動かない（記号と出どころが残る・読み出しは図の中）・押した足の安値が LC の欄に（ひげと破線のずれ 1px 以内）・› で隣の足・右端で最後の足・足の入口へ書かない`;
   });
 
   // T-A12（#393 PR-C・設計書 C116・AC-12・AC-13・KEEP-6）: 日付だけの振り返り待ち（px-day）の 1 件の画面。要約の下に「時刻（任意）」の段

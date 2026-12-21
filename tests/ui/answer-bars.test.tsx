@@ -23,9 +23,14 @@ import {
   BARS_UI_START,
   type BarsInput,
   type BarsUi,
+  barsStartScroll,
   barsStep,
   barsViewOf,
   draftFacts,
+  initialScrollPick,
+  initialScrollSpan,
+  MARK_TRI_H,
+  MARK_TRI_W,
   parseBarsSummary,
 } from '../../ui/src/lib/bars-chart';
 import { type BarsController, createBarsController } from '../../ui/src/lib/bars-controller';
@@ -824,5 +829,124 @@ describe('デザインレビューの直し（押せることの 1 行・‹ ›
     expect(got).toBeNull();
     click(252);
     expect(got).toEqual({ type: 'pick', index: 0 });
+  });
+});
+
+describe('#415 当時の足の見え方（R1〜R4）', () => {
+  /** 木の中の要素の子孫か */
+  const within = (root: El, target: El): boolean =>
+    root === target || root.children.some((c) => typeof c !== 'string' && within(c, target));
+
+  it('AC-1 陽線（終値 ≥ 始値）は bars__bar--up・陰線は --down（例の表 R1 #1〜#3。同値は陽線）', async () => {
+    const { c, bc } = await open(D1);
+    const props = barsProps(c, bc);
+    if (props?.view.kind !== 'chart') throw new Error('描いていない');
+    const t0 = B[0]?.time as number;
+    const bars = [
+      { time: t0, open: 100, high: 100.6, low: 99.9, close: 100.5 },
+      { time: t0 + 300_000, open: 100, high: 100.1, low: 99.4, close: 99.5 },
+      { time: t0 + 600_000, open: 100, high: 100.2, low: 99.8, close: 100 },
+    ];
+    const v = { ...props.view, data: { ...props.view.data, bars } };
+    const tree = expand(BarsChartView({ ...props, view: v, scroll: 0, width: 360 }));
+    const kinds = all(tree, (e) => e.props['data-bar'] !== undefined).map((e) =>
+      cls(e).find((k) => k.startsWith('bars__bar--')),
+    );
+    expect(kinds).toEqual(['bars__bar--up', 'bars__bar--down', 'bars__bar--up']);
+  });
+
+  it('AC-4 価格のある印の三角は幅 12・高さ 10（L のイン ▲ は価格の 2px 下が先・S は逆）', async () => {
+    const { c, bc } = await open(D1);
+    const tris = all(view(c, bc), (e) => cls(e).includes('bars__tri'));
+    expect(tris.length).toBe(2);
+    for (const t of tris) {
+      const nums = String(t.props.d)
+        .match(/-?\d+(\.\d+)?/g)
+        ?.map(Number) as number[];
+      // M x tip L x+6 base H x-6 Z
+      const [x, tip, right, base, left] = nums as [number, number, number, number, number];
+      expect(right - left).toBeCloseTo(MARK_TRI_W, 9);
+      expect(right - x).toBeCloseTo(MARK_TRI_W / 2, 9);
+      expect(Math.abs(base - tip)).toBeCloseTo(MARK_TRI_H, 9);
+    }
+    expect(MARK_TRI_W).toBe(12);
+    expect(MARK_TRI_H).toBe(10);
+  });
+
+  it('保有した区間の面（最初のエントリーの足〜決済の足）・価格の帯はいちばん広い札の左まで（押す・指すのも）', async () => {
+    const { c, bc } = await open(D1);
+    let got: BarsInput | null = null;
+    const tree = view(c, bc, { onInput: (i) => (got = i) });
+    const hold = all(tree, (e) => cls(e).includes('bars__hold'));
+    expect(hold).toHaveLength(1);
+    // D1: エントリー b3（index 2）・決済 b5（index 4）→ x 16・幅 24
+    expect([hold[0]?.props.x, hold[0]?.props.width]).toEqual([16, 24]);
+    // 札「イン 100.6」= 8 字 × 7 + 10 = 66px → 帯は 360 − 4 − 66 = 290 から
+    const band = all(tree, (e) => cls(e).includes('bars__axisbg'))[0] as El;
+    expect(band.props.x).toBe(290);
+    const surface = byId(tree, BARS_SURFACE_ID) as El;
+    const click = (clientX: number) =>
+      (surface.props.onClick as (ev: unknown) => void)({
+        clientX,
+        clientY: 100,
+        currentTarget: { getBoundingClientRect: () => ({ left: 0, top: 0 }), scrollLeft: 0 },
+      });
+    click(295);
+    expect(got).toBeNull();
+    click(285);
+    expect(got).toEqual({ type: 'pick', index: 5 }); // 足は 6 本（最後の足）
+  });
+
+  it('AC-5 押して LC の初めの位置は initialScrollPick・見るだけは initialScrollSpan のまま', () => {
+    expect(barsStartScroll('pick', 80, 92, 120, 268)).toBe(500);
+    expect(barsStartScroll('pick', 80, 92, 120, 268)).toBe(initialScrollPick(80, 92, 120, 268));
+    expect(barsStartScroll('view', 80, 92, 120, 268)).toBe(initialScrollSpan(80, 92, 120, 268));
+    expect(barsStartScroll('pick', 80, null, 120, 268)).toBe(456);
+  });
+
+  it('AC-8・AC-9 指した足の読み出しは図の枠の中（見出しの行の外）・見出しの行に記号と出どころが残る', async () => {
+    const { c, bc } = await open(D1);
+    const props = barsProps(c, bc);
+    if (!props) throw new Error('出ない');
+    for (const hover of [null, 1]) {
+      const tree = expand(BarsChartView({ ...props, scroll: 0, width: 360, hover }));
+      const head = all(tree, (e) => cls(e).includes('bars__head'))[0] as El;
+      expect(text(head)).toContain('EXAMPLE:IDX1!');
+      expect(text(head)).toContain('TradingView');
+      const readouts = all(tree, (e) => cls(e).includes('bars__readout'));
+      if (hover === null) {
+        expect(readouts).toHaveLength(0);
+        continue;
+      }
+      expect(readouts).toHaveLength(1);
+      const r = readouts[0] as El;
+      const frame = all(tree, (e) => cls(e).includes('bars__frame'))[0] as El;
+      expect(within(frame, r)).toBe(true);
+      expect(within(head, r)).toBe(false);
+      // 見出しの行の中身は指す前と同じ
+      expect(all([head], (e) => cls(e).includes('bars__sub'))).toHaveLength(1);
+    }
+  });
+
+  it('AC-7 押せる 1 行: 押す前は文だけ（左の端からそろえる・空きを置かない）、押した後は ‹ 文 ›', async () => {
+    const { c, bc } = await open(D1);
+    let tree = view(c, bc);
+    const row = all(tree, (e) => cls(e).includes('bars__pickrow'))[0] as El;
+    expect(row.children.map((n) => (typeof n === 'string' ? n : cls(n)[0]))).toEqual([
+      'field__hint',
+    ]);
+    const props = barsProps(c, bc);
+    if (props?.view.kind !== 'chart') throw new Error('描いていない');
+    const r = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, props.view);
+    if (r.action) c.update(r.action);
+    tree = view(c, bc, { ui: r.ui });
+    const row2 = all(tree, (e) => cls(e).includes('bars__pickrow'))[0] as El;
+    expect(row2.children.map((n) => (typeof n === 'string' ? n : cls(n)[0]))).toEqual([
+      'iconbtn',
+      'field__hint',
+      'iconbtn',
+    ]);
+    expect(byId(tree, BARS_PREV_ID)).toBeDefined();
+    expect(byId(tree, BARS_NEXT_ID)).toBeDefined();
   });
 });

@@ -323,6 +323,8 @@ export const CHANGE_RULES = [
     /BarsChart|bars-(chart|controller)\.ts$|bars\.css$/,
     () => ['answer', 'detail', 'edit', 'forms'],
   ],
+  // 足の依頼（#404・C121）: 取引の詳細（T-D5）・答えの画面（T-A13）の段と横・広いの形
+  [/BarsRequest|bars-request(-controller)?\.ts$/, () => ['answer', 'detail', 'forms']],
   // 判定のピクトグラム・答えの札の絵（#68・C97）: 詳細の D68・判定のカード（記録する・編集の判定のシート）
   [/GradePicto|pictogram/, () => ['detail', 'edit', 'record']],
   // 空の状態の絵（#351・C101）: ホームの最初の記録・取引 0 件・振り返り 0 件・見つからない（詳細）と、部品の見本（殻）

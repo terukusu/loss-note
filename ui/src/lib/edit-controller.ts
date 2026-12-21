@@ -32,6 +32,7 @@ import {
   type AccountRecord,
   type AnsweredTrade,
   accountCurrencyOf,
+  type BarsRequest,
   type InstrumentRecord,
   isAnswered,
   isPendingReview,
@@ -311,6 +312,11 @@ export interface EditController {
   removeAddedSheet(sheet: number): void;
   /** 足の一覧の知らせと ［元に戻す］ を消す（編集の画面を離れた。足は画面の足のカードにある・#281。読み取り中は続ける） */
   dismissLegAdd(): void;
+  /**
+   * 足の依頼を送れた（#404・C121。答えの画面）: 保存した取引の最上位の barsRequest（null = 外した）と updatedAt だけを差し替える
+   * （下書き・判定・チャートは変えない。取引が無ければ何もしない）
+   */
+  applyBarsRequest(req: BarsRequest | null, updatedAt?: number): void;
   dispose(): void;
 }
 
@@ -1606,6 +1612,17 @@ export function createEditController(deps: {
       if (!state.legAdd || legReading()) return;
       dropLegNotice();
       emit();
+    },
+    applyBarsRequest(req, updatedAt) {
+      const trade = state.trade;
+      if (disposed || trade === null) return;
+      const { barsRequest: _old, ...rest } = trade;
+      // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）
+      const base =
+        updatedAt === undefined
+          ? rest
+          : { ...rest, updatedAt: Math.max(rest.updatedAt, updatedAt) };
+      set({ trade: req ? { ...base, barsRequest: req } : base });
     },
     dispose() {
       disposed = true;

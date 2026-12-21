@@ -1,0 +1,22 @@
+{
+  "failureReasons": [
+    "noSymbol",
+    "noBars",
+    "priceMismatch",
+    "currencyMismatch",
+    "noBarAtTime",
+    "writeRejected"
+  ],
+  "responses": {
+    "requested": {
+      "requestedAt": 1800000000000
+    },
+    "failed": {
+      "requestedAt": 1800000000000,
+      "failure": {
+        "reason": "priceMismatch",
+        "at": 1800000060000
+      }
+    }
+  }
+}

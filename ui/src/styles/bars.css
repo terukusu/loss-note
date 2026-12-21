@@ -275,3 +275,69 @@
 .bars--view .bars__scroll {
   cursor: default;
 }
+
+/* 足の依頼の段（#404・C121。components/BarsRequest.tsx）: 当時の足と同じカードの面に、見出しの行（題・「i」・右端のボタン）と
+   状態の 1 行（文字の拡大などで見出しの行に入らなければ、ボタンは次の行の右端へ折る）。行の間は詰める（状態の文が空のときは高さ 0 = 出せるの状態はカードが見出しの行だけ） */
+.bars__reqcard {
+  gap: 0;
+  padding-block: var(--sp-1);
+}
+
+.bars__reqhead {
+  align-items: center;
+  min-height: var(--tap);
+}
+
+.bars__reqhead .bars__title {
+  white-space: nowrap;
+}
+
+.bars__reqact {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.bars__reqact[aria-disabled="true"] {
+  cursor: progress;
+  color: var(--ink-3);
+}
+
+.bars__reqline {
+  margin: 0;
+}
+
+.bars__reqline:not(:empty) {
+  padding-block-end: var(--sp-2);
+}
+
+.bars__reqerror {
+  margin: 0;
+  padding-block-end: var(--sp-2);
+}
+
+/* 依頼中の札（振り返り待ちと同じ破線の中立の札 = components.css の .badge--pending）。見出しの行の中では小さく */
+.bars__reqbadge {
+  padding-block: 1px;
+  font-size: var(--fs-xs);
+}
+
+/* 取り消しは 1 段軽い重さ（#404 のデザインレビュー 1）: 枠の線だけで面を敷かない・文字は 2 番目の色。依頼を残すことがこの段の
+   目的なので、逆の操作を ［チャートを作る］ と同じ重さにしない（藍の面は「足す」操作だけ = ui-guidelines 9.12） */
+.btn--secondary.btn--sm.bars__reqact--quiet {
+  color: var(--ink-2);
+}
+
+.btn--secondary.btn--sm.bars__reqact--quiet::before {
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .btn--secondary.btn--sm.bars__reqact--quiet:hover:not(:disabled)::before {
+    background: var(--s3);
+  }
+}
+
+/* 付けられなかった理由は誤りの 1 行の形（.field__error）。行の頭をそろえる */
+.bars__reqline--failed {
+  font-weight: var(--fw-medium);
+}

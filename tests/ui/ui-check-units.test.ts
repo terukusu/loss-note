@@ -174,6 +174,13 @@ describe('振り返り待ちに答えを入れる画面の単位（#370）', () 
       'ui/src/styles/bars.css',
     ])
       expect(unitsForChanges([f]).units, f).toEqual(['detail', 'edit', 'answer', 'forms']);
+    // 足の依頼（#404・C121）: 取引の詳細・答えの画面と形の単位（編集の画面には出さない）
+    for (const f of [
+      'ui/src/components/BarsRequest.tsx',
+      'ui/src/lib/bars-request.ts',
+      'ui/src/lib/bars-request-controller.ts',
+    ])
+      expect(unitsForChanges([f]).units, f).toEqual(['detail', 'answer', 'forms']);
     expect(unitsForChanges(['ui/src/lib/edit-controller.ts']).units).toContain('answer');
     expect(unitsForChanges(['ui/src/components/RecordParts.tsx']).units).toContain('answer');
     expect(unitsForChanges(['ui/src/components/HomeCards.tsx']).units).toEqual(['home', 'answer']);

@@ -1019,7 +1019,7 @@ export async function flows(kit) {
           // 編集
           await p.goto(`${base}/trades/x-e1`);
           await waitDetail(p);
-          await p.locator('a[href="/trades/x-e1/edit"]').click();
+          await p.locator('#detail-edit').click();
           await waitReady(p, '取引を編集');
           await p.locator('#edit-submit').waitFor({ state: 'visible', timeout: 15000 });
           // 決済の欄は取引の欄のシートの中（#131）。打ったらシートを閉じてから離れる（戻るは先にシートを閉じるため）
@@ -1051,7 +1051,7 @@ export async function flows(kit) {
             '[編集] の印の点',
           );
           await shot('detail-dot');
-          await p.locator('a[href="/trades/x-e1/edit"]').click();
+          await p.locator('#detail-edit').click();
           await waitReady(p, '取引を編集');
           await p
             .locator('.draft__resumed', { hasText: '前の変更の続きです' })

@@ -7,6 +7,7 @@
 // / ［完了］）と心理のシート（短い形。シートの下のボタンが流れの主のボタン）。次の件は保存の後に読み直した列（lib/answer-queue.ts）
 // の先頭。［次へ］ は今の段を置き換えて進み、［完了］・✕ は流れを開いた画面へ戻る。
 // 足のデータの要約のある取引は LC の枠の前に当時の足のチャート（#386・C112。components/BarsChart.tsx。押すと LC の欄へ）。
+// 要約の無い取引は最後の段（2 つのタップと「時刻」の段の後ろ）に足の依頼の段（#404・C121。components/BarsRequest.tsx）。
 // TradeAnswer・TradeAnswerView・AnswerSaved・AnswerCharts は hook を持たない（開いているシートと列は TradeAnswerScreen が持つ）
 import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import '../styles/record.css';
@@ -26,6 +27,11 @@ import { api, signOutActive } from '../auth/session';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
 import { BarsChart, type BarsChartProps, useBarsChart } from '../components/BarsChart';
+import {
+  BarsRequestView,
+  type BarsRequestViewProps,
+  useBarsRequest,
+} from '../components/BarsRequest';
 import { BatchReadSheet } from '../components/BatchRead';
 import { Button } from '../components/Button';
 import { addExtraId, ChartPanel, chartBoxId } from '../components/ChartPanel';
@@ -416,6 +422,13 @@ function TradeAnswerScreen({
     onLc: (action) => controller.update(action),
     prefix: 'answer',
   });
+  // 足の依頼（#404・C121）: 足の要約の無い取引だけ。状態は保存した取引（［時刻だけ先に保存］ の後は保存した時刻）で決め、
+  // 送れた印は編集の controller の保存した取引に写す（下書きは変えない）
+  const barsRequest = useBarsRequest(state.trade, {
+    api,
+    prefix: 'answer',
+    onSaved: (req, updatedAt) => controller.applyBarsRequest(req, updatedAt),
+  });
 
   const onSheet = (next: AnswerSheet | null) => {
     const closedLeg =
@@ -455,6 +468,7 @@ function TradeAnswerScreen({
       {...(aiMarks ? { aiMarks } : {})}
       {...(factPnl === undefined ? {} : { factPnl })}
       {...(bars ? { bars } : {})}
+      {...(barsRequest ? { barsRequest } : {})}
       flow={{
         progress: flow.progress,
         ratio: flow.ratio,
@@ -591,6 +605,8 @@ export interface TradeAnswerViewProps {
   readonly factPnl?: number;
   /** 足のデータから描いたチャート（#386。足の要約のある取引だけ。省けば今の画面） */
   readonly bars?: Omit<BarsChartProps, 'disabled'>;
+  /** 足の依頼の段（#404・C121。足の要約の無い取引だけ。省けば出さない） */
+  readonly barsRequest?: Omit<BarsRequestViewProps, 'disabled'>;
   readonly flow: AnswerFlow;
   readonly sheet?: AnswerSheet | null;
   readonly onSheet?: (sheet: AnswerSheet | null) => void;
@@ -996,6 +1012,12 @@ function AnswerForm(p: TradeAnswerViewProps) {
               ) : null}
             </p>
           </section>
+        ) : null}
+
+        {/* 足の依頼（#404・C121）: 足の要約の無い取引の最後の段。依頼しても今すぐチャートは出ないので LC の枠の前に置かない
+            （LC を選ぶ前の画面を下げない = 30 秒の予算）。日付だけの取引では、出せない理由の 1 行が時刻の段の直下に来る */}
+        {p.barsRequest ? (
+          <BarsRequestView {...p.barsRequest} disabled={saving || state.timesSaving === true} />
         ) : null}
 
         <BatchReadSheet

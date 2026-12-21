@@ -74,7 +74,7 @@ export async function flows(kit) {
     try {
       await p.goto(`${base}/trades/x-e1`);
       await waitReady(p, 'US30 · L');
-      await p.locator('a[href="/trades/x-e1/edit"]').click();
+      await p.locator('#detail-edit').click();
       await waitReady(p, '取引を編集');
       await p.locator('#edit-submit').waitFor();
       expectEq(await p.locator('#record-lc').inputValue(), '99.5', 'LC の欄');

@@ -244,7 +244,7 @@ export interface MiniChartsProps {
   readonly timeframes: { readonly entry: Timeframe | null; readonly exit: Timeframe | null };
   /** 編集の画面: 変えた枠の印（差し替え・追加・削除）を 2 行目に出す */
   readonly markChanges?: boolean;
-  /** 見出し「チャート」を見せる（編集の画面。#280）。省けば読み上げだけの「チャート（任意）」（記録する画面の 1 画面の約束） */
+  /** 見出し「チャートのスクショ」を見せる（編集の画面。#280。当時の足と紛れない語 = C126）。省けば読み上げだけの「チャート（任意）」（記録する画面の 1 画面の約束） */
   readonly visibleTitle?: boolean;
   /** 読み取りの上限などで送れない知らせ（記録する画面） */
   readonly blocked?: string | null | undefined;
@@ -265,7 +265,7 @@ export function MiniCharts(p: MiniChartsProps) {
   return (
     <section class="rcharts" aria-labelledby={ids.chartsTitle}>
       <PartTitle id={ids.chartsTitle} visible={p.visibleTitle === true}>
-        {p.visibleTitle ? 'チャート' : 'チャート（任意）'}
+        {p.visibleTitle ? 'チャートのスクショ' : 'チャート（任意）'}
       </PartTitle>
       <div class="rcharts__grid">
         {CHART_SLOTS.map((slot) => (

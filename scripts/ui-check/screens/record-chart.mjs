@@ -43,7 +43,9 @@ export async function flows(kit) {
     try {
       await openRecord(p, base);
       // チャートの注意は 1 段目のチャートの枠の下（2026-11-21）
-      await p.locator('.rin .charts__notice', { hasText: 'AI（Anthropic）に送ります' }).waitFor();
+      await p
+        .locator('.rin .charts__notice', { hasText: 'AI の提供元（Anthropic）に送ります' })
+        .waitFor();
       fake.chartTimeframes = ['4h', '1d'];
       await fillRecord(p, EX_E1);
       await pasteChart(p, 'entry');

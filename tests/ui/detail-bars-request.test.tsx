@@ -18,6 +18,7 @@ import {
   type BarsRequestController,
   createBarsRequestController,
 } from '../../ui/src/lib/bars-request-controller';
+import { DETAIL_CHARTS_ADD, DETAIL_PART_EDIT } from '../../ui/src/lib/detail-view';
 import { createEditController } from '../../ui/src/lib/edit-controller';
 import { editBlock } from '../../ui/src/lib/edit-form';
 import { createRequest } from '../../ui/src/lib/request';
@@ -94,7 +95,7 @@ function requestProps(
   };
 }
 
-function view(c: DetailController, rc: BarsRequestController): Node[] {
+function view(c: DetailController, rc: BarsRequestController, editDraft = false): Node[] {
   const s = c.getState();
   const barsRequest = requestProps(c, rc);
   return expand(
@@ -102,6 +103,7 @@ function view(c: DetailController, rc: BarsRequestController): Node[] {
       id={s.phase === 'ready' ? s.trade.id : 'x'}
       state={s}
       {...(barsRequest ? { barsRequest } : {})}
+      {...(editDraft ? { editDraft } : {})}
       hidden={new Set()}
       notFound={notFoundState()}
       onDelete={noop}
@@ -305,6 +307,28 @@ describe('デザインレビューの直し', () => {
     const { c, rc } = await open(PLAIN);
     const tree = view(c, rc);
     expect(all(tree, hasClass('dcharts--none'))).toHaveLength(1);
+  });
+
+  it('#417 R6 6-1（AC-8）: スクショなしの行の操作は「＋ スクショ」（＋ のアイコン・読み上げ「スクショを追加」・行き先は編集の画面のチャートの部分）', async () => {
+    const { c, rc } = await open(PLAIN);
+    const row = all(view(c, rc), hasClass('dcharts__nonerow'))[0] as El;
+    const links = all([row], (e) => e.type === 'a');
+    expect(links).toHaveLength(1);
+    const a = links[0] as El;
+    expect(text(a)).toBe('スクショ');
+    expect(all([a], (e) => e.type === 'svg' && hasClass('icon')(e))).toHaveLength(1);
+    expect(a.props['aria-label']).toBe('スクショを追加');
+    expect(a.props.href).toBe('/trades/d1/edit?part=charts');
+    expect(String(a.props.class)).toContain('btn--secondary');
+    expect(DETAIL_CHARTS_ADD.part).toBe(DETAIL_PART_EDIT.charts.part);
+  });
+
+  it('#417 R6 6-1: 書きかけがあれば今と同じ添え（読み上げ「スクショを追加（入力の途中あり）」と点）', async () => {
+    const { c, rc } = await open(PLAIN);
+    const row = all(view(c, rc, true), hasClass('dcharts__nonerow'))[0] as El;
+    const a = all([row], (e) => e.type === 'a')[0] as El;
+    expect(a.props['aria-label']).toBe('スクショを追加（入力の途中あり）');
+    expect(all([a], hasClass('draftdot'))).toHaveLength(1);
   });
 
   it('依頼中: 破線の札「依頼中」は状態の行の頭（見出しの行に札を置かない。#417 R2）・取り消しは 1 段軽い重さ', async () => {

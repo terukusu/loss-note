@@ -104,7 +104,8 @@
   justify-content: space-between;
   gap: var(--sp-2);
   min-height: var(--tap);
-  padding: 0 var(--sp-1) 0 var(--sp-3);
+  /* 右の余白は当時の足のカード（.bars__card）と同じ = ボタンの右の縁が縦に並んだ 2 枚でそろう（#417 のデザインレビュー） */
+  padding: 0 var(--sp-3);
   border-radius: var(--radius-lg);
   background: var(--s1);
   box-shadow: var(--shadow-card);

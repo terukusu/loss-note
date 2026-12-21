@@ -12,6 +12,7 @@ import { BARS_REQUEST_TEXT } from '../../ui/src/lib/bars-request';
 import { type ChatScreen, chatPresets } from '../../ui/src/lib/chat';
 import { SUGGEST_TOOL } from '../../ui/src/lib/chat-fill';
 import { isToolName } from '../../ui/src/lib/chat-tools';
+import { DETAIL_CHARTS_ADD } from '../../ui/src/lib/detail-view';
 import { GLOSSARY, GLOSSARY_GROUPS } from '../../ui/src/lib/glossary';
 
 const node = (
@@ -149,6 +150,14 @@ describe('振り返り待ち（#369 の AC-11・設計書 C105）', () => {
     const body = sectionBody(file === 'rules' ? rulesMd : guideMd, id);
     expect(body.length).toBeGreaterThan(0);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+  });
+});
+
+describe('#417 R6 使い方 5.1（「スクショなし」の行の操作）', () => {
+  it('5.1 に「スクショなし」と画面と同じ ［＋ スクショ］', () => {
+    const body = sectionBody(guideMd, '5.1');
+    expect(body).toContain('「スクショなし」');
+    expect(body).toContain(`［＋ ${DETAIL_CHARTS_ADD.text}］`);
   });
 });
 

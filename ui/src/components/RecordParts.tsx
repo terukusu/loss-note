@@ -419,6 +419,11 @@ export function RecordAside(p: {
   readonly status: string;
   /** 判定が出ている（状態の文は読み上げだけ。見た目は判定のカードが持つ。下の帯の 1 行と同じ） */
   readonly judged: boolean;
+  /**
+   * 判定のカードが判定を待つ案内（足りない欄の名前つきの押せない理由）を出していて、まだ押していない（状態の文は読み上げだけ。
+   * 同じことを 2 回見せない。押した後は見せる。#416 のデザインレビュー 1）
+   */
+  readonly hintInCard?: boolean;
 }) {
   // 状態の 1 行はスクロールする判定のカードの列の外（［記録する］ / ［保存］ の直前）に置く。判定のヒントが長くても、いま何が
   // 足りないかの 1 行が列のスクロールの下に落ちない（#377 のデザインレビュー 1）
@@ -426,7 +431,7 @@ export function RecordAside(p: {
     <>
       <div class="record__aside">{p.verdict}</div>
       <p
-        class={p.judged ? 'record__asidestatus sr-only' : 'record__asidestatus'}
+        class={p.judged || p.hintInCard ? 'record__asidestatus sr-only' : 'record__asidestatus'}
         aria-live="polite"
       >
         {p.status}

@@ -1,5 +1,6 @@
 // 判定・理由・R・リスクの枠（記録する画面 #13・取引の詳細と直す画面 #9 が共有する。Issue #9 で Record.tsx から出した。
-// クラス・文言・順は同じ）。枠の色は判定の段だけ、数字は無色（C34）。hook を持たない
+// クラス・文言・順は同じ）。枠の色は判定の段だけ、数字は無色（C34）。hook を持たない。
+// 判定が出る前（pending）の R は数字の段に入れず静かな形、判定を待つ案内は数の段の前（#416・C124。リスク・損益は変えない）
 import { type ComponentChildren, Fragment } from 'preact';
 import type { Grade } from '../../../core/judge';
 import type { Side } from '../../../core/trade';
@@ -159,6 +160,8 @@ export function Verdict(v: VerdictProps) {
   });
   const maxLossPlan = v.summary.option?.maxLossPlan === true;
   const risky = pending ? null : breachView(j, v.summary.r, v.side);
+  // R を静かな形にする（危ない勝ち = C59・判定が出る前 = C124。判定の出ていない R を確定した成績の段に出さない。#416）
+  const rQuiet = risky !== null || pending;
   // 理由の文の向き（理由は判定のある取引 = 向きを持つ取引だけに出る）
   const reasonSide: Side = v.side ?? 'L';
   // LC の物差し（#34。判定が出てから）。崩れの区間の色は判定の段（#231・C66）
@@ -175,6 +178,12 @@ export function Verdict(v: VerdictProps) {
           ? '誤りのある欄を直すと、判定と理由が表示されます。'
           : '未入力の欄を入力すると、判定と理由が表示されます。'
         : null;
+  // 案内の 1 行（1 つの要素。[記録する] の aria-describedby が id で指す）。判定が出る前は数の段の前、出た後は今の位置（#416）
+  const hintEl = hint ? (
+    <p class="verdict__hint" id={v.hintId}>
+      {hint}
+    </p>
+  ) : null;
   return (
     <section
       class={`card verdict verdict--${tier}${v.status ? ' verdict--saved' : ''}`}
@@ -220,17 +229,25 @@ export function Verdict(v: VerdictProps) {
       ) : null}
       {/* 取引の詳細は物差しが主役（事実 → 判定の数。#231・C66） */}
       {rulerFirst ? ruler : null}
-      {n.hideRisk && v.summary.pnlYen === undefined ? null : (
+      {pending ? hintEl : null}
+      {/* 判定の前（誤りなし = 足りない欄だけ）に R・リスク・損益のどれも値が無ければ、「—」だけの数の段は描かない（案内の 1 行だけ。
+          デザインレビュー 4・#416）。誤りがある間は今のまま「—」を出す（例 #7・#416） */}
+      {(n.hideRisk && v.summary.pnlYen === undefined) ||
+      (pending &&
+        v.hasErrors !== true &&
+        v.summary.r === undefined &&
+        v.summary.riskPct === undefined &&
+        v.summary.pnlYen === undefined) ? null : (
         <dl class="verdict__stats">
           {n.hideRisk ? null : (
             <>
-              <div class={risky !== null ? 'verdict__stat verdict__stat--quiet' : 'verdict__stat'}>
+              <div class={rQuiet ? 'verdict__stat verdict__stat--quiet' : 'verdict__stat'}>
                 <dt class="verdict__label verdict__label--info">
                   R<InfoTip term="r" size="sm" prefer="above" />
                 </dt>
                 <dd>
                   {v.summary.r !== undefined ? (
-                    <RNum value={v.summary.r} tier="hero" quiet={risky !== null} />
+                    <RNum value={v.summary.r} tier="hero" quiet={rQuiet} />
                   ) : (
                     <None />
                   )}
@@ -346,11 +363,7 @@ export function Verdict(v: VerdictProps) {
         <div class="verdict__action">{v.asideAction}</div>
       ) : null}
       {v.taps ? <Taps {...v.taps} /> : null}
-      {hint ? (
-        <p class="verdict__hint" id={v.hintId}>
-          {hint}
-        </p>
-      ) : null}
+      {pending ? null : hintEl}
       {v.gapSlip ? <div class="verdict__ask">{v.gapSlip}</div> : null}
       {v.caption ? <p class="verdict__caption">{v.caption}</p> : null}
       {v.note ? <p class="verdict__caption">{v.note}</p> : null}

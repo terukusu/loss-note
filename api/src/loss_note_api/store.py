@@ -210,6 +210,7 @@ class Store(Protocol):
     # 心理のタグ（#156・ADR-0022）: trade_ids の取引をすべて読み、1 件でも無ければ何も書かずに None。
     # 知らない版が 1 件でもあれば何も書かずに UnknownSchemaVersion。mutate は 1 件の文書を受けて新しい文書を返す。
     # 全件を 1 トランザクションで書く。Good / More（#123・ADR-0024）の入口も同じ口を使う（触る鍵は mutate が決める）
+    # 足の依頼の入口（#404・C120）も 1 件で同じ口を使う（mutate が Conflict・InvalidRecord を投げれば何も書かない）
     def set_emotion_tags(self, uid: str, trade_ids: list[str], mutate: Mutate) -> list[Doc] | None: ...
 
     def list_instruments(self, uid: str) -> list[tuple[str, Doc]]: ...

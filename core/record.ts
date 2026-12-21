@@ -248,6 +248,27 @@ export interface BarsSummary {
   readonly lastTime: number;
 }
 
+/** 管理用の道具が足を付けられなかった理由（#404・C120。API の bars_request.FAILURE_REASONS と同じ） */
+export type BarsRequestFailureReason =
+  | 'noSymbol'
+  | 'noBars'
+  | 'priceMismatch'
+  | 'currencyMismatch'
+  | 'noBarAtTime'
+  | 'writeRejected';
+
+/**
+ * 足の依頼の印（#404・設計書 4.9・C120・ADR-0034 の追記）。取引の文書の最上位（record の外）にあり、判定・R・集計の入力には
+ * 入らない（toTradeInput に写さない）。書くのは PUT / DELETE /api/trades/{id}/bars-request と足を付ける書き込み（付けたら外れる）と
+ * 管理用の道具（付けられなかった理由）だけ
+ */
+export interface BarsRequest {
+  /** 依頼した（出し直した）時刻（ミリ秒） */
+  readonly requestedAt: number;
+  /** 道具が付けられなかったとき（理由と書いた時刻）。出し直すと消える */
+  readonly failure?: { readonly reason: BarsRequestFailureReason; readonly at: number };
+}
+
 export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly id: string;
   /** 足を持つ取引だけ 2・振り返り待ちは 3（API が本文の形で決める） */
@@ -274,8 +295,10 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
    * 書くのはまとまりの入口（POST / PUT / DELETE /api/position-groups）だけ
    */
   readonly positionGroupId?: string;
-  /** 足のデータの要約（#365。足を付けた取引だけ鍵がある。書くのは PUT /api/trades/{id}/bars だけ） */
+  /** 足のデータの要約（#365。足を付けた取引だけ鍵がある。書くのは PUT /api/trades/{id}/bars と管理用の道具だけ） */
   readonly bars?: BarsSummary;
+  /** 足の依頼の印（#404。依頼の出ている取引だけ鍵がある） */
+  readonly barsRequest?: BarsRequest;
 }
 
 /** 答えのある取引（振り返り待ちでない。#363）。計算の入力に写せるのはこの形だけ */

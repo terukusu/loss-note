@@ -1,9 +1,12 @@
 /* 足のデータから描いたチャート（振り返り待ちの答えの画面・取引の詳細・編集。#386・#387・設計書 C112・C113。部品 components/BarsChart.tsx が読み込む）。
-   色はトークンの役割だけ（判定の段の色を使わない）: 陽線 = 輪郭、陰線 = 塗り（色だけに頼らない）、印と LC の線 = アクセント */
+   色はトークンの役割だけ（判定の段の色を使わない）: 陽線 = 中抜き・本文の文字の色、陰線 = 塗り・3 番目の文字の色（形と明るさで
+   見分ける。色相なし = 損益に色を付けない。#415・C123）、印と LC の線 = アクセント */
 
 .bars {
   /* 図の高さ（部品が入れ物の高さを測って描く）。広い形は幅に合わせて高く */
   --bars-h: 200px;
+  /* 右の価格の目盛りの帯の幅（bars-chart.ts の AXIS_W と同じ値。図の中の読み出しを帯に掛けない） */
+  --bars-axis: 52px;
   display: grid;
   gap: var(--sp-1);
   min-width: 0;
@@ -11,6 +14,11 @@
 
 :root[data-form="wide"] .bars {
   --bars-h: 280px;
+}
+
+/* 横の形（高さの低い窓）: 見出しの行・押せる 1 行と一緒に 1 画面に入る高さまで低く（下限 120px。#415 のデザインレビュー 6） */
+:root[data-form="landscape"] .bars {
+  --bars-h: clamp(120px, calc(100dvh - 200px), 200px);
 }
 
 /* 図のカード: 見出しの行（題・時間足・出どころ）と図を 1 枚の面に（ほかの部分のカードと同じ組み。#387 のデザインレビュー） */
@@ -39,13 +47,32 @@
   color: var(--ink);
 }
 
-/* 出どころ（記号 · TradingView）と指した足の読み出しは右寄せの注記（狭い幅では 2 行目） */
-.bars__sub,
-.bars__readout {
+/* 出どころ（記号 · TradingView）は右寄せの注記（狭い幅では 2 行目）。指した足でも消さない（#415） */
+.bars__sub {
   margin: 0 0 0 auto;
   font-size: var(--fs-xs);
   color: var(--ink-3);
   text-align: end;
+}
+
+/* 指した足・見るだけで選んだ足の読み出し「時刻 O H L C」: 図の枠の中の左上に重ねる（見出しの行・カードの高さを変えない。#415・C123）。
+   価格の目盛りの帯には掛けず、狭い幅では折り返す。押すのは下の入れ物へ通す */
+.bars__readout {
+  position: absolute;
+  top: var(--sp-1);
+  left: var(--sp-1);
+  z-index: 1;
+  max-width: calc(100% - var(--bars-axis) - var(--sp-2));
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  color: var(--ink-2);
+  /* 地の箱を敷かない（上の端の印・足を薄めない）。図の上の端の空き（bars-chart.ts の TOP_ROOM）に置き、重なっても文字の縁取りで読む */
+  text-shadow:
+    0 0 2px var(--s1),
+    0 0 2px var(--s1),
+    0 0 3px var(--s1);
+  pointer-events: none;
 }
 
 /* 見出しの横の時間足の札 */
@@ -66,8 +93,13 @@
   min-height: var(--tap);
 }
 
+/* 文は 2 行分の高さを持つ（押す前の案内・押した後の状態の文と ‹ › の有無で行の高さが変わらない = 下の LC の欄が動かない。#415） */
 .bars__hint {
   flex: 1 1 auto;
+  min-height: calc(var(--fs-sm) * var(--lh-body) * 2);
+  line-height: var(--lh-body);
+  display: flex;
+  align-items: center;
   min-width: 0;
   margin: 0;
 }
@@ -147,26 +179,39 @@
   stroke-width: 1;
 }
 
-.bars__wick {
-  stroke: var(--ink-3);
+.bars__wick,
+.bars__body {
   stroke-width: 1;
 }
 
-.bars__body {
-  stroke: var(--ink-2);
-  stroke-width: 1;
+/* 陽線（終値 ≥ 始値）: 中抜き。縁と髭は本文の文字の色 */
+.bars__bar--up .bars__wick {
+  stroke: var(--ink);
 }
 
 .bars__bar--up .bars__body {
   fill: var(--s1);
+  stroke: var(--ink);
+}
+
+/* 陰線（終値 ＜ 始値）: 塗り。縁・髭・塗りは 3 番目の文字の色 */
+.bars__bar--down .bars__wick {
+  stroke: var(--ink-3);
 }
 
 .bars__bar--down .bars__body {
-  fill: var(--ink-2);
+  fill: var(--ink-3);
+  stroke: var(--ink-3);
 }
 
+/* 選んだ足: LC の線・札と同じアクセントの系統の薄い柱（陰線の灰と紛れない。#415 のデザインレビュー 4） */
 .bars__sel {
-  fill: var(--line-2);
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* 保有した区間（最初のエントリーの足〜決済の足）の薄い面（#415 のデザインレビュー 1。判定・損益の色は使わない） */
+.bars__hold {
+  fill: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
 .bars__cross {
@@ -178,8 +223,8 @@
 .bars__vline {
   stroke: var(--accent);
   stroke-width: 1;
-  stroke-dasharray: 2 3;
-  opacity: 0.6;
+  stroke-dasharray: 3 3;
+  opacity: 0.8;
 }
 
 .bars__mtick {
@@ -264,14 +309,14 @@
   fill: var(--ink-2);
 }
 
-/* 重ならないようにずらした札から価格の位置への細い引き出し線 */
+/* ずらした札の元の価格の高さを示す短い横の目盛り（帯の左の端から。#415 のデザインレビュー 7） */
 .bars__tagleader {
   fill: none;
-  stroke: var(--line-2);
-  stroke-width: 1;
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 
-/* 見るだけ（取引の詳細。#387・C113）: LC に入れないので押せる見た目を出さない（押す・← → は足を選んで見出しの行に時刻と OHLC） */
+/* 見るだけ（取引の詳細。#387・C113）: LC に入れないので押せる見た目を出さない（押す・← → は足を選んで図の中の左上に時刻と OHLC） */
 .bars--view .bars__scroll {
   cursor: default;
 }

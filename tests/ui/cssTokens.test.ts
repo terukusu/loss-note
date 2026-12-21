@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AXIS_W } from '../../ui/src/lib/bars-chart';
 import { PRIMITIVE_NAME, readTokens } from './helpers/css-tokens';
 
 /**
@@ -1113,5 +1114,62 @@ describe('トークンの 2 層と判定の段の 4 つの役割（#229・設計
       expect(css, f).not.toBe('');
       expect(/--tier-[a-z]+-tint/.test(css), `${f} に tint`).toBe(false);
     }
+  });
+});
+
+describe('#415 当時の足の足（設計書 C123）', () => {
+  const barsCss = stripComments(files['../../ui/src/styles/bars.css'] ?? '');
+  /** 足（体・髭）を描く規則 */
+  const barRules = blocks(barsCss).filter((b) =>
+    /\.bars__(bar|body|wick)(?![\w-])|\.bars__bar--/.test(b.selector),
+  );
+
+  it('AC-2 足の色は文字の色の役割（--ink・--ink-3）と面（--s1）だけ。判定の段・アクセント・原色・色の値を使わない', () => {
+    expect(barRules.length).toBeGreaterThanOrEqual(4);
+    const bad: string[] = [];
+    for (const b of barRules) {
+      for (const [name, value] of decls(b.body)) {
+        if (name !== 'fill' && name !== 'stroke') continue;
+        if (!['var(--ink)', 'var(--ink-3)', 'var(--s1)'].includes(value))
+          bad.push(`${b.selector} ${name}: ${value}`);
+      }
+      if (/--tier-|--accent|--c-/.test(b.body)) bad.push(`${b.selector}: ${b.body.trim()}`);
+      expect(colorHits(`${b.selector}{${b.body}}`), b.selector).toEqual([]);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('AC-1 陽線は中抜き（体の塗り = 面）・縁と髭は本文の文字の色、陰線は塗り・縁・髭が 3 番目の文字の色', () => {
+    const rule = (sel: string) =>
+      decls(barRules.find((b) => b.selector.replace(/\s+/g, ' ') === sel)?.body ?? '');
+    expect(rule('.bars__bar--up .bars__body').get('fill')).toBe('var(--s1)');
+    expect(rule('.bars__bar--up .bars__body').get('stroke')).toBe('var(--ink)');
+    expect(rule('.bars__bar--up .bars__wick').get('stroke')).toBe('var(--ink)');
+    expect(rule('.bars__bar--down .bars__body').get('fill')).toBe('var(--ink-3)');
+    expect(rule('.bars__bar--down .bars__body').get('stroke')).toBe('var(--ink-3)');
+    expect(rule('.bars__bar--down .bars__wick').get('stroke')).toBe('var(--ink-3)');
+  });
+
+  it('AC-3 両テーマで 陽線の縁 / 面・陰線の塗り / 面 ≥ 3:1、陽線の縁 / 陰線の塗り ≥ 2:1', () => {
+    const low: string[] = [];
+    for (const [theme, d] of THEMES) {
+      const ink = d.get('--ink') ?? '';
+      const ink3 = d.get('--ink-3') ?? '';
+      const s1 = d.get('--s1') ?? '';
+      for (const c of [ink, ink3, s1]) expect(isHex6(c), `${theme} ${c}`).toBe(true);
+      const pairs = [
+        ['--ink / --s1', contrast(ink, s1), 3],
+        ['--ink-3 / --s1', contrast(ink3, s1), 3],
+        ['--ink / --ink-3', contrast(ink, ink3), 2],
+      ] as const;
+      for (const [what, r, min] of pairs)
+        if (!(r >= min)) low.push(`${theme} ${what} = ${r.toFixed(2)}`);
+    }
+    expect(low).toEqual([]);
+  });
+
+  it('図の中の読み出しが避ける価格の帯の幅 --bars-axis は AXIS_W と同じ', () => {
+    const bars = blocks(barsCss).find((b) => b.selector === '.bars');
+    expect(decls(bars?.body ?? '').get('--bars-axis')).toBe(`${AXIS_W}px`);
   });
 });

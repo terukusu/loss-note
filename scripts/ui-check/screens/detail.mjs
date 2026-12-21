@@ -1495,7 +1495,8 @@ export async function flows(kit) {
   });
 
   // T-D4（#387・設計書 C113・AC-8 の自動の部分・KEEP-7）: 足のデータ（5 分足 120 本）を付けた答えのある取引（tx-bars）の詳細。
-  // 当時の足はチャートの並びの後ろ・「なぜ」の前、押せることの 1 行・‹ › なし、押すとその足を選んで見出しの行に時刻と OHLC（LC・
+  // 当時の足はチャートの並びの後ろ・「なぜ」の前、押せることの 1 行・‹ › なし、押すとその足を選んで図の枠の中の左上に時刻と OHLC
+  // （見出しの行の高さの差 1px 以下・記号と出どころが残る。#415・C123 の AC-8・AC-9 #4）（LC・
   // 取引は変わらない・書く要求 0 件）、Enter で何も起きない（URL は詳細のまま）、窓の横スクロール 0・入れ物を右端まで動かすと最後の
   // 足、縦 360 は 1 画面目に当時の足の見出しの行が下のタブより上・スクショの無い取引はチャートの並びが 1 行「スクショなし」・初めの見え方にイン と
   // 決済・価格の帯の札（LC・イン・決済）が重ならない・時刻の帯の札が図の中（#387 のデザインレビュー）。360×780・844×390（分割の右）・1440×900 × ダーク / ライト。
@@ -1643,7 +1644,13 @@ export async function flows(kit) {
           await p.locator('#detail-bars').scrollIntoViewIfNeeded();
           await lookOf(p, seen)(`${tag} 開いた所`, w);
           await shotOf(p)('detail-bars', w, h, theme);
-          // 押す: エントリーの 5 本前の足を選んで見出しの行に時刻と OHLC（LC は保存した値のまま・書く要求なし）
+          // 押す: エントリーの 5 本前の足を選んで図の中の左上に時刻と OHLC（LC は保存した値のまま・書く要求なし）
+          const headH = () =>
+            p.evaluate(
+              () =>
+                document.querySelector('#detail-bars .bars__head').getBoundingClientRect().height,
+            );
+          const h0 = await headH();
           const left = await p.evaluate(
             () => document.getElementById('detail-bars-surface').scrollLeft,
           );
@@ -1660,8 +1667,27 @@ export async function flows(kit) {
           expectEq(
             (readout ?? '').includes(`L ${bars[k].low}`),
             true,
-            `${tag} 見出しの行の読み出し（${readout}）`,
+            `${tag} 図の中の読み出し（${readout}）`,
           );
+          const dh = Math.abs((await headH()) - h0);
+          if (!(dh <= 1)) throw new Error(`${tag}: 押した後に見出しの行の高さが ${dh}px 変わる`);
+          const hd = (await p.locator('#detail-bars .bars__head').textContent()) ?? '';
+          for (const s of ['EXAMPLE:IDX1!', 'TradingView'])
+            expectEq(hd.includes(s), true, `${tag} 押した後も見出しの行に ${s}`);
+          const ro = await p.evaluate(() => {
+            const r = document.querySelector('#detail-bars .bars__readout');
+            const a = r.getBoundingClientRect();
+            const f = document.querySelector('#detail-bars .bars__frame').getBoundingClientRect();
+            return {
+              inFrame:
+                a.left >= f.left - 0.5 &&
+                a.right <= f.right + 0.5 &&
+                a.top >= f.top - 0.5 &&
+                a.bottom <= f.bottom + 0.5,
+              inHead: !!r.closest('.bars__head'),
+            };
+          });
+          expectEq(ro.inFrame && !ro.inHead, true, `${tag} 読み出しは図の枠の中`);
           expectEq(
             (await p.locator('#detail-bars .bars__lc, #detail-bars .bars__lclabel').count()) > 0,
             true,
@@ -1691,7 +1717,7 @@ export async function flows(kit) {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足はチャートの並びの後ろ・「なぜ」の前・押せる 1 行と ‹ › なし・押すと足を選んで読み出し・Enter で何も起きない・書く要求 0・右端で最後の足・スクショなしの 1 行・初めの見え方にイン と決済・価格の帯の札 3 枚が重ならない・時刻の札が図の中・縦は 1 画面目に当時の足の見出し`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足はチャートの並びの後ろ・「なぜ」の前・押せる 1 行と ‹ › なし・押すと足を選んで図の中に読み出し（見出しの行は変わらない）・Enter で何も起きない・書く要求 0・右端で最後の足・スクショなしの 1 行・初めの見え方にイン と決済・価格の帯の札 3 枚が重ならない・時刻の札が図の中・縦は 1 画面目に当時の足の見出し`;
   });
 
   // D393（#393 PR-C・設計書 C116・AC-11）: 日付だけの取引の詳細。上の帯は「決済 2026/11/05」だけ（保有の時間・時・分なし）、

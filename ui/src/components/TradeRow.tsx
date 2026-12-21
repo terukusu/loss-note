@@ -38,7 +38,7 @@ export function TradeRow({
   return (
     <Link
       href={row.href}
-      class="traderow"
+      class={m.pending && m.pnlText !== undefined ? 'traderow traderow--pnl' : 'traderow'}
       aria-label={badge ? `${badge}、${row.label}` : row.label}
       {...(current ? { 'aria-current': 'true' as const } : {})}
       {...(replace ? { replace: true } : {})}
@@ -79,8 +79,16 @@ export function TradeRow({
       </span>
       {m.noNums ? (
         m.pending ? (
-          // 振り返り待ち（#369）: 数字は出さず、列の幅だけ空けて隣の行の R の縦の並びを保つ（デザインレビュー 5）
-          <span class="traderow__nums traderow__nums--empty" aria-hidden="true" />
+          m.pnlText !== undefined ? (
+            // 振り返り待ち（#380・C105）: 事実の損益（R と同じ大きさの段・無色・太さは 1 段下げる）。リスクの段は無い。
+            // 行は traderow--pnl = 金額を名前の行に置き、2 行目を金額の下まで伸ばす（デザインレビュー 2）
+            <span class="traderow__nums traderow__nums--pending">
+              <span class="num num--row traderow__r">{m.pnlText}</span>
+            </span>
+          ) : (
+            // 損益が出ない振り返り待ち（#369）: 数字は出さず、列の幅だけ空けて隣の行の R の縦の並びを保つ（デザインレビュー 5）
+            <span class="traderow__nums traderow__nums--empty" aria-hidden="true" />
+          )
         ) : null
       ) : (
         <span class="traderow__nums">

@@ -3,8 +3,10 @@
 // 例の取引は #363 の共有の fixture（pending-review.json）の E1（L・明細の損益 −50）・E4（S・明細の損益なし・+30 = #369 の E2）・
 // E12（オプションのポジション = #369 の E3）と、insight-examples.ts の tagged（US30・円建て・決済の日の 10:00）
 import { describe, expect, it } from 'vitest';
+import { dayEndOf } from '../../core/date-only';
 import type { PendingTradeRecord, StoredTrade, TradeSnapshot } from '../../core/record';
 import { badgeModel, pendingBadge } from '../../ui/src/lib/badge';
+import { pendingFacts } from '../../ui/src/lib/detail-view';
 import { compactRowModel } from '../../ui/src/lib/home-view';
 import { monthSelection, periodRange } from '../../ui/src/lib/period';
 import { RISK_NOTE } from '../../ui/src/lib/record-form';
@@ -37,6 +39,10 @@ const FIXTURE = JSON.parse(
     readonly body: PendingTradeRecord;
     readonly snapshot: TradeSnapshot;
   }[];
+  readonly noUnderlying: {
+    readonly body: PendingTradeRecord;
+    readonly snapshot: TradeSnapshot;
+  };
 };
 
 /** 12/18 10:05（端末の時間帯）。例 E1 の決済の時刻 */
@@ -279,5 +285,153 @@ describe('AC-7: 振り返りの 1 行と空の文（例 E14〜E17）', () => {
     );
     expect(pendingCountOf([...pend, outside], { hidden: new Set(['p1']), range })).toBe(1);
     expect(pendingCountOf([...pend, outside], { hidden: NONE })).toBe(3);
+  });
+});
+
+// #380（設計書 C105 の改訂）: 振り返り待ちの行の右の列の 1 段目に事実の損益（詳細のカードの事実の段の「損益」と同じ文字）。
+// 例は Issue #380 の表（値はすべて架空）。E1 の fixture（L・100 → 99.5・数量 100・円の口座）を元に欄を上書きする
+describe('#380: 振り返り待ちの行の事実の損益', () => {
+  /** E1 の fixture の record に patch を当て、drop の鍵を外す（snapshot も差し替えられる） */
+  const of = (
+    id: string,
+    patch: Record<string, unknown>,
+    drop: readonly string[] = [],
+    snapshot?: TradeSnapshot,
+  ): StoredTrade => {
+    const out: Record<string, unknown> = { ...E1.record, ...patch };
+    for (const k of drop) delete out[k];
+    return {
+      ...E1,
+      id,
+      ...(snapshot ? { snapshot } : {}),
+      record: out as unknown as PendingTradeRecord,
+    };
+  };
+  // E1: 明細の損益 +58,000
+  const P1 = of('p1', { statementPnlYen: 58_000 });
+  // E2: S・明細の損益なし・JPY・1,000 → 990・数量 100・乗数 1 → (1,000 − 990) × 100 × 1 = +1,000
+  const P2 = of(
+    'p2',
+    {
+      side: 'S',
+      entries: [{ price: 1_000, quantity: 100 }],
+      exit: { ...E1.record.exit, price: 990 },
+    },
+    ['statementPnlYen'],
+  );
+  // E3: 外貨（USD）の口座・明細の損益 +120.5
+  const P3 = of('p3', { statementPnlYen: 120.5 }, [], {
+    ...E1.snapshot,
+    instrument: { ...E1.snapshot.instrument, priceCurrency: 'USD' },
+    accountCurrency: 'USD',
+  });
+  // E4: 円の口座・価格の通貨 USD・明細の損益なし・為替なし → 損益は出ない
+  const P4 = of('p4', {}, ['statementPnlYen', 'fxRate'], {
+    ...E1.snapshot,
+    instrument: { ...E1.snapshot.instrument, priceCurrency: 'USD' },
+  });
+  // E5: 足を持つ・原資産の価格と向きの無い振り返り待ち（C108）・明細の損益 −3,000
+  const P5: StoredTrade = {
+    id: 'p5',
+    schemaVersion: 3,
+    createdAt: 1,
+    updatedAt: 1,
+    snapshot: FIXTURE.noUnderlying.snapshot,
+    record: { ...FIXTURE.noUnderlying.body, instrumentId: 'US30', statementPnlYen: -3_000 },
+  };
+  // E6: 明細の損益 0
+  const P6 = of('p6', { statementPnlYen: 0 });
+  // E9: 日付だけの決済（C116）・明細の損益 −2,500
+  const P9 = of('p9', {
+    statementPnlYen: -2_500,
+    exit: { ...E1.record.exit, time: dayEndOf('2026-11-05'), dateOnly: true },
+  });
+  const row = (t: StoredTrade) => tradeRow(t, INSTRUMENTS);
+
+  describe('AC-1: 一覧の行の右の列の 1 段目（例 E1・E2・E3・E6）', () => {
+    it.each([
+      ['E1', P1, '+58,000円'],
+      ['E2', P2, '+1,000円'],
+      ['E3', P3, '+120.50 USD'],
+      ['E6', P6, '±0円'],
+    ] as const)('%s: 事実の損益「%s」・リスクの段なし・R なし・中立の段', (_n, t, text) => {
+      const r = row(t);
+      expect(r.pnlText).toBe(text);
+      const m = listRowModel(r);
+      expect(m.pnlText).toBe(text);
+      expect(m.riskText).toBeNull();
+      expect(m.tier).toBe('neutral');
+      expect(r.r).toBeNull();
+      expect(r.grade).toBeNull();
+      // R の欄は今のまま空（損益は別の欄。KEEP-5）
+      expect([r.rText, r.riskText, r.rNote, r.riskNote]).toEqual(['', '', null, null]);
+    });
+  });
+
+  describe('AC-2: 行の損益の文字 = 詳細のカードの事実の段の「損益」（例 E1〜E6）', () => {
+    it.each([
+      ['E1', P1],
+      ['E2', P2],
+      ['E3', P3],
+      ['E4', P4],
+      ['E5', P5],
+      ['E6', P6],
+    ] as const)('%s', (_n, t) => {
+      const card = pendingFacts(t).find((f) => f.label === '損益')?.value;
+      expect(card).toBeDefined();
+      const text = row(t).pnlText;
+      if (card === '—') expect(text).toBeUndefined();
+      else expect(text).toBe(card);
+    });
+  });
+
+  it('AC-3: E4 は損益の文字なし（右の列は空のまま）・「表示されない値」の説明に数えない', () => {
+    const r = row(P4);
+    expect('pnlText' in r).toBe(false);
+    const m = listRowModel(r);
+    expect('pnlText' in m).toBe(false);
+    expect(m.pending).toBe(true);
+    expect(m.noNums).toBe(true);
+    expect(missingNotes([r, row(BAD)])).toEqual([
+      'R・リスクの「—」: この記録からは計算できません（1 件）',
+    ]);
+  });
+
+  it('AC-4: E5（足あり・原資産の価格と向きなし）は「−3,000円」・向きの文字は空', () => {
+    const r = row(P5);
+    expect(r.pnlText).toBe('−3,000円');
+    expect(r.sideText).toBe('');
+  });
+
+  it('AC-5: 読み上げの名前は E1 で「振り返り待ち 損益 +58,000円」で終わり、E4 は「損益」を含まない', () => {
+    const l1 = row(P1).label;
+    const l4 = row(P4).label;
+    expect(l1.endsWith('振り返り待ち 損益 +58,000円')).toBe(true);
+    expect(l4).not.toContain('損益');
+    expect(l4.endsWith('振り返り待ち')).toBe(true);
+    for (const l of [l1, l4]) {
+      for (const w of ['判定なし', ' R ', 'リスク', '—']) expect(l).not.toContain(w);
+    }
+  });
+
+  it('AC-6: ホームの詰めた行（E7）と日付だけの決済の一覧の行（E9）', () => {
+    const c = compactRowModel(row(P1), NOW);
+    expect(c.sub).toBe('振り返り待ち · 12/18');
+    expect(c.pnlText).toBe('+58,000円');
+    expect(c.riskText).toBeNull();
+    expect('pnlText' in compactRowModel(row(P4), NOW)).toBe(false);
+    const m = listRowModel(row(P9));
+    expect(m.when).toBe('11/5');
+    expect(m.pnlText).toBe('−2,500円');
+  });
+
+  it('答えのある取引・計算できない取引の行は損益の鍵を持たない（E11。KEEP-1）', () => {
+    const answered = tagged('a1', 0, 'B', -1.4, []);
+    for (const t of [answered, BAD]) {
+      const r = row(t);
+      expect('pnlText' in r).toBe(false);
+      expect('pnlText' in listRowModel(r)).toBe(false);
+      expect('pnlText' in compactRowModel(r, NOW)).toBe(false);
+    }
   });
 });

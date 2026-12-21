@@ -30,6 +30,8 @@ export interface ListRowModel {
   readonly noNums?: true;
   /** 振り返り待ちの行（#369）: 段の札を破線の形にし、数字の列の幅を空けておく（デザインレビュー 3・5） */
   readonly pending?: true;
+  /** 振り返り待ちの行の右の列の事実の損益（#380・C105。出るときだけ。TradeRow の pnlText） */
+  readonly pnlText?: string;
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -62,6 +64,7 @@ export function listRowModel(row: TradeRow): ListRowModel {
     riskText: rMissing || row.riskNote !== null || row.noNums ? null : `リスク ${row.riskText}`,
     ...(row.noNums ? { noNums: true as const } : {}),
     ...(row.reviewPending ? { pending: true as const } : {}),
+    ...(row.reviewPending && row.pnlText !== undefined ? { pnlText: row.pnlText } : {}),
   };
 }
 

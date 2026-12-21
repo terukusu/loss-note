@@ -248,7 +248,11 @@ export function MonthCard(
 export function CompactTradeRow({ row, now }: { readonly row: TradeRow; readonly now: number }) {
   const m = compactRowModel(row, now);
   return (
-    <Link href={row.href} class="homerow" aria-label={row.label}>
+    <Link
+      href={row.href}
+      class={m.pending && m.pnlText !== undefined ? 'homerow homerow--pnl' : 'homerow'}
+      aria-label={row.label}
+    >
       <span
         class={`homerow__mark homerow__mark--${m.tier}${m.pending ? ' homerow__mark--pending' : ''}`}
       >
@@ -273,8 +277,16 @@ export function CompactTradeRow({ row, now }: { readonly row: TradeRow; readonly
       {/* R が出ない行は「—」を 1 つだけ、リスクが出ない行は 2 段目を出さない（理由は行の読み上げの名前。デザイン a4） */}
       {m.noNums ? (
         m.pending ? (
-          // 振り返り待ち（#369）: 数字は出さず、列の幅だけ空けて隣の行の R の縦の並びを保つ（デザインレビュー 5）
-          <span class="homerow__nums homerow__nums--empty" aria-hidden="true" />
+          m.pnlText !== undefined ? (
+            // 振り返り待ち（#380・C105）: 事実の損益（R と同じ大きさの段・無色・太さは 1 段下げる）。リスクの段は無い。
+            // 行は homerow--pnl = 金額を名前の行に置き、2 行目を金額の下まで伸ばす（デザインレビュー 2）
+            <span class="homerow__nums homerow__nums--pending">
+              <span class="num num--row homerow__r">{m.pnlText}</span>
+            </span>
+          ) : (
+            // 損益が出ない振り返り待ち（#369）: 数字は出さず、列の幅だけ空けて隣の行の R の縦の並びを保つ（デザインレビュー 5）
+            <span class="homerow__nums homerow__nums--empty" aria-hidden="true" />
+          )
         ) : null
       ) : (
         <span class="homerow__nums">

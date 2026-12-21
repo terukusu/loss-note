@@ -146,6 +146,20 @@ export interface TradeRow {
    * 月の見出しの「振り返り待ち P」に数える
    */
   readonly reviewPending?: true;
+  /**
+   * 振り返り待ちの行の右の列の 1 段目の事実の損益（#380・C105）。詳細のカードの事実の段の「損益」と同じ文字（factPnlText）。
+   * 出ないとき（為替が要るのに無く明細の損益も無い）と、答えのある行・両建ての行には無い。R の欄（rText）とは別
+   */
+  readonly pnlText?: string;
+}
+
+/**
+ * 事実の損益の文字（#380）: 答えに依らない損益（core/pending-facts の factPnlYen。明細の損益があればその値）を口座の通貨で。
+ * 出ないときは無し。振り返り待ちの行・「すべての欄」・詳細のカードの事実の段が共有する（同じ値・同じ文字）
+ */
+export function factPnlText(t: StoredTrade): string | undefined {
+  const pnl = factPnlYen(t);
+  return pnl === undefined ? undefined : formatMoney(pnl, accountCurrencyOf(t.snapshot));
 }
 
 /** 決済の時刻の新しい順 → 作った時刻の新しい順 → ID の昇順（API の trade_sort_key と同じ）。入力は変えない */
@@ -281,7 +295,10 @@ function memberRow(
   };
 }
 
-/** 振り返り待ちの行（#369・C105）: 判定の名前の場所は「振り返り待ち」、R・リスクの段は無い。向き・足の数・口座は今どおり */
+/**
+ * 振り返り待ちの行（#369・C105）: 判定の名前の場所は「振り返り待ち」、R・リスクの段は無い。向き・足の数・口座は今どおり。
+ * 右の列の 1 段目は事実の損益（出るときだけ。読み上げの名前の末尾にも「 損益 +58,000円」。#380）
+ */
 function pendingRow(
   t: StoredTrade,
   instruments: readonly InstrumentRecord[],
@@ -291,6 +308,7 @@ function pendingRow(
   const accountName = hasManyAccounts(accounts) ? tradeAccountName(t, accounts) : undefined;
   const legsText = legCountText(t);
   const { dateText, dateIso, exitDateOnly } = exitDateOf(t);
+  const pnlText = factPnlText(t);
   return {
     id: t.id,
     href: `/trades/${t.id}`,
@@ -309,9 +327,10 @@ function pendingRow(
     dateIso,
     exitTime: t.record.exit.time,
     ...(exitDateOnly ? { exitDateOnly } : {}),
-    label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full'))}${legsText === null ? '' : ` ${legsText}`}${accountName === undefined ? '' : ` ${accountName}`} ${PENDING_LABEL}`,
+    label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full'))}${legsText === null ? '' : ` ${legsText}`}${accountName === undefined ? '' : ` ${accountName}`} ${PENDING_LABEL}${pnlText === undefined ? '' : ` 損益 ${pnlText}`}`,
     noNums: true,
     reviewPending: true,
+    ...(pnlText === undefined ? {} : { pnlText }),
   };
 }
 
@@ -704,8 +723,8 @@ export function recordFields(
   } else if (answered === undefined) {
     // 振り返り待ち（#369・C105）: 判定のカードを出さないので、損益は答えに依らない事実の値を 1 行（埋めた後と同じ値。詳細の振り返り待ちの
     // カードの事実の段と同じ値。#370・C106）
-    const pnl = factPnlYen(t);
-    if (pnl !== undefined) rows.push({ label: '損益', value: formatMoney(pnl, currency) });
+    const pnl = factPnlText(t);
+    if (pnl !== undefined) rows.push({ label: '損益', value: pnl });
   }
   if (r.fees.length > 0) {
     const total = r.fees.reduce((acc, f) => acc + f.amountYen, 0);

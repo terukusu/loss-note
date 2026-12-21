@@ -372,7 +372,8 @@ export function pendingTrade(id, createdAt, over = {}, top = {}) {
 }
 /**
  * 買い増しでエントリーが 3 つの振り返り待ち（#369 の再レビュー N6。詳細の事実の段のインが「 / 」の後で折れるか。7 日の範囲の外 =
- * 振り返りのタブの 1 行の件数を変えない）
+ * 振り返りのタブの 1 行の件数を変えない）。明細の損益 −1,234,567 = 一覧の行の右の列の長い金額（#380 の例 E10。幅 360 で 1 行に
+ * 出て、「振り返り待ち」の文字を切らない）
  */
 export const PENDING_MANY_ENTRIES = pendingTrade('px-3', 1700000004003, {
   entries: [
@@ -387,7 +388,7 @@ export const PENDING_MANY_ENTRIES = pendingTrade('px-3', 1700000004003, {
     reason: 'other',
     gapSlip: 'unanswered',
   },
-  statementPnlYen: undefined,
+  statementPnlYen: -1234567,
 });
 /**
  * 買い増しでエントリーが 2 つの振り返り待ち（#378 の例 E1）: L・100 × 100 → 102 × 100・決済 103（指値・TP）・明細の損益 38,000 /

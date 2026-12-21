@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import uiGuide from '../../docs/ui-guidelines.md?raw';
 import guideMd from '../../docs/user-guide/guide.md?raw';
 import rulesMd from '../../docs/user-guide/rules.md?raw';
+import { BARS_REQUEST_TEXT } from '../../ui/src/lib/bars-request';
 import { type ChatScreen, chatPresets } from '../../ui/src/lib/chat';
 import { SUGGEST_TOOL } from '../../ui/src/lib/chat-fill';
 import { isToolName } from '../../ui/src/lib/chat-tools';
@@ -148,6 +149,27 @@ describe('振り返り待ち（#369 の AC-11・設計書 C105）', () => {
     const body = sectionBody(file === 'rules' ? rulesMd : guideMd, id);
     expect(body.length).toBeGreaterThan(0);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+  });
+});
+
+describe('#404 使い方 5.1・5.5（当時の足の依頼。AC-9 の補助）', () => {
+  const T = BARS_REQUEST_TEXT;
+  it.each(['5.1', '5.5'])('%s に依頼のボタンが画面と同じ名前であり・6 KiB 以内', (id) => {
+    const body = sectionBody(guideMd, id);
+    for (const w of [T.request, T.cancel, T.retry]) expect(body).toContain(`［${w}］`);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
+  });
+  it('5.1 に札「依頼中」と依頼中の文・時刻の無い取引の文と ［時刻を入れる］・すぐには付かないこと・付けられなかった依頼の扱い', () => {
+    const body = sectionBody(guideMd, '5.1');
+    const words = [
+      `「${T.requestedBadge}」`,
+      T.requested,
+      T.noTime,
+      `［${T.enterTime}］`,
+      'すぐには表示されません',
+      'もう一度依頼するまで',
+    ];
+    for (const w of words) expect(body).toContain(w);
   });
 });
 

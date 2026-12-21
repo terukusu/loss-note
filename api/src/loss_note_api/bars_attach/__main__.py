@@ -5,6 +5,9 @@
 モード:
 - ``check-uid``（prod・読むだけ）: 書く先の利用者の検算だけ（``identity.resolve_uid``）
 - ``plan``（読むだけ）: 対象・対象外の数・記号の決まらない銘柄（``unmapped.json``）・取得の頼み（``requests.json``）
+- 依頼の取引（#404 の PR-C・C122）: 足の依頼の印のある取引は答えのある取引も対象（頼みは依頼の取引の組が先）。
+  付けられなかった依頼（理由のある印）は ``--retry-failed``（plan と attach の両方に付ける）のときだけ対象。attach は
+  依頼の取引が付かなければ理由を印に書く（dry-run では書かない）。依頼の無い回の出力の行は今までと同じ
 - ``ingest <応答のファイル>…``（読むだけ）: Claude Code が保存した ``get-ohlcv`` の応答（``~/.claude/projects/*/…/
   tool-results/`` の下だけ）を ``raw/`` に写し、取った時刻（元のファイルの更新時刻）と一緒に ``pages.json`` に残す。
   頼んだ記号・時間足と合わない応答は読まない。``--reuse <前の作業ディレクトリ>`` で前の回の ``raw/`` を使い回す
@@ -13,15 +16,18 @@
   取引・利用者・target は持たない）、plan・attach は作業ディレクトリの応答と置き場の応答を合わせて判定する。
   目録が読めなければ何も書かずに止める（exit 2）。読めない応答は読み飛ばして件数だけを出す
 - ``attach [--dry-run] [--replace <取引の ID>…]``: 判定して書く（``manifest.json`` に書いた取引と要約）
-- ``readback``（読むだけ）: manifest の取引の要約と足の文書を読み戻して数える
-- ``detach --manifest <manifest.json>``（書く）: manifest の取引だけ、足の文書を消し要約を外す（要約が違えば触らない）
+- ``readback``（読むだけ）: manifest の取引の要約と足の文書を読み戻して数える（付けた取引に依頼の印が無いことも見る）
+- ``detach --manifest <manifest.json>``（書く）: manifest の取引だけ、足の文書を消し要約を外す（要約が違えば触らない）。
+  付ける前に依頼の印があった取引（manifest の行の ``request``）は依頼の印を戻す（理由は戻さない。#404 の PR-C）
 - ``export-source --exit-from <YYYY-MM-DD> --exit-to <YYYY-MM-DD>``（prod・読むだけ）: リハーサル用に、
-  決済の日（日本時間）が範囲の振り返り待ちと、銘柄・口座・設定を ``source.json`` に写す
+  決済の日（日本時間）が範囲の振り返り待ちと、依頼の印のある取引（決済の日・理由によらない。#404 の PR-C）と、
+  銘柄・口座・設定を ``source.json`` に写す
 - ``import-source``（emulator だけ・書く）: ``source.json`` を同じ ID でエミュレーターの利用者に入れる
 
 画面に出すのは件数だけ（メール・uid・プロジェクト ID・トークン・価格を出さない）。明細は作業ディレクトリの JSON にだけ。
-終了コード: 0 = 済み / 2 = 使い方・環境の誤りで止めた / 3 = 利用者の検算で止めた / 4 = 和の検算が合わない /
-5 = 保存先が使えない・Google の API の誤り（書いた分は manifest に残る）/ 1 = そのほかの例外（型の名前だけを出す）
+終了コード: 0 = 済み / 2 = 使い方・環境の誤りで止めた / 3 = 利用者の検算で止めた / 4 = 和の検算（全体・依頼）が
+合わない / 5 = 保存先が使えない・Google の API の誤り（書いた分は manifest に残る）/
+1 = そのほかの例外（型の名前だけを出す）
 """
 
 import argparse
@@ -39,7 +45,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from loss_note_api import bars, bars_write
+from loss_note_api import bars, bars_request, bars_write
 from loss_note_api.bars_attach import attach, coverage, ohlcv, plan
 from loss_note_api.bars_attach.identity import Stop, resolve_uid
 from loss_note_api.bars_attach.symbols import JST
@@ -290,7 +296,7 @@ def cmd_plan(a, store, uid, deps: Deps) -> int:
     d = _workdir(a.dir)
     table = _load_table(a.table)
     trades, instruments = _trades_and_instruments(store, uid)
-    found = plan.targets(trades, frozenset(a.replace or ()))
+    found = plan.targets(trades, frozenset(a.replace or ()), a.retry_failed)
     pages, own = _all_pages(d, cache)
     groups = plan.build_groups(pages, conflicts=cache is not None)
     history = _read_json(d / "page-history.json", [])
@@ -300,7 +306,7 @@ def cmd_plan(a, store, uid, deps: Deps) -> int:
     now = deps.clock() if cache is not None else None
     res = {tid: plan.resolve(doc, instruments.get((doc.get("record") or {}).get("instrumentId") or ""), table, groups,
                              stuck, now) for tid, doc in found.items}  # fmt: skip
-    reqs = plan.requests(found.items, res)
+    reqs = plan.requests(found.items, res, found.requests)
     _write_json(d / "page-history.json", plan.page_history(history, res, own, reqs))
     unmapped = sorted({(doc.get("record") or {}).get("instrumentId") or "" for tid, doc in found.items
                        if res[tid].status == "noSymbol"})  # fmt: skip
@@ -315,12 +321,21 @@ def cmd_plan(a, store, uid, deps: Deps) -> int:
     ex = found.excluded
     deps.out(f"対象 {len(found.items)} 件（対象外: 答えあり {ex['answered']}・足の要約あり {ex['hasBars']}・"
              f"エントリーの時刻なし {ex['noEntryTime']}）")  # fmt: skip
+    if found.requested or found.failed:
+        deps.out(_plan_requests_line(found))
     deps.out("状態: " + "・".join(f"{k} {v}" for k, v in sorted(status.items())))
     deps.out(f"記号が決まらない銘柄 {len(unmapped)} 個（unmapped.json）・取得の頼み {len(reqs)} 件（requests.json）")
     _print_cache(deps, cache, groups)
     if stuck:
         deps.out(f"ページが進まない頼み {len(stuck)} 件（古い側が尽きたとみなした）")
     return 0
+
+
+def _plan_requests_line(found: plan.Targets) -> str:
+    """依頼の行（件数だけ。#404 の PR-C）"""
+    retried = f"（うち前回付けられなかった依頼 {found.retried} 件）" if found.retried else ""
+    failed = f"・付けられなかった依頼 {found.failed} 件（--retry-failed で対象）" if found.failed else ""
+    return f"依頼: 対象のうち {found.requested} 件{retried}{failed}"
 
 
 def cmd_ingest(a, deps: Deps) -> int:
@@ -431,8 +446,26 @@ def _ingest(a, deps: Deps, cache: Path | None, index: list[dict] | None) -> int:
     return 0
 
 
+def _requests_line(report: dict, dry_run: bool) -> str | None:
+    """依頼の行（件数だけ。依頼の対象も理由のある依頼の対象外も 0 なら出さない = 今までと同じ行。#404 の PR-C）"""
+    r = report["requests"]
+    if not r["targets"] and not r["failedExcluded"]:
+        return None
+    marked = "・".join(f"{k} {v}" for k, v in r["marked"].items())
+    verb = "書く" if dry_run else "書いた"
+    retried = f"（うち前回付けられなかった依頼 {r['retried']} 件）" if r["retried"] else ""
+    n = r["failedExcluded"]
+    failed = f"・付けられなかった依頼 {n} 件は対象外（--retry-failed で対象）" if n else ""
+    total = sum(r["marked"].values())
+    return (f"依頼: 対象 {r['targets']} 件{retried}・付ける {r['attached']} 件・理由を{verb} {total} 件"
+            f"（{marked}）・書かない {r['unmarked']} 件・検算 {'合う' if r['sumOk'] else '合わない'}{failed}")
+
+
 def _print_report(deps: Deps, report: dict, dry_run: bool) -> None:
     head = "dry-run" if dry_run else "書いた"
+    # 依頼の行は今の 2 行の前に置く（最後の 2 行の位置を変えない）
+    if (line := _requests_line(report, dry_run)) is not None:
+        deps.out(line)
     reasons = "・".join(f"{k} {v}" for k, v in report["reasons"].items())
     # 照らした点が 0 = 通貨のほかは照らさずに付ける取引（#393・C118）
     deps.out(f"{head}: 対象 {report['targets']} 件・付ける {report['attached']} 件・付けない（{reasons}）"
@@ -442,9 +475,15 @@ def _print_report(deps: Deps, report: dict, dry_run: bool) -> None:
 
 
 def merge_manifest(old: list[dict], new: list[dict]) -> list[dict]:
-    """同じ取引の行は新しい書き込みの行で置き換える（付け直し = --replace）"""
+    """同じ取引の行は新しい書き込みの行で置き換える（付け直し = --replace）。古い行の付ける前の依頼の印（``request``）は
+    新しい行に無ければ引き継ぐ（付け直した後の detach でも依頼の印が戻る。#404 の PR-C）"""
+    prev = {m["tradeId"]: m for m in old}
+    rows = []
+    for m in new:
+        before = prev.get(m["tradeId"]) or {}
+        rows.append({**m, "request": before["request"]} if "request" in before and "request" not in m else m)
     ids = {m["tradeId"] for m in new}
-    return [m for m in old if m["tradeId"] not in ids] + new
+    return [m for m in old if m["tradeId"] not in ids] + rows
 
 
 def cmd_attach(a, store, uid, deps: Deps) -> int:
@@ -452,7 +491,7 @@ def cmd_attach(a, store, uid, deps: Deps) -> int:
     d = _workdir(a.dir)
     table = _load_table(a.table)
     trades, instruments = _trades_and_instruments(store, uid)
-    found = plan.targets(trades, frozenset(a.replace or ()))
+    found = plan.targets(trades, frozenset(a.replace or ()), a.retry_failed)
     pages, own = _all_pages(d, cache)
     groups = plan.build_groups(pages, conflicts=cache is not None)
     stuck = plan.stuck_of(_read_json(d / "page-history.json", []), own)
@@ -461,7 +500,7 @@ def cmd_attach(a, store, uid, deps: Deps) -> int:
     try:
         report, written = attach.attach_all(store, uid, found, instruments, groups, table, deps.clock,
                                             dry_run=a.dry_run, replace=frozenset(a.replace or ()),
-                                            stuck=stuck,
+                                            stuck=stuck, retry_failed=a.retry_failed,
                                             now=deps.clock() if cache is not None else None)  # fmt: skip
     except attach.NotFetched as e:
         raise Usage(f"取り込みが済んでいない取引が {e.count} 件ある"
@@ -481,7 +520,7 @@ def cmd_attach(a, store, uid, deps: Deps) -> int:
         _write_json(d / "manifest.json", merge_manifest(manifest, written))
     _write_json(d / ("report-dry-run.json" if a.dry_run else "report.json"), out)
     _print_report(deps, out, a.dry_run)
-    return 0 if out["sumOk"] else 4
+    return 0 if out["sumOk"] and out["requests"]["sumOk"] else 4
 
 
 def cmd_readback(a, store, uid, deps: Deps) -> int:
@@ -496,9 +535,11 @@ def cmd_readback(a, store, uid, deps: Deps) -> int:
         if good:
             resp = bars.bars_response(stored)
             rows = resp["bars"]
+            # 付けた取引の依頼の印は同じ書き込みで消える（#404 の PR-C）
             good = (len(rows) == summary["count"] and rows[0]["time"] == summary["firstTime"]
                     and rows[-1]["time"] == summary["lastTime"]
-                    and resp["timeframe"] == summary["timeframe"])  # fmt: skip
+                    and resp["timeframe"] == summary["timeframe"]
+                    and bars_request.KEY not in doc)  # fmt: skip
         ok, bad = (ok + 1, bad) if good else (ok, bad + 1)
     deps.out(f"読み戻し: manifest {len(manifest)} 件・合う {ok} 件・合わない {bad} 件")
     return 0 if bad == 0 else 4
@@ -507,16 +548,26 @@ def cmd_readback(a, store, uid, deps: Deps) -> int:
 def cmd_detach(a, store, uid, deps: Deps) -> int:
     manifest = _read_json(Path(a.manifest), [])
     counts = {"removed": 0, "changed": 0, "missing": 0}
+    restored = unreadable = 0
     kept = []
     for m in manifest:
-        result = bars_write.remove(store, uid, m["tradeId"], m["summary"], deps.clock)
+        # 付ける前に依頼の印があった取引は、外すときに印（理由なし）を戻す（#404 の PR-C。前の manifest は今と同じ）
+        req = m.get("request")
+        restore = req if isinstance(req, dict) and type(req.get("requestedAt")) is int else None
+        unreadable += "request" in m and restore is None
+        result = bars_write.remove(store, uid, m["tradeId"], m["summary"], deps.clock, restore)
         counts[result] += 1
+        restored += result == "removed" and restore is not None
         if result == "changed":
             kept.append(m)
     # 外した取引は manifest から除く（readback・もう一度の detach の対象にしない）
     _write_json(Path(a.manifest), kept)
     deps.out(f"外した {counts['removed']} 件・要約が違うので触らない {counts['changed']} 件・"
              f"取引が無い {counts['missing']} 件")  # fmt: skip
+    if restored:
+        deps.out(f"依頼の印を戻した {restored} 件（次の回にまた対象）")
+    if unreadable:
+        deps.out(f"依頼の時刻が読めない manifest の行 {unreadable} 件（印は戻さない）")
     return 0
 
 
@@ -527,14 +578,26 @@ def _jst_ms(day: str) -> int:
         raise Usage("日付は YYYY-MM-DD") from None
 
 
+def source_trades(trades: list[tuple[str, dict]], lo: int, hi: int) -> tuple[dict[str, dict], int]:
+    """リハーサルに写す取引: 決済の日が範囲の振り返り待ち ∪ 依頼の印のある取引（理由の有無・決済の日によらない。
+    #404 の PR-C）。戻り値 (ID → 文書, うち依頼の印のある件数)"""
+    picked = {}
+    for tid, doc in trades:
+        record = doc.get("record") or {}
+        exit_time = (record.get("exit") or {}).get("time", -1)
+        in_range = record.get("pendingReview") is True and isinstance(exit_time, int) and lo <= exit_time < hi
+        if in_range or bars_request.kind_of(doc) is not None:
+            picked[tid] = doc
+    return picked, sum(1 for doc in picked.values() if bars_request.kind_of(doc) is not None)
+
+
 def cmd_export(a, store, uid, deps: Deps) -> int:
     d = _workdir(a.dir)
     lo, hi = _jst_ms(a.exit_from), _jst_ms(a.exit_to)
     if not lo < hi:
         raise Usage("--exit-from ＜ --exit-to")
     trades, instruments = _trades_and_instruments(store, uid)
-    picked = {tid: doc for tid, doc in trades if (doc.get("record") or {}).get("pendingReview") is True
-              and lo <= ((doc.get("record") or {}).get("exit") or {}).get("time", -1) < hi}  # fmt: skip
+    picked, asked = source_trades(trades, lo, hi)
     inst_ids = {(doc.get("record") or {}).get("instrumentId") for doc in picked.values()}
     user = store._db().collection("users").document(uid)
     accounts = {s.id: s.to_dict() for s in user.collection("accounts").stream()}
@@ -542,7 +605,11 @@ def cmd_export(a, store, uid, deps: Deps) -> int:
     picked_instruments = {i: instruments[i] for i in inst_ids if i in instruments}
     _write_json(d / SOURCE_FILE, {"trades": picked, "instruments": picked_instruments, "accounts": accounts,
                                   "settings": settings.to_dict() if settings.exists else None})  # fmt: skip
-    deps.out(f"写した: 振り返り待ち {len(picked)} 件・銘柄 {len(inst_ids)} 個・口座 {len(accounts)} 個")
+    pending = sum(1 for doc in picked.values() if (doc.get("record") or {}).get("pendingReview") is True)
+    # 依頼の無い回は今までと同じ行（振り返り待ちには印のある振り返り待ちも数える）
+    head = f"振り返り待ち {pending} 件" + (f"・依頼 {asked} 件（うち振り返り待ちでない {len(picked) - pending} 件）"
+                                       if asked else "")  # fmt: skip
+    deps.out(f"写した: {head}・銘柄 {len(inst_ids)} 個・口座 {len(accounts)} 個")
     return 0
 
 
@@ -582,6 +649,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--table")
     s.add_argument("--replace", nargs="*")
     s.add_argument("--cache")
+    s.add_argument("--retry-failed", action="store_true", help="前回付けられなかった依頼も対象にする")
     s = mode("ingest")
     s.add_argument("--reuse")
     s.add_argument("--cache")
@@ -591,6 +659,7 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--cache")
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--replace", nargs="*")
+    s.add_argument("--retry-failed", action="store_true", help="前回付けられなかった依頼も対象にする")
     mode("readback")
     s = mode("detach")
     s.add_argument("--manifest", required=True)

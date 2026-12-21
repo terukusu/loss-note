@@ -2,6 +2,11 @@
 
 - 対象 = 振り返り待ち（``record.pendingReview is True``）で、足の要約が無く、エントリーの時刻のある取引。
   ``replace`` の ID だけは要約があっても対象（付け直す = 置き換わる）。答えのある取引は対象にしない
+  （依頼の印のある取引は次）
+- 依頼の取引（#404 の PR-C・C122）: 足の依頼の印（``barsRequest``。C120）のある取引は、答えのある取引も対象。
+  付けられなかった理由のある印は ``retry_failed``（``--retry-failed``）のときだけ対象（無ければ ``failed`` に数える）。
+  振り返り待ちでも印に理由があれば同じ（同じ理由の取引で 1 日の上限を使わない）。印の無い取引は今のまま。
+  対象の並びは依頼の取引が先、取得の頼み（``requests`` の ``first``）も依頼の取引を含む組が先
 - (記号, 時間足) の組ごとに、対象の全取引の範囲を覆う 1 回の取得（列の形・8,000 本）。窓は
   最も早いエントリー − 200 本 − 1 日 〜 最も遅い決済 + 50 本 + 1 日（日付は UTC）。取り込んだページで
   エントリーの足の前 200 本が無く、古い側が残っていれば ``next_date_to`` で次のページ
@@ -19,6 +24,7 @@
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from loss_note_api import bars_request
 from loss_note_api.bars import KEY, TIMEFRAME_MS, first_entry_time
 from loss_note_api.bars_attach import coverage, slicing, symbols, timeframes
 
@@ -75,24 +81,46 @@ class Resolution:
 class Targets:
     items: list[tuple[str, dict]] = field(default_factory=list)
     excluded: dict[str, int] = field(default_factory=lambda: {"answered": 0, "hasBars": 0, "noEntryTime": 0})
+    failed: int = 0  # 付けられなかった理由のある依頼で、明示の指定が無いので対象にしない件数（#404 の PR-C）
+    requested: int = 0  # 対象のうち依頼の取引の件数（items の先頭 requested 件）
+    retried: int = 0  # requested のうち、理由のある依頼（retry_failed で対象にした）の件数
+    requests: frozenset[str] = frozenset()  # 対象の依頼の取引の ID
 
 
 def group_key(symbol: str, tf: str) -> tuple[str, str]:
     return symbol.upper(), tf
 
 
-def targets(trades: list[tuple[str, dict]], replace: frozenset[str] = frozenset()) -> Targets:
+def targets(trades: list[tuple[str, dict]], replace: frozenset[str] = frozenset(),
+            retry_failed: bool = False) -> Targets:  # fmt: skip
+    """R1（印の無い取引は #366 のまま）と依頼の取引（#404 の PR-C）。len(items) + Σexcluded + failed = 入力の件数"""
     out = Targets()
+    asked: list[tuple[str, dict]] = []
+    rest: list[tuple[str, dict]] = []
     for tid, doc in trades:
         record = doc.get("record") or {}
-        if record.get("pendingReview") is not True:
-            out.excluded["answered"] += 1
+        kind = bars_request.kind_of(doc)
+        if kind is None:
+            if record.get("pendingReview") is not True:
+                out.excluded["answered"] += 1
+            elif doc.get(KEY) and tid not in replace:
+                out.excluded["hasBars"] += 1
+            elif first_entry_time(record) is None:
+                out.excluded["noEntryTime"] += 1
+            else:
+                rest.append((tid, doc))
         elif doc.get(KEY) and tid not in replace:
             out.excluded["hasBars"] += 1
         elif first_entry_time(record) is None:
             out.excluded["noEntryTime"] += 1
+        elif kind == "failed" and not retry_failed:
+            out.failed += 1
         else:
-            out.items.append((tid, doc))
+            asked.append((tid, doc))
+            out.retried += kind == "failed"
+    out.items = asked + rest
+    out.requested = len(asked)
+    out.requests = frozenset(tid for tid, _ in asked)
     return out
 
 
@@ -242,8 +270,10 @@ def _page_order(date_to: str) -> tuple:
     return (ms if ms is not None else -1, date_to)
 
 
-def requests(items: list[tuple[str, dict]], resolutions: dict[str, Resolution]) -> list[dict]:
-    """取得の頼み（(記号, 時間足) ごとに 1 つ）。並びは記号・時間足の順。
+def requests(items: list[tuple[str, dict]], resolutions: dict[str, Resolution],
+             first: frozenset[str] = frozenset()) -> list[dict]:  # fmt: skip
+    """取得の頼み（(記号, 時間足) ごとに 1 つ）。並びは記号・時間足の順。first（依頼の取引の ID。#404 の PR-C）の
+    取引を含む組の頼みを先にする（それぞれの中は記号・時間足の順。頼みの集合は first によらず同じ）。
 
     - 同じ組に次のページ（page）の取引があれば、その回は次のページだけを頼む（date_to = 前の応答の
       ``next_date_to`` のまま。次のページが 2 つあれば新しい側の 1 つ）。同じ組の fetch の取引は次の回に回す
@@ -258,11 +288,14 @@ def requests(items: list[tuple[str, dict]], resolutions: dict[str, Resolution]) 
             if k not in pages or _page_order(r.date_to) > _page_order(pages[k]):
                 pages[k] = r.date_to
     windows: dict[tuple[str, str], list] = {}
+    asked: set[tuple[str, str]] = set()
     for tid, doc in items:
         r = resolutions[tid]
         if r.status not in ("fetch", "page"):
             continue
         k = (r.symbol, r.timeframe)
+        if tid in first:
+            asked.add(k)
         if k in pages and (r.status != "page" or r.date_to != pages[k]):
             continue
         wlo, whi = trade_window(doc, r.stock, r.timeframe)
@@ -278,7 +311,7 @@ def requests(items: list[tuple[str, dict]], resolutions: dict[str, Resolution]) 
         if hi > w[1]:
             w[1], w[2] = hi, hi_text
     out = []
-    for (symbol, tf), (lo, _, hi_text) in sorted(windows.items()):
+    for (symbol, tf), (lo, _, hi_text) in sorted(windows.items(), key=lambda kv: (kv[0] not in asked, kv[0])):
         out.append({"symbol": symbol, "timeframe": tf, "interval": timeframes.tv_interval(tf), "date_from": _day(lo),
                     "date_to": hi_text, "count": COUNT, "format": FORMAT})  # fmt: skip
     return out

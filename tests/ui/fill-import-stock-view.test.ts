@@ -75,14 +75,11 @@ for (const tz of ['Asia/Tokyo', 'America/New_York']) {
 }
 
 describe('追加する銘柄の欄の添え（株・#393）', () => {
-  it('株の約定履歴から足す銘柄: 「空なら 1」「空なら JPY」', () => {
+  it('株の約定履歴から足す銘柄: 乗数の「空なら 1」（価格の通貨は選ぶ欄が JPY を表示する。#428）', () => {
     const a = model(STOCK_EX1).additions[0];
     if (a === undefined) throw new Error('追加する銘柄が無い');
     const r = readAddition(a, EMPTY_ADDITION_TEXT, 'USD');
-    expect(additionHints(a, r, 'USD')).toEqual({
-      multiplier: '空なら 1',
-      priceCurrency: '空なら JPY',
-    });
+    expect(additionHints(a, r)).toEqual({ multiplier: '空なら 1' });
   });
 });
 
@@ -102,19 +99,15 @@ describe('デザインレビューの直し（#393 の PR-B）', () => {
     ]);
   });
 
-  it('4: 追加する銘柄の欄の置き文字（株 = 1・JPY）', () => {
+  it('4: 追加する銘柄の乗数の欄の置き文字（株 = 1。価格の通貨は選ぶ欄 = #428）', () => {
     const a = model(STOCK_EX1).additions[0];
     if (a === undefined) throw new Error('追加する銘柄が無い');
     const { defaults: _d, ...plain } = a.create;
-    expect(additionPlaceholders(a)).toEqual({ multiplier: '1', priceCurrency: 'JPY' });
+    expect(additionPlaceholders(a)).toEqual({ multiplier: '1' });
     expect(additionPlaceholders({ create: { ...plain, productForm: 'option' } })).toEqual({
       multiplier: null,
-      priceCurrency: null,
     });
-    expect(additionPlaceholders({ create: plain })).toEqual({
-      multiplier: '1',
-      priceCurrency: null,
-    });
+    expect(additionPlaceholders({ create: plain })).toEqual({ multiplier: '1' });
   });
 
   it('5: 入れなくてよいときは追加する銘柄の行に名前と「そのまま追加」', () => {

@@ -1,19 +1,25 @@
 // 約定の履歴から取り込む画面の文（ui/src/lib/fill-import-view.ts。Issue #364）。値はすべて架空
 import { describe, expect, it } from 'vitest';
-import { buildImport } from '../../ui/src/lib/fill-import';
+import { buildImport, type ImportModel } from '../../ui/src/lib/fill-import';
+import type { InstrumentAddition } from '../../ui/src/lib/fill-import-additions';
 import {
   additionHints,
   additionKindLine,
+  additionSuggestion,
   additionsBadge,
+  additionsRowNote,
   additionsRowText,
   additionsSheetTitle,
   additionsStatus,
+  COMMON_CURRENCIES,
   candidateLines,
   clockSpan,
   confirmSummary,
   currencyChoices,
+  currencyField,
   emptyReasonText,
   emptyShowsSkipRow,
+  FUTURE_MULTIPLIER_HINT,
   failedText,
   fixableCount,
   fixableText,
@@ -363,17 +369,22 @@ describe('追加する銘柄の様子と主のボタン（#390 の E5・E7）', 
     expect(primaryOf({ model, selected: 2, checking: false, additions: s }).blocked).toBeNull();
   });
 
-  it('価格の通貨だけ → 「乗数を入力してください」、形の誤りが混ざれば「追加する銘柄の欄を直してください」・札「直す N」', () => {
+  it('#428: 先物・現物・CFD は価格の通貨を選んでも乗数の空を誤りにしない（止めない・札なし）。形の誤りは「追加する銘柄の欄を直してください」・札「直す N」', () => {
     const one = additionsStatus(model, new Set(), { [z?.id as string]: t('', 'USD') }, 'JPY');
-    expect(one.blocked).toBe('乗数を入力してください');
-    expect(additionsBadge(one)).toBe('直す 1');
-    expect(primaryOf({ model, selected: 2, checking: false, additions: one }).blocked).toBe(
-      '乗数を入力してください',
+    expect(one.blocked).toBeNull();
+    expect(one.readings.every((r) => r.reading.errors.multiplier === undefined)).toBe(true);
+    expect(additionsBadge(one)).toBeNull();
+    expect(primaryOf({ model, selected: 2, checking: false, additions: one }).blocked).toBeNull();
+    const bad = additionsStatus(model, new Set(), { [z?.id as string]: t('0', 'USD') }, 'JPY');
+    expect(bad.blocked).toBe('追加する銘柄の欄を直してください');
+    expect(additionsBadge(bad)).toBe('直す 1');
+    expect(primaryOf({ model, selected: 2, checking: false, additions: bad }).blocked).toBe(
+      '追加する銘柄の欄を直してください',
     );
     const two = additionsStatus(
       model,
       new Set(),
-      { [z?.id as string]: t('', 'USD'), [cfd?.id as string]: t('x', '') },
+      { [z?.id as string]: t('0', 'USD'), [cfd?.id as string]: t('x', '') },
       'JPY',
     );
     expect(two.blocked).toBe('追加する銘柄の欄を直してください');
@@ -384,7 +395,7 @@ describe('追加する銘柄の様子と主のボタン（#390 の E5・E7）', 
     const s = additionsStatus(
       model,
       new Set(z?.candidates ?? []),
-      { [z?.id as string]: t('', 'USD') },
+      { [z?.id as string]: t('x', '') },
       'JPY',
     );
     expect(s.readings.map((r) => r.addition.name)).toEqual([cfd?.name]);
@@ -401,21 +412,34 @@ describe('追加する銘柄の様子と主のボタン（#390 の E5・E7）', 
   });
 });
 
-describe('追加する銘柄の欄の添えと通貨の候補（#390 のデザインレビュー 1・5・6）', () => {
+describe('追加する銘柄の欄の添えと通貨の選ぶ欄（#390 のデザインレビュー 1・6・#428）', () => {
   const fut = { create: { productForm: 'future' as const, underlyingKind: 'other' as const } };
   const opt = { create: { productForm: 'option' as const, underlyingKind: 'other' as const } };
-  it('空ならどうなるかを添えに。オプションの乗数は待つ間だけ「入力が必要です」', () => {
-    expect(additionHints(fut, { awaiting: false }, 'JPY')).toEqual({
-      multiplier: '空なら 1',
-      priceCurrency: '空なら 未設定',
+  const stock = {
+    create: {
+      productForm: 'spotCfd' as const,
+      underlyingKind: 'stock' as const,
+      defaults: { multiplier: 1, priceCurrency: 'JPY' },
+    },
+  };
+  const COMMON = ['GBP', 'AUD', 'NZD', 'CAD', 'CHF', 'CNH', 'HKD'];
+  it('乗数の空ならどうなるかを添えに。オプションの乗数は待つ間だけ「入力が必要です」。価格の通貨は添えを置かない', () => {
+    // 先物は倍率のある先物を入れることを添える（#428 のレビュー F1）。現物・CFD は「空なら 1」のまま
+    expect(additionHints(fut, { awaiting: false })).toEqual({
+      multiplier: '空なら 1（倍率のある先物は入力）',
     });
-    expect(additionHints(opt, { awaiting: true }, 'USD')).toEqual({
-      multiplier: '入力が必要です',
-      priceCurrency: '空なら USD',
-    });
-    expect(additionHints(opt, { awaiting: false }, 'JPY').multiplier).toBeNull();
+    expect(FUTURE_MULTIPLIER_HINT).toBe('空なら 1（倍率のある先物は入力）');
+    expect(
+      additionHints(
+        { create: { productForm: 'spotCfd', underlyingKind: 'other' } },
+        { awaiting: false },
+      ),
+    ).toEqual({ multiplier: '空なら 1' });
+    expect(additionHints(stock, { awaiting: false })).toEqual({ multiplier: '空なら 1' });
+    expect(additionHints(opt, { awaiting: true })).toEqual({ multiplier: '入力が必要です' });
+    expect(additionHints(opt, { awaiting: false }).multiplier).toBeNull();
   });
-  it('通貨の候補は口座の通貨・一覧の価格の通貨・JPY・USD を重ねずに出た順', () => {
+  it('通貨の選択肢は口座の通貨・一覧の価格の通貨・よく使う通貨を重ねずに出た順', () => {
     expect(
       currencyChoices('USD', [
         { priceCurrency: 'EUR' },
@@ -423,6 +447,95 @@ describe('追加する銘柄の欄の添えと通貨の候補（#390 のデザ�
         {},
         { priceCurrency: 'USD' },
       ]),
-    ).toEqual(['USD', 'EUR', 'JPY']);
+    ).toEqual(['USD', 'EUR', 'JPY', ...COMMON]);
+    expect(COMMON_CURRENCIES).toEqual(['JPY', 'USD', 'EUR', ...COMMON]);
+  });
+  it('例 #1: 口座 JPY・登録済み USD・EUR の先物 → 先頭「未設定」（空）+ JPY / USD / EUR / …', () => {
+    const f = currencyField(fut, { priceCurrency: '' }, 'JPY', [
+      { priceCurrency: 'USD' },
+      { priceCurrency: 'EUR' },
+    ]);
+    expect(f.value).toBe('');
+    expect(f.options.map((o) => o.label)).toEqual(['未設定', 'JPY', 'USD', 'EUR', ...COMMON]);
+    expect(f.options[0]?.value).toBe('');
+  });
+  it('例 #2: 口座 USD・登録済みなし → 未設定 / USD / JPY / EUR / …（USD を重ねない）', () => {
+    const f = currencyField(fut, { priceCurrency: '' }, 'USD', []);
+    expect(f.options.map((o) => o.label)).toEqual(['未設定', 'USD', 'JPY', 'EUR', ...COMMON]);
+  });
+  it('例 #5・#6: オプション = 口座の通貨・株 = JPY を表示し、空の選択肢を置かない', () => {
+    const o = currencyField(opt, { priceCurrency: '' }, 'JPY', []);
+    expect(o.value).toBe('JPY');
+    expect(o.options.some((x) => x.value === '')).toBe(false);
+    const s = currencyField(stock, { priceCurrency: '' }, 'USD', []);
+    expect(s.value).toBe('JPY');
+    expect(s.options.map((x) => x.value)).toEqual(['USD', 'JPY', 'EUR', ...COMMON]);
+  });
+  it('選んだ値を表示する。選択肢に無い前の値は先頭の後に足す', () => {
+    expect(currencyField(fut, { priceCurrency: 'USD' }, 'JPY', []).value).toBe('USD');
+    const f = currencyField(fut, { priceCurrency: 'sgd' }, 'JPY', []);
+    expect(f.value).toBe('SGD');
+    expect(f.options.slice(0, 3).map((o) => o.value)).toEqual(['', 'SGD', 'JPY']);
+  });
+});
+
+// #428 のレビュー F1・デザイン 1・3（値はすべて架空）
+describe('明細の損益から逆算した乗数の案と行の添え', () => {
+  const add = (productForm: 'future' | 'option', candidates: string[]): InstrumentAddition =>
+    ({
+      id: 'new:先物z',
+      name: '先物Z',
+      create: { productForm, underlyingKind: 'other' },
+      candidates,
+    }) as unknown as InstrumentAddition;
+  const body = (pnl: number, exit = 105) => ({
+    side: 'L',
+    entries: [{ price: 100, quantity: 1, time: 0 }],
+    exit: { price: exit, time: 1 },
+    statementPnlYen: pnl,
+    fees: [],
+  });
+  const model = (bodies: Record<string, ReturnType<typeof body>>): ImportModel =>
+    ({
+      candidates: Object.entries(bodies).map(([id, b]) => ({ id, body: b })),
+    }) as unknown as ImportModel;
+  const none = { multiplier: null, priceCurrency: null };
+  it('この銘柄を使う取引から 1 つの値が出れば案にする（ほかの銘柄の取引は見ない）', () => {
+    const m = model({ a: body(5000), b: body(5000), other: body(50) });
+    expect(additionSuggestion(m, add('future', ['a', 'b']), none, 'JPY')).toBe(1000);
+  });
+  it('出さない: 取引ごとに違う・今の値と同じ・オプション・価格の通貨が口座と違う・組み方が無い', () => {
+    const m = model({ a: body(5000), b: body(500) });
+    expect(additionSuggestion(m, add('future', ['a', 'b']), none, 'JPY')).toBeNull();
+    expect(
+      additionSuggestion(m, add('future', ['a']), { ...none, multiplier: 1000 }, 'JPY'),
+    ).toBeNull();
+    expect(additionSuggestion(m, add('option', ['a']), none, 'JPY')).toBeNull();
+    expect(
+      additionSuggestion(m, add('future', ['a']), { ...none, priceCurrency: 'USD' }, 'JPY'),
+    ).toBeNull();
+    expect(additionSuggestion(null, add('future', ['a']), none, 'JPY')).toBeNull();
+    // 逆算して 1 = 空のまま（既定 1）と同じなので言わない
+    expect(additionSuggestion(model({ a: body(5) }), add('future', ['a']), none, 'JPY')).toBeNull();
+  });
+  it('行の添え: どの銘柄にも何も入れていなければ「そのまま追加」・入れた銘柄があれば名前だけ', () => {
+    const s = {
+      readings: [
+        { addition: { id: 'x', name: '先物X' } },
+        { addition: { id: 'y', name: '先物Y' } },
+      ],
+      errors: 0,
+      waiting: 0,
+    } as unknown as Parameters<typeof additionsRowNote>[0];
+    expect(additionsRowNote(s)).toBe('先物X・先物Y · そのまま追加');
+    expect(additionsRowNote(s, { y: { multiplier: '1000', priceCurrency: '' } })).toBe(
+      '先物X・先物Y',
+    );
+    expect(additionsRowNote(s, { x: { multiplier: '', priceCurrency: 'USD' } })).toBe(
+      '先物X・先物Y',
+    );
+    expect(additionsRowNote(s, { x: { multiplier: ' ', priceCurrency: '' } })).toBe(
+      '先物X・先物Y · そのまま追加',
+    );
   });
 });

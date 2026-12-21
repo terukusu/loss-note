@@ -19,7 +19,6 @@ import { MoneyNum, SplitNum } from '../components/Num';
 import { NumberField } from '../components/NumberField';
 import { CsvArt } from '../components/RecordArt';
 import { Sheet } from '../components/Sheet';
-import { TextField } from '../components/TextField';
 import { IMPORT_KEY } from '../lib/drafts';
 import { DraftsContext } from '../lib/drafts-context';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
@@ -47,6 +46,7 @@ import {
   additionHints,
   additionKindLine,
   additionPlaceholders,
+  additionSuggestion,
   additionsBadge,
   additionsRowNote,
   additionsRowText,
@@ -56,7 +56,7 @@ import {
   candidateCount,
   candidateLines,
   confirmSummary,
-  currencyChoices,
+  currencyField,
   emptyAsksPassword,
   emptyReasonText,
   emptyShowsSkipRow,
@@ -94,12 +94,15 @@ import {
   SAVED_TITLE_TEXT,
   type SaveFailure,
   SKIP_SHEET_TITLE,
+  SUGGEST_FILL,
   savedPartText,
   savingText,
   showSplit,
   skipLine,
   skipTotalOf,
   splitLabel,
+  suggestFillLabel,
+  suggestText,
   toggleAllLabel,
   unreadLine,
 } from '../lib/fill-import-view';
@@ -131,8 +134,6 @@ export const IMPORT_ADDITIONS_SHEET_ID = 'import-additions-sheet';
 /** 追加する銘柄の欄の ID（i 番目の銘柄・欄） */
 export const additionInputId = (i: number, field: keyof AdditionText) =>
   `import-add-${i}-${field === 'multiplier' ? 'mult' : 'cur'}`;
-/** 価格の通貨の候補の datalist（#390 のデザインレビュー 5） */
-const IMPORT_CURRENCY_LIST_ID = 'import-add-currencies';
 /** 足のシートを開くボタンの ID（閉じたら戻す先） */
 const legsButtonId = (id: string) => `${id}-legs`;
 
@@ -579,7 +580,7 @@ function ImportConfirm(p: RecordImportViewProps) {
     </button>
   ) : null;
   const addBadge = additionsBadge(adds);
-  const addNote = additionsRowNote(adds);
+  const addNote = additionsRowNote(adds, state.additionTexts);
   /** 乗数待ちの銘柄の乗数の欄（シートを開いたら最初のその欄へ） */
   const askIdOf = (instrumentId: string): string | undefined => {
     const i = adds.readings.findIndex((r) => r.addition.id === instrumentId);
@@ -899,35 +900,31 @@ function ImportConfirm(p: RecordImportViewProps) {
 
 /**
  * 追加する銘柄のシートの中身（#390）: 添えの「i」・1 銘柄 1 塊（名前・当てた値・乗数 | 価格の通貨の欄と欄の下の誤り・オプションの
- * 乗数待ちの 1 行）・下の ［閉じる］。打った値はそのまま controller へ（保存のボタンは無い。閉じても値は残る）
+ * 乗数待ちの 1 行）・下の ［閉じる］。打った値・選んだ値はそのまま controller へ（保存のボタンは無い。閉じても値は残る）。
+ * 価格の通貨は決まった選択肢の選ぶ欄（select。携帯でキーボードを出さず OS の選択の画面。datalist は自由に打てる欄の補助だけ =
+ * ui-guidelines P1。#428）。決定キーの並びは乗数の欄だけ（選ぶ欄は飛ばす = 10 章）
  */
 function AdditionsBody(
   p: RecordImportViewProps & { readonly status: AdditionsStatus; readonly accountCurrency: string },
 ) {
   const { readings } = p.status;
-  const chain = enterChain(
-    readings.flatMap((_, i) => [
-      additionInputId(i, 'multiplier'),
-      additionInputId(i, 'priceCurrency'),
-    ]),
-  );
+  const chain = enterChain(readings.map((_, i) => additionInputId(i, 'multiplier')));
   return (
     <div class="fimport__adds">
       <p class="fimport__addlead">
         <span>取り込むときに銘柄の一覧へ追加します</span>
         <InfoTip label="追加する銘柄" body={ADDITIONS_INFO} id="import-add-info" />
       </p>
-      <datalist id={IMPORT_CURRENCY_LIST_ID}>
-        {currencyChoices(p.accountCurrency, p.state.instruments).map((c) => (
-          <option key={c} value={c} />
-        ))}
-      </datalist>
       <ul class="fimport__addlist">
         {readings.map(({ addition: a, reading: r }, i) => {
           const text = textOf(p.state.additionTexts, a.id);
           const nameId = `import-add-${i}-name`;
-          const hints = additionHints(a, r, p.accountCurrency);
+          const hints = additionHints(a, r);
           const holders = additionPlaceholders(a);
+          const cur = currencyField(a, text, p.accountCurrency, p.state.instruments);
+          const curId = additionInputId(i, 'priceCurrency');
+          const curError = r.errors.priceCurrency;
+          const suggest = additionSuggestion(p.state.model, a, r, p.accountCurrency);
           return (
             <li key={a.id} class="fimport__add">
               <fieldset class="fimport__addset" aria-labelledby={nameId}>
@@ -958,21 +955,48 @@ function AdditionsBody(
                     {...enterPropsOf(chain, additionInputId(i, 'multiplier'))}
                     onInput={(v) => p.onAddition?.(a.id, 'multiplier', v)}
                   />
-                  <TextField
-                    id={additionInputId(i, 'priceCurrency')}
-                    label={ADDITION_FIELD.priceCurrency}
-                    value={text.priceCurrency}
-                    maxLength={3}
-                    autoCapitalize="characters"
-                    list={IMPORT_CURRENCY_LIST_ID}
-                    {...(holders.priceCurrency ? { placeholder: holders.priceCurrency } : {})}
-                    {...(r.errors.priceCurrency
-                      ? { error: r.errors.priceCurrency }
-                      : { hint: hints.priceCurrency })}
-                    {...enterPropsOf(chain, additionInputId(i, 'priceCurrency'))}
-                    onInput={(v) => p.onAddition?.(a.id, 'priceCurrency', v)}
-                  />
+                  <div class={curError ? 'field field--error' : 'field'}>
+                    <div class="field__head">
+                      <label class="field__label" for={curId}>
+                        {ADDITION_FIELD.priceCurrency}
+                      </label>
+                    </div>
+                    <select
+                      id={curId}
+                      class={cur.value === '' ? 'select select--unset' : 'select'}
+                      value={cur.value}
+                      aria-describedby={curError ? `${nameId} ${curId}-error` : nameId}
+                      {...(curError ? { 'aria-invalid': 'true' as const } : {})}
+                      onChange={(ev) =>
+                        p.onAddition?.(a.id, 'priceCurrency', ev.currentTarget.value)
+                      }
+                    >
+                      {cur.options.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    {curError ? (
+                      <p id={`${curId}-error`} class="field__error">
+                        {curError}
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
+                {suggest !== null ? (
+                  <p class="fimport__addsuggest" id={`import-add-${i}-suggest`}>
+                    <span>{suggestText(suggest)}</span>
+                    <Button
+                      variant="tonal"
+                      size="sm"
+                      label={suggestFillLabel(a.name, suggest)}
+                      onClick={() => p.onAddition?.(a.id, 'multiplier', String(suggest))}
+                    >
+                      {SUGGEST_FILL}
+                    </Button>
+                  </p>
+                ) : null}
               </fieldset>
             </li>
           );
@@ -980,7 +1004,7 @@ function AdditionsBody(
       </ul>
       <div class="fimport__addbar">
         <Button variant="secondary" block onClick={() => p.onAdditions?.(false)}>
-          閉じる
+          完了
         </Button>
       </div>
     </div>

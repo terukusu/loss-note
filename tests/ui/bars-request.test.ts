@@ -160,15 +160,15 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
       error: null,
     });
   });
-  it('依頼中: 札「依頼中」+「付くとここに表示されます」・［取り消す］（読み上げは「チャートの依頼を取り消す」）', () => {
+  it('依頼中: 札「依頼中」+「できたら、ここに表示します」・［取り消す］（読み上げは「チャートの作成を取り消す」）', () => {
     expect(barsRequestView({ kind: 'requested' }, idle)).toEqual({
-      line: '付くとここに表示されます',
+      line: 'できたら、ここに表示します',
       tone: 'hint',
-      badge: '依頼中',
+      badge: '作成待ち',
       next: null,
       action: {
-        label: '依頼を取り消す',
-        name: 'チャートの依頼を取り消す',
+        label: '取り消す',
+        name: 'チャートの作成を取り消す',
         op: 'cancel',
         busy: false,
         quiet: true,
@@ -178,14 +178,14 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
   });
   it('付けられなかった: 理由の文・［もう一度依頼する］', () => {
     const v = barsRequestView({ kind: 'failed', reason: 'priceMismatch' }, idle);
-    expect(v.line).toBe('足の価格が記録と合いませんでした');
-    expect(v.action).toEqual({ label: 'もう一度依頼する', op: 'request', busy: false });
+    expect(v.line).toBe('チャートの価格がイン・決済と合いませんでした');
+    expect(v.action).toEqual({ label: 'もう一度作る', op: 'request', busy: false });
     expect(v.tone).toBe('failed');
-    expect(v.next).toBe('イン・決済を確認して、もう一度依頼できます');
+    expect(v.next).toBe('イン・決済を確認してから、もう一度作れます');
   });
   it('出せない: 文だけ・ボタンなし（誤りも出さない）', () => {
     expect(barsRequestView({ kind: 'noTime' }, { busy: 'request', error: 'x' })).toEqual({
-      line: 'エントリーの時刻を入れるとチャートを作れます',
+      line: '時刻を入れるとチャートを作れます',
       tone: 'hint',
       badge: null,
       next: null,
@@ -210,27 +210,20 @@ describe('barsRequestView（#417 AC-2 の表）', () => {
     [
       '2-2 依頼中',
       { kind: 'requested' },
-      '［依頼を取り消す］',
-      '依頼中',
-      '付くとここに表示されます',
+      '［取り消す］',
+      '作成待ち',
+      'できたら、ここに表示します',
       null,
     ],
     [
       '2-3 付けられなかった（priceMismatch）',
       { kind: 'failed', reason: 'priceMismatch' },
-      '［もう一度依頼する］',
+      '［もう一度作る］',
       null,
-      '足の価格が記録と合いませんでした',
-      'イン・決済を確認して、もう一度依頼できます',
+      'チャートの価格がイン・決済と合いませんでした',
+      'イン・決済を確認してから、もう一度作れます',
     ],
-    [
-      '2-4〜2-6 出せない',
-      { kind: 'noTime' },
-      null,
-      null,
-      'エントリーの時刻を入れるとチャートを作れます',
-      null,
-    ],
+    ['2-4〜2-6 出せない', { kind: 'noTime' }, null, null, '時刻を入れるとチャートを作れます', null],
   ] as const)('%s', (_n, state, action, badge, line, next) => {
     const v = barsRequestView(state, idle);
     expect(v.action ? `［${v.action.label}］` : null).toBe(action);
@@ -238,10 +231,10 @@ describe('barsRequestView（#417 AC-2 の表）', () => {
     expect(v.line).toBe(line);
     expect(v.next).toBe(next);
   });
-  it('依頼中の取り消しは 1 段軽い重さ・読み上げ「チャートの依頼を取り消す」', () => {
+  it('依頼中の取り消しは 1 段軽い重さ・読み上げ「チャートの作成を取り消す」', () => {
     const a = barsRequestView({ kind: 'requested' }, idle).action;
     expect(a?.quiet).toBe(true);
-    expect(a?.name).toBe('チャートの依頼を取り消す');
+    expect(a?.name).toBe('チャートの作成を取り消す');
   });
 });
 
@@ -249,9 +242,9 @@ describe('barsRequestView（#417 AC-2 の表）', () => {
 describe('次にすること（#417 AC-7）', () => {
   const idle = { busy: null, error: null } as const;
   it.each([
-    ['priceMismatch', 'イン・決済を確認して、もう一度依頼できます'],
-    ['currencyMismatch', '価格の通貨を確認して、もう一度依頼できます'],
-    ['noBarAtTime', '取引の時刻を確認して、もう一度依頼できます'],
+    ['priceMismatch', 'イン・決済を確認してから、もう一度作れます'],
+    ['currencyMismatch', '価格の通貨を確認してから、もう一度作れます'],
+    ['noBarAtTime', '時刻を確認してから、もう一度作れます'],
     ['noSymbol', null],
     ['noBars', null],
     ['writeRejected', null],
@@ -361,11 +354,11 @@ describe('enterTimeHref（詳細の出せないから時刻を入れに行く先
 describe('理由の文・経路・id', () => {
   it('6 つの理由すべてに決まった文', () => {
     expect(FAILURE_TEXT).toEqual({
-      noSymbol: '銘柄に合うチャートが見つかりませんでした',
-      noBars: 'その期間の足がありませんでした',
-      priceMismatch: '足の価格が記録と合いませんでした',
-      currencyMismatch: '足の通貨が記録と合いませんでした',
-      noBarAtTime: '取引の時刻の足がありませんでした',
+      noSymbol: 'この銘柄のチャートが見つかりませんでした',
+      noBars: '保有した期間の足が見つかりませんでした',
+      priceMismatch: 'チャートの価格がイン・決済と合いませんでした',
+      currencyMismatch: 'チャートの通貨が価格の通貨と合いませんでした',
+      noBarAtTime: 'エントリー・決済の時刻の足が見つかりませんでした',
       writeRejected: 'チャートを保存できませんでした',
     });
   });

@@ -3,13 +3,14 @@
 //   underlyingKindOf）で足す銘柄を決め、保存までは仮の銘柄（ID = 「new:」+ 名前の同一視）で取引・ポジションを組む
 //   （fill-import.ts の buildImport）。本当の ID は保存の直前に足してから組み直して当てる（fill-import-controller.ts）
 // - 乗数・価格の通貨は当てず、取り込む前の 1 回だけ本人が入れる（R4）: 先物・現物・CFD はどちらも任意（空 = C93 の既定 =
-//   乗数 1・価格の通貨 未設定）・価格の通貨だけは誤り。オプションは乗数が必須（入れるまでポジションを取り込む数に入れない）・
-//   価格の通貨の既定は口座の通貨（#118 と同じ）
+//   乗数 1・価格の通貨 未設定。価格の通貨を選んでも乗数の空は 1。#428 で、#390 の E5 を上書き）。オプションは乗数が必須
+//   （入れるまでポジションを取り込む数に入れない）・価格の通貨の既定は口座の通貨（#118 と同じ）
 // - 株の約定履歴（#393・C117）の足す銘柄は当てた既定（defaults = 乗数 1・価格の通貨 JPY）を持ち、空の欄はその既定で足す
 //   （CSV の形が株・円を決めている。乗数の入力を待たない・価格の通貨だけを入れても誤りにしない）
 import type {
   InstrumentBody,
   InstrumentRecord,
+  PendingTradeRecord,
   ProductForm,
   UnderlyingKind,
 } from '../../../core/record';
@@ -78,7 +79,7 @@ export interface AdditionReading {
 
 /** 文言（欄の誤りは設定の画面と同じ文） */
 export const ADDITION_MSG = {
-  /** 価格の通貨だけで乗数が空（先物・現物・CFD。R4・E5） */
+  /** オプションの乗数待ちで選んだ取引が 0 件のときの主のボタンの理由（R4。先物・現物・CFD の乗数の空は誤りにしない。#428） */
   multiplierRequired: '乗数を入力してください',
   /** オプションの乗数が空（R4・E7） */
   awaiting: '乗数を入力すると取り込めます',
@@ -110,8 +111,6 @@ export function readAddition(
     if (priceCurrency === null && errors.priceCurrency === undefined)
       priceCurrency = defaults.priceCurrency;
   }
-  if (!option && mText === '' && cText !== '' && defaults === undefined)
-    errors.multiplier = ADDITION_MSG.multiplierRequired;
   if (option && priceCurrency === null && errors.priceCurrency === undefined)
     priceCurrency = accountCurrency;
   const awaiting = option && mText === '';
@@ -209,3 +208,43 @@ export function additionBody(a: InstrumentAddition, r: AdditionReading): Instrum
 /** 追加する銘柄の打った文字（無ければ空） */
 export const textOf = (texts: Readonly<Record<string, AdditionText>>, id: string): AdditionText =>
   texts[id] ?? EMPTY_ADDITION_TEXT;
+
+/** 明細の損益から逆算する乗数に使う取引の欄（#428 のレビュー） */
+export type MultiplierFacts = Pick<
+  PendingTradeRecord,
+  'side' | 'entries' | 'exit' | 'statementPnlYen' | 'fees'
+>;
+
+/**
+ * 明細の損益から逆算した乗数（#428 のレビュー F1・デザイン 1。見せて ［入れる］ で欄に入れるだけ。黙って入れない）。
+ * 1 件ごとに 乗数 = (明細の損益 + 手数料) ÷ Σ s(決済 − イン_i) × 数量_i ÷ 為替（core/pnl.ts の明細からの逆算と同じ条件 =
+ * 決済の価格・明細の損益があり、値動き ≠ 0・損益 ≠ 0・符号が合う）。為替は価格の通貨 = 口座の通貨（未設定は口座の通貨とみなす）
+ * のときだけ 1 とし、違う通貨なら出さない（取り込みの本文は為替を持たない）。有効数字 6 桁に丸め、逆算できた取引の値が
+ * 1 つにそろうときだけ返す（取引ごとに違えば null）。正の有限の数でなければ null
+ */
+export function inferredMultiplier(
+  trades: readonly MultiplierFacts[],
+  priceCurrency: string | null,
+  accountCurrency: string,
+): number | null {
+  if (priceCurrency !== null && priceCurrency !== accountCurrency) return null;
+  const values = new Set<number>();
+  for (const t of trades) {
+    const exit = t.exit.price;
+    if (exit === undefined || t.statementPnlYen === undefined || t.side === undefined) continue;
+    const sign = t.side === 'L' ? 1 : -1;
+    let move = 0;
+    let ok = true;
+    for (const e of t.entries) {
+      if (e.price === undefined) ok = false;
+      else move += sign * (exit - e.price) * e.quantity;
+    }
+    if (!ok || move === 0 || !Number.isFinite(move)) continue;
+    const net = t.statementPnlYen + t.fees.reduce((acc, f) => acc + f.amountYen, 0);
+    if (net === 0 || Math.sign(net) !== Math.sign(move)) continue;
+    const m = Number((net / move).toPrecision(6));
+    if (!Number.isFinite(m) || m <= 0) continue;
+    values.add(m);
+  }
+  return values.size === 1 ? ([...values][0] ?? null) : null;
+}

@@ -168,15 +168,15 @@ describe('#404 使い方 5.1・5.5（当時の足の依頼。AC-9 の補助）',
     for (const w of [T.request, T.cancel, T.retry]) expect(body).toContain(`［${w}］`);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
   });
-  it('5.1 に札「依頼中」と依頼中の文・時刻の無い取引の文と ［時刻を入れる］・すぐには付かないこと・付けられなかった依頼の扱い', () => {
+  it('5.1 に札「作成待ち」と作成待ちの文・時刻の無い取引の文と ［時刻を入れる］・すぐにはできないこと・作れなかった取引の扱い', () => {
     const body = sectionBody(guideMd, '5.1');
     const words = [
       `「${T.requestedBadge}」`,
       T.requested,
       T.noTime,
       `［${T.enterTime}］`,
-      'すぐには表示されません',
-      'もう一度依頼するまで',
+      'すぐにはできません',
+      'もう一度押すまで作りません',
     ];
     for (const w of words) expect(body).toContain(w);
   });

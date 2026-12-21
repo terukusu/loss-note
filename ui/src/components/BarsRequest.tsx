@@ -3,13 +3,15 @@
 // 答えの画面 = チャートの 2 枠の後ろ・LC の枠の前（#417 R1）。編集の画面には出さない。
 // - 形は答え・詳細で同じ（#417 R2）: 見出しの行 = 題・「i」・右端に操作 1 つ、その下に状態の行（依頼中は頭に札・付けられなかったは
 //   理由（誤りの形）と次にすること（注記の形）を縦に 2 つ）。出せるは見出しの行だけ（状態の行は高さ 0）
+// - 作れなかった理由に直す場所があるときは、見出しの行の操作を直す場所のボタンにし、［もう一度作る］ は理由の下へ（直さずに押し直すと
+//   同じ失敗になるため、先に目に入るのを直す道にする。次にすることの 1 行はボタンと同じことを言うので出さない。#428 のデザインレビュー 5）
 // - 状態は保存した取引だけで決める（lib/bars-request.ts の barsRequestState）。通信は lib/bars-request-controller.ts、印の持ち主は
 //   画面の controller（送れたら onSaved で写す）
 // - ボタンは 3 つの状態で同じ位置の同じ要素（id = <prefix>-bars-request-action）= 押した後もフォーカスが残る。送っている間は
 //   aria-disabled（disabled にするとフォーカスが外れる）で、押しても controller が 2 本目を送らない
 // - 出せないの操作: 詳細 = 時刻を入れに行くリンク（timeHref）、答えの画面 = 同じ画面の時・分の欄へフォーカスを移すボタン（onEnterTime。
 //   要求を送らない・URL を変えない。#417 R3）
-// - 状態の行は role="status"（押した後の「依頼中 付くとここに表示されます」が読み上がる）。送れなかったときは赤の 1 行（role="alert"）
+// - 状態の行は role="status"（押した後の「作成待ち、できたら、ここに表示します」が読み上がる）。送れなかったときは赤の 1 行（role="alert"）
 // BarsRequestView は hook を持たない。購読と controller は useBarsRequest（画面の hook の層）
 import '../styles/bars.css';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -61,6 +63,50 @@ export function BarsRequestView(p: BarsRequestViewProps) {
   const v = barsRequestView(p.state, { busy: p.busy, error: p.error });
   const a = v.action;
   const badge = pendingBadge();
+  // 作れなかった理由に直す場所がある（見出しの行 = 直す場所・理由の下 = ［もう一度作る］）
+  const fixFirst = v.tone === 'failed' && p.fix != null;
+  const actionButton = (a: NonNullable<typeof v.action>) => (
+    <button
+      type="button"
+      id={ids.action}
+      class={buttonClass({
+        variant: 'secondary',
+        size: 'sm',
+        class: a.quiet ? 'bars__reqact bars__reqact--quiet' : 'bars__reqact',
+      })}
+      aria-label={a.name}
+      aria-disabled={a.busy ? 'true' : undefined}
+      aria-busy={a.busy ? 'true' : undefined}
+      disabled={p.disabled}
+      onClick={() => {
+        if (!a.busy) p.onPress(a.op);
+      }}
+    >
+      <span>{a.label}</span>
+    </button>
+  );
+  const fixButton = (fix: FailureFix, variant: 'secondary' | 'tonal') =>
+    'href' in fix ? (
+      <Button
+        href={fix.href}
+        id={ids.fix}
+        variant={variant}
+        size="sm"
+        class={variant === 'secondary' ? 'bars__reqact' : undefined}
+      >
+        {fix.label}
+      </Button>
+    ) : (
+      <Button
+        id={ids.fix}
+        variant={variant}
+        size="sm"
+        class={variant === 'secondary' ? 'bars__reqact' : undefined}
+        onClick={fix.press}
+      >
+        {fix.label}
+      </Button>
+    );
   return (
     <section class="bars bars--request" id={ids.section} aria-labelledby={ids.title}>
       <div class="bars__card bars__reqcard">
@@ -69,25 +115,10 @@ export function BarsRequestView(p: BarsRequestViewProps) {
             {BARS_REQUEST_TEXT.title}
           </h2>
           <InfoTip label={BARS_REQUEST_INFO.label} body={BARS_REQUEST_INFO.body} id={ids.info} />
-          {a ? (
-            <button
-              type="button"
-              id={ids.action}
-              class={buttonClass({
-                variant: 'secondary',
-                size: 'sm',
-                class: a.quiet ? 'bars__reqact bars__reqact--quiet' : 'bars__reqact',
-              })}
-              aria-label={a.name}
-              aria-disabled={a.busy ? 'true' : undefined}
-              aria-busy={a.busy ? 'true' : undefined}
-              disabled={p.disabled}
-              onClick={() => {
-                if (!a.busy) p.onPress(a.op);
-              }}
-            >
-              <span>{a.label}</span>
-            </button>
+          {fixFirst && p.fix ? (
+            fixButton(p.fix, 'secondary')
+          ) : a ? (
+            actionButton(a)
           ) : p.state.kind === 'noTime' && p.onEnterTime ? (
             // 要求を送らずフォーカスを移すだけなので、画面の保存中・時刻の送信中も押せる（disabled を受けない）
             <button
@@ -129,23 +160,10 @@ export function BarsRequestView(p: BarsRequestViewProps) {
           ) : (
             <span class="bars__reqtext">{v.line}</span>
           )}
-          {v.next ? <span class="bars__reqnext">{v.next}</span> : null}
+          {v.next && !fixFirst ? <span class="bars__reqnext">{v.next}</span> : null}
         </p>
-        {/* 付けられなかった理由の直す場所への道（#417 のデザインレビュー 2）: 見出しの行の ［もう一度依頼する］ より軽い tonal の小さい
-            ボタンを状態の行の下に 1 つ（見出しの行は 1 行のまま） */}
-        {p.fix ? (
-          <div class="bars__reqfix">
-            {'href' in p.fix ? (
-              <Button href={p.fix.href} id={ids.fix} variant="tonal" size="sm">
-                {p.fix.label}
-              </Button>
-            ) : (
-              <Button id={ids.fix} variant="tonal" size="sm" onClick={p.fix.press}>
-                {p.fix.label}
-              </Button>
-            )}
-          </div>
-        ) : null}
+        {/* 作れなかった理由に直す場所があるとき、理由の下に ［もう一度作る］（見出しの行は直す場所。#428 のデザインレビュー 5） */}
+        {fixFirst && a ? <div class="bars__reqfix">{actionButton(a)}</div> : null}
         {v.error ? (
           <p class="field__error bars__reqerror" id={ids.error} role="alert">
             {v.error}

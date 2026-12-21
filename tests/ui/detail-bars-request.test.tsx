@@ -140,7 +140,7 @@ describe('E1・E2 出せる → 依頼中 → 取り消す', () => {
     tree = view(c, rc);
     expect(line(tree)).toBe(REQUESTED_LINE);
     expect(text(action(tree) as El)).toBe(BARS_REQUEST_TEXT.cancel);
-    expect(action(tree)?.props['aria-label']).toBe('チャートの依頼を取り消す');
+    expect(action(tree)?.props['aria-label']).toBe('チャートの作成を取り消す');
     // 作り直して読み直しても同じ（偽の API の GET は書いた印を返す）
     const c2 = make();
     await c2.load();
@@ -188,7 +188,7 @@ describe('E5・E7 ほかの状態', () => {
     expect(barsIds('detail').section).toBe('detail-bars');
   });
 
-  it('E7: 付けられなかった（priceMismatch）→ 理由の文と ［もう一度依頼する］。押すと PUT 1 本 → 依頼中', async () => {
+  it('E7: 作れなかった（priceMismatch）→ 理由の文と ［もう一度作る］。押すと PUT 1 本 → 作成待ち', async () => {
     const t = {
       ...PLAIN,
       barsRequest: {
@@ -198,11 +198,9 @@ describe('E5・E7 ほかの状態', () => {
     };
     const { c, rc, fake } = await open(t);
     let tree = view(c, rc);
-    // 理由と、その下に次にすること（#417 R5）
-    expect(line(tree)).toBe(
-      '足の価格が記録と合いませんでしたイン・決済を確認して、もう一度依頼できます',
-    );
-    expect(text(action(tree) as El)).toBe('もう一度依頼する');
+    // 理由だけ（直す場所のボタンが見出しの行にあるので、次にすることの 1 行は出さない。#428 のデザインレビュー 5）
+    expect(line(tree)).toBe('チャートの価格がイン・決済と合いませんでした');
+    expect(text(action(tree) as El)).toBe('もう一度作る');
     press(tree);
     await settle();
     expect(reqCalls(fake)).toEqual(['PUT']);
@@ -218,7 +216,7 @@ describe('E5・E7 ほかの状態', () => {
     const { c, rc } = await open(t);
     const tree = view(c, rc);
     const sec = byId(tree, IDS.section) as El;
-    expect(line(tree)).toBe('エントリーの時刻を入れるとチャートを作れます');
+    expect(line(tree)).toBe('時刻を入れるとチャートを作れます');
     expect(all([sec], (e) => e.type === 'button' && e.props.class !== 'info')).toEqual([]);
   });
 
@@ -230,7 +228,7 @@ describe('E5・E7 ほかの状態', () => {
     await settle();
     const tree = view(c, rc);
     expect(text(byId(tree, IDS.error) as El)).toBe(
-      'チャートはもう付いています。開き直すと表示されます。',
+      'チャートはもうできています。開き直すと表示されます。',
     );
     expect(action(tree)).toBeDefined();
     expect(
@@ -260,17 +258,17 @@ describe('依頼の段の形（#417 AC-2・詳細）', () => {
       '2-2 依頼中',
       { kind: 'requested' },
       undefined,
-      '依頼を取り消す',
-      'チャートの依頼を取り消す',
-      '依頼中、付くとここに表示されます',
+      '取り消す',
+      'チャートの作成を取り消す',
+      '作成待ち、できたら、ここに表示します',
     ],
     [
       '2-3 付けられなかった',
       { kind: 'failed', reason: 'priceMismatch' },
       undefined,
-      'もう一度依頼する',
+      'もう一度作る',
       undefined,
-      '足の価格が記録と合いませんでしたイン・決済を確認して、もう一度依頼できます',
+      'チャートの価格がイン・決済と合いませんでしたイン・決済を確認してから、もう一度作れます',
     ],
     [
       '2-4 出せない（行き先あり）',
@@ -278,7 +276,7 @@ describe('依頼の段の形（#417 AC-2・詳細）', () => {
       '/trades/d1/edit',
       '時刻を入れる',
       undefined,
-      'エントリーの時刻を入れるとチャートを作れます',
+      '時刻を入れるとチャートを作れます',
     ],
     [
       '2-5 出せない（行き先なし）',
@@ -286,7 +284,7 @@ describe('依頼の段の形（#417 AC-2・詳細）', () => {
       undefined,
       null,
       undefined,
-      'エントリーの時刻を入れるとチャートを作れます',
+      '時刻を入れるとチャートを作れます',
     ],
   ] as const)('%s', (_n, state, timeHref, label, name, lineText) => {
     const tree = render(state, timeHref);
@@ -337,7 +335,7 @@ describe('デザインレビューの直し', () => {
     const sec = byId(tree, IDS.section) as El;
     const badges = all([sec], hasClass('badge--pending'));
     expect(badges).toHaveLength(1);
-    expect(text(badges[0] as El)).toBe('依頼中');
+    expect(text(badges[0] as El)).toBe('作成待ち');
     const lineEl = byId(tree, IDS.line) as El;
     expect(all([lineEl], hasClass('badge--pending'))).toHaveLength(1);
     expect(lineEl.props.role).toBe('status');
@@ -356,24 +354,30 @@ describe('デザインレビューの直し', () => {
     const reason = all([lineEl], hasClass('bars__reqreason'));
     expect(reason).toHaveLength(1);
     expect(String((reason[0] as El).props.class)).toContain('field__error');
-    expect(text(reason[0] as El)).toBe('その期間の足がありませんでした');
+    expect(text(reason[0] as El)).toBe('保有した期間の足が見つかりませんでした');
     expect(all([lineEl], hasClass('bars__reqnext'))).toEqual([]);
   });
 
-  it('付けられなかった（priceMismatch・#417 AC-7）: 理由（誤りの形）とその下に次にすること（注記の形）の 2 行', async () => {
-    const t = {
-      ...PLAIN,
-      barsRequest: { requestedAt: 1, failure: { reason: 'priceMismatch' as const, at: 2 } },
-    };
-    const { c, rc } = await open(t);
-    const lineEl = byId(view(c, rc), IDS.line) as El;
+  it('作れなかった（priceMismatch・#417 AC-7）: 直す場所が無ければ、理由（誤りの形）とその下に次にすること（注記の形）の 2 行', () => {
+    const lineEl = byId(
+      expand(
+        <BarsRequestView
+          prefix="detail"
+          state={{ kind: 'failed', reason: 'priceMismatch' }}
+          busy={null}
+          error={null}
+          onPress={noop}
+        />,
+      ),
+      IDS.line,
+    ) as El;
     const kids = all(
       [lineEl],
       (e) => hasClass('bars__reqreason')(e) || hasClass('bars__reqnext')(e),
     );
     expect(kids.map((e) => text(e))).toEqual([
-      '足の価格が記録と合いませんでした',
-      'イン・決済を確認して、もう一度依頼できます',
+      'チャートの価格がイン・決済と合いませんでした',
+      'イン・決済を確認してから、もう一度作れます',
     ]);
     expect(String((kids[1] as El).props.class)).not.toContain('field__error');
   });
@@ -508,11 +512,15 @@ describe('直す場所への道（詳細）', () => {
     expect(fix?.type).toBe('a');
     expect(fix?.props.href).toBe(href);
     expect(text(fix as El)).toBe(label);
-    expect(String(fix?.props.class)).toContain('btn--tonal');
-    // 見出しの行の操作は ［もう一度依頼する］ 1 つのまま（道は見出しの行の外）
+    // 見出しの行の操作は直す場所（2 番目の重さ）、［もう一度作る］ は理由の下（#428 のデザインレビュー 5）。次にすることの 1 行は
+    // ボタンと同じことを言うので出さない
+    expect(String(fix?.props.class)).toContain('btn--secondary');
     const head = all([byId(tree, IDS.section) as El], hasClass('bars__reqhead'))[0] as El;
-    expect(byId([head], IDS.fix)).toBeUndefined();
-    expect(text(action(tree) as El)).toBe('もう一度依頼する');
+    expect(byId([head], IDS.fix)).toBeDefined();
+    expect(byId([head], IDS.action)).toBeUndefined();
+    const below = all([byId(tree, IDS.section) as El], hasClass('bars__reqfix'))[0] as El;
+    expect(text(byId([below], IDS.action) as El)).toBe('もう一度作る');
+    expect(all([byId(tree, IDS.line) as El], hasClass('bars__reqnext'))).toEqual([]);
   });
   it('出せる・依頼中には道が無い', async () => {
     const { c, rc } = await open(PLAIN);

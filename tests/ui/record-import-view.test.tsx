@@ -882,7 +882,7 @@ describe('追加する銘柄の行とシート（#390）', () => {
   }
   const row = (tree: Node[]) => all(tree, (e) => e.props.id === IMPORT_ADDITIONS_ID)[0];
 
-  it('設定のカードの先頭に「追加する銘柄 2 ›」（札「乗数の入力 1」）・シートに 1 銘柄 1 塊（必須のオプションが先・既定値の置き文字と「空なら」の添え・通貨の候補）', () => {
+  it('設定のカードの先頭に「追加する銘柄 2 ›」（札「乗数の入力 1」）・シートに 1 銘柄 1 塊（必須のオプションが先・乗数の既定値の置き文字と「空なら」の添え・価格の通貨の選ぶ欄）', () => {
     const calls: unknown[][] = [];
     const tree = view(addState([...futZ, ...optZ]), {
       additionsOpen: true,
@@ -910,30 +910,92 @@ describe('追加する銘柄の行とシート（#390）', () => {
     expect(
       all(sheet.children, (e) => String(e.props.class).includes('fimport__addreq')).map(text),
     ).toEqual(['必須']);
+    // 乗数は数の欄、価格の通貨は決まった選択肢の選ぶ欄（#428。文字の欄 + datalist にしない）
     const inputs = all(sheet.children, (e) => e.type === 'input');
     expect(inputs.map((i) => i.props.id)).toEqual([
       additionInputId(0, 'multiplier'),
-      additionInputId(0, 'priceCurrency'),
       additionInputId(1, 'multiplier'),
+    ]);
+    const selects = all(sheet.children, (e) => e.type === 'select');
+    expect(selects.map((i) => i.props.id)).toEqual([
+      additionInputId(0, 'priceCurrency'),
       additionInputId(1, 'priceCurrency'),
     ]);
+    expect(all(sheet.children, (e) => e.type === 'datalist')).toEqual([]);
     // 置き文字を値の代わりに使わず、欄の下の添えで「空なら」（デザインレビュー 1・6）。空のまま使う既定値が決まっている欄だけ
-    // 置き文字にも見せる（先物の乗数 = 1。添えは残す。#393 の PR-B のデザインレビュー 4）
-    expect(inputs.map((i) => i.props.placeholder)).toEqual([undefined, undefined, '1', undefined]);
+    // 置き文字にも見せる（先物の乗数 = 1。添えは残す。#393 の PR-B のデザインレビュー 4）。価格の通貨は選ぶ欄が値を表示するので
+    // 添えを置かない（#428）
+    expect(inputs.map((i) => i.props.placeholder)).toEqual([undefined, '1']);
     expect(all(sheet.children, (e) => e.props.class === 'field__hint').map(text)).toEqual([
       '入力が必要です',
-      '空なら JPY',
-      '空なら 1',
-      '空なら 未設定',
+      '空なら 1（倍率のある先物は入力）',
     ]);
-    // 通貨は大文字のキーボードと候補（デザインレビュー 5）
-    expect(inputs[1]?.props.autoCapitalize).toBe('characters');
-    const list = all(sheet.children, (e) => e.type === 'datalist')[0] as El;
-    expect(inputs[1]?.props.list).toBe(list.props.id);
-    expect(all(list.children, (e) => e.type === 'option').map((o) => o.props.value)).toEqual([
+    // オプション = 口座の通貨（JPY）を表示し空の選択肢なし・先物 = 先頭「未設定」（例 #5・#1）
+    const opts = (el: El) => all(el.children, (e) => e.type === 'option');
+    expect(selects.map((x) => x.props.value)).toEqual(['JPY', '']);
+    expect(opts(selects[0] as El).map((o) => o.props.value)).toEqual([
       'JPY',
       'USD',
+      'EUR',
+      'GBP',
+      'AUD',
+      'NZD',
+      'CAD',
+      'CHF',
+      'CNH',
+      'HKD',
     ]);
+    expect(opts(selects[1] as El).map(text)).toEqual([
+      '未設定',
+      'JPY',
+      'USD',
+      'EUR',
+      'GBP',
+      'AUD',
+      'NZD',
+      'CAD',
+      'CHF',
+      'CNH',
+      'HKD',
+    ]);
+    // 選ぶと controller へ同じ 3 文字（R3）
+    const picked: unknown[][] = [];
+    const t2 = view(addState([...futZ, ...optZ]), {
+      additionsOpen: true,
+      onAddition: (...a: unknown[]) => picked.push(a),
+    });
+    const sel = all(t2, (e) => e.props.id === additionInputId(1, 'priceCurrency'))[0] as El;
+    (sel.props.onChange as (ev: unknown) => void)({ currentTarget: { value: 'USD' } });
+    expect(picked).toEqual([['new:先物z', 'priceCurrency', 'USD']]);
+    // 何も選んでいない「未設定」は置き文字の色（#428 のデザインレビュー 2）
+    expect(selects.map((x) => x.props.class)).toEqual(['select', 'select select--unset']);
+    // シートの下のボタンは ［完了］（#428 のデザインレビュー 8）
+    expect(all(sheet.children, (e) => e.type === 'button' && text(e) === '完了').length).toBe(1);
+  });
+
+  it('#428 のレビュー F1: 明細の損益から乗数が分かる先物は欄の下に「明細の損益からは N」と ［入れる］（押すまで入れない）', () => {
+    const picked: unknown[][] = [];
+    const tree = view(addState(futZ), {
+      additionsOpen: true,
+      onAddition: (...a: unknown[]) => picked.push(a),
+    });
+    // S・100 → 99・数量 1・明細の損益 10 → 10 ÷ 1 = 10
+    const line = all(tree, (e) => e.props.class === 'fimport__addsuggest')[0] as El;
+    expect(line.props.id).toBe('import-add-0-suggest');
+    const btn = all([line], (e) => e.type === 'button')[0] as El;
+    expect(text(line)).toBe('明細の損益からは 10入れる');
+    expect(btn.props['aria-label']).toBe('先物Zの乗数に 10 を入れる');
+    expect(picked).toEqual([]);
+    (btn.props.onClick as () => void)();
+    expect(picked).toEqual([['new:先物z', 'multiplier', '10']]);
+    // 入れた後（同じ値）は出さない
+    const after = view(addState(futZ, { 'new:先物z': { multiplier: '10', priceCurrency: '' } }), {
+      additionsOpen: true,
+    });
+    expect(all(after, (e) => e.props.class === 'fimport__addsuggest')).toEqual([]);
+    // オプションには出さない
+    const opt = view(addState(optZ), { additionsOpen: true });
+    expect(all(opt, (e) => e.props.class === 'fimport__addsuggest')).toEqual([]);
   });
 
   it('E7: 乗数待ちのポジションの行は押せず・数に入らず「乗数を入力すると取り込めます」。選んでいる件が乗数待ちだけなら主のボタンの理由も同じ文', () => {
@@ -963,21 +1025,33 @@ describe('追加する銘柄の行とシート（#390）', () => {
     expect(submit(after).props.disabled).toBe(false);
   });
 
-  it('E5: 価格の通貨だけ → 主のボタンは押せず「乗数を入力してください」・欄の下に誤り・行の札「直す 1」', () => {
+  it('#428（#390 の E5 を上書き）: 先物で価格の通貨だけ選び乗数は空 → 誤りなし・主のボタンは押せる・札なし（例 #3）', () => {
     const id = 'new:先物z';
     const tree = view(addState(futZ, { [id]: { multiplier: '', priceCurrency: 'USD' } }), {
       additionsOpen: true,
     });
+    expect(submit(tree).props.disabled).toBe(false);
+    expect(all(tree, (e) => e.props.class === 'fimport__blocked')).toEqual([]);
+    expect(text(row(tree) as El)).not.toContain('直す');
+    const mult = all(tree, (e) => e.props.id === additionInputId(0, 'multiplier'))[0] as El;
+    expect(mult.props['aria-invalid']).toBeUndefined();
+    expect(all(tree, (e) => e.props.class === 'field__error')).toEqual([]);
+    const cur = all(tree, (e) => e.props.id === additionInputId(0, 'priceCurrency'))[0] as El;
+    expect(cur.props.value).toBe('USD');
+  });
+
+  it('例 #4: 乗数「0」は今どおり欄の誤りと「追加する銘柄の欄を直してください」', () => {
+    const id = 'new:先物z';
+    const tree = view(addState(futZ, { [id]: { multiplier: '0', priceCurrency: 'USD' } }), {
+      additionsOpen: true,
+    });
     expect(submit(tree).props.disabled).toBe(true);
     expect(all(tree, (e) => e.props.class === 'fimport__blocked').map(text)).toEqual([
-      '乗数を入力してください',
+      '追加する銘柄の欄を直してください',
     ]);
     expect(text(row(tree) as El)).toBe('追加する銘柄 1直す 1');
     const mult = all(tree, (e) => e.props.id === additionInputId(0, 'multiplier'))[0] as El;
     expect(mult.props['aria-invalid']).toBe('true');
-    expect(all(tree, (e) => e.props.class === 'field__error').map(text)).toEqual([
-      '乗数を入力してください',
-    ]);
   });
 
   it('一覧にある銘柄だけなら行もシートも無い（KEEP-1）', () => {

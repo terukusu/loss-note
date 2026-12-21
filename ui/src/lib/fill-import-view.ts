@@ -21,6 +21,7 @@ import {
   type AdditionReading,
   type AdditionText,
   type InstrumentAddition,
+  inferredMultiplier,
   readAddition,
   textOf,
 } from './fill-import-additions';
@@ -463,15 +464,15 @@ export const additionFieldLabel = (name: string, field: keyof typeof ADDITION_FI
   `${name} の${ADDITION_FIELD[field]}`;
 
 /**
- * 追加する銘柄の欄の下の添え（空のままならどうなるか。置き文字を値の代わりに使わない。#390 のデザインレビュー 1・6）。
- * 乗数: 空なら 1（オプションは乗数待ちの間「入力が必要です」・入れたら添えなし）、価格の通貨: 空なら 未設定（オプションは口座の通貨）
+ * 追加する銘柄の乗数の欄の下の添え（空のままならどうなるか。置き文字を値の代わりに使わない。#390 のデザインレビュー 1・6）:
+ * 空なら 1（オプションは乗数待ちの間「入力が必要です」・入れたら添えなし）。価格の通貨は選ぶ欄で今の値を表示するので添えを置かない
+ * （同じことを 2 回言わない = ui-guidelines P1。#428）
  */
 export const ADDITION_REQUIRED = '入力が必要です';
 export function additionHints(
   a: Pick<InstrumentAddition, 'create'>,
   r: Pick<AdditionReading, 'awaiting'>,
-  accountCurrency: string,
-): { readonly multiplier: string | null; readonly priceCurrency: string } {
+): { readonly multiplier: string | null } {
   const option = a.create.productForm === 'option';
   // 株の約定履歴の足す銘柄は当てた既定（#393・C117）
   const d = a.create.defaults;
@@ -480,37 +481,72 @@ export function additionHints(
       ? r.awaiting
         ? ADDITION_REQUIRED
         : null
-      : `空なら ${d === undefined ? '1' : formatPlain(d.multiplier)}`,
-    priceCurrency: `空なら ${option ? accountCurrency : (d?.priceCurrency ?? '未設定')}`,
+      : d !== undefined
+        ? `空なら ${formatPlain(d.multiplier)}`
+        : a.create.productForm === 'future'
+          ? FUTURE_MULTIPLIER_HINT
+          : '空なら 1',
   };
 }
 
+/** 先物の乗数の添え（空のまま 1 で足すのは変えず、倍率のある先物は入れることを言う。#428 のレビュー F1） */
+export const FUTURE_MULTIPLIER_HINT = '空なら 1（倍率のある先物は入力）';
+
+/** 明細の損益から逆算した乗数の 1 行と ［入れる］（#428 のレビュー F1・デザイン 1） */
+export const suggestText = (n: number): string => `明細の損益からは ${formatPlain(n)}`;
+export const SUGGEST_FILL = '入れる';
+export const suggestFillLabel = (name: string, n: number): string =>
+  `${name}の乗数に ${formatPlain(n)} を入れる`;
+
 /**
- * 追加する銘柄の欄の置き文字（空のまま使う既定値を見せる。値の代わりにしない = 欄の下の添えは残す。#393 の PR-B のデザインレビュー 4）。
- * 乗数: オプションでなければ既定の乗数（株 = 1・ほか = 1）。価格の通貨: 既定のある銘柄（株 = JPY）だけ。無ければ null
+ * 明細の損益から逆算した乗数の案（オプションは出さない = 乗数は足から決まらない・必須の欄）。追加する銘柄を使う取引の候補で
+ * fill-import-additions.ts の inferredMultiplier。今の値（打った乗数・空なら既定）と同じなら出さない（言うことが無い）
+ */
+export function additionSuggestion(
+  model: ImportModel | null,
+  a: InstrumentAddition,
+  r: Pick<AdditionReading, 'multiplier' | 'priceCurrency'>,
+  accountCurrency: string,
+): number | null {
+  if (model === null || a.create.productForm === 'option') return null;
+  const ids = new Set(a.candidates);
+  const bodies = model.candidates.filter((c) => ids.has(c.id)).map((c) => c.body);
+  const n = inferredMultiplier(bodies, r.priceCurrency, accountCurrency);
+  if (n === null) return null;
+  const now = r.multiplier ?? a.create.defaults?.multiplier ?? 1;
+  return n === now ? null : n;
+}
+
+/**
+ * 追加する銘柄の乗数の欄の置き文字（空のまま使う既定値を見せる。値の代わりにしない = 欄の下の添えは残す。#393 の PR-B のデザイン
+ * レビュー 4）: オプションでなければ既定の乗数（株 = 1・ほか = 1）。オプションは null
  */
 export function additionPlaceholders(a: Pick<InstrumentAddition, 'create'>): {
   readonly multiplier: string | null;
-  readonly priceCurrency: string | null;
 } {
-  if (a.create.productForm === 'option') return { multiplier: null, priceCurrency: null };
+  if (a.create.productForm === 'option') return { multiplier: null };
   const d = a.create.defaults;
-  return {
-    multiplier: d === undefined ? '1' : formatPlain(d.multiplier),
-    priceCurrency: d?.priceCurrency ?? null,
-  };
+  return { multiplier: d === undefined ? '1' : formatPlain(d.multiplier) };
 }
 
 /**
- * 追加する銘柄の行の添え（入れなくてよいとき = 誤りも乗数待ちも無いとき、足す銘柄の名前を 2 つまで +「ほか N」と
- * 「そのまま追加」。札の色は付けない = 乗数待ちの札と分ける。#393 の PR-B のデザインレビュー 5）
+ * 追加する銘柄の行の添え（入れなくてよいとき = 誤りも乗数待ちも無いとき、足す銘柄の名前を 2 つまで +「ほか N」。どの銘柄にも
+ * 何も入れていなければ「そのまま追加」を足す（乗数・価格の通貨を入れた銘柄があれば名前だけ = 事実と合わない「そのまま」を
+ * 言わない。#428 のデザインレビュー 3）。札の色は付けない = 乗数待ちの札と分ける。#393 の PR-B のデザインレビュー 5）
  */
-export function additionsRowNote(s: AdditionsStatus): string | null {
+export function additionsRowNote(
+  s: AdditionsStatus,
+  texts: Readonly<Record<string, AdditionText>> = {},
+): string | null {
   if (s.errors > 0 || s.waiting > 0 || s.readings.length === 0) return null;
   const names = s.readings.map((r) => r.addition.name);
   const head = names.slice(0, 2).join('・');
   const rest = names.length > 2 ? ` ほか ${names.length - 2}` : '';
-  return `${head}${rest} · そのまま追加`;
+  const untouched = s.readings.every((r) => {
+    const t = textOf(texts, r.addition.id);
+    return t.multiplier.trim() === '' && t.priceCurrency.trim() === '';
+  });
+  return untouched ? `${head}${rest} · そのまま追加` : `${head}${rest}`;
 }
 
 /** 乗数待ちの銘柄の札（名前の横） */
@@ -519,20 +555,65 @@ export const ADDITION_REQUIRED_BADGE = '必須';
 export const ASK_MULTIPLIER = '乗数を入力';
 export const askMultiplierLabel = (name: string) => `${name}の乗数を入力`;
 
-/** 価格の通貨の欄の候補（口座の通貨・一覧の銘柄の価格の通貨・JPY・USD。重ねない・出た順） */
+/** 価格の通貨の選ぶ欄のよく使う通貨（主な株価指数・FX の組の価格の通貨。#428） */
+export const COMMON_CURRENCIES = [
+  'JPY',
+  'USD',
+  'EUR',
+  'GBP',
+  'AUD',
+  'NZD',
+  'CAD',
+  'CHF',
+  'CNH',
+  'HKD',
+] as const;
+
+/** 価格の通貨の選択肢（口座の通貨 → 一覧の銘柄の価格の通貨 → よく使う通貨。重ねない・出た順） */
 export function currencyChoices(
   accountCurrency: string,
   instruments: readonly { readonly priceCurrency?: string | null }[],
 ): string[] {
   const out: string[] = [];
-  for (const c of [accountCurrency, ...instruments.map((i) => i.priceCurrency), 'JPY', 'USD'])
+  for (const c of [
+    accountCurrency,
+    ...instruments.map((i) => i.priceCurrency),
+    ...COMMON_CURRENCIES,
+  ])
     if (typeof c === 'string' && c !== '' && !out.includes(c)) out.push(c);
   return out;
 }
 
+/** 価格の通貨の選ぶ欄の「何も選んでいない」の選択肢の文字（先物・現物・CFD = 空なら未設定） */
+export const CURRENCY_UNSET = '未設定';
+
+/**
+ * 価格の通貨の選ぶ欄（#428。決まった選択肢なので文字の欄 + datalist にしない = ui-guidelines P1）: 表示する値と選択肢。
+ * 既定の通貨のある銘柄（オプション = 口座の通貨・株の約定履歴 = JPY）は何も選んでいない間その通貨を表示し、空の選択肢を置かない
+ * （空と同じ値になる）。先物・現物・CFD は先頭に空の選択肢「未設定」。選んだ値が選択肢に無ければ（前の値）先頭の後に足す
+ */
+export function currencyField(
+  a: Pick<InstrumentAddition, 'create'>,
+  text: Pick<AdditionText, 'priceCurrency'>,
+  accountCurrency: string,
+  instruments: readonly { readonly priceCurrency?: string | null }[],
+): { readonly value: string; readonly options: readonly { value: string; label: string }[] } {
+  const fallback =
+    a.create.productForm === 'option' ? accountCurrency : (a.create.defaults?.priceCurrency ?? '');
+  const typed = text.priceCurrency.trim().toUpperCase();
+  const value = typed === '' ? fallback : typed;
+  const codes = currencyChoices(accountCurrency, instruments);
+  if (value !== '' && !codes.includes(value)) codes.unshift(value);
+  const options = codes.map((c) => ({ value: c, label: c }));
+  return {
+    value,
+    options: fallback === '' ? [{ value: '', label: CURRENCY_UNSET }, ...options] : options,
+  };
+}
+
 /** 追加する銘柄のシートの「i」の中身 */
 export const ADDITIONS_INFO =
-  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数・価格の通貨が空のままなら乗数 1・価格の通貨 未設定（株の約定履歴の銘柄は JPY）で追加し、明細の損益の無い取引の損益と 1R は、価格の通貨を入力するまで表示されません。オプションは乗数を入力するまで取り込めません。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
+  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数は空なら 1 で追加します（価格の通貨を選んでも同じです）。乗数は損益・1R・リスク（%）の計算に使うので、倍率のある先物は入力してください。明細の損益から乗数が分かる取引では、欄の下に分かった値が表示され、［入れる］ で入力できます。価格の通貨が未設定のままだと（株の約定履歴の銘柄は、選ばなければ JPY）、明細の損益の無い取引の損益と 1R は表示されません。オプションは乗数を入力するまで取り込めません。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
 
 /** 追加する銘柄の様子（行の札・主のボタンの押せない理由） */
 export interface AdditionsStatus {
@@ -550,8 +631,8 @@ export interface AdditionsStatus {
 }
 
 /**
- * 追加する銘柄の様子。止めるのは、取り込まないにしていない候補のある銘柄に誤りがあるとき（価格の通貨だけ = 「乗数を入れて
- * ください」、ほかの形の誤り = 「追加する銘柄の欄を直してください」）
+ * 追加する銘柄の様子。止めるのは、取り込まないにしていない候補のある銘柄の欄に形の誤りがあるとき（「追加する銘柄の欄を直して
+ * ください」。先物・現物・CFD の乗数の空は誤りにしない。#428）
  */
 export function additionsStatus(
   model: ImportModel | null,
@@ -584,17 +665,7 @@ export function additionsStatus(
     (r) =>
       r.reading.errors.multiplier !== undefined || r.reading.errors.priceCurrency !== undefined,
   );
-  const onlyRequired = bad.every(
-    (r) =>
-      r.reading.errors.multiplier === ADDITION_MSG.multiplierRequired &&
-      r.reading.errors.priceCurrency === undefined,
-  );
-  const blocked =
-    bad.length === 0
-      ? null
-      : onlyRequired
-        ? ADDITION_MSG.multiplierRequired
-        : '追加する銘柄の欄を直してください';
+  const blocked = bad.length === 0 ? null : '追加する銘柄の欄を直してください';
   return {
     readings,
     errors: readings.filter((r) => !r.reading.ready && !r.reading.awaiting).length,

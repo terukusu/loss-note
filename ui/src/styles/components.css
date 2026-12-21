@@ -624,6 +624,15 @@ a.chip.chip--selected:active,
   cursor: pointer;
 }
 
+/* 何も選んでいない選ぶ欄（値が空 = 「未設定」）: 置き文字と同じ色で、決めた値と見分ける。開いた一覧の選択肢は本文の色（#428） */
+.select--unset {
+  color: var(--ink-3);
+}
+
+.select--unset option {
+  color: var(--ink);
+}
+
 .select:focus-visible {
   /* 数の欄と同じ見せ方: 共通の輪（外へ 2px 離れた outline）を重ねず、枠の色と角丸に沿う光で示す（#52） */
   outline: 2px solid transparent;

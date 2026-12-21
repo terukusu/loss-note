@@ -80,7 +80,7 @@ describe('送れなかった', () => {
     expect(saved).toEqual([]);
   });
 
-  it('409 hasBars → もう付いている（読み直さない）', async () => {
+  it('409 hasBars → もうできている（読み直さない）', async () => {
     const { c, saved, fake } = setup({ trades: [answeredPlain('q1')] });
     await c.send('q1', 'request');
     expect(c.getState().error).toBe(BARS_REQUEST_FAILED.hasBars);

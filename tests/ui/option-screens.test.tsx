@@ -560,7 +560,7 @@ describe('判定の枠・詳細・一覧（AC-6・AC-7・AC-10・AC-11）', () =
         '足',
         '計画（入る前に決めたこと）',
         '実行（決済までの行動）',
-        'チャート',
+        'チャートのスクショ',
       ]);
       const onPage = page(main);
       expect(all(onPage, (e) => e.props.class === 'legs__item')).toHaveLength(2);

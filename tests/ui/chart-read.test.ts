@@ -141,8 +141,8 @@ describe('timeframeConflict（画面の例 U10）', () => {
 });
 
 describe('CHART_READ_NOTICE（U0）', () => {
-  it('常に見える 1 行はチャートを AI の提供元に送ることだけ。何のためか・記録と一緒に保存することは「i」の中（明細の「保存しません」と主語を分ける。#251・C70）', () => {
-    expect(CHART_READ_NOTICE).toBe('チャートは AI（Anthropic）に送ります。');
+  it('常に見える 1 行はチャートの画像を AI の提供元に送ることだけ。何のためか・記録と一緒に保存することは「i」の中（明細の「明細の画像」と同じ主語の形。#251・C70・#417 R7）', () => {
+    expect(CHART_READ_NOTICE).toBe('チャートの画像は AI の提供元（Anthropic）に送ります。');
     const more = CHART_SEND_INFO.body.join('');
     expect(more).toContain('時間足を読むため');
     expect(more).toContain('AI の提供元（Anthropic）に送ります');

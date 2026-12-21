@@ -1071,7 +1071,7 @@ describe('AC-4: 直す（例 E1・E2）', () => {
       '取引',
       '計画（入る前に決めたこと）',
       '実行（決済までの行動）',
-      'チャート',
+      'チャートのスクショ',
     ]);
     expect(text(all(tree, hasClass('edit__elsewhere'))[0] as El)).toBe(
       '心理・Good / More は詳細の画面で直せます',

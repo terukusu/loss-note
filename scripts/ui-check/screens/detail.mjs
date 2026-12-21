@@ -1601,6 +1601,11 @@ export async function flows(kit) {
             1,
             `${tag} スクショなしの 1 行`,
           );
+          expectEq(
+            await p.locator('main .dcharts__nonerow a[aria-label="スクショを追加"]').count(),
+            1,
+            `${tag} ＋ スクショ（#417 R6）`,
+          );
           expectEq(await p.locator('main .dchart--none').count(), 0, `${tag} 空の枠なし`);
           if (w < 600) {
             // 縦: 1 画面目（スクロールの前）に当時の足の見出しの行が下のタブより上
@@ -2014,6 +2019,32 @@ export async function flows(kit) {
             throw new Error(`${tag} 段がチャートの並びより上（${below}）`);
           // スクショの無い取引はチャートの並びが 1 行「スクショなし」（依頼の段を 1 画面目へ寄せる。#404 のデザインレビュー 2）
           expectEq(await p.locator('main .dcharts--none').count(), 1, `${tag} スクショなしの 1 行`);
+          // #417 R6（AC-8 6-1）: スクショなしの行の操作は「＋ スクショ」（読み上げ「スクショを追加」・行き先はチャートの部分）で、
+          // 「スクショなし」と同じ行
+          const add = await p.evaluate(() => {
+            const a = document.querySelector('main .dcharts__nonerow a');
+            const t = document.querySelector('main .dcharts__nonetext')?.getBoundingClientRect();
+            if (!a || !t) return null;
+            const r = a.getBoundingClientRect();
+            return {
+              name: a.getAttribute('aria-label'),
+              href: a.getAttribute('href'),
+              text: (a.textContent ?? '').trim(),
+              icon: a.querySelectorAll('svg.icon').length,
+              oneLine: r.top < t.bottom && t.top < r.bottom,
+            };
+          });
+          expectEq(
+            JSON.stringify(add),
+            JSON.stringify({
+              name: 'スクショを追加',
+              href: '/trades/tx-req/edit?part=charts',
+              text: 'スクショ',
+              icon: 1,
+              oneLine: true,
+            }),
+            `${tag} ＋ スクショ`,
+          );
           const top = await p.evaluate(() =>
             Math.round(document.querySelector('#detail-bars-request').getBoundingClientRect().top),
           );

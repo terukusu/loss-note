@@ -365,13 +365,16 @@ describe('デザインレビューの直し（#387）', () => {
     expect(all([entry as El], hasClass('bars__tagleader'))).toHaveLength(1);
   });
 
-  it('スクショが 1 枚も無い当時の足の取引: チャートの並びは 1 行「スクショなし」と ［編集］（空の 2 枠を描かない）', async () => {
+  it('スクショが 1 枚も無い当時の足の取引: チャートの並びは 1 行「スクショなし」と ［＋ スクショ］（空の 2 枠を描かない。#417 R6）', async () => {
     const { c, bc } = await open(V1);
     const tree = view(c, bc);
     const row = all(tree, hasClass('dcharts__nonerow'))[0] as El;
     expect(text(row)).toContain('スクショなし');
     expect(all(tree, hasClass('dchart--none'))).toEqual([]);
-    expect(all([row], (e) => e.type === 'a')).toHaveLength(1);
+    const links = all([row], (e) => e.type === 'a');
+    expect(links.map((a) => [text(a), a.props['aria-label'], a.props.href])).toEqual([
+      ['スクショ', 'スクショを追加', '/trades/v1/edit?part=charts'],
+    ]);
   });
 
   it('スクショがある取引は今のまま 2 枠（当時の足があっても）', async () => {
@@ -383,6 +386,11 @@ describe('デザインレビューの直し（#387）', () => {
     const tree = view(c, bc);
     expect(all(tree, hasClass('dcharts__nonerow'))).toEqual([]);
     expect(all(tree, hasClass('dchart'))).toHaveLength(2);
+    // #417 R6 6-2（AC-8）: チャートの並びの後ろの ［編集］ のまま（見える文字「編集」・読み上げ「チャートを編集」）
+    const edit = all(tree, hasClass('dcharts__edit'))[0] as El;
+    expect(
+      all([edit], (e) => e.type === 'a').map((a) => [text(a), a.props['aria-label'], a.props.href]),
+    ).toEqual([['編集', 'チャートを編集', '/trades/v1/edit?part=charts']]);
   });
 });
 

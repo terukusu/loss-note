@@ -303,6 +303,16 @@ export const DETAIL_PART_EDIT = {
   charts: { part: 'charts', label: 'チャートを編集' },
 } as const satisfies Readonly<Record<string, { readonly part: EditPart; readonly label: string }>>;
 
+/**
+ * 詳細のチャートの並びを 1 行「スクショなし」に縮めた行の操作（#417 の R6）: 行き先・重さ・書きかけの点は部分の ［編集］ と同じで、
+ * 見える中身は ＋ のアイコンと「スクショ」（［＋ 足］ と同じ形）、読み上げは「スクショを追加」。スクショを足す道だと文字から分かる
+ */
+export const DETAIL_CHARTS_ADD = {
+  part: 'charts',
+  label: 'スクショを追加',
+  text: 'スクショ',
+} as const satisfies { readonly part: EditPart; readonly label: string; readonly text: string };
+
 /** 部分の ［編集］ の読み上げの名前（書きかけがあれば、上の帯の ［編集］ の点と同じ文を足す。#75） */
 export function partEditLabel(label: string, draft: boolean): string {
   return draft ? `${label}（${DRAFT_DOT_TEXT}）` : label;

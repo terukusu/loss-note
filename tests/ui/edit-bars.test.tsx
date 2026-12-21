@@ -19,6 +19,7 @@ import {
   parseBarsSummary,
 } from '../../ui/src/lib/bars-chart';
 import { type BarsController, createBarsController } from '../../ui/src/lib/bars-controller';
+import { CHART_READ_NOTICE } from '../../ui/src/lib/chart-read';
 import { createEditController, type EditController } from '../../ui/src/lib/edit-controller';
 import { createRequest } from '../../ui/src/lib/request';
 import { notFoundState } from '../../ui/src/pages/TradeDetail';
@@ -189,6 +190,8 @@ describe('AC-5 表示の条件と置き場（E1・E3・E4・E5）', () => {
     expect(byId(tree, IDS.section)).toBeUndefined();
     expect(byId(tree, LC_INPUT_ID)).toBeDefined();
     expect(barsCalls(fake)).toEqual([]);
+    // #417 R7 7-2（AC-9）: 編集の画面の 2 枠の下の送信の注記も同じ文
+    expect(all(tree, hasClass('rcharts__notice')).map(text)).toEqual([CHART_READ_NOTICE]);
   });
 
   it.each([

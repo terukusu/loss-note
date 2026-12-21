@@ -35,6 +35,7 @@ import {
   parseBarsSummary,
 } from '../../ui/src/lib/bars-chart';
 import { type BarsController, createBarsController } from '../../ui/src/lib/bars-controller';
+import { CHART_READ_NOTICE } from '../../ui/src/lib/chart-read';
 import { createEditController, type EditController } from '../../ui/src/lib/edit-controller';
 import { createRecordController } from '../../ui/src/lib/record-controller';
 import { miniChartId } from '../../ui/src/lib/record-screen';
@@ -377,6 +378,20 @@ describe('AC-2 見出し（D1）', () => {
     expect(orderOf(view(a.c, a.bc))).toEqual(['shots', 'bars', 'lc']);
     const b = await open(optionPending('m2'));
     expect(orderOf(view(b.c, b.bc))).toEqual(['bars', 'lc', 'shots']);
+  });
+
+  it('#417 R7 7-1（AC-9）: 2 枠の下の送信の注記は「チャートの画像は AI の提供元（Anthropic）に送ります。」で、その下に当時の足（送らない）', async () => {
+    expect(CHART_READ_NOTICE).toBe('チャートの画像は AI の提供元（Anthropic）に送ります。');
+    const { c, bc } = await open(D1);
+    const tree = view(c, bc);
+    const seen = all(
+      tree,
+      (e) => cls(e).includes('rcharts__notice') || e.props.id === BARS_SECTION_ID,
+    );
+    expect(seen.map((e) => (e.props.id === BARS_SECTION_ID ? 'bars' : text(e)))).toEqual([
+      CHART_READ_NOTICE,
+      'bars',
+    ]);
   });
 });
 

@@ -63,6 +63,7 @@ import {
   commentHref,
   DELETE_LABEL,
   DELETE_NOTE,
+  DETAIL_CHARTS_ADD,
   DETAIL_PART_EDIT,
   DETAIL_SHEET_ID,
   type DetailSheet,
@@ -779,18 +780,23 @@ function DetailWhy(p: TradeDetailViewProps) {
  */
 function PartEdit(p: {
   readonly id: string;
-  readonly edit: (typeof DETAIL_PART_EDIT)[keyof typeof DETAIL_PART_EDIT];
+  readonly edit:
+    | (typeof DETAIL_PART_EDIT)[keyof typeof DETAIL_PART_EDIT]
+    | typeof DETAIL_CHARTS_ADD;
   readonly draft: boolean;
 }) {
+  // 「スクショなし」の行だけ見える中身が ＋ のアイコンと「スクショ」（#417 の R6）。ほかは「編集」
+  const add = 'text' in p.edit;
   return (
     <Button
       href={editPartHref(p.id, p.edit.part)}
       variant="secondary"
       size="sm"
       label={partEditLabel(p.edit.label, p.draft)}
+      {...(add ? { icon: 'plus' as const } : {})}
       {...(p.draft ? { dot: DRAFT_DOT_TEXT } : {})}
     >
-      編集
+      {add ? p.edit.text : '編集'}
     </Button>
   );
 }
@@ -820,6 +826,10 @@ function ChartsView(p: TradeDetailViewProps) {
   const edit = editable ? (
     <PartEdit id={state.trade.id} edit={DETAIL_PART_EDIT.charts} draft={p.editDraft === true} />
   ) : null;
+  // 縮めた行の操作はスクショを足す道と分かる「＋ スクショ」（行き先は同じチャートのカード。#417 の R6）
+  const add = editable ? (
+    <PartEdit id={state.trade.id} edit={DETAIL_CHARTS_ADD} draft={p.editDraft === true} />
+  ) : null;
   // 当時の足を描く取引（と依頼の段を出す取引。#404）でスクショが 1 枚も無ければ、空の 2 枠を 1 行に縮めて当時の足を 1 画面目へ
   // （#387 のデザインレビュー）
   // 依頼の段を出す取引（足の要約が無い。#404 のデザインレビュー 2）も同じ: 当時の足の置き場を 1 画面目へ寄せる
@@ -831,7 +841,7 @@ function ChartsView(p: TradeDetailViewProps) {
         </h2>
         <div class="dcharts__nonerow">
           <p class="dcharts__nonetext">{CHARTS_NONE_TEXT}</p>
-          {edit}
+          {add}
         </div>
       </section>
     );

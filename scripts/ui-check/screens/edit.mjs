@@ -590,15 +590,16 @@ export async function flows(kit) {
       );
       if (hits.some((h) => h < 44)) throw new Error(`当たりの高さ ${hits.join(',')}`);
       expectEq(await overflowX(p), 0, '詳細の 360px の横スクロール');
+      // x-e1 はスクショ 0 枚・依頼の段あり = チャートの並びは 1 行「スクショなし」で、操作は「＋ スクショ」（#417 R6）
       expectEq(
-        await p.locator('main a[aria-label="チャートを編集"]').count(),
+        await p.locator('main .dcharts__nonerow a[aria-label="スクショを追加"]').count(),
         1,
-        'チャートの ［編集］ の読み上げ',
+        'スクショなしの行の ［＋ スクショ］ の読み上げ',
       );
       // [名前, 部分, 見出しの id, 見出しの文字]。名前が null は URL を直接開く（実行は答えの札の ［編集］ の行き先の計画の次のカード）
       const want = [
         ['計画と実行を編集', 'plan', 'edit-plan-title', '計画（入る前に決めたこと）'],
-        ['チャートを編集', 'charts', 'edit-mini-charts-title', 'チャート'],
+        ['スクショを追加', 'charts', 'edit-mini-charts-title', 'チャートのスクショ'],
         [null, 'action', 'edit-action-title', '実行（決済までの行動）'],
       ];
       const seen = [];

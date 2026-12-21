@@ -1074,8 +1074,8 @@ a.chip.chip--selected:active,
   font-size: calc(var(--fs-num-title) * 0.5);
 }
 
-/* 静かな形の R（危ない勝ち。主役の数字の段に出さない = 本文より小さく・普通の太さ。色は .num に宣言せず、置き場の
-   .verdict__stat--quiet が 2 番目の文字の色にする。#227・C59） */
+/* 静かな形の R（危ない勝ちと判定が出る前。主役の数字の段に出さない = 本文より小さく・普通の太さ。色は .num に宣言せず、置き場の
+   .verdict__stat--quiet が 2 番目の文字の色にする。#227・C59、#416・C124） */
 .num--quiet {
   font-size: var(--fs-sm);
   font-weight: var(--fw-regular);
@@ -1676,6 +1676,11 @@ a.chip.chip--selected:active,
 .verdict__caption {
   font-size: var(--fs-sm);
   color: var(--ink-2);
+}
+
+/* 案内の行の最後の 2〜3 文字だけが次の行に落ちない（#416 のデザインレビュー 3） */
+.verdict__hint {
+  text-wrap: pretty;
 }
 
 /* 値が出ない場所の「—」（理由は注記に 1 回だけ） */

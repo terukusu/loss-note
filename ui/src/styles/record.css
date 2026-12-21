@@ -1282,6 +1282,16 @@
   padding: var(--sp-1);
 }
 
+/* 広い形の右の列の判定のカードは低い下限を持つ: 判定の前（案内と静かな数だけ）から判定の後（物差し・理由）へ移るときの
+   ［記録する］ / ［保存］ の跳びを小さくする（#416 のデザインレビュー 2。判定の後のカードはこれより高いので変わらない。横の形は
+   窓が低く列の中でスクロールするので付けない） */
+:root[data-form="wide"]
+  :is(.record--review, .record--edit, .record--answer)
+  .record__aside
+  > .verdict {
+  min-height: 15rem;
+}
+
 /* 判定のカードが右に見えているので、縦の形の判定の 1 行（押すとシート）は置かない。状態の 1 行は右の列が持つ */
 :root:is([data-form="landscape"], [data-form="wide"])
   :is(.record--review, .record--edit, .record--answer)

@@ -713,3 +713,67 @@ describe('#378 エントリーが 2 つ以上の振り返り待ち（AC-7 の自
     expect(text(tree)).toContain('イン 100 / 102 → 決済 103 · 数量 200');
   });
 });
+
+describe('#416 判定が出る前の R は静かな形（設計書 C124）', () => {
+  // L・イン 100.00・決済 101.48・LC 99.80 → R = (101.48 − 100.00) ÷ (100.00 − 99.80) = +7.4R（架空）
+  const P_416 = pendingOf(
+    stored(
+      'p416',
+      { statementPnlYen: undefined, entries: [{ price: 100, quantity: 1 }], exit: exit(101.48) },
+      { snapshot: SNAP_JPY },
+    ),
+  );
+  const hasCls = (c: string) => (e: El) =>
+    String(e.props.class ?? '')
+      .split(/\s+/)
+      .includes(c);
+  const TIERS = ['display', 'hero', 'title', 'row'];
+  const tierR = (t: Node[]) =>
+    all(t, (e) => TIERS.some((x) => hasCls(`num--${x}`)(e) || hasCls(`numu--${x}`)(e))).filter(
+      (e) => text(e).endsWith('R'),
+    );
+  const verdictOf = (t: Node[]) => all(t, hasCls('verdict'));
+  const hintFirst = (t: Node[]) => {
+    const order = all(t, () => true);
+    const h = order.findIndex(hasCls('verdict__hint'));
+    const s = order.findIndex(hasCls('verdict__stats'));
+    return h >= 0 && s >= 0 && h < s;
+  };
+
+  it.each([
+    ['縦（判定のシート）', false],
+    ['横・広い（右の列）', true],
+  ] as const)(
+    'AC-1・AC-4（例 #1・#2）: %s: R「+7.4R」は静かな形・段の R 0 個・案内が数の段より前',
+    async (_n, twoCol) => {
+      const { c } = await open(P_416);
+      c.update({ type: 'set', field: 'lc', value: '99.80' });
+      const s = c.getState();
+      expect(s.preview?.judgment).toBeUndefined();
+      const v = verdictOf(view(s, { twoCol }));
+      expect(v).toHaveLength(1);
+      expect(tierR(v)).toEqual([]);
+      expect(all(v, hasCls('num--quiet')).map(text)).toEqual(['+7.4R']);
+      expect(hintFirst(v)).toBe(true);
+    },
+  );
+
+  it('AC-4（例 #7）: LC 100.50（L のイン より上 = 誤り）: R は「—」・誤りの案内が数の段より前', async () => {
+    const { c } = await open(P_416);
+    c.update({ type: 'set', field: 'lc', value: '100.50' });
+    const v = verdictOf(view(c.getState()));
+    expect(all(v, hasCls('num--quiet'))).toEqual([]);
+    expect(text(all(v, hasCls('verdict__none')))).toContain('—');
+    expect(hintFirst(v)).toBe(true);
+  });
+
+  it('AC-5（例 #5）: 2 つのタップに答えて判定が出たら、R は hero の段の「+7.4R」1 個', async () => {
+    const { c } = await open(P_416);
+    c.update({ type: 'fill', values: { lc: '99.80', lcMove: 'none', timeframeChange: 'none' } });
+    const s = c.getState();
+    expect(s.preview?.judgment).toBeDefined();
+    const v = verdictOf(view(s));
+    expect(all(v, hasCls('numu--hero')).map(text)).toEqual(['+7.4R']);
+    expect(all(v, hasCls('num--quiet'))).toEqual([]);
+  });
+});

@@ -3761,3 +3761,39 @@ describe('#364 1 段目の ［約定の履歴から取り込む］', () => {
     expect(text(tree)).toContain('溜めた取引は');
   });
 });
+
+describe('#416 判定が出る前の R は静かな形（設計書 C124）', () => {
+  // 例 #3: 明細から L・イン 100.00・決済 101.48、LC 99.80、2 つのタップは未回答 → R = 1.48 ÷ 0.20 = +7.4R（架空）
+  const D416 = draft({ side: 'L', entryPrice: '100.00', exitPrice: '101.48', lc: '99.80' });
+  const TIERS = ['display', 'hero', 'title', 'row'];
+  const tierR = (t: Node[]) =>
+    all(t, (e) => TIERS.some((x) => hasClass(`num--${x}`)(e) || hasClass(`numu--${x}`)(e))).filter(
+      (e) => text(e).endsWith('R'),
+    );
+
+  it.each([
+    ['縦', false],
+    ['横・広い', true],
+  ] as const)(
+    'AC-2（例 #3）: %s: 判定の枠の R は「+7.4R」の静かな形・段の R は 0 個',
+    (_n, twoCol) => {
+      const state = stateFor(D416, NO_CAPITAL, { stage: 'review' });
+      expect(state.read.preview.judgment).toBeUndefined();
+      const v = all(view(state, { twoCol }), hasClass('verdict'));
+      expect(v).toHaveLength(1);
+      expect(tierR(v)).toEqual([]);
+      expect(all(v, hasClass('num--quiet')).map(text)).toEqual(['+7.4R']);
+    },
+  );
+
+  it('デザインレビュー 1: 2 列で判定の前は、右の列の状態の 1 行を読み上げだけにする（カードの案内と 2 回見せない）。押した後は見せる', () => {
+    const state = stateFor(D416, NO_CAPITAL, { stage: 'review' });
+    const status = (attempted: boolean) =>
+      all(view(state, { twoCol: true, attempted }), hasClass('record__asidestatus'))[0] as El;
+    const before = status(false);
+    expect(hasClass('sr-only')(before)).toBe(true);
+    expect(text(before)).toContain('未入力');
+    expect(before.props['aria-live']).toBe('polite');
+    expect(hasClass('sr-only')(status(true))).toBe(false);
+  });
+});

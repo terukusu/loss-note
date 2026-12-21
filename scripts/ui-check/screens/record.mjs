@@ -314,13 +314,19 @@ export async function flows(kit) {
     try {
       await openRecord(p, base);
       await fillRecord(p, EX_E1, false);
-      // タップの前でも R は出る（下の帯の判定の 1 行は判定が出るまで状態の文。判定のシートの中の R を見る。#130）
+      // タップの前でも R は出る（下の帯の判定の 1 行は判定が出るまで状態の文。判定のシートの中の R を見る。#130）。判定が出る前の R は
+      // 数字の段 hero に入れず静かな形（#416・C124）
       await openVerdict(p);
-      await p.locator('.verdict .numu--hero', { hasText: '−1.6R' }).waitFor({ timeout: 5000 });
+      await p
+        .locator('.verdict .verdict__stat--quiet .num--quiet', { hasText: '−1.6R' })
+        .waitFor({ timeout: 5000 });
+      expectEq(await p.locator('.verdict .numu--hero').count(), 0, 'タップの前は R の hero なし');
       await closeSheets(p);
       await fillRecord(p, EX_E1);
       await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
       await openVerdict(p);
+      // 判定が出たら R は hero に戻る（#416 R3）
+      await p.locator('.verdict .numu--hero', { hasText: '−1.6R' }).waitFor({ timeout: 5000 });
       const reasons = await p.locator('.reasons__item').allInnerTexts();
       if (!reasons.includes('LC を広げた（99.5 → 99.2）'))
         throw new Error(`理由 ${reasons.join(' / ')}`);

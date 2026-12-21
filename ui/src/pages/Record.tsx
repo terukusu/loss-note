@@ -1787,6 +1787,13 @@ function RecordForm(p: RecordViewProps) {
               }
               status={bandStatus}
               judged={line.kind === 'judged'}
+              hintInCard={
+                line.kind === 'status' &&
+                verdictProps.pending &&
+                reason !== null &&
+                tzNeed !== 'choose' &&
+                p.attempted !== true
+              }
             />
           ) : null}
           <SaveError {...p} />

@@ -1133,6 +1133,12 @@ function AnswerForm(p: TradeAnswerViewProps) {
             verdict={verdict(ASIDE_VERDICT_TITLE_ID, `${ASIDE_VERDICT_TITLE_ID}-hint`)}
             status={status}
             judged={line.kind === 'judged'}
+            hintInCard={
+              line.kind === 'status' &&
+              state.preview.judgment === undefined &&
+              reasonHint !== null &&
+              p.attempted !== true
+            }
           />
         ) : null}
         {state.error ? (

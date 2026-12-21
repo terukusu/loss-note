@@ -956,7 +956,8 @@ export async function flows(kit) {
   // エントリーより前の足を押すと LC の欄にその安値・選んだ足の安値と LC の破線の高さが 1px 以内・› で隣の足の安値・
   // 押す前・押した後・› の後で LC の欄の位置（当時の足の section の上端から）の差が 1px 以下（AC-7）・見出しの行に記号と出どころが
   // 残る（AC-8）・広い形はマウスで足を指しても見出しの行の高さの差 1px 以下で、読み出しは図の枠の中（AC-9）・広い形は高さ 280・
-  // 入れ物を右端まで動かすと最後の足が見える・足の入口へ書かない・物差しの帯は 2 つのタップの前は無く、答えると計画の帯（#415 R5）。
+  // 入れ物を右端まで動かすと最後の足が見える・足の入口へ書かない・物差しの帯は 2 つのタップの前は無く、答えると計画の帯（#415 R5）・
+  // 押した後（判定の前）の横・広いの右の列の判定の枠の R は本文以下の大きさ・2 番目の文字の色・hero の段なし（#416 の AC-6・C124）。
   // 360×800・844×390・1440×900 × ダーク / ライト。
   // --shots は answer-bars（開いた所）・answer-bars-picked（押した後）・answer-bars-end（右端）
   await check('T-A11', async () => {
@@ -1116,6 +1117,51 @@ export async function flows(kit) {
           }, k);
           if (!(gap <= 1)) throw new Error(`${tag}: 選んだ足の安値と LC の破線が ${gap}px ずれる`);
           await sameLayout('押した後');
+          // 判定が出る前の R（#416 の AC-6・C124）: 2 つのタップの前は判定が出ないので、横・広いの右の列の判定の枠の R は
+          // 本文以下の大きさ・2 番目の文字の色で、数字の段 hero を使わない（縦は判定のシートの中で見えないので測らない）
+          if (w >= 600) {
+            const rq = await p.evaluate(() => {
+              const v = document.querySelector('.record__aside .verdict');
+              if (!v) return null;
+              const probe = document.createElement('span');
+              probe.style.color = getComputedStyle(document.documentElement)
+                .getPropertyValue('--ink-2')
+                .trim();
+              document.body.append(probe);
+              const ink2 = getComputedStyle(probe).color;
+              probe.remove();
+              const body = Number.parseFloat(
+                getComputedStyle(document.documentElement).getPropertyValue('--fs-sm'),
+              );
+              // R の段（dt「R」の行）の中の静かな数（ほかの数の静かな形と取り違えない）
+              const rStat = [...v.querySelectorAll('.verdict__stats .verdict__stat')].find(
+                (e) => e.querySelector('dt')?.textContent.trim() === 'R',
+              );
+              const r = rStat ? rStat.querySelector('.num--quiet') : null;
+              return {
+                hero: v.querySelectorAll('.num--hero, .numu--hero').length,
+                text: r ? r.textContent : null,
+                size: r ? Number.parseFloat(getComputedStyle(r).fontSize) : Number.NaN,
+                color: r ? getComputedStyle(r).color : '',
+                ink2,
+                body,
+              };
+            });
+            if (!rq) throw new Error(`${tag}: 右の列に判定の枠が無い`);
+            expectEq(rq.hero, 0, `${tag} 判定の前の判定の枠に hero の段が無い`);
+            // 期待の R = (決済 − イン) ÷ (イン − LC)（L。LC は押した足の安値）を formatR と同じ規則（0 から遠い側へ 0.1 単位）で
+            const rec = PENDING_WITH_BARS.record;
+            const rv =
+              (rec.exit.price - rec.entries[0].price) / (rec.entries[0].price - bars[k].low);
+            const n = Math.round(Math.abs(rv) * 10 + 1e-9);
+            const wantR = `${rv > 0 ? '+' : rv < 0 ? '−' : '±'}${Math.floor(n / 10)}.${n % 10}R`;
+            expectEq(rq.text, wantR, `${tag} 判定の前の R は R の段の静かな形`);
+            if (!(rq.size <= rq.body))
+              throw new Error(
+                `${tag}: 判定の前の R が ${rq.size}px（本文 ${rq.body}px より大きい）`,
+              );
+            expectEq(rq.color, rq.ink2, `${tag} 判定の前の R は 2 番目の文字の色`);
+          }
           await lookOf(p, seen)(`${tag} 押した後`, w);
           await shotOf(p)('answer-bars-picked', w, h, theme);
           // › で隣の足の安値（当たり 44px）

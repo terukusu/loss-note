@@ -5,7 +5,9 @@
 1 トランザクションで書く。取引に合う範囲（``bars.range_issues``）は保存済みのエントリーでトランザクションの
 中で見る。書くのは足の文書と、取引の文書の ``bars``・``updatedAt`` だけ（record・snapshot・charts・
 schemaVersion・心理のタグ・Good / More・逆参照は変えない）。足の依頼の印（``bars_request``。#404）は同じ書き込みで外す
-（付いたので依頼は済み）。切り戻し（``remove``）は印を戻さない。
+（付いたので依頼は済み）。切り戻し（``remove``）は既定では印を戻さない（道具の detach だけが ``restore`` で
+付ける前の依頼の印を戻す。#404 の PR-C）。付けられなかった依頼に理由を書くのは ``fail_request``（道具だけ。
+#404 の PR-C・C122）。
 
 例外: ``bars.TooLarge``（保存の形が大きすぎる）・``store.InvalidRecord``（範囲の外・エントリーの時刻なし）・
 ``store.UnknownSchemaVersion``（知らない版の取引）・``store.StoreUnavailable``。取引が無ければ None。
@@ -14,7 +16,7 @@ schemaVersion・心理のタグ・Good / More・逆参照は変えない）。�
 from collections.abc import Callable
 
 from loss_note_api import bars, bars_request
-from loss_note_api.store import InvalidRecord, Store
+from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
 
 
 def next_updated_at(now: int, prev: int | None) -> int:
@@ -52,10 +54,12 @@ def put(store: Store, uid: str, trade_id: str, value: dict, clock: Callable[[], 
     return store.put_bars(uid, trade_id, bars_doc, mutate)
 
 
-def remove(store: Store, uid: str, trade_id: str, expected: dict, clock: Callable[[], int]) -> str:
+def remove(store: Store, uid: str, trade_id: str, expected: dict, clock: Callable[[], int],
+           restore: dict | None = None) -> str:  # fmt: skip
     """管理用の道具の切り戻し（#366）: 取引の要約が expected と同じときだけ、足の文書を消し要約の鍵を外す。
     戻り値 ``"removed"`` / ``"changed"``（要約が違う = 触らない）/ ``"missing"``（取引が無い）。
-    API の入口は無い（ADR-0034）"""
+    restore（#404 の PR-C）: 付ける前にあった依頼の印（``{requestedAt}``）。外すときに取引に印が無ければ同じ
+    トランザクションで戻す（既定 None = 今と同じ。理由は戻さない）。API の入口は無い（ADR-0034）"""
     state = {"result": "removed"}
 
     def mutate(doc: dict) -> dict | None:
@@ -63,9 +67,32 @@ def remove(store: Store, uid: str, trade_id: str, expected: dict, clock: Callabl
             state["result"] = "changed"
             return None
         new = {k: v for k, v in doc.items() if k != bars.KEY}
+        if restore is not None and bars_request.KEY not in new:
+            new[bars_request.KEY] = {"requestedAt": restore["requestedAt"]}
         new["updatedAt"] = next_updated_at(clock(), doc.get("updatedAt"))
         return new
 
     if store.remove_bars(uid, trade_id, mutate) is None:
         return "missing"
     return state["result"]
+
+
+def fail_request(store: Store, uid: str, trade_id: str, read_request: dict, reason: str,
+                 clock: Callable[[], int]) -> str:  # fmt: skip
+    """管理用の道具（#404 の PR-C・C122）: 依頼の取引に付けられなかった理由を印に書く。
+    トランザクションの中で「要約が無く、印が読んだ値（read_request）と同じ」ときだけ書く（本人の取り消し・出し直し・
+    別の回の書き込みを上書きしない）。書くのは印と ``updatedAt`` だけ。
+    戻り値 ``"marked"`` / ``"changed"``（前提が外れた・知らない版 = 書かない）/ ``"missing"``（取引が無い）。
+    ``StoreUnavailable`` などは投げる"""
+    def mutate(doc: dict) -> dict:
+        if doc.get(bars.KEY) or doc.get(bars_request.KEY) != read_request:
+            raise NotTarget("changedSinceRead")
+        now = clock()
+        return {**doc, bars_request.KEY: bars_request.failure_of(read_request, reason, now),
+                "updatedAt": next_updated_at(now, doc.get("updatedAt"))}  # fmt: skip
+
+    try:
+        docs = store.set_emotion_tags(uid, [trade_id], mutate)
+    except (NotTarget, UnknownSchemaVersion):
+        return "changed"
+    return "missing" if docs is None else "marked"

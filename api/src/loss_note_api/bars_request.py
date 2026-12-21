@@ -10,6 +10,9 @@
 - 取り消す: ``DELETE /api/trades/{id}/bars-request``。印が無ければ何も変えない
 - 消え方: 足を付ける書き込み（``bars_write.put`` = 足の入口と管理用の道具）が同じトランザクションで ``without`` を通す。
   取引の DELETE は文書ごと消える。ほかの書き込み（取引の PUT・チャート・心理のタグ・Good / More・両建て）は保つ
+- 理由を書く（#404 の PR-C・C122）: 管理用の道具が依頼の取引に足を付けられなかったとき、``bars_write.fail_request`` が
+  ``failure_of`` の印に置き換える（依頼した時刻は保つ）。印の種類は ``kind_of``（理由なし ``open`` /
+  理由あり ``failed``）
 """
 
 from loss_note_api import bars
@@ -36,6 +39,23 @@ def issue_of(doc: dict) -> str | None:
 def request_of(now: int) -> dict:
     """出した・出し直した印（理由なし）"""
     return {"requestedAt": now}
+
+
+def kind_of(doc: dict) -> str | None:
+    """印の種類: 印が dict でなければ None（無い・形が崩れた = 印なしとみなす）、``failure`` が dict なら ``"failed"``、
+    ほかは ``"open"``（入力を書き換えない）"""
+    req = doc.get(KEY)
+    if not isinstance(req, dict):
+        return None
+    return "failed" if isinstance(req.get("failure"), dict) else "open"
+
+
+def failure_of(req: dict, reason: str, now: int) -> dict:
+    """付けられなかった理由を持つ印（依頼した時刻は前の値のまま。``updatedAt`` は書き込みの側が足す）。
+    reason は ``FAILURE_REASONS`` のどれか（外れたら ValueError。理由の印に決まった語のほかを書かない）"""
+    if reason not in FAILURE_REASONS:
+        raise ValueError(reason)
+    return {"requestedAt": req["requestedAt"], "failure": {"reason": reason, "at": now}}
 
 
 def without(doc: dict) -> dict:

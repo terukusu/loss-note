@@ -1,8 +1,8 @@
-// 答えの画面の足の依頼（#404・設計書 C121 の AC-5 の E3・E4・E5）: 答えの controller（編集の controller の answer の形）で振り返り待ちを
+// 答えの画面の足の依頼（#404・設計書 C121 の AC-5 の E3・E4・E5。#417 の C125 = 置き場・［時刻を入れる］・時刻の段の 1 行）: 答えの controller（編集の controller の answer の形）で振り返り待ちを
 // 開き、画面の hook の層（useBarsRequest）と同じ純関数と依頼の controller を通して、hook を持たない TradeAnswerView を要素の木に
 // 展開して見る。日付だけの取引は共有の合成の fixture `tests/fixtures/records/date-only.json`（値は架空）
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   InstrumentRecord,
   PendingTradeRecord,
@@ -10,18 +10,24 @@ import type {
   TradeSnapshot,
 } from '../../core/record';
 import type { BarsRequestViewProps } from '../../ui/src/components/BarsRequest';
+import { focusFixField } from '../../ui/src/components/RecordParts';
 import {
   answerBarsRequestState,
+  BARS_REQUEST_SEP,
   BARS_REQUEST_TEXT,
   barsRequestIds,
+  failureFixOf,
+  TIMES_SAVED_TEXT,
 } from '../../ui/src/lib/bars-request';
 import {
   type BarsRequestController,
   createBarsRequestController,
 } from '../../ui/src/lib/bars-request-controller';
+import { clocksOf, entryClockTyped, firstDayEntryIndex } from '../../ui/src/lib/date-only-view';
 import { createEditController, type EditController } from '../../ui/src/lib/edit-controller';
 import type { Draft, DraftAction } from '../../ui/src/lib/record-form';
 import { createRequest } from '../../ui/src/lib/request';
+import { ENTRY_CLOCK_ID } from '../../ui/src/lib/submit-check';
 import {
   ANSWER_TIMES_ID,
   type AnswerFlow,
@@ -123,15 +129,28 @@ function requestProps(
   rc: BarsRequestController,
 ): Omit<BarsRequestViewProps, 'disabled'> | undefined {
   const t = c.getState().trade;
-  const state = answerBarsRequestState(t);
+  const st = c.getState();
+  // 画面の hook の層と同じ: 時・分を入れて保存する前（#417 のデザインレビュー 1）
+  const typed =
+    st.dayFields !== undefined &&
+    st.savedClocks !== undefined &&
+    entryClockTyped(st.dayFields, clocksOf(st.draft), st.savedClocks);
+  const state = answerBarsRequestState(t, typed);
   if (state === null || t === null) return undefined;
   const ctl = rc.getState();
   const mine = ctl.tradeId === t.id;
+  // 画面の hook の層と同じ: 最初の日付だけのエントリーの時・分の欄へ（#417 R3）
+  const dayEntry = firstDayEntryIndex(c.getState().dayFields);
   return {
     prefix: 'answer',
     state,
     busy: ctl.busy,
     error: mine ? ctl.error : null,
+    ...(dayEntry === null ? {} : { onEnterTime: () => focusFixField(ENTRY_CLOCK_ID(dayEntry)) }),
+    fix: failureFixOf(
+      state,
+      dayEntry === null ? {} : { onTime: () => focusFixField(ENTRY_CLOCK_ID(dayEntry)) },
+    ),
     onPress: (op) => void rc.send(t.id, op),
   };
 }
@@ -163,24 +182,44 @@ function view(
 
 const action = (tree: Node[]) => byId(tree, IDS.action) as El | undefined;
 const line = (tree: Node[]) => text(byId(tree, IDS.line) as El);
+/** 依頼中の状態の行（頭の札 + 文。#417 R2） */
+const REQUESTED_LINE = `${BARS_REQUEST_TEXT.requestedBadge}${BARS_REQUEST_SEP}${BARS_REQUEST_TEXT.requested}`;
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const reqCalls = (fake: { calls: readonly { path: string; method: string }[] }) =>
   fake.calls.filter((x) => x.path.endsWith('/bars-request')).map((x) => x.method);
 
+const timesNote = (tree: Node[]) => text(all(tree, hasClass('record__timesnote'))[0] as El);
+
 describe('E3・E4 日付だけの取引', () => {
-  it('E3: 文「エントリーの時刻を入れるとチャートを作れます」だけ・段の中にボタン 0 個', async () => {
+  it('E3・2-6: 文「エントリーの時刻を入れるとチャートを作れます」と、見出しの行の右端に ［時刻を入れる］（ボタン 1 個）', async () => {
     const { c, rc } = await open(DAY);
     const tree = view(c, rc);
     const sec = byId(tree, IDS.section) as El;
     expect(sec).toBeDefined();
     expect(line(tree)).toBe('エントリーの時刻を入れるとチャートを作れます');
-    expect(all([sec], (e) => e.type === 'button' && e.props.class !== 'info')).toEqual([]);
+    const buttons = all([sec], (e) => e.type === 'button' && e.props.class !== 'info');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]?.props.id).toBe(IDS.action);
+    expect(buttons[0]?.props.type).toBe('button');
+    expect(text(buttons[0] as El)).toBe('時刻を入れる');
+    // 見出しの行の中（題の後ろ）
+    const head = all([sec], hasClass('bars__reqhead'))[0] as El;
+    expect(byId([head], IDS.action)).toBeDefined();
+    expect(byId([head], IDS.title)).toBeDefined();
   });
 
-  it('時・分を入れただけ（保存していない）では出せないのまま', async () => {
+  it('時・分を入れただけ（保存していない）では出せない（チャートは作れない）が、文は「時刻を保存すると」・操作なし（#417 のデザインレビュー 1）', async () => {
     const { c, rc } = await open(DAY);
     c.update(set('entryClocks', ['10:15']));
-    expect(line(view(c, rc))).toBe('エントリーの時刻を入れるとチャートを作れます');
+    const tree = view(c, rc);
+    expect(line(tree)).toBe('時刻を保存するとチャートを作れます');
+    expect(action(tree)).toBeUndefined();
+    // 決済だけ・空に戻した → 出せないの文と ［時刻を入れる］
+    c.update(set('entryClocks', ['']));
+    c.update(set('exitClock', '15:00'));
+    const back = view(c, rc);
+    expect(line(back)).toBe('エントリーの時刻を入れるとチャートを作れます');
+    expect(text(action(back) as El)).toBe('時刻を入れる');
   });
 
   it('E4: ［時刻だけ先に保存］ の後は ［チャートを作る］。押すと PUT 1 本 → 依頼中。下書きは残る', async () => {
@@ -194,34 +233,110 @@ describe('E3・E4 日付だけの取引', () => {
     await settle();
     expect(reqCalls(fake)).toEqual(['PUT']);
     tree = view(c, rc);
-    expect(line(tree)).toBe(BARS_REQUEST_TEXT.requested);
+    expect(line(tree)).toBe(REQUESTED_LINE);
     const s = c.getState();
     expect(s.draft.lc).toBe('980');
     expect(s.phase).toBe('editing');
     expect(s.trade?.barsRequest?.requestedAt).toBeTypeOf('number');
   });
+
+  // R4 が決めるのは依頼する前の時点（依頼中になった後は上の段が替わったので今の文 = コードレビュー 2）
+  it('4-1（AC-6・依頼する前）: エントリー 10:15 を ［時刻だけ先に保存］ → 上の依頼の段を指す 1 行・［チャートを作る］', async () => {
+    const { c, rc } = await open(DAY);
+    expect(timesNote(view(c, rc))).toBe('');
+    c.update(set('entryClocks', ['10:15']));
+    await c.saveTimes();
+    const tree = view(c, rc);
+    expect(timesNote(tree)).toBe(TIMES_SAVED_TEXT.toRequest);
+    expect(timesNote(tree)).toBe('時刻を保存しました。上の「当時の足」からチャートを作れます');
+    expect(text(action(tree) as El)).toBe('チャートを作る');
+  });
+
+  it('4-2（AC-6）: 決済 15:00 だけを ［時刻だけ先に保存］ → 「時刻を保存しました」・出せないのまま', async () => {
+    const { c, rc } = await open(DAY);
+    c.update(set('exitClock', '15:00'));
+    await c.saveTimes();
+    const tree = view(c, rc);
+    expect(c.getState().timesSaved).toBe(true);
+    expect(timesNote(tree)).toBe('時刻を保存しました');
+    expect(line(tree)).toBe('エントリーの時刻を入れるとチャートを作れます');
+    expect(text(action(tree) as El)).toBe('時刻を入れる');
+  });
+});
+
+describe('［時刻を入れる］（#417 R3・AC-5）', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('3-1: 押すと同じ画面の最初の日付だけのエントリーの時・分の欄へフォーカス・見える所へ・要求 0 本', async () => {
+    const { c, rc, fake } = await open(DAY);
+    const tree = view(c, rc);
+    // 時・分の欄は同じ画面にある
+    expect(byId(tree, ENTRY_CLOCK_ID(0))).toBeDefined();
+    const before = fake.calls.length;
+    const seen: string[] = [];
+    const el = {
+      getAttribute: () => null,
+      scrollIntoView: () => seen.push('scroll'),
+      focus: () => seen.push('focus'),
+    };
+    vi.useFakeTimers();
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => {
+        seen.push(id);
+        return id === ENTRY_CLOCK_ID(0) ? el : null;
+      },
+    });
+    ((action(tree) as El).props.onClick as () => void)();
+    vi.runAllTimers();
+    expect(seen).toEqual(['record-entry-time', 'scroll', 'focus']);
+    // 要求を送らない（URL は画面の hook の層が触らない = nav を呼ばない）
+    expect(fake.calls.length).toBe(before);
+  });
+
+  it('3-2: エントリー [時刻あり, 日付だけ] は出せる = ［チャートを作る］（［時刻を入れる］ は出ない）', async () => {
+    const mixed = storedOf('ab3', {
+      ...FIXTURE.pending,
+      entries: [
+        { price: 1000, quantity: 50, time: Date.UTC(2026, 10, 2, 1, 0) },
+        { day: '2026-11-02', price: 1010, quantity: 50 },
+      ],
+    } as PendingTradeRecord);
+    const { c, rc } = await open(mixed);
+    const tree = view(c, rc);
+    expect(text(action(tree) as El)).toBe('チャートを作る');
+    expect(line(tree)).toBe('');
+  });
 });
 
 describe('置き場・E5', () => {
-  it('時刻のある取引: ［チャートを作る］ が 2 つのタップの後ろ（LC の枠より後）', async () => {
+  // AC-1: 要約 → チャートの 2 枠 → 依頼の段 → LC の枠 → 2 つのタップ（→「時刻」の段）
+  const orderOfParts = (tree: Node[]) =>
+    [
+      ['charts', hasClass('rcharts')],
+      ['request', (e: El) => e.props.id === IDS.section],
+      ['lc', hasClass('record__lc')],
+      ['taps', hasClass('record__taps')],
+      ['times', (e: El) => e.props.id === ANSWER_TIMES_ID],
+    ]
+      .map(([name, pred]) => [name, orderOf(tree, pred as (e: El) => boolean)] as const)
+      .filter(([, i]) => i >= 0)
+      .sort((a, b) => a[1] - b[1])
+      .map(([name]) => name)
+      .join(',');
+
+  it('1-1: 時刻のある取引 → 2 枠の後ろ・LC の枠の前に ［チャートを作る］', async () => {
     const { c, rc } = await open(TIMED);
     const tree = view(c, rc);
     expect(text(action(tree) as El)).toBe('チャートを作る');
-    const isReq = (e: El) => e.props.id === IDS.section;
-    const lc = orderOf(tree, hasClass('record__lc'));
-    const taps = orderOf(tree, hasClass('record__taps'));
-    const req = orderOf(tree, isReq);
-    expect(lc).toBeGreaterThanOrEqual(0);
-    expect(lc < taps && taps < req).toBe(true);
+    expect(orderOfParts(tree)).toBe('charts,request,lc,taps');
   });
 
-  it('日付だけの取引: 依頼の段は「時刻」の段の後ろ', async () => {
+  it('1-2: 日付だけの取引 → 2 枠の後ろ・LC の枠の前（「時刻」の段は最後）', async () => {
     const { c, rc } = await open(DAY);
-    const tree = view(c, rc);
-    const times = orderOf(tree, (e) => e.props.id === ANSWER_TIMES_ID);
-    const req = orderOf(tree, (e) => e.props.id === IDS.section);
-    expect(times).toBeGreaterThanOrEqual(0);
-    expect(times < req).toBe(true);
+    expect(orderOfParts(view(c, rc))).toBe('charts,request,lc,taps,times');
   });
 
   it('E5: 要約のある取引には依頼の段が無い', async () => {

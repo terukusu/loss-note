@@ -6,12 +6,20 @@ import { describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
 import { barsIds } from '../../ui/src/components/BarsChart';
 import { BarsRequestView, type BarsRequestViewProps } from '../../ui/src/components/BarsRequest';
-import { BARS_REQUEST_TEXT, barsRequestIds, barsRequestState } from '../../ui/src/lib/bars-request';
+import {
+  BARS_REQUEST_SEP,
+  BARS_REQUEST_TEXT,
+  barsRequestIds,
+  barsRequestState,
+  failureFixHrefs,
+  failureFixOf,
+} from '../../ui/src/lib/bars-request';
 import {
   type BarsRequestController,
   createBarsRequestController,
 } from '../../ui/src/lib/bars-request-controller';
 import { createEditController } from '../../ui/src/lib/edit-controller';
+import { editBlock } from '../../ui/src/lib/edit-form';
 import { createRequest } from '../../ui/src/lib/request';
 import {
   createTradeDetailController,
@@ -78,6 +86,10 @@ function requestProps(
     state,
     busy: ctl.busy,
     error: mine ? ctl.error : null,
+    // 画面の hook の層と同じ: 付けられなかったの直す場所（#417 のデザインレビュー 2）
+    fix: failureFixOf(state, {
+      hrefs: failureFixHrefs(s.trade, editBlock(s.trade) === null),
+    }),
     onPress: (op) => void rc.send(s.trade.id, op),
   };
 }
@@ -104,6 +116,8 @@ const reqCalls = (fake: { calls: readonly { path: string; method: string }[] }) 
   fake.calls.filter((x) => x.path.endsWith('/bars-request')).map((x) => x.method);
 const action = (tree: Node[]) => byId(tree, IDS.action) as El | undefined;
 const line = (tree: Node[]) => text(byId(tree, IDS.line) as El);
+/** 依頼中の状態の行（頭の札 + 文。#417 R2） */
+const REQUESTED_LINE = `${BARS_REQUEST_TEXT.requestedBadge}${BARS_REQUEST_SEP}${BARS_REQUEST_TEXT.requested}`;
 const press = (tree: Node[]) => ((action(tree) as El).props.onClick as () => void)();
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -122,14 +136,14 @@ describe('E1・E2 出せる → 依頼中 → 取り消す', () => {
     await settle();
     expect(reqCalls(fake)).toEqual(['PUT']);
     tree = view(c, rc);
-    expect(line(tree)).toBe(BARS_REQUEST_TEXT.requested);
+    expect(line(tree)).toBe(REQUESTED_LINE);
     expect(text(action(tree) as El)).toBe(BARS_REQUEST_TEXT.cancel);
     expect(action(tree)?.props['aria-label']).toBe('チャートの依頼を取り消す');
     // 作り直して読み直しても同じ（偽の API の GET は書いた印を返す）
     const c2 = make();
     await c2.load();
     const tree2 = view(c2, rc);
-    expect(line(tree2)).toBe(BARS_REQUEST_TEXT.requested);
+    expect(line(tree2)).toBe(REQUESTED_LINE);
   });
 
   it('E2: ［取り消す］ → DELETE 1 本・［チャートを作る］ に戻る', async () => {
@@ -182,13 +196,16 @@ describe('E5・E7 ほかの状態', () => {
     };
     const { c, rc, fake } = await open(t);
     let tree = view(c, rc);
-    expect(line(tree)).toBe('足の価格が記録と合いませんでした');
+    // 理由と、その下に次にすること（#417 R5）
+    expect(line(tree)).toBe(
+      '足の価格が記録と合いませんでしたイン・決済を確認して、もう一度依頼できます',
+    );
     expect(text(action(tree) as El)).toBe('もう一度依頼する');
     press(tree);
     await settle();
     expect(reqCalls(fake)).toEqual(['PUT']);
     tree = view(c, rc);
-    expect(line(tree)).toBe(BARS_REQUEST_TEXT.requested);
+    expect(line(tree)).toBe(REQUESTED_LINE);
   });
 
   it('日付だけの取引: 文だけ・段の中にボタン 0 個', async () => {
@@ -220,6 +237,69 @@ describe('E5・E7 ほかの状態', () => {
   });
 });
 
+// #417 AC-2: 見出しの行の右端の操作（見える文字・読み上げ）と状態の行（詳細の 2-1〜2-5）
+describe('依頼の段の形（#417 AC-2・詳細）', () => {
+  const head = (tree: Node[]) =>
+    all([byId(tree, IDS.section) as El], hasClass('bars__reqhead'))[0] as El;
+  const render = (state: BarsRequestViewProps['state'], timeHref?: string) =>
+    expand(
+      <BarsRequestView
+        prefix="detail"
+        state={state}
+        busy={null}
+        error={null}
+        {...(timeHref ? { timeHref } : {})}
+        onPress={noop}
+      />,
+    );
+  it.each([
+    ['2-1 出せる', { kind: 'ready' }, undefined, 'チャートを作る', undefined, ''],
+    [
+      '2-2 依頼中',
+      { kind: 'requested' },
+      undefined,
+      '依頼を取り消す',
+      'チャートの依頼を取り消す',
+      '依頼中、付くとここに表示されます',
+    ],
+    [
+      '2-3 付けられなかった',
+      { kind: 'failed', reason: 'priceMismatch' },
+      undefined,
+      'もう一度依頼する',
+      undefined,
+      '足の価格が記録と合いませんでしたイン・決済を確認して、もう一度依頼できます',
+    ],
+    [
+      '2-4 出せない（行き先あり）',
+      { kind: 'noTime' },
+      '/trades/d1/edit',
+      '時刻を入れる',
+      undefined,
+      'エントリーの時刻を入れるとチャートを作れます',
+    ],
+    [
+      '2-5 出せない（行き先なし）',
+      { kind: 'noTime' },
+      undefined,
+      null,
+      undefined,
+      'エントリーの時刻を入れるとチャートを作れます',
+    ],
+  ] as const)('%s', (_n, state, timeHref, label, name, lineText) => {
+    const tree = render(state, timeHref);
+    const a = byId(tree, IDS.action) as El | undefined;
+    if (label === null) expect(a).toBeUndefined();
+    else {
+      // 操作は見出しの行の中（題と同じ行・右端）
+      expect(byId([head(tree)], IDS.action)).toBe(a);
+      expect(text(a as El)).toBe(label);
+      expect(a?.props['aria-label']).toBe(name);
+    }
+    expect(line(tree)).toBe(lineText);
+  });
+});
+
 describe('デザインレビューの直し', () => {
   it('スクショの無い取引はチャートの並びが 1 行「スクショなし」（依頼の段を 1 画面目へ）', async () => {
     const { c, rc } = await open(PLAIN);
@@ -227,22 +307,51 @@ describe('デザインレビューの直し', () => {
     expect(all(tree, hasClass('dcharts--none'))).toHaveLength(1);
   });
 
-  it('依頼中: 破線の札「依頼中」・取り消しは 1 段軽い重さ', async () => {
+  it('依頼中: 破線の札「依頼中」は状態の行の頭（見出しの行に札を置かない。#417 R2）・取り消しは 1 段軽い重さ', async () => {
     const { c, rc } = await open({ ...PLAIN, barsRequest: { requestedAt: at(10, 0) } });
     const tree = view(c, rc);
     const sec = byId(tree, IDS.section) as El;
-    const badge = all([sec], hasClass('badge--pending'))[0] as El;
-    expect(text(badge)).toBe('依頼中');
+    const badges = all([sec], hasClass('badge--pending'));
+    expect(badges).toHaveLength(1);
+    expect(text(badges[0] as El)).toBe('依頼中');
+    const lineEl = byId(tree, IDS.line) as El;
+    expect(all([lineEl], hasClass('badge--pending'))).toHaveLength(1);
+    expect(lineEl.props.role).toBe('status');
+    const head = all([sec], hasClass('bars__reqhead'))[0] as El;
+    expect(all([head], hasClass('badge--pending'))).toEqual([]);
     expect(String(action(tree)?.props.class)).toContain('bars__reqact--quiet');
   });
 
-  it('付けられなかった: 理由は誤りの 1 行の形', async () => {
+  it('付けられなかった（noBars）: 理由は誤りの 1 行の形・次にすることなし（1 行）', async () => {
     const t = {
       ...PLAIN,
       barsRequest: { requestedAt: 1, failure: { reason: 'noBars' as const, at: 2 } },
     };
     const { c, rc } = await open(t);
-    expect(String((byId(view(c, rc), IDS.line) as El).props.class)).toContain('field__error');
+    const lineEl = byId(view(c, rc), IDS.line) as El;
+    const reason = all([lineEl], hasClass('bars__reqreason'));
+    expect(reason).toHaveLength(1);
+    expect(String((reason[0] as El).props.class)).toContain('field__error');
+    expect(text(reason[0] as El)).toBe('その期間の足がありませんでした');
+    expect(all([lineEl], hasClass('bars__reqnext'))).toEqual([]);
+  });
+
+  it('付けられなかった（priceMismatch・#417 AC-7）: 理由（誤りの形）とその下に次にすること（注記の形）の 2 行', async () => {
+    const t = {
+      ...PLAIN,
+      barsRequest: { requestedAt: 1, failure: { reason: 'priceMismatch' as const, at: 2 } },
+    };
+    const { c, rc } = await open(t);
+    const lineEl = byId(view(c, rc), IDS.line) as El;
+    const kids = all(
+      [lineEl],
+      (e) => hasClass('bars__reqreason')(e) || hasClass('bars__reqnext')(e),
+    );
+    expect(kids.map((e) => text(e))).toEqual([
+      '足の価格が記録と合いませんでした',
+      'イン・決済を確認して、もう一度依頼できます',
+    ]);
+    expect(String((kids[1] as El).props.class)).not.toContain('field__error');
   });
 
   it('出せない: 時刻を入れに行く先があれば ［時刻を入れる］（リンク）', () => {
@@ -348,5 +457,41 @@ describe('編集の画面には出さない', () => {
     // 編集の画面の hook の層は依頼の hook を呼ばない
     const src = readFileSync(new URL('../../ui/src/pages/TradeEdit.tsx', import.meta.url), 'utf8');
     expect(src).not.toContain('BarsRequest');
+  });
+});
+
+// #417 のデザインレビュー 2: 付けられなかった理由ごとの直す場所への道（tonal の小さいボタン・見出しの行の外）
+describe('直す場所への道（詳細）', () => {
+  const failedTrade = (
+    reason: 'priceMismatch' | 'currencyMismatch' | 'noBarAtTime' | 'noBars',
+  ) => ({
+    ...PLAIN,
+    barsRequest: { requestedAt: 1, failure: { reason, at: 2 } },
+  });
+  it.each([
+    ['priceMismatch', 'イン・決済を直す', '/trades/d1/edit'],
+    ['currencyMismatch', '銘柄の設定', '/settings/instruments'],
+    ['noBarAtTime', '時刻を直す', '/trades/d1/edit'],
+    ['noBars', null, null],
+  ] as const)('%s → %s', async (reason, label, href) => {
+    const { c, rc } = await open(failedTrade(reason));
+    const tree = view(c, rc);
+    const fix = byId(tree, IDS.fix) as El | undefined;
+    if (label === null) {
+      expect(fix).toBeUndefined();
+      return;
+    }
+    expect(fix?.type).toBe('a');
+    expect(fix?.props.href).toBe(href);
+    expect(text(fix as El)).toBe(label);
+    expect(String(fix?.props.class)).toContain('btn--tonal');
+    // 見出しの行の操作は ［もう一度依頼する］ 1 つのまま（道は見出しの行の外）
+    const head = all([byId(tree, IDS.section) as El], hasClass('bars__reqhead'))[0] as El;
+    expect(byId([head], IDS.fix)).toBeUndefined();
+    expect(text(action(tree) as El)).toBe('もう一度依頼する');
+  });
+  it('出せる・依頼中には道が無い', async () => {
+    const { c, rc } = await open(PLAIN);
+    expect(byId(view(c, rc), IDS.fix)).toBeUndefined();
   });
 });

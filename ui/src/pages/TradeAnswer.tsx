@@ -7,7 +7,7 @@
 // / ［完了］）と心理のシート（短い形。シートの下のボタンが流れの主のボタン）。次の件は保存の後に読み直した列（lib/answer-queue.ts）
 // の先頭。［次へ］ は今の段を置き換えて進み、［完了］・✕ は流れを開いた画面へ戻る。
 // 足のデータの要約のある取引は LC の枠の前に当時の足のチャート（#386・C112。components/BarsChart.tsx。押すと LC の欄へ）。
-// 要約の無い取引は最後の段（2 つのタップと「時刻」の段の後ろ）に足の依頼の段（#404・C121。components/BarsRequest.tsx）。
+// 要約の無い取引は同じ所（チャートの 2 枠の後ろ・LC の枠の前）に足の依頼の段（#404・C121・#417 の C125。components/BarsRequest.tsx）。
 // TradeAnswer・TradeAnswerView・AnswerSaved・AnswerCharts は hook を持たない（開いているシートと列は TradeAnswerScreen が持つ）
 import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import '../styles/record.css';
@@ -76,11 +76,18 @@ import {
 } from '../lib/answer-queue';
 import { createQueueController, type QueueState } from '../lib/answer-queue-controller';
 import { barsBandsOf, draftFacts } from '../lib/bars-chart';
+import { answerTimesSavedText, TIMES_SAVED_TEXT } from '../lib/bars-request';
 import { chartNoticeOf } from '../lib/chart-batch';
 import { type AnySlot, CHART_TIMEFRAME_FIELD, type ExtraSlot, isMainSlot } from '../lib/charts';
 import { FillHostContext } from '../lib/chat-context';
 import { CURRENCY_CLEARED_NOTE, CURRENCY_FX_CLEARED_NOTE, currencyView } from '../lib/currency';
-import { clocksChanged, clocksOf, summaryDraftOf } from '../lib/date-only-view';
+import {
+  clocksChanged,
+  clocksOf,
+  entryClockTyped,
+  firstDayEntryIndex,
+  summaryDraftOf,
+} from '../lib/date-only-view';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
 import { entriesText } from '../lib/detail-view';
 import { editDraftImages, editDraftLabel, editDraftStatus, resumedNote } from '../lib/draft-status';
@@ -113,7 +120,7 @@ import { NavigatorContext } from '../lib/router';
 import { stepDismiss } from '../lib/sheet';
 import { isSplitForm } from '../lib/split-view';
 import { browserCodec, prepareImage } from '../lib/statement-image';
-import { legFixOf, pressOf, shownErrors } from '../lib/submit-check';
+import { ENTRY_CLOCK_ID, legFixOf, pressOf, shownErrors } from '../lib/submit-check';
 import { sideTextOf } from '../lib/trade-view';
 import { blockReason, submitStatus } from '../lib/verdict-notes';
 import { deviceZoneMemory } from '../lib/zone-memory';
@@ -141,7 +148,7 @@ export const ANSWER_TIMES_INFO = {
 export const ANSWER_TIMES_TEXT = {
   title: '時刻（任意）',
   save: '時刻だけ先に保存',
-  saved: '時刻を保存しました',
+  saved: TIMES_SAVED_TEXT.plain,
   saving: '時刻を保存しています…',
 } as const;
 /** 保存の後・答えられない件の主のボタン（［次へ（残り N 件）］ / ［完了］） */
@@ -426,10 +433,18 @@ function TradeAnswerScreen({
   });
   // 足の依頼（#404・C121）: 足の要約の無い取引だけ。状態は保存した取引（［時刻だけ先に保存］ の後は保存した時刻）で決め、
   // 送れた印は編集の controller の保存した取引に写す（下書きは変えない）
+  // 出せない（日付だけ）の ［時刻を入れる］ は同じ画面の「時刻」の段の最初の日付だけのエントリーの時・分の欄へ（#417 R3。要求なし）
+  const dayEntry = firstDayEntryIndex(state.dayFields);
   const barsRequest = useBarsRequest(state.trade, {
     api,
     prefix: 'answer',
     onSaved: (req, updatedAt) => controller.applyBarsRequest(req, updatedAt),
+    ...(dayEntry === null ? {} : { onEnterTime: () => focusFixField(ENTRY_CLOCK_ID(dayEntry)) }),
+    // 時・分を入れて保存する前は「時刻を保存するとチャートを作れます」（#417 のデザインレビュー 1）
+    entryTyped:
+      state.dayFields !== undefined &&
+      state.savedClocks !== undefined &&
+      entryClockTyped(state.dayFields, clocksOf(state.draft), state.savedClocks),
   });
 
   const onSheet = (next: AnswerSheet | null) => {
@@ -952,6 +967,12 @@ function AnswerForm(p: TradeAnswerViewProps) {
         {/* 当時の足（#386・C112）: 見てから選ぶ順に、押して入る LC の欄のすぐ前。スクショの 2 枠とは別の見出し */}
         {p.bars ? <BarsChart {...p.bars} disabled={saving} /> : null}
 
+        {/* 足の依頼（#404・C121・#417 の C125）: 足の要約の無い取引は当時の足と同じ所（LC を入れる前に手がかりを頼めると気づける）。
+            出せるは見出しの行だけ（当時の足より低い = LC の欄は 1 画面目のまま）。当時の足とは排他（要約があれば段なし） */}
+        {p.barsRequest ? (
+          <BarsRequestView {...p.barsRequest} disabled={saving || state.timesSaving === true} />
+        ) : null}
+
         <div class="record__lc">
           {pricesOnPage ? <UnderlyingFields {...fields} /> : null}
           <LcFields {...fields} />
@@ -1009,17 +1030,11 @@ function AnswerForm(p: TradeAnswerViewProps) {
               {state.timesSaved ? (
                 <>
                   <Icon name="check" />
-                  <span>{ANSWER_TIMES_TEXT.saved}</span>
+                  <span>{answerTimesSavedText(days, p.barsRequest?.state.kind ?? null)}</span>
                 </>
               ) : null}
             </p>
           </section>
-        ) : null}
-
-        {/* 足の依頼（#404・C121）: 足の要約の無い取引の最後の段。依頼しても今すぐチャートは出ないので LC の枠の前に置かない
-            （LC を選ぶ前の画面を下げない = 30 秒の予算）。日付だけの取引では、出せない理由の 1 行が時刻の段の直下に来る */}
-        {p.barsRequest ? (
-          <BarsRequestView {...p.barsRequest} disabled={saving || state.timesSaving === true} />
         ) : null}
 
         <BatchReadSheet

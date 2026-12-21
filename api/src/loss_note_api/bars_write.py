@@ -4,7 +4,8 @@
 検査を通った値（``schema.validate_bars`` の値）を受け、足の文書と取引の要約・更新の時刻を保存先の
 1 トランザクションで書く。取引に合う範囲（``bars.range_issues``）は保存済みのエントリーでトランザクションの
 中で見る。書くのは足の文書と、取引の文書の ``bars``・``updatedAt`` だけ（record・snapshot・charts・
-schemaVersion・心理のタグ・Good / More・逆参照は変えない）。
+schemaVersion・心理のタグ・Good / More・逆参照は変えない）。足の依頼の印（``bars_request``。#404）は同じ書き込みで外す
+（付いたので依頼は済み）。切り戻し（``remove``）は印を戻さない。
 
 例外: ``bars.TooLarge``（保存の形が大きすぎる）・``store.InvalidRecord``（範囲の外・エントリーの時刻なし）・
 ``store.UnknownSchemaVersion``（知らない版の取引）・``store.StoreUnavailable``。取引が無ければ None。
@@ -12,7 +13,7 @@ schemaVersion・心理のタグ・Good / More・逆参照は変えない）。
 
 from collections.abc import Callable
 
-from loss_note_api import bars
+from loss_note_api import bars, bars_request
 from loss_note_api.store import InvalidRecord, Store
 
 
@@ -44,7 +45,9 @@ def put(store: Store, uid: str, trade_id: str, value: dict, clock: Callable[[], 
         issues = bars.range_issues(doc["record"], value)
         if issues:
             raise InvalidRecord(issues)
-        return {**doc, bars.KEY: summary, "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}
+        # 足の依頼の印（#404・C120）は同じトランザクションで外す（印の無い文書は今と同じ）
+        return {**bars_request.without(doc), bars.KEY: summary,
+                "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}  # fmt: skip
 
     return store.put_bars(uid, trade_id, bars_doc, mutate)
 

@@ -64,6 +64,12 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 1 トランザクションで書き、取引の応答（取引 1 件・一覧・書き出し）は要約があるときだけ ``bars`` を返す。取引の DELETE は
 足の文書も同じトランザクションで消す。足だけを外す入口は無い。判定・R・集計は足を使わない。
 
+足の依頼（Issue #404・設計書 4.9・C120・ADR-0034 の追記）: ``PUT`` / ``DELETE /api/trades/{id}/bars-request``（本文は
+読まない）。取引の文書の最上位の印 ``barsRequest``（``record`` の外。版は上げない。形は ``bars_request``）を出す・
+出し直す（前の理由を捨てる）・取り消す。要約のある取引は 409 ``hasBars``、時刻のあるエントリーが無い取引は 400。
+足を付ける書き込み（``bars_write.put``）が同じトランザクションで印を外す。応答は取引の応答で、印があるときだけ
+``barsRequest`` を返す（一覧・書き出しも同じ）。
+
 日付だけの時刻（Issue #393・設計書 C115・4.2）: エントリーの ``day``（``time`` の代わり）と決済の ``dateOnly: true``
 （``time`` はその日の日本時間の終わり）。検査は ``schema.validate_trade``。直しは保存済みが日付だけ（決済の印か
 ``day`` のエントリー）で本文の決済に ``dateOnly`` の鍵が無ければ 409 ``dateOnlyMissing``（日付だけを知らない画面が
@@ -81,6 +87,7 @@ from loss_note_api import (
     ai_usage,
     allowlist,
     bars,
+    bars_request,
     bars_write,
     chart_read,
     charts,
@@ -213,6 +220,9 @@ def trade_response(trade_id: str, doc: dict) -> dict:
     # 足のデータの要約（#365）: 足を付けた取引だけ。無い取引は今と同じ形（KEEP-1）
     if doc.get(bars.KEY):
         res[bars.KEY] = doc[bars.KEY]
+    # 足の依頼の印（#404・C120）: 依頼の出ている取引だけ。無い取引は今と同じ形（KEEP-3）
+    if doc.get(bars_request.KEY):
+        res[bars_request.KEY] = doc[bars_request.KEY]
     return res
 
 
@@ -717,6 +727,50 @@ def make_blueprint(
         except bars.UnknownBarsVersion:
             log_event(event="bars_unknown_version")
             return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
+
+    # ── 足の依頼（Issue #404・C120・ADR-0034 の追記）──
+    # 経路は足の入口と同じく /trades/<path:trade_id> より先に当たる（GET …/bars-request は取引の GET に落ちて ID の形で
+    # 404）。読む・検査する・書くは保存先の 1 トランザクション（set_emotion_tags の「読んで mutate を当てて書く」口を
+    # 1 件で使う）。mutate が例外を投げれば何も書かない
+    def write_bars_request(trade_id: str, mutate) -> Response | dict:
+        if not valid_id(trade_id):
+            return error(404, "not_found")
+        try:
+            docs = store.set_emotion_tags(g.uid, [trade_id], mutate)
+        except UnknownSchemaVersion:
+            return unknown_version()
+        except Conflict as e:
+            return error(409, "conflict", reason=e.reason)
+        except InvalidRecord as e:
+            return invalid(e.issues)
+        if docs is None:
+            return error(404, "not_found")
+        return trade_response(trade_id, docs[0])
+
+    @bp.put("/trades/<path:trade_id>/bars-request")
+    def put_bars_request(trade_id: str):
+        def mutate(doc: dict) -> dict:
+            issue = bars_request.issue_of(doc)
+            if issue == bars_request.HAS_BARS:
+                raise Conflict(issue)
+            if issue is not None:
+                raise InvalidRecord([{"field": bars_request.KEY, "kind": issue}])
+            # 出し直しは前の印（理由も）を捨てる
+            now = clock()
+            return {**bars_request.without(doc), bars_request.KEY: bars_request.request_of(now),
+                    "updatedAt": next_updated_at(now, doc.get("updatedAt"))}  # fmt: skip
+
+        return write_bars_request(trade_id, mutate)
+
+    @bp.delete("/trades/<path:trade_id>/bars-request")
+    def delete_bars_request(trade_id: str):
+        def mutate(doc: dict) -> dict:
+            # 印が無ければ読んだ文書のまま（同じ値で書く = 何も変えない。updatedAt も進めない）
+            if bars_request.KEY not in doc:
+                return doc
+            return {**bars_request.without(doc), "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}
+
+        return write_bars_request(trade_id, mutate)
 
     # ── 心理のタグ（Issue #156・ADR-0022）──
     # 取引の集合（1〜20 件。複数行の明細なら保存した行すべて）のタグを 1 トランザクションで置き換える。
@@ -1238,6 +1292,7 @@ def make_unconfigured_blueprint() -> Blueprint:
     @bp.route("/trades/<path:_id>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/trades/<path:_id>/charts/<_slot>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/trades/<path:_id>/bars", methods=["GET", "PUT"])
+    @bp.route("/trades/<path:_id>/bars-request", methods=["PUT", "DELETE"])
     @bp.route("/instruments", methods=["GET", "POST"])
     @bp.route("/instruments/<path:_id>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/accounts", methods=["GET", "POST"])

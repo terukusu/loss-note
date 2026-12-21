@@ -1,0 +1,43 @@
+"""足の依頼の印（Issue #404・設計書 4.9・C120・ADR-0034 の追記）の純関数（I/O なし）。
+
+取引の文書の最上位（``record`` の外）の ``barsRequest``。形は ``{requestedAt}``（依頼した時刻）で、管理用の道具が
+足を付けられなかったときは ``{requestedAt, failure: {reason, at}}``（理由は ``FAILURE_REASONS``・``at`` は書いた時刻）。
+``record``・``snapshot``・``schemaVersion`` は変えず、判定・R・集計に入らない（心理のタグ・Good / More・足の要約と
+同じ作り）。
+
+- 出す・出し直す: ``PUT /api/trades/{id}/bars-request``。前の印（理由も）を捨てて ``request_of(now)`` に置き換える。
+  要約（``bars``）のある取引は 409 ``hasBars``、時刻のあるエントリーが無い取引は 400 ``noEntryTime``（``issue_of``）
+- 取り消す: ``DELETE /api/trades/{id}/bars-request``。印が無ければ何も変えない
+- 消え方: 足を付ける書き込み（``bars_write.put`` = 足の入口と管理用の道具）が同じトランザクションで ``without`` を通す。
+  取引の DELETE は文書ごと消える。ほかの書き込み（取引の PUT・チャート・心理のタグ・Good / More・両建て）は保つ
+"""
+
+from loss_note_api import bars
+
+KEY = "barsRequest"
+# 要約のある取引への依頼（409 conflict の reason）
+HAS_BARS = "hasBars"
+# 時刻のあるエントリーが無い取引への依頼（400 invalid の kind。足の入口の範囲の検査と同じ語）
+NO_ENTRY_TIME = "noEntryTime"
+# 管理用の道具が付けられなかった理由（#404 の R6。書く口は道具の側 = PR-C）
+FAILURE_REASONS = ("noSymbol", "noBars", "priceMismatch", "currencyMismatch", "noBarAtTime", "writeRejected")
+
+
+def issue_of(doc: dict) -> str | None:
+    """依頼を出せない理由（出せれば None）。要約のある取引は ``HAS_BARS``（エントリーの時刻の有無によらない）、
+    時刻のあるエントリーが 1 つも無い取引は ``NO_ENTRY_TIME``"""
+    if doc.get(bars.KEY):
+        return HAS_BARS
+    if bars.first_entry_time(doc.get("record") or {}) is None:
+        return NO_ENTRY_TIME
+    return None
+
+
+def request_of(now: int) -> dict:
+    """出した・出し直した印（理由なし）"""
+    return {"requestedAt": now}
+
+
+def without(doc: dict) -> dict:
+    """印を外した文書（入力を書き換えない。ほかの鍵と値は保つ）"""
+    return {k: v for k, v in doc.items() if k != KEY}

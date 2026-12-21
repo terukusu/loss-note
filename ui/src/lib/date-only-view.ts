@@ -37,6 +37,12 @@ export function dayFieldsOf(r: DayRecord): DayFields | undefined {
   return { entries, ...(exit === undefined ? {} : { exit }) };
 }
 
+/** 最初の日付だけのエントリーの位置（答えの画面の ［時刻を入れる］ が移る時・分の欄。#417 R3）。無ければ null */
+export function firstDayEntryIndex(days: DayFields | undefined): number | null {
+  const i = days?.entries.findIndex((d) => d !== undefined) ?? -1;
+  return i < 0 ? null : i;
+}
+
 const parts = (day: string) => {
   const [y = 0, m = 0, d = 0] = day.split('-').map(Number);
   return { y, m, d };
@@ -95,6 +101,17 @@ export function clocksChanged(days: DayFields, now: SavedClocks, saved: SavedClo
   return days.entries.some(
     (d, i) => d !== undefined && (now.entries[i] ?? '') !== (saved.entries[i] ?? ''),
   );
+}
+
+/**
+ * 日付だけだったエントリーに、保存済みと違う時・分を入れた間か（#417 のデザインレビュー 1。答えの画面の依頼の段の「時刻を保存すると
+ * チャートを作れます」。決済だけを変えた間・空に戻した間は数えない = 保存しても依頼の段は出せないのまま）
+ */
+export function entryClockTyped(days: DayFields, now: SavedClocks, saved: SavedClocks): boolean {
+  return days.entries.some((d, i) => {
+    const v = now.entries[i] ?? '';
+    return d !== undefined && v !== '' && v !== (saved.entries[i] ?? '');
+  });
 }
 
 /**

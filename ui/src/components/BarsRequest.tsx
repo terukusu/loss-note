@@ -1,11 +1,15 @@
-// 足の依頼の段（#404・設計書 C121）: 足の要約の無い取引の「当時の足」の置き場に、［チャートを作る］ と依頼の 4 つの状態
-// （出せる / 依頼中 / 付けられなかった / 出せない）。取引の詳細 = 当時の足と同じ所（チャートの並びの後ろ・「なぜ」の前）、
-// 答えの画面 = 2 つのタップと「時刻」の段の後ろ。編集の画面には出さない。
+// 足の依頼の段（#404・設計書 C121・C125）: 足の要約の無い取引の「当時の足」の置き場に、［チャートを作る］ と依頼の 4 つの状態
+// （出せる / 依頼中 / 付けられなかった / 出せない）。置き場は当時の足と同じ所: 取引の詳細 = チャートの並びの後ろ・「なぜ」の前、
+// 答えの画面 = チャートの 2 枠の後ろ・LC の枠の前（#417 R1）。編集の画面には出さない。
+// - 形は答え・詳細で同じ（#417 R2）: 見出しの行 = 題・「i」・右端に操作 1 つ、その下に状態の行（依頼中は頭に札・付けられなかったは
+//   理由（誤りの形）と次にすること（注記の形）を縦に 2 つ）。出せるは見出しの行だけ（状態の行は高さ 0）
 // - 状態は保存した取引だけで決める（lib/bars-request.ts の barsRequestState）。通信は lib/bars-request-controller.ts、印の持ち主は
 //   画面の controller（送れたら onSaved で写す）
 // - ボタンは 3 つの状態で同じ位置の同じ要素（id = <prefix>-bars-request-action）= 押した後もフォーカスが残る。送っている間は
 //   aria-disabled（disabled にするとフォーカスが外れる）で、押しても controller が 2 本目を送らない
-// - 状態の文は role="status"（押した後の「チャートを依頼中」が読み上がる）。送れなかったときは赤の 1 行（role="alert"）
+// - 出せないの操作: 詳細 = 時刻を入れに行くリンク（timeHref）、答えの画面 = 同じ画面の時・分の欄へフォーカスを移すボタン（onEnterTime。
+//   要求を送らない・URL を変えない。#417 R3）
+// - 状態の行は role="status"（押した後の「依頼中 付くとここに表示されます」が読み上がる）。送れなかったときは赤の 1 行（role="alert"）
 // BarsRequestView は hook を持たない。購読と controller は useBarsRequest（画面の hook の層）
 import '../styles/bars.css';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -14,6 +18,7 @@ import { pendingBadge } from '../lib/badge';
 import {
   answerBarsRequestState,
   BARS_REQUEST_INFO,
+  BARS_REQUEST_SEP,
   BARS_REQUEST_TEXT,
   type BarsRequestOp,
   type BarsRequestPrefix,
@@ -21,6 +26,9 @@ import {
   barsRequestIds,
   barsRequestState,
   barsRequestView,
+  type FailureFix,
+  type FailureFixTarget,
+  failureFixOf,
 } from '../lib/bars-request';
 import {
   type BarsRequestCtlState,
@@ -41,6 +49,10 @@ export interface BarsRequestViewProps {
   readonly disabled?: boolean;
   /** 出せないときに時刻を入れに行く先（詳細だけ。無ければ文だけ） */
   readonly timeHref?: string | null;
+  /** 出せないときに同じ画面の時・分の欄へ移る（答えの画面だけ。#417 R3） */
+  readonly onEnterTime?: () => void;
+  /** 付けられなかったの直す場所への道（lib/bars-request.ts の failureFixOf。無ければ文だけ） */
+  readonly fix?: FailureFix | null;
   readonly onPress: (op: BarsRequestOp) => void;
 }
 
@@ -57,13 +69,6 @@ export function BarsRequestView(p: BarsRequestViewProps) {
             {BARS_REQUEST_TEXT.title}
           </h2>
           <InfoTip label={BARS_REQUEST_INFO.label} body={BARS_REQUEST_INFO.body} id={ids.info} />
-          {/* 依頼中の札: 振り返り待ちと同じ破線の中立の札（待っている状態の語彙をそろえる。#404 のデザインレビュー 3） */}
-          {v.badge ? (
-            <span class={`${badge.className} bars__reqbadge`}>
-              <Icon name={badge.symbol} class="badge__mark" />
-              <span>{v.badge}</span>
-            </span>
-          ) : null}
           {a ? (
             <button
               type="button"
@@ -83,6 +88,16 @@ export function BarsRequestView(p: BarsRequestViewProps) {
             >
               <span>{a.label}</span>
             </button>
+          ) : p.state.kind === 'noTime' && p.onEnterTime ? (
+            // 要求を送らずフォーカスを移すだけなので、画面の保存中・時刻の送信中も押せる（disabled を受けない）
+            <button
+              type="button"
+              id={ids.action}
+              class={buttonClass({ variant: 'secondary', size: 'sm', class: 'bars__reqact' })}
+              onClick={p.onEnterTime}
+            >
+              <span>{BARS_REQUEST_TEXT.enterTime}</span>
+            </button>
           ) : p.state.kind === 'noTime' && p.timeHref ? (
             <Button
               href={p.timeHref}
@@ -95,19 +110,42 @@ export function BarsRequestView(p: BarsRequestViewProps) {
             </Button>
           ) : null}
         </div>
-        {/* 状態の文は空でも置く（読み上げの領域を先に作る = 押した後の文が読み上がる。空のときは高さ 0）。付けられなかったは
-            誤りの 1 行の形（失敗と分かる。#404 のデザインレビュー 4） */}
-        <p
-          class={
-            v.tone === 'failed'
-              ? 'field__error bars__reqline bars__reqline--failed'
-              : 'field__hint bars__reqline'
-          }
-          id={ids.line}
-          role="status"
-        >
-          {v.line ?? ''}
+        {/* 状態の行は空でも置く（読み上げの領域を先に作る = 押した後の文が読み上がる。空のときは高さ 0）。依頼中は頭に破線の札
+            （振り返り待ちと同じ中立の札。#404 のデザインレビュー 3）。付けられなかったは理由を誤りの 1 行の形（失敗と分かる。#404 の
+            デザインレビュー 4）・その下に次にすること（注記の形。#417 R5） */}
+        <p class="field__hint bars__reqline" id={ids.line} role="status">
+          {v.badge ? (
+            // 札と文は 1 つの行の中で縦の中央をそろえ、間に見えない区切り（読み上げで 1 語に続けない。#417 のコードレビュー 1）
+            <span class="bars__reqstate">
+              <span class={`${badge.className} bars__reqbadge`}>
+                <Icon name={badge.symbol} class="badge__mark" />
+                <span>{v.badge}</span>
+              </span>
+              <span class="sr-only">{BARS_REQUEST_SEP}</span>
+              <span class="bars__reqtext">{v.line}</span>
+            </span>
+          ) : v.line === null ? null : v.tone === 'failed' ? (
+            <span class="field__error bars__reqreason">{v.line}</span>
+          ) : (
+            <span class="bars__reqtext">{v.line}</span>
+          )}
+          {v.next ? <span class="bars__reqnext">{v.next}</span> : null}
         </p>
+        {/* 付けられなかった理由の直す場所への道（#417 のデザインレビュー 2）: 見出しの行の ［もう一度依頼する］ より軽い tonal の小さい
+            ボタンを状態の行の下に 1 つ（見出しの行は 1 行のまま） */}
+        {p.fix ? (
+          <div class="bars__reqfix">
+            {'href' in p.fix ? (
+              <Button href={p.fix.href} id={ids.fix} variant="tonal" size="sm">
+                {p.fix.label}
+              </Button>
+            ) : (
+              <Button id={ids.fix} variant="tonal" size="sm" onClick={p.fix.press}>
+                {p.fix.label}
+              </Button>
+            )}
+          </div>
+        ) : null}
         {v.error ? (
           <p class="field__error bars__reqerror" id={ids.error} role="alert">
             {v.error}
@@ -130,6 +168,12 @@ export function useBarsRequest(
     readonly onSaved: (req: BarsRequest | null, updatedAt?: number) => void;
     /** 出せないときに時刻を入れに行く先（詳細だけ） */
     readonly timeHref?: string | null;
+    /** 出せないときに同じ画面の時・分の欄へ移る（答えの画面だけ。付けられなかった noBarAtTime の直す道にも使う） */
+    readonly onEnterTime?: () => void;
+    /** 付けられなかったの直す場所（詳細だけ。lib/bars-request.ts の failureFixHrefs） */
+    readonly fixHrefs?: Readonly<Partial<Record<FailureFixTarget, string | null>>>;
+    /** 答えの画面: 日付だけのエントリーに保存済みと違う時・分を入れた間（date-only-view.ts の entryClockTyped） */
+    readonly entryTyped?: boolean;
   },
 ): Omit<BarsRequestViewProps, 'disabled'> | null {
   const { api, prefix } = deps;
@@ -160,7 +204,10 @@ export function useBarsRequest(
     controller.clearError();
   }, [controller, tradeId]);
 
-  const state = prefix === 'answer' ? answerBarsRequestState(trade) : barsRequestState(trade);
+  const state =
+    prefix === 'answer'
+      ? answerBarsRequestState(trade, deps.entryTyped === true)
+      : barsRequestState(trade);
   if (state === null || tradeId === null) return null;
   const mine = ctl.tradeId === tradeId;
   return {
@@ -170,6 +217,11 @@ export function useBarsRequest(
     busy: ctl.busy,
     error: mine ? ctl.error : null,
     ...(deps.timeHref ? { timeHref: deps.timeHref } : {}),
+    ...(deps.onEnterTime ? { onEnterTime: deps.onEnterTime } : {}),
+    fix: failureFixOf(state, {
+      ...(deps.fixHrefs ? { hrefs: deps.fixHrefs } : {}),
+      ...(deps.onEnterTime ? { onTime: deps.onEnterTime } : {}),
+    }),
     onPress: (op) => void controller.send(tradeId, op),
   };
 }

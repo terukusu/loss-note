@@ -49,7 +49,7 @@ import { hasManyAccounts, tradeAccountName, verdictAsideText } from '../lib/acco
 import { answerHref } from '../lib/answer-queue';
 import { APP_NAME } from '../lib/app-name';
 import { type DraftFacts, detailBarsTrade, storedFacts } from '../lib/bars-chart';
-import { enterTimeHref } from '../lib/bars-request';
+import { enterTimeHref, failureFixHrefs } from '../lib/bars-request';
 import { type AnySlot, isMainSlot } from '../lib/charts';
 import { INTERVIEW_BUTTON, interviewGrade } from '../lib/chat';
 import { ChatContext } from '../lib/chat-context';
@@ -296,6 +296,10 @@ function TradeDetailScreen({
     // 出せないときの ［時刻を入れる］（振り返り待ちは答えの画面・答えのある取引は編集の画面。#404 のデザインレビュー 5）
     timeHref:
       state.phase === 'ready' ? enterTimeHref(state.trade, editBlock(state.trade) === null) : null,
+    // 付けられなかったの直す場所（取引の欄・時刻 = 編集の画面か答えの画面・銘柄 = 設定の銘柄。#417 のデザインレビュー 2）
+    ...(state.phase === 'ready'
+      ? { fixHrefs: failureFixHrefs(state.trade, editBlock(state.trade) === null) }
+      : {}),
   });
   // AI に聞くの会話のシート（#305 の ［この取引を振り返る］。殻に 1 つ。無い = テスト・部品だけの描画）
   const chatHost = useContext(ChatContext);

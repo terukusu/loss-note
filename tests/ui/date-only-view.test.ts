@@ -10,7 +10,13 @@ import type {
   TradeSnapshot,
 } from '../../core/record';
 import { tradeDetailResult } from '../../ui/src/lib/chat-tools';
-import { DAY_TIME_MISSING, dayFieldsOf, summaryDraftOf } from '../../ui/src/lib/date-only-view';
+import {
+  DAY_TIME_MISSING,
+  dayFieldsOf,
+  entryClockTyped,
+  firstDayEntryIndex,
+  summaryDraftOf,
+} from '../../ui/src/lib/date-only-view';
 import { pendingAsksOf, pendingCardText, pendingFacts } from '../../ui/src/lib/detail-view';
 import { draftFromPending, draftFromStored, editContext } from '../../ui/src/lib/edit-form';
 import { editHeading } from '../../ui/src/lib/edit-screen';
@@ -252,5 +258,41 @@ describe('日付だけの欄の無い取引は今の見え方のまま', () => {
     expect(row.exitDateOnly).toBeUndefined();
     expect(listRowModel(row).when).toMatch(CLOCK);
     expect(detailHeading(t, X.name).sub).toMatch(CLOCK);
+  });
+});
+
+// #417 R3: 答えの画面の ［時刻を入れる］ が移る時・分の欄（最初の日付だけのエントリー）
+describe('firstDayEntryIndex', () => {
+  it.each([
+    [undefined, null],
+    [{ entries: [] }, null],
+    [{ entries: [undefined], exit: '2026-11-03' }, null],
+    [{ entries: ['2026-11-02'] }, 0],
+    [{ entries: [undefined, '2026-11-02', '2026-11-03'] }, 1],
+  ] as const)('%j → %s', (days, i) => {
+    expect(firstDayEntryIndex(days)).toBe(i);
+  });
+});
+
+// #417 のデザインレビュー 1: 日付だけのエントリーに保存済みと違う時・分を入れた間
+describe('entryClockTyped', () => {
+  const days = { entries: ['2026-11-02', undefined], exit: '2026-11-05' };
+  const saved = { entries: ['', ''], exit: '' };
+  it.each([
+    ['入れていない', { entries: ['', ''], exit: '' }, false],
+    ['日付だけのエントリーに入れた', { entries: ['10:15', ''], exit: '' }, true],
+    ['決済だけ入れた', { entries: ['', ''], exit: '15:00' }, false],
+    ['日付だけでないエントリーの位置', { entries: ['', '10:15'], exit: '' }, false],
+  ] as const)('%s → %s', (_n, now, want) => {
+    expect(entryClockTyped(days, now, saved)).toBe(want);
+  });
+  it('保存済みと同じ・空に戻した → false', () => {
+    expect(
+      entryClockTyped(
+        days,
+        { entries: ['10:15', ''], exit: '' },
+        { entries: ['10:15', ''], exit: '' },
+      ),
+    ).toBe(false);
   });
 });

@@ -3,16 +3,22 @@ import { describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
 import {
   answerBarsRequestState,
+  answerTimesSavedText,
   BARS_REQUEST_TEXT,
   barsRequestIds,
   barsRequestPath,
   barsRequestState,
   barsRequestView,
   enterTimeHref,
+  FAILURE_FIX,
+  FAILURE_NEXT,
   FAILURE_TEXT,
   FAILURE_UNKNOWN,
+  failureFixHrefs,
+  failureFixOf,
   hasEntryTime,
   parseBarsRequest,
+  TIMES_SAVED_TEXT,
 } from '../../ui/src/lib/bars-request';
 import { answeredPlain, at, plainPending } from './helpers/bars-examples';
 
@@ -149,15 +155,17 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
       line: null,
       tone: 'hint',
       badge: null,
+      next: null,
       action: { label: T.request, op: 'request', busy: false },
       error: null,
     });
   });
-  it('依頼中: 「チャートを依頼中」・［取り消す］（読み上げは「チャートの依頼を取り消す」）', () => {
+  it('依頼中: 札「依頼中」+「付くとここに表示されます」・［取り消す］（読み上げは「チャートの依頼を取り消す」）', () => {
     expect(barsRequestView({ kind: 'requested' }, idle)).toEqual({
-      line: 'チャートを依頼中です。付くとここに表示されます',
+      line: '付くとここに表示されます',
       tone: 'hint',
       badge: '依頼中',
+      next: null,
       action: {
         label: '依頼を取り消す',
         name: 'チャートの依頼を取り消す',
@@ -173,12 +181,14 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
     expect(v.line).toBe('足の価格が記録と合いませんでした');
     expect(v.action).toEqual({ label: 'もう一度依頼する', op: 'request', busy: false });
     expect(v.tone).toBe('failed');
+    expect(v.next).toBe('イン・決済を確認して、もう一度依頼できます');
   });
   it('出せない: 文だけ・ボタンなし（誤りも出さない）', () => {
     expect(barsRequestView({ kind: 'noTime' }, { busy: 'request', error: 'x' })).toEqual({
       line: 'エントリーの時刻を入れるとチャートを作れます',
       tone: 'hint',
       badge: null,
+      next: null,
       action: null,
       error: null,
     });
@@ -188,6 +198,115 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
       true,
     );
     expect(barsRequestView({ kind: 'requested' }, { busy: null, error: 'E' }).error).toBe('E');
+  });
+});
+
+// #417 AC-2: 4 つの状態の見出しの行の右端の操作と状態の行（表 2-1〜2-3・出せないの文）。部品の分岐（リンク / 同じ画面の欄へ / なし）は
+// 部品のテスト（detail-bars-request・answer-bars-request）
+describe('barsRequestView（#417 AC-2 の表）', () => {
+  const idle = { busy: null, error: null } as const;
+  it.each([
+    ['2-1 出せる', { kind: 'ready' }, '［チャートを作る］', null, null, null],
+    [
+      '2-2 依頼中',
+      { kind: 'requested' },
+      '［依頼を取り消す］',
+      '依頼中',
+      '付くとここに表示されます',
+      null,
+    ],
+    [
+      '2-3 付けられなかった（priceMismatch）',
+      { kind: 'failed', reason: 'priceMismatch' },
+      '［もう一度依頼する］',
+      null,
+      '足の価格が記録と合いませんでした',
+      'イン・決済を確認して、もう一度依頼できます',
+    ],
+    [
+      '2-4〜2-6 出せない',
+      { kind: 'noTime' },
+      null,
+      null,
+      'エントリーの時刻を入れるとチャートを作れます',
+      null,
+    ],
+  ] as const)('%s', (_n, state, action, badge, line, next) => {
+    const v = barsRequestView(state, idle);
+    expect(v.action ? `［${v.action.label}］` : null).toBe(action);
+    expect(v.badge).toBe(badge);
+    expect(v.line).toBe(line);
+    expect(v.next).toBe(next);
+  });
+  it('依頼中の取り消しは 1 段軽い重さ・読み上げ「チャートの依頼を取り消す」', () => {
+    const a = barsRequestView({ kind: 'requested' }, idle).action;
+    expect(a?.quiet).toBe(true);
+    expect(a?.name).toBe('チャートの依頼を取り消す');
+  });
+});
+
+// #417 AC-7: 付けられなかった理由ごとの次にすること（6 つの理由と知らない理由の 7 通り）
+describe('次にすること（#417 AC-7）', () => {
+  const idle = { busy: null, error: null } as const;
+  it.each([
+    ['priceMismatch', 'イン・決済を確認して、もう一度依頼できます'],
+    ['currencyMismatch', '価格の通貨を確認して、もう一度依頼できます'],
+    ['noBarAtTime', '取引の時刻を確認して、もう一度依頼できます'],
+    ['noSymbol', null],
+    ['noBars', null],
+    ['writeRejected', null],
+    [null, null],
+  ] as const)('理由 %s → %s', (reason, next) => {
+    const v = barsRequestView({ kind: 'failed', reason }, idle);
+    expect(v.next).toBe(next);
+    // 理由の 1 行は今のまま（知らない理由は汎用の文）
+    expect(v.line).toBe(reason === null ? FAILURE_UNKNOWN : FAILURE_TEXT[reason]);
+  });
+  it('表は本人が直せる 3 つの理由だけ', () => {
+    expect(Object.keys(FAILURE_NEXT).sort()).toEqual(
+      ['currencyMismatch', 'noBarAtTime', 'priceMismatch'].sort(),
+    );
+  });
+});
+
+// #417 AC-6: ［時刻だけ先に保存］ の後の結果の 1 行
+describe('answerTimesSavedText（#417 AC-6）', () => {
+  it.each([
+    [
+      '4-1 全部日付だけで開き・保存の後 出せる',
+      { entries: ['2026-11-02'] },
+      'ready',
+      TIMES_SAVED_TEXT.toRequest,
+    ],
+    [
+      '4-2 全部日付だけで開き・決済だけ入れた（出せないのまま）',
+      { entries: ['2026-11-02'], exit: '2026-11-03' },
+      'noTime',
+      TIMES_SAVED_TEXT.plain,
+    ],
+    [
+      '一部だけ日付だけ（開いたときから出せた）',
+      { entries: [undefined, '2026-11-02'] },
+      'ready',
+      TIMES_SAVED_TEXT.plain,
+    ],
+    [
+      '決済だけ日付だけ',
+      { entries: [undefined], exit: '2026-11-03' },
+      'ready',
+      TIMES_SAVED_TEXT.plain,
+    ],
+    ['日付だけの欄なし', undefined, 'ready', TIMES_SAVED_TEXT.plain],
+    ['段なし', { entries: ['2026-11-02'] }, null, TIMES_SAVED_TEXT.plain],
+    ['エントリー 0（空の配列）', { entries: [] }, 'ready', TIMES_SAVED_TEXT.plain],
+  ] as const)('%s', (_n, days, kind, text) => {
+    expect(answerTimesSavedText(days, kind)).toBe(text);
+  });
+  it('文', () => {
+    expect(TIMES_SAVED_TEXT).toEqual({
+      plain: '時刻を保存しました',
+      toRequest: '時刻を保存しました。上の「当時の足」からチャートを作れます',
+    });
   });
 });
 
@@ -258,5 +377,77 @@ describe('理由の文・経路・id', () => {
     expect(d.section).toBe('detail-bars-request');
     expect(Object.values(d)).not.toContain('detail-bars');
     expect(barsRequestIds('answer').action).toBe('answer-bars-request-action');
+  });
+});
+
+// #417 のデザインレビュー 1: 答えの画面で日付だけのエントリーに時・分を入れて保存する前
+describe('answerBarsRequestState の unsavedTime（#417 のデザインレビュー 1）', () => {
+  it('出せないの取引で時・分を入れた間 → unsavedTime・文だけ・操作なし', () => {
+    const t = plain({ entries: dayOnly });
+    expect(answerBarsRequestState(t, true)).toEqual({ kind: 'unsavedTime' });
+    expect(answerBarsRequestState(t, false)).toEqual({ kind: 'noTime' });
+    const v = barsRequestView({ kind: 'unsavedTime' }, { busy: null, error: null });
+    expect(v.line).toBe('時刻を保存するとチャートを作れます');
+    expect(v.action).toBeNull();
+  });
+  it('出せないでない取引（出せる・依頼中・時刻も日付も無い）は替えない', () => {
+    expect(answerBarsRequestState(plain(), true)).toEqual({ kind: 'ready' });
+    expect(answerBarsRequestState(plain({ barsRequest: { requestedAt: 1 } }), true)).toEqual({
+      kind: 'requested',
+    });
+    expect(
+      answerBarsRequestState(plain({ entries: [{ price: 1, quantity: 1 }] }), true),
+    ).toBeNull();
+  });
+});
+
+// #417 のデザインレビュー 2: 付けられなかったの直す場所への道
+describe('failureFixOf・failureFixHrefs（#417 のデザインレビュー 2）', () => {
+  const failed = (reason: keyof typeof FAILURE_TEXT | null) =>
+    ({ kind: 'failed', reason }) as const;
+  const hrefs = {
+    record: '/trades/r1/edit',
+    time: '/trades/r1/edit',
+    instrument: '/settings/instruments',
+  };
+  it.each([
+    ['priceMismatch', { label: 'イン・決済を直す', href: '/trades/r1/edit' }],
+    ['currencyMismatch', { label: '銘柄の設定', href: '/settings/instruments' }],
+    ['noBarAtTime', { label: '時刻を直す', href: '/trades/r1/edit' }],
+    ['noSymbol', null],
+    ['noBars', null],
+    ['writeRejected', null],
+    [null, null],
+  ] as const)('詳細: %s → %j', (reason, want) => {
+    expect(failureFixOf(failed(reason), { hrefs })).toEqual(want);
+  });
+  it('答えの画面: 時刻だけ同じ画面の欄へ・ほかの理由は文だけ', () => {
+    const onTime = () => {};
+    expect(failureFixOf(failed('noBarAtTime'), { onTime })).toEqual({
+      label: '時刻を直す',
+      press: onTime,
+    });
+    expect(failureFixOf(failed('priceMismatch'), { onTime })).toBeNull();
+    expect(failureFixOf(failed('currencyMismatch'), { onTime })).toBeNull();
+    expect(failureFixOf(failed('noBarAtTime'), {})).toBeNull();
+  });
+  it('付けられなかった以外の状態は null', () => {
+    for (const st of [{ kind: 'ready' }, { kind: 'requested' }, { kind: 'noTime' }] as const)
+      expect(failureFixOf(st, { hrefs })).toBeNull();
+  });
+  it('行き先: 答えのある直せる取引 = 編集・直せない = なし・振り返り待ち = 答えの画面・銘柄は設定', () => {
+    expect(failureFixHrefs(plain(), true)).toEqual(hrefs);
+    expect(failureFixHrefs(plain(), false)).toEqual({
+      record: null,
+      time: null,
+      instrument: '/settings/instruments',
+    });
+    const p = plainPending('p9', { summary: null });
+    expect(failureFixHrefs(p, false).record).toBe('/trades/p9/answer');
+  });
+  it('直す道は次にすることのある理由と同じ 3 つ・次にすることは 21 字まで（幅 360px で 1 行）', () => {
+    expect(Object.keys(FAILURE_FIX).sort()).toEqual(Object.keys(FAILURE_NEXT).sort());
+    for (const t of Object.values(FAILURE_NEXT))
+      expect([...(t ?? '')].length).toBeLessThanOrEqual(21);
   });
 });

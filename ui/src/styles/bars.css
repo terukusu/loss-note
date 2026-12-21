@@ -392,16 +392,20 @@
   cursor: default;
 }
 
-/* 足の依頼の段（#404・C121。components/BarsRequest.tsx）: 当時の足と同じカードの面に、見出しの行（題・「i」・右端のボタン）と
-   状態の 1 行（文字の拡大などで見出しの行に入らなければ、ボタンは次の行の右端へ折る）。行の間は詰める（状態の文が空のときは高さ 0 = 出せるの状態はカードが見出しの行だけ） */
+/* 足の依頼の段（#404・C121・#417 の C125。components/BarsRequest.tsx）: 当時の足と同じカードの面に、見出しの行（題・「i」・右端の
+   操作 1 つ。札は置かない = 幅 360px で 1 行に収まる）と状態の行（依頼中の札と文 / 理由と次にすること / 出せないの文。文字の拡大
+   などで見出しの行に入らなければ、ボタンは次の行の右端へ折る）。行の間は詰める（状態の行が空のときは高さ 0 = 出せるの状態はカードが見出しの行だけ） */
 .bars__reqcard {
   gap: 0;
-  padding-block: var(--sp-1);
+  padding-block: 0 var(--sp-1);
 }
 
+/* 題の上端を当時の足のカードの題（上の余白 --sp-2・行の高さ 1lh）とそろえる: 見出しの行は当たりの高さ（--tap）で中央寄せなので、
+   その差の半分だけ上へ寄せる（依頼が付いて当時の足に替わっても題が跳ねない。#417 のデザインレビュー 5） */
 .bars__reqhead {
   align-items: center;
   min-height: var(--tap);
+  margin-block-start: calc(var(--sp-2) - (var(--tap) - var(--fs-md) * var(--lh-body)) / 2);
 }
 
 .bars__reqhead .bars__title {
@@ -420,6 +424,7 @@
 
 .bars__reqline {
   margin: 0;
+  text-wrap: pretty;
 }
 
 .bars__reqline:not(:empty) {
@@ -431,7 +436,15 @@
   padding-block-end: var(--sp-2);
 }
 
-/* 依頼中の札（振り返り待ちと同じ破線の中立の札 = components.css の .badge--pending）。見出しの行の中では小さく */
+/* 依頼中の札（振り返り待ちと同じ破線の中立の札 = components.css の .badge--pending）。状態の行の頭に小さく、文と縦の中央をそろえる
+   （#417 のデザインレビュー 6） */
+.bars__reqstate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
 .bars__reqbadge {
   padding-block: 1px;
   font-size: var(--fs-xs);
@@ -453,7 +466,18 @@
   }
 }
 
-/* 付けられなかった理由は誤りの 1 行の形（.field__error）。行の頭をそろえる */
-.bars__reqline--failed {
+/* 付けられなかった理由は誤りの 1 行の形（.field__error。状態の行の中の 1 行）、その下に次にすること（注記の形 = 状態の行の色のまま。#417 R5） */
+.bars__reqreason {
   font-weight: var(--fw-medium);
+}
+
+.bars__reqnext {
+  display: block;
+  text-wrap: pretty;
+}
+
+/* 付けられなかった理由の直す場所への道（#417 のデザインレビュー 2）: 状態の行の下の左端に tonal の小さいボタン 1 つ */
+.bars__reqfix {
+  display: flex;
+  padding-block-end: var(--sp-1);
 }

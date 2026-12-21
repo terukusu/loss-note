@@ -647,6 +647,24 @@ export const TX_BARS_FAILED = exampleTrade(
 );
 /** 足の依頼（#404・C121 の T-A13）: 足の要約の無い・エントリーに時刻のある振り返り待ち（答えの単位の手順の文脈だけに入れる） */
 export const PX_BARS_READY = pendingTrade('px-req', 1700000004033, { entries: reqEntry });
+/** 足の依頼（#417 の T-A13）: 同じ形の振り返り待ちの依頼中・付けられなかった（priceMismatch）。答えの単位の T-A13 の文脈だけに入れる */
+export const PX_BARS_REQUESTED = pendingTrade(
+  'px-reqd',
+  1700000004034,
+  { entries: reqEntry },
+  { barsRequest: { requestedAt: 1800000000000 } },
+);
+export const PX_BARS_FAILED = pendingTrade(
+  'px-reqf',
+  1700000004035,
+  { entries: reqEntry },
+  {
+    barsRequest: {
+      requestedAt: 1800000000000,
+      failure: { reason: 'priceMismatch', at: 1800000060000 },
+    },
+  },
+);
 /** 架空のオプションの銘柄（#377。乗数 1,000・円建て） */
 export const FAKE_OPT_QRV = {
   ...FAKE_US30,

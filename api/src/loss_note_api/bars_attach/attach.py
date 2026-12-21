@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from loss_note_api import bars, bars_write, schema
-from loss_note_api.bars_attach import REASONS, SOURCE, checks, slicing
+from loss_note_api.bars_attach import REASONS, SOURCE, checks, coverage, slicing
 from loss_note_api.bars_attach.plan import Group, Targets, group_key, resolve
 from loss_note_api.bars_attach.symbols import price_currency_of
 from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
@@ -56,51 +56,59 @@ class NotFetched(Exception):
 
 
 def unfetched(found: Targets, instruments: dict[str, dict], groups: dict[tuple[str, str], Group],
-              table: dict[str, str], stuck: frozenset = frozenset()) -> int:  # fmt: skip
+              table: dict[str, str], stuck: frozenset = frozenset(), now: int | None = None) -> int:  # fmt: skip
+    """取り込みの済んでいない取引の数（wait = 決済の足がまだ確定していない取引は数えない。#410）"""
     n = 0
     for _, doc in found.items:
         inst = instruments.get((doc.get("record") or {}).get("instrumentId") or "")
-        n += resolve(doc, inst, table, groups, stuck).status in ("fetch", "page")
+        n += resolve(doc, inst, table, groups, stuck, now).status in ("fetch", "page")
     return n
 
 
 def decide(doc: dict, instrument: dict | None, groups: dict[tuple[str, str], Group],
-           table: dict[str, str], stuck: frozenset = frozenset()) -> Attach | Skip:  # fmt: skip
+           table: dict[str, str], stuck: frozenset = frozenset(), now: int | None = None) -> Attach | Skip:  # fmt: skip
     record = doc.get("record") or {}
-    r = resolve(doc, instrument, table, groups, stuck)
+    r = resolve(doc, instrument, table, groups, stuck, now)
+    if r.status == "wait":
+        # 決済の足がまだ確定していない（次の回に頼む。理由の名前は増やさない。#410・C119）
+        return Skip("noBarAtTime")
     if r.status != "ready":
         return Skip(r.status if r.status in REASONS else "noBars")
     g = groups[group_key(r.symbol, r.timeframe)]
     entry = bars.first_entry_time(record)
+    # エントリーを含む続きの範囲の足だけで切り出す（穴の向こうの足を続きのように入れない。#410）
+    seg = coverage.containing(g.segments, entry)
+    src = seg.rows if seg is not None else g.rows
     exit_ = (record.get("exit") or {}).get("time")
-    rows = slicing.slice_for(g.rows, entry, exit_ if isinstance(exit_, int) else entry, r.timeframe)
+    rows = slicing.slice_for(src, entry, exit_ if isinstance(exit_, int) else entry, r.timeframe)
     if not rows:
         return Skip("noBars")
-    issue = checks.trade_issue(g.rows, record, r.timeframe, g.currency, price_currency_of(doc, instrument),
+    issue = checks.trade_issue(src, record, r.timeframe, g.currency, price_currency_of(doc, instrument),
                                stock=r.stock)  # fmt: skip
     if issue:
         return Skip(issue)
     body = {"timeframe": r.timeframe, "symbol": g.symbol, "source": SOURCE, "bars": rows}
     if bars.range_issues(record, body):
         return Skip("noBarAtTime")
-    return Attach(body, checks.checked_points(g.rows, record, r.timeframe, stock=r.stock))
+    return Attach(body, checks.checked_points(src, record, r.timeframe, stock=r.stock))
 
 
 def attach_all(store: Store, uid: str, found: Targets, instruments: dict[str, dict],
                groups: dict[tuple[str, str], Group], table: dict[str, str], clock: Callable[[], int], *,
                dry_run: bool, replace: frozenset[str] = frozenset(),
-               stuck: frozenset = frozenset()) -> tuple[Report, list[dict]]:  # fmt: skip
+               stuck: frozenset = frozenset(), now: int | None = None) -> tuple[Report, list[dict]]:  # fmt: skip
     """対象を判定し、dry_run でなければ書く。戻り値 (報告, manifest の行 {tradeId, summary, replaced})。
     保存先が使えない（StoreUnavailable）ときは投げる（書いた分は呼ぶ側が manifest に残す = 例外の属性 written）。
-    取り込みが済んでいない取引が 1 件でもあれば、何もせずに NotFetched（「足が取れない」と数えない）"""
-    pending = unfetched(found, instruments, groups, table, stuck)
+    取り込みが済んでいない取引が 1 件でもあれば、何もせずに NotFetched（「足が取れない」と数えない）。
+    now = 今（決済の足がまだ確定していない取引を noBarAtTime に数える。None なら見ない。#410）"""
+    pending = unfetched(found, instruments, groups, table, stuck, now)
     if pending:
         raise NotFetched(pending)
     report = Report(targets=len(found.items), excluded=dict(found.excluded))
     written: list[dict] = []
     for tid, doc in found.items:
         record = doc.get("record") or {}
-        d = decide(doc, instruments.get(record.get("instrumentId") or ""), groups, table, stuck)
+        d = decide(doc, instruments.get(record.get("instrumentId") or ""), groups, table, stuck, now)
         if isinstance(d, Skip):
             report.reasons[d.reason] += 1
             continue

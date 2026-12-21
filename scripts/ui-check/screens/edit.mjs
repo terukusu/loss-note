@@ -676,7 +676,8 @@ export async function flows(kit) {
   // T-E11（#387・設計書 C113・AC-8 の自動の部分・KEEP-7）: 足のデータを付けた答えのある取引（tx-bars）の編集を「計画と実行を編集」
   // （?part=plan）で開く。計画の見出し → 当時の足（押せることの 1 行つき）→ LC の欄の順、足を押すと LC の欄にその安値、押す面に
   // フォーカスして Enter で選んでいる足の安値が入り保存しない（URL は編集のまま・PUT 0 件）、押す前・押した後・Enter の後で LC の欄の
-  // 位置（当時の足の section の上端から）の差が 1px 以下（#415・C123 の AC-7 の補い）、窓の横スクロール 0、足の入口へ書かない。
+  // 位置（当時の足の section の上端から）の差が 1px 以下（#415・C123 の AC-7 の補い）、物差しの計画の帯が 1 本で押した LC に付いてくる
+  // （#415 R5）、窓の横スクロール 0、足の入口へ書かない。
   // 360×780・844×390・1440×900 × ダーク / ライト。足のある取引はこの手順の文脈だけに入れる。--shots は edit-bars
   await check('T-E11', async () => {
     const seen = [];
@@ -727,6 +728,13 @@ export async function flows(kit) {
           });
           expectEq(order.join(','), 'edit-plan-title,edit-bars,record-lc', `${tag} 並び`);
           expectEq(await p.locator('#edit-bars .bars__pickrow').count(), 1, `${tag} 押せる 1 行`);
+          // 物差しの帯（#415 R5）: 判定が出ている = 計画の帯 1（tx-bars は勝ち = 越えた帯なし）
+          expectEq(await p.locator('#edit-bars .bars__band--plan').count(), 1, `${tag} 計画の帯`);
+          expectEq(
+            await p.locator('#edit-bars .bars__band--over').count(),
+            0,
+            `${tag} 越えた帯なし`,
+          );
           await look(`${tag} 開いた所`);
           if (opts.shots) {
             await p.screenshot({
@@ -758,6 +766,14 @@ export async function flows(kit) {
             async () => (await p.locator('#record-lc').inputValue()) === String(bars[k].low),
             `${tag} 押した足の安値が LC の欄に`,
           );
+          // 帯は今の LC の欄の値に付いてくる（判定のカードの物差しと同じ下書き）。この足の安値はインより上（L の LC の向きの誤り）=
+          // 判定が出ない = 帯なし
+          const entryPrice = ANSWERED_WITH_BARS.record.entries[0].price;
+          if (!(bars[k].low >= entryPrice)) throw new Error(`${tag} 合成の足が前提と違う（${k}）`);
+          await expectPollAsync(
+            async () => (await p.locator('#edit-bars .bars__band').count()) === 0,
+            `${tag} LC の向きの誤りの間は帯なし（LC ${bars[k].low} / イン ${entryPrice}）`,
+          );
           await look(`${tag} 押した後`);
           await sameTop('押した後');
           // キー: ← で 1 本前 → Enter でその足の安値（フォームを送らない）
@@ -771,6 +787,23 @@ export async function flows(kit) {
           await settle(p);
           await sameTop('Enter の後');
           expectEq(new URL(p.url()).pathname, '/trades/tx-bars/edit', `${tag} Enter の後も編集`);
+          // 安値がインより下の足（エントリーの 1 本前）を押す → 計画の帯がその安値〜インに付いてくる（#415 R5）
+          const j = PENDING_BARS_ENTRY_INDEX - 1;
+          if (!(bars[j].low < entryPrice)) throw new Error(`${tag} 合成の足が前提と違う（${j}）`);
+          const left2 = await p.evaluate(
+            () => document.getElementById('edit-bars-surface').scrollLeft,
+          );
+          await p
+            .locator('#edit-bars-surface')
+            .click({ position: { x: j * 8 + 4 - left2, y: 100 } });
+          await expectPollAsync(
+            async () =>
+              (await p.locator('#record-lc').inputValue()) === String(bars[j].low) &&
+              (await p.locator('#edit-bars .bars__band--plan').getAttribute('data-lo')) ===
+                String(bars[j].low),
+            `${tag} 計画の帯が押した LC に付いてくる（LC ${bars[j].low} / イン ${entryPrice}）`,
+          );
+          await sameTop('インより下の足を押した後');
           expectEq(fake.puts.length, 0, `${tag} 保存の要求`);
           expectEq(fake.barsGets.includes('tx-bars'), true, `${tag} 足を読んだ`);
           expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);

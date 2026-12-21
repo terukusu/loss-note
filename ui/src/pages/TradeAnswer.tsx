@@ -75,7 +75,7 @@ import {
   remainingOf,
 } from '../lib/answer-queue';
 import { createQueueController, type QueueState } from '../lib/answer-queue-controller';
-import { draftFacts } from '../lib/bars-chart';
+import { barsBandsOf, draftFacts } from '../lib/bars-chart';
 import { chartNoticeOf } from '../lib/chart-batch';
 import { type AnySlot, CHART_TIMEFRAME_FIELD, type ExtraSlot, isMainSlot } from '../lib/charts';
 import { FillHostContext } from '../lib/chat-context';
@@ -421,6 +421,8 @@ function TradeAnswerScreen({
     api,
     onLc: (action) => controller.update(action),
     prefix: 'answer',
+    // 物差しの帯（#415 R5）: 判定のカードと同じく答えがそろって判定が出てから
+    bands: barsBandsOf(state.preview, state.preview.judgment !== undefined),
   });
   // 足の依頼（#404・C121）: 足の要約の無い取引だけ。状態は保存した取引（［時刻だけ先に保存］ の後は保存した時刻）で決め、
   // 送れた印は編集の controller の保存した取引に写す（下書きは変えない）

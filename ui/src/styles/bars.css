@@ -1,6 +1,7 @@
 /* 足のデータから描いたチャート（振り返り待ちの答えの画面・取引の詳細・編集。#386・#387・設計書 C112・C113。部品 components/BarsChart.tsx が読み込む）。
    色はトークンの役割だけ（判定の段の色を使わない）: 陽線 = 中抜き・本文の文字の色、陰線 = 塗り・3 番目の文字の色（形と明るさで
-   見分ける。色相なし = 損益に色を付けない。#415・C123）、印と LC の線 = アクセント */
+   見分ける。色相なし = 損益に色を付けない。#415・C123）、印と LC の線 = アクセント。判定の段の色は物差しの越えた帯だけ（判定のカードの
+   LC の物差しと同じ規則。#415 R5） */
 
 .bars {
   /* 図の高さ（部品が入れ物の高さを測って描く）。広い形は幅に合わせて高く */
@@ -212,6 +213,76 @@
 /* 保有した区間（最初のエントリーの足〜決済の足）の薄い面（#415 のデザインレビュー 1。判定・損益の色は使わない） */
 .bars__hold {
   fill: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+/* 物差しの帯（#415 R5・C123。判定のカードの LC の物差しと同じ規則）: 計画（決めた LC〜イン）は無彩色の面と上下の細い辺、越えた
+   （決めた LC〜決済）は本文の色の面と外側（決済）の辺、判定の段が崩れ・極悪のときだけその段の塗り。押せない（押す道は座標で決める） */
+.bars__band,
+.bars__bandedge,
+.bars__bandtag,
+.bars__bandmark {
+  pointer-events: none;
+}
+
+.bars__band--plan {
+  fill: var(--line-2);
+  fill-opacity: 0.45;
+}
+
+.bars__band--over {
+  fill: var(--ink);
+  fill-opacity: 0.14;
+}
+
+.bars__band--over.bars__band--break {
+  fill: var(--tier-break-solid);
+  fill-opacity: 0.32;
+}
+
+.bars__band--over.bars__band--worst {
+  fill: var(--tier-worst-solid);
+  fill-opacity: 0.32;
+}
+
+/* 計画の帯の上下の辺（ダークで保有の面に沈まない。#415 のデザインレビュー 3） */
+.bars__bandedge--plan {
+  stroke: var(--line-2);
+  stroke-width: 1;
+}
+
+/* 越えた帯の外側の辺（物差しの崩れの太い線と同じ見え方。#415 のデザインレビュー 5） */
+.bars__bandedge--over,
+.bars__bandmark--over {
+  stroke: var(--ink-2);
+  stroke-width: 2;
+}
+
+.bars__bandedge--over.bars__bandedge--break,
+.bars__bandmark--over.bars__bandmark--break {
+  stroke: var(--tier-break-solid);
+}
+
+.bars__bandedge--over.bars__bandedge--worst,
+.bars__bandmark--over.bars__bandmark--worst {
+  stroke: var(--tier-worst-solid);
+}
+
+/* 帯の札「−1R」/「1.2R 超え」（物差しの言葉。文字の色だけ・面の色で縁取り = 足の上でも読める） */
+.bars__bandtag {
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: var(--s1);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.bars__bandtag--plan {
+  fill: var(--ink-3);
+}
+
+.bars__bandtag--over {
+  fill: var(--ink-2);
 }
 
 .bars__cross {

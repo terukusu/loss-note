@@ -13,6 +13,9 @@ import {
   waitReady,
 } from '../base.mjs';
 import {
+  ANSWERED_BARS_BREAK,
+  ANSWERED_BARS_GAP,
+  ANSWERED_BARS_NOLC,
   ANSWERED_WITH_BARS,
   DAY_ONLY_ANSWERED,
   DAY_ONLY_HALF,
@@ -1500,7 +1503,9 @@ export async function flows(kit) {
   // 取引は変わらない・書く要求 0 件）、Enter で何も起きない（URL は詳細のまま）、窓の横スクロール 0・入れ物を右端まで動かすと最後の
   // 足、縦 360 は 1 画面目に当時の足の見出しの行が下のタブより上・スクショの無い取引はチャートの並びが 1 行「スクショなし」・初めの見え方にイン と
   // 決済・価格の帯の札（LC・イン・決済）が重ならない・時刻の帯の札が図の中（#387 のデザインレビュー）。360×780・844×390（分割の右）・1440×900 × ダーク / ライト。
-  // 足のある取引はこの手順の文脈だけに入れる（ほかの手順の件数を変えない）。--shots は detail-bars・detail-bars-picked（押した後）
+  // 物差しの帯（#415 R5）: tx-bars は計画の帯だけ、崩れの取引（tx-bars-b。S・LC 越え・B）は計画の帯と越えた帯（崩れの塗り）。
+  // 足のある取引はこの手順の文脈だけに入れる（ほかの手順の件数を変えない）。--shots は detail-bars・detail-bars-picked（押した後）・
+  // detail-bars-break（崩れの帯）・detail-bars-break-picked（帯の中の足を選んだ）・detail-bars-gap（窓・滑りの A）・detail-bars-nolc（LC なしの C）
   await check('T-D4', async () => {
     const seen = [];
     const bars = PENDING_BARS_DOC.bars;
@@ -1536,8 +1541,19 @@ export async function flows(kit) {
         });
         await setupContext(c, theme);
         const fake = await installFakeApi(c, {
-          trades: [...REVIEW_S1, ANSWERED_WITH_BARS],
-          bars: { 'tx-bars': PENDING_BARS_DOC },
+          trades: [
+            ...REVIEW_S1,
+            ANSWERED_WITH_BARS,
+            ANSWERED_BARS_BREAK,
+            ANSWERED_BARS_GAP,
+            ANSWERED_BARS_NOLC,
+          ],
+          bars: {
+            'tx-bars': PENDING_BARS_DOC,
+            'tx-bars-b': PENDING_BARS_DOC,
+            'tx-bars-g': PENDING_BARS_DOC,
+            'tx-bars-n': PENDING_BARS_DOC,
+          },
         });
         const p = await c.newPage();
         const errors = [];
@@ -1641,6 +1657,13 @@ export async function flows(kit) {
           if (look.minGap < 18)
             throw new Error(`${tag}: 価格の帯の札が重なる（間 ${look.minGap}px）`);
           expectEq(look.out, 0, `${tag} 時刻の帯の札が図の外`);
+          // 物差しの帯（#415 R5）: tx-bars は勝ち = 計画の帯だけ
+          expectEq(await p.locator('#detail-bars .bars__band--plan').count(), 1, `${tag} 計画の帯`);
+          expectEq(
+            await p.locator('#detail-bars .bars__band--over').count(),
+            0,
+            `${tag} 越えた帯なし`,
+          );
           await p.locator('#detail-bars').scrollIntoViewIfNeeded();
           await lookOf(p, seen)(`${tag} 開いた所`, w);
           await shotOf(p)('detail-bars', w, h, theme);
@@ -1709,6 +1732,101 @@ export async function flows(kit) {
             `${tag} 右端で最後の足`,
           );
           await lookOf(p, seen)(`${tag} 右端`, w);
+          // 崩れの形（#415 R5・AC-14）: S で決済が LC を越えた B → 計画の帯と越えた帯（崩れの塗り）。帯は 1 画面目の判定のカードの
+          // 物差しと同じ区間（横スクロールは 0 のまま）
+          await p.goto(`${base}/trades/tx-bars-b`);
+          await waitDetail(p);
+          await p.locator('#detail-bars-surface').waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(
+            await p.locator('main .verdict .ruler__over').count(),
+            1,
+            `${tag} 崩れ: 物差しの越えた区間`,
+          );
+          expectEq(
+            await p.locator('#detail-bars .bars__band--plan').count(),
+            1,
+            `${tag} 崩れ: 計画の帯`,
+          );
+          expectEq(
+            await p.locator('#detail-bars .bars__band--over.bars__band--break').count(),
+            1,
+            `${tag} 崩れ: 越えた帯（崩れの塗り）`,
+          );
+          await p.locator('#detail-bars').scrollIntoViewIfNeeded();
+          await lookOf(p, seen)(`${tag} 崩れの帯`, w);
+          await shotOf(p)('detail-bars-break', w, h, theme);
+          // 札（物差しの言葉）と LC を初めて越えた足の印
+          expectEq(
+            (await p.locator('#detail-bars .bars__bandtag').allTextContents()).join(','),
+            '−1R,1.2R 超え',
+            `${tag} 崩れ: 帯の札`,
+          );
+          expectEq(
+            await p.locator('#detail-bars .bars__bandmark').count(),
+            1,
+            `${tag} 崩れ: 越えた足の印`,
+          );
+          // 選んだ足が帯の中（保有の区間のまん中の足を押す）: 選んだ足の柱は帯の上に描く
+          {
+            const k = PENDING_BARS_ENTRY_INDEX + 3;
+            const left = await p.evaluate(
+              () => document.getElementById('detail-bars-surface').scrollLeft,
+            );
+            await p
+              .locator('#detail-bars-surface')
+              .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+            await expectPollAsync(
+              async () =>
+                (await p.locator(`#detail-bars .bars__sel[data-selected="${k}"]`).count()) === 1,
+              `${tag} 崩れ: 帯の中の足を選ぶ`,
+            );
+            const above = await p.evaluate(() => {
+              const sel = document.querySelector('#detail-bars .bars__sel');
+              const band = document.querySelector('#detail-bars .bars__bandset');
+              return sel && band
+                ? (band.compareDocumentPosition(sel) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+                : false;
+            });
+            expectEq(above, true, `${tag} 崩れ: 選んだ足の柱は帯の上`);
+            await lookOf(p, seen)(`${tag} 帯の中の足を選んだ`, w);
+            await shotOf(p)('detail-bars-break-picked', w, h, theme);
+          }
+          // 窓・滑りで LC を越えた計画どおり（A）: 越えた帯は本文の色（段の塗りなし）
+          await p.goto(`${base}/trades/tx-bars-g`);
+          await waitDetail(p);
+          await p.locator('#detail-bars-surface').waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(
+            await p.locator('#detail-bars .bars__band--over').count(),
+            1,
+            `${tag} 窓・滑り: 越えた帯`,
+          );
+          expectEq(
+            await p
+              .locator(
+                '#detail-bars .bars__band--over.bars__band--break, #detail-bars .bars__band--over.bars__band--worst',
+              )
+              .count(),
+            0,
+            `${tag} 窓・滑り: 段の塗りなし`,
+          );
+          await p.locator('#detail-bars').scrollIntoViewIfNeeded();
+          await lookOf(p, seen)(`${tag} 窓・滑りの帯`, w);
+          await shotOf(p)('detail-bars-gap', w, h, theme);
+          // LC なしの極悪（C）: 物差しは価格の位置の図・当時の足に帯なし
+          await p.goto(`${base}/trades/tx-bars-n`);
+          await waitDetail(p);
+          await p.locator('#detail-bars-surface').waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(
+            await p.locator('#detail-bars .bars__band').count(),
+            0,
+            `${tag} LC なし: 帯なし`,
+          );
+          await p.locator('#detail-bars').scrollIntoViewIfNeeded();
+          await lookOf(p, seen)(`${tag} LC なし`, w);
+          await shotOf(p)('detail-bars-nolc', w, h, theme);
           expectEq(writes.length, 0, `${tag} 書く要求`);
           expectEq(fake.barsGets.includes('tx-bars'), true, `${tag} 足を読んだ`);
           expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);
@@ -1717,7 +1835,7 @@ export async function flows(kit) {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足はチャートの並びの後ろ・「なぜ」の前・押せる 1 行と ‹ › なし・押すと足を選んで図の中に読み出し（見出しの行は変わらない）・Enter で何も起きない・書く要求 0・右端で最後の足・スクショなしの 1 行・初めの見え方にイン と決済・価格の帯の札 3 枚が重ならない・時刻の札が図の中・縦は 1 画面目に当時の足の見出し`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。当時の足はチャートの並びの後ろ・「なぜ」の前・押せる 1 行と ‹ › なし・押すと足を選んで図の中に読み出し（見出しの行は変わらない）・Enter で何も起きない・書く要求 0・右端で最後の足・スクショなしの 1 行・初めの見え方にイン と決済・価格の帯の札 3 枚が重ならない・時刻の札が図の中・縦は 1 画面目に当時の足の見出し・物差しの帯（計画 / 崩れの越えた帯）`;
   });
 
   // D393（#393 PR-C・設計書 C116・AC-11）: 日付だけの取引の詳細。上の帯は「決済 2026/11/05」だけ（保有の時間・時・分なし）、

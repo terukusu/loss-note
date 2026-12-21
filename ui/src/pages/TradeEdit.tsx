@@ -63,7 +63,7 @@ import {
 } from '../components/TradeFields';
 import { Verdict } from '../components/Verdict';
 import { accountChoiceKind, findAccount, selectedAccountId, switchHint } from '../lib/accounts';
-import { draftFacts, editBarsTrade } from '../lib/bars-chart';
+import { barsBandsOf, draftFacts, editBarsTrade } from '../lib/bars-chart';
 import { chartNoticeOf } from '../lib/chart-batch';
 import { chartChangeCount, keptReadingSlots, keptReadingText } from '../lib/chart-slots';
 import {
@@ -306,6 +306,8 @@ function TradeEditScreen({
     api,
     onLc: (action) => controller.update(action),
     prefix: 'edit',
+    // 物差しの帯（#415 R5）: 判定のカードと同じく判定が出ている間だけ
+    bands: barsBandsOf(state.preview, state.preview.judgment !== undefined),
   });
   useEffect(() => {
     const before = prev.current;

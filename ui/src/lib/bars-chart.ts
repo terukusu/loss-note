@@ -7,11 +7,13 @@
 import { jstTimeOf } from '../../../core/date-only';
 import { type BarsSummary, isPendingReview, type StoredTrade } from '../../../core/record';
 import { type Side, TIMEFRAMES, type Timeframe } from '../../../core/trade';
+import { badgeModel, type Tier } from './badge';
 import { fromLocalInput } from './datetime';
 import { formatPlain } from './format';
 import { TIMEFRAME_NAME } from './reasons';
-import type { Draft, DraftAction, DraftReading } from './record-form';
+import type { Draft, DraftAction, DraftReading, Summary } from './record-form';
 import { parseNum } from './record-form';
+import { type RulerBand, rulerBands } from './ruler-view';
 
 /** 足 1 本（応答の形。volume は任意で描かない） */
 export interface Bar {
@@ -302,6 +304,142 @@ export function barIndexAt(
     else hi = mid - 1;
   }
   return lo;
+}
+
+/**
+ * 当時の足に重ねる物差しの帯（#415 R5・設計書 C123）: 帯の区間（ruler-view.ts の rulerBands）と判定の段（越えた帯の色。判定のカードと
+ * 同じ badgeModel の段）
+ */
+export interface BarsBands {
+  readonly items: readonly RulerBand[];
+  readonly tier: Tier;
+}
+
+/**
+ * 帯を描くか（R5）: その画面の判定のカードが LC の物差しを出しているとき（shown）だけ、物差しの区間と 1 対 1 の帯。shown は画面ごとに
+ * 判定のカードと同じ式（答え・編集 = 判定が出ている = 答えがそろった後。詳細 = 単独の判定のカードを出す取引）。帯が 0 本なら null
+ */
+export function barsBandsOf(
+  summary: Pick<Summary, 'ruler' | 'judgment'>,
+  shown: boolean,
+): BarsBands | null {
+  if (!shown) return null;
+  const items = rulerBands(summary.ruler);
+  if (items.length === 0) return null;
+  return { items, tier: badgeModel(summary.judgment?.grade ?? null).tier };
+}
+
+/** 帯の rect のクラス（越えた帯は判定の段が崩れ・極悪のときだけ段の塗り = `bars__band--<段>`。計画の帯はいつも無彩色） */
+export function bandClass(kind: RulerBand['kind'], tier: Tier): string {
+  const t = kind === 'over' && (tier === 'break' || tier === 'worst') ? ` bars__band--${tier}` : '';
+  return `bars__band bars__band--${kind}${t}`;
+}
+
+/**
+ * 保有した区間の横の範囲（px。スクロールの svg の中）: 足の番号 from〜to の足の外の辺（from の左〜to の右）。保有の面と物差しの帯が
+ * 同じ座標から出す（#415 のデザインレビュー 6。辺が 1 本にそろう）
+ */
+export function spanX(from: number, to: number): { readonly x: number; readonly width: number } {
+  return { x: from * BAR_PITCH, width: (Math.max(from, to) - from + 1) * BAR_PITCH };
+}
+
+/**
+ * LC を初めて越えた足（from〜to の中で、below = 安値が LC より下・above = 高値が LC より上の最初の足。無ければ null）。
+ * 越えた帯の左の辺と「切るはずだった足」の印（#415 のデザインレビュー 2）
+ */
+export function firstCrossIndex(
+  bars: readonly Bar[],
+  from: number,
+  to: number,
+  lc: number,
+  dir: 'below' | 'above',
+): number | null {
+  for (let i = Math.max(0, from); i <= Math.min(bars.length - 1, to); i++) {
+    const b = bars[i] as Bar;
+    if (dir === 'below' ? b.low < lc : b.high > lc) return i;
+  }
+  return null;
+}
+
+/** 帯の札を帯の中に置くのに要る高さ（px。--fs-xs の 1 行 + 上下の余白） */
+export const BAND_LABEL_ROOM = 14;
+/** 札の左の余白（px） */
+const BAND_LABEL_INSET = 4;
+
+export interface BandGeometry {
+  /** 面（図の中で切った矩形。最低 1px の高さ） */
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  /** 辺の線（計画 = 上下の辺・越えた = 外側 = 決済の辺。図の外で切られた辺は描かない） */
+  readonly edges: readonly number[];
+  /** 札「−1R」/「1.2R 超え」の位置（文字の縦の中心） */
+  readonly label: { readonly x: number; readonly y: number; readonly text: string };
+  /** 越えた帯の LC を初めて越えた足の印（LC の線の上。図の外なら無し） */
+  readonly mark?: { readonly x: number; readonly y: number };
+}
+
+/**
+ * 帯の形（px。スクロールの svg の中）: 横 = 保有の区間（最初のエントリーの足〜決済の足。決済の印が無ければ最後の足まで。越えた帯は LC を
+ * 初めて越えた足から）、縦 = 価格の区間を図の中（top〜bottom）で切る。エントリーの足が無い・決済 ＜ エントリー・区間が全部図の外なら null
+ * （値幅は帯で広げない = LC と同じ）。札は計画 = LC の辺・越えた = 外側の辺の内側に置き、帯が低くて入らなければその辺の外（計画はインの辺の外）
+ */
+export function bandGeometry(
+  band: RulerBand,
+  model: Pick<BarsChartModel, 'entryIndex' | 'exit'>,
+  bars: readonly Bar[],
+  yOfPrice: (price: number) => number,
+  top: number,
+  bottom: number,
+): BandGeometry | null {
+  const n = bars.length;
+  const from = model.entryIndex;
+  if (from === null || n <= 0) return null;
+  const to = model.exit ? model.exit.index : n - 1;
+  if (to < from) return null;
+  const cross =
+    band.kind === 'over'
+      ? (firstCrossIndex(bars, from, to, band.lc, band.far < band.lc ? 'below' : 'above') ?? to)
+      : from;
+  const start = band.kind === 'over' ? cross : from;
+  const { x, width } = spanX(start, to);
+  const rawTop = yOfPrice(band.hi);
+  const rawBottom = yOfPrice(band.lo);
+  if (!(rawBottom >= top && rawTop <= bottom)) return null;
+  const clamp = (v: number) => Math.min(bottom, Math.max(top, v));
+  const y1 = clamp(rawTop);
+  const height = Math.max(1, clamp(rawBottom) - y1);
+  const inPlot = (v: number) => v >= top && v <= bottom;
+  const lcY = yOfPrice(band.lc);
+  const farY = yOfPrice(band.far);
+  const edges = (band.kind === 'plan' ? [rawTop, rawBottom] : [farY]).filter(inPlot);
+  // 札: 計画は LC の辺・越えた帯は外側（決済）の辺。toward = 帯の内側へ向かう符号（+ = 下）
+  const edgeY = band.kind === 'plan' ? lcY : farY;
+  const otherY = band.kind === 'plan' ? farY : lcY;
+  const toward = otherY > edgeY ? 1 : -1;
+  const half = BAND_LABEL_ROOM / 2;
+  const fits = Math.abs(rawBottom - rawTop) >= BAND_LABEL_ROOM;
+  const ly = fits
+    ? edgeY + toward * half
+    : band.kind === 'plan'
+      ? otherY + toward * half
+      : edgeY - toward * half;
+  const label = {
+    x: x + BAND_LABEL_INSET,
+    y: Math.min(bottom - half, Math.max(top + half, ly)),
+    text: band.label,
+  };
+  const markX = cross * BAR_PITCH + BAR_PITCH / 2;
+  return {
+    x,
+    y: y1,
+    width,
+    height,
+    edges,
+    label,
+    ...(band.kind === 'over' && inPlot(lcY) ? { mark: { x: markX, y: lcY } } : {}),
+  };
 }
 
 /** 印（足の位置と、価格が読めればその価格） */

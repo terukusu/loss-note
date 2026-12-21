@@ -23,6 +23,7 @@ import {
   BARS_UI_START,
   type BarsInput,
   type BarsUi,
+  barsBandsOf,
   barsStartScroll,
   barsStep,
   barsViewOf,
@@ -948,5 +949,120 @@ describe('#415 当時の足の見え方（R1〜R4）', () => {
     ]);
     expect(byId(tree, BARS_PREV_ID)).toBeDefined();
     expect(byId(tree, BARS_NEXT_ID)).toBeDefined();
+  });
+});
+
+describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC-13）', () => {
+  /** 画面の hook の層と同じ道で帯を渡した足の props（答えの画面 = 判定が出ている間だけ） */
+  function withBands(c: EditController, bc: BarsController, ui: BarsUi = BARS_UI_START) {
+    const props = barsProps(c, bc, ui);
+    if (!props) throw new Error('足が無い');
+    const p = c.getState().preview;
+    return { ...props, bands: barsBandsOf(p, p.judgment !== undefined) };
+  }
+  const bands = (tree: Node[]) =>
+    all(tree, (e) => e.type === 'rect' && cls(e).includes('bars__band'));
+  /** M1: L・イン 100.6（09:12 = 足 2）・決済 100.3（09:22 = 足 4） */
+  const M1 = () => plainPending('m1');
+  const answer = (c: EditController, lc: string) =>
+    c.update({
+      type: 'fill',
+      values: { lc, brokenCondition: '架空', lcMove: 'none', timeframeChange: 'none' },
+    });
+
+  it('B7 LC を足から入れても 2 つのタップの前は帯なし・答えがそろうと計画の帯', async () => {
+    const { c, bc } = await open(M1());
+    c.update({ type: 'set', field: 'lc', value: '100' });
+    expect(c.getState().preview.judgment).toBeUndefined();
+    expect(withBands(c, bc).bands).toBeNull();
+    expect(bands(view(c, bc, { bars: withBands(c, bc) }))).toHaveLength(0);
+    answer(c, '100');
+    const b = withBands(c, bc).bands;
+    expect(b?.items).toEqual([
+      { kind: 'plan', lo: 100, hi: 100.6, lc: 100, far: 100.6, label: '−1R' },
+    ]);
+    const tree = view(c, bc, { bars: withBands(c, bc) });
+    const rects = bands(tree);
+    expect(rects.map((r) => r.props.class)).toEqual(['bars__band bars__band--plan']);
+    // 横は最初のエントリーの足（2）〜決済の足（4）
+    expect(rects[0]?.props.x).toBe(16);
+    expect(rects[0]?.props.width).toBe(24);
+    // 札「−1R」（物差しの言葉）
+    expect(
+      all(tree, (e) => e.type === 'text' && cls(e).includes('bars__bandtag')).map((e) =>
+        e.children.join(''),
+      ),
+    ).toEqual(['−1R']);
+  });
+
+  it('越えた帯: 決済が決めた LC を越えた（持ち続けた = B）→ 計画の帯と越えた帯（崩れの塗り）。足・印より下に描く', async () => {
+    const { c, bc } = await open(M1());
+    answer(c, '100.4');
+    expect(c.getState().preview.judgment?.grade).toBe('B');
+    const tree = view(c, bc, { bars: withBands(c, bc) });
+    const rects = bands(tree);
+    expect(rects.map((r) => [r.props['data-band'], r.props.class])).toEqual([
+      ['plan', 'bars__band bars__band--plan'],
+      ['over', 'bars__band bars__band--over bars__band--break'],
+    ]);
+    expect(rects.map((r) => [r.props['data-lo'], r.props['data-hi']])).toEqual([
+      [100.4, 100.6],
+      [100.3, 100.4],
+    ]);
+    // 札: 計画の帯 = 「−1R」・越えた帯 = 物差しと同じ「0.5R 超え」（決済 −1.5R）
+    expect(
+      all(tree, (e) => e.type === 'text' && cls(e).includes('bars__bandtag')).map((e) =>
+        e.children.join(''),
+      ),
+    ).toEqual(['−1R', '0.5R 超え']);
+    // 越えた足の印（LC 100.4 を初めて越えた足 = 安値が 100.4 より下の最初の足）
+    const mark = all(tree, (e) => cls(e).includes('bars__bandmark'))[0];
+    const k = B.findIndex((x, i) => i >= 2 && x.low < 100.4);
+    expect(mark?.props['data-band-mark']).toBe(k);
+    expect(rects[1]?.props.x).toBe(k * 8);
+    // 描く順: 帯 → 選んだ足の柱 → 印の縦の点線 → 足 → 帯の札（同じ svg の子の並び）
+    const picked = view(c, bc, { bars: withBands(c, bc, { selected: 3, announce: '' }) });
+    const svg = all(picked, (e) => e.type === 'svg' && cls(e).includes('bars__plot'))[0] as El;
+    const kinds = ['bars__bandset', 'bars__sel', 'bars__vline', 'bars__bar', 'bars__bandtags'];
+    const order = svg.children
+      .filter((n): n is El => typeof n !== 'string')
+      .map((e) => kinds.find((k) => cls(e).includes(k)) ?? null)
+      .filter((x) => x !== null);
+    const first = (k: string) => order.indexOf(k);
+    const last = (k: string) => order.lastIndexOf(k);
+    expect(first('bars__sel')).toBeGreaterThan(-1);
+    expect(last('bars__bandset')).toBeLessThan(first('bars__sel'));
+    expect(first('bars__sel')).toBeLessThan(first('bars__vline'));
+    expect(last('bars__vline')).toBeLessThan(first('bars__bar'));
+    expect(last('bars__bar')).toBeLessThan(first('bars__bandtags'));
+  });
+
+  it('AC-13 帯の有無で、同じ足を押した入力・LC に入る値・読み上げの文は同じ', async () => {
+    const run = async (withB: boolean) => {
+      const { c, bc } = await open(M1());
+      answer(c, '100.4');
+      let got: BarsInput | null = null;
+      const props = withB ? withBands(c, bc) : (barsProps(c, bc) as BarsChartProps);
+      expect(props.bands ? 2 : 0).toBe(withB ? 2 : 0);
+      const tree = view(c, bc, {
+        bars: {
+          ...props,
+          onInput: (i) => {
+            got = i;
+          },
+        },
+      });
+      expect(bands(tree).length > 0).toBe(withB);
+      press(tree, 1);
+      if (props.view.kind !== 'chart') throw new Error('描いていない');
+      const r = barsStep(BARS_UI_START, got as unknown as BarsInput, props.view);
+      if (r.action) c.update(r.action);
+      return { got, announce: r.ui.announce, lc: c.getState().draft.lc };
+    };
+    const a = await run(true);
+    const b = await run(false);
+    expect(a).toEqual(b);
+    expect(a.got).toEqual({ type: 'pick', index: 1 });
+    expect(a.lc).toBe(String(B[1]?.low));
   });
 });

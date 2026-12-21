@@ -8,6 +8,10 @@
 - ``ingest <応答のファイル>…``（読むだけ）: Claude Code が保存した ``get-ohlcv`` の応答（``~/.claude/projects/*/…/
   tool-results/`` の下だけ）を ``raw/`` に写し、取った時刻（元のファイルの更新時刻）と一緒に ``pages.json`` に残す。
   頼んだ記号・時間足と合わない応答は読まない。``--reuse <前の作業ディレクトリ>`` で前の回の ``raw/`` を使い回す
+- ``--cache <置き場>``（plan・ingest・attach。#410・C119）: 作業ディレクトリをまたぐ足の置き場。ingest は頼みと
+  照らせた成功の応答を置き場にも写し（``raw/<sha256>.json`` と目録 ``pages.json``。頼んだ窓と取った時刻を持つ。
+  取引・利用者・target は持たない）、plan・attach は作業ディレクトリの応答と置き場の応答を合わせて判定する。
+  目録が読めなければ何も書かずに止める（exit 2）。読めない応答は読み飛ばして件数だけを出す
 - ``attach [--dry-run] [--replace <取引の ID>…]``: 判定して書く（``manifest.json`` に書いた取引と要約）
 - ``readback``（読むだけ）: manifest の取引の要約と足の文書を読み戻して数える
 - ``detach --manifest <manifest.json>``（書く）: manifest の取引だけ、足の文書を消し要約を外す（要約が違えば触らない）
@@ -21,9 +25,11 @@
 """
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -34,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 
 from loss_note_api import bars, bars_write
-from loss_note_api.bars_attach import attach, ohlcv, plan
+from loss_note_api.bars_attach import attach, coverage, ohlcv, plan
 from loss_note_api.bars_attach.identity import Stop, resolve_uid
 from loss_note_api.bars_attach.symbols import JST
 from loss_note_api.runtime import FIRESTORE_EMULATOR
@@ -45,6 +51,10 @@ PROJECT_VAR = "GOOGLE_CLOUD_PROJECT"
 EMULATOR_PREFIX = "demo-"
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 SOURCE_FILE = "source.json"
+CACHE_INDEX = "pages.json"
+CACHE_LOCK = ".lock"
+_SHA = re.compile(r"[0-9a-f]{64}")
+CACHE_BROKEN = "置き場の目録が読めない（置き場を別の名前に移せば空から始まる）"
 
 
 class Usage(Exception):
@@ -145,22 +155,115 @@ def _load_table(path: str | None) -> dict[str, str]:
 
 
 def _page_of(entry: dict, obj) -> plan.Page | None:
+    window = {"date_from": entry.get("dateFrom"), "date_to": entry.get("dateTo")}
     parsed = ohlcv.parse_response(obj)
     if isinstance(parsed, ohlcv.Failure):
         if parsed.symbol is None or parsed.timeframe is None:
             return None
-        return plan.Page(parsed.symbol, parsed.timeframe, entry["fetchedAt"], [], False, None, None, failed=True)
+        return plan.Page(parsed.symbol, parsed.timeframe, entry["fetchedAt"], [], False, None, None, failed=True,
+                         **window)  # fmt: skip
     return plan.Page(parsed.symbol, parsed.timeframe, entry["fetchedAt"], parsed.rows, parsed.has_more,
-                     parsed.next_date_to, parsed.currency)  # fmt: skip
+                     parsed.next_date_to, parsed.currency, **window)  # fmt: skip
 
 
-def load_pages(d: Path) -> list[plan.Page]:
+def _load_entries(d: Path, windows: bool = True) -> list[tuple[str, plan.Page]]:
+    """windows = 頼んだ窓を読む（置き場を渡さない回は読まない = 窓の無い応答の今までの読み。#410）"""
     out = []
     for entry in _read_json(d / "pages.json", []):
+        if not windows:
+            entry = {k: v for k, v in entry.items() if k not in ("dateFrom", "dateTo")}
         page = _page_of(entry, _read_json(d / "raw" / entry["file"]))
         if page is not None:
-            out.append(page)
+            out.append((entry["sha256"], page))
     return out
+
+
+# ── 足の置き場（#410・C119。相場のデータだけ = 取引・利用者・target を持たない）──
+
+
+@dataclass
+class Cache:
+    pages: list[tuple[str, plan.Page]]  # (sha256, 応答)
+    unreadable: int  # ファイルが無い・ハッシュが違う・読めない・失敗の応答
+
+
+def _index_row_ok(e) -> bool:
+    # 置き場の応答は窓のある応答だけ（窓が無いと −∞〜+∞ を覆う今までの読みになるので、無い行は壊れとみなす）
+    return (isinstance(e, dict) and isinstance(e.get("sha256"), str) and _SHA.fullmatch(e["sha256"]) is not None
+            and e.get("file") == e["sha256"] + ".json" and type(e.get("fetchedAt")) is int
+            and isinstance(e.get("symbol"), str) and isinstance(e.get("timeframe"), str)
+            and all(coverage.day_ms(e.get(k)) is not None for k in ("dateFrom", "dateTo")))  # fmt: skip
+
+
+def _cache_index(c: Path) -> list[dict]:
+    """置き場の目録（無ければ空）。JSON でない・配列でない・行の形が違う → Usage（何も書かずに止める）"""
+    p = c / CACHE_INDEX
+    if not p.exists():
+        return []
+    try:
+        value = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise Usage(CACHE_BROKEN) from None
+    if not isinstance(value, list) or not all(_index_row_ok(e) for e in value):
+        raise Usage(CACHE_BROKEN)
+    return value
+
+
+def load_cache(path: str | None) -> Cache | None:
+    if not path:
+        return None
+    c = Path(path)
+    out: list[tuple[str, plan.Page]] = []
+    seen: set[str] = set()
+    bad = 0
+    for e in _cache_index(c):
+        if e["sha256"] in seen:
+            continue
+        try:
+            raw = (c / "raw" / e["file"]).read_bytes()
+            obj = json.loads(raw) if hashlib.sha256(raw).hexdigest() == e["sha256"] else None
+        except (OSError, ValueError):
+            obj = None
+        page = _page_of(e, obj) if obj is not None else None
+        if page is None or page.failed:
+            bad += 1
+            continue
+        seen.add(e["sha256"])
+        out.append((e["sha256"], page))
+    return Cache(out, bad)
+
+
+def _all_pages(d: Path, cache: Cache | None) -> tuple[list[plan.Page], int]:
+    """作業ディレクトリの応答 + 置き場の応答（sha256 で重ねない）。戻り値 (応答, 作業ディレクトリの応答の数)。
+    置き場を渡さない回は、作業ディレクトリの応答の窓も読まない（今までと同じ判定。#410）"""
+    own = _load_entries(d, windows=cache is not None)
+    shas = {s for s, _ in own}
+    extra = [p for s, p in (cache.pages if cache else []) if s not in shas]
+    return [p for _, p in own] + extra, len(own)
+
+
+def _print_cache(deps: Deps, cache: Cache | None, groups: dict) -> None:
+    dropped = sum(g.dropped for g in groups.values())
+    if cache is not None:
+        deps.out(f"置き場の応答 {len(cache.pages)} 件・食い違った応答 {dropped} 件（使わない）・"
+                 f"読めない置き場の応答 {cache.unreadable} 件")  # fmt: skip
+    elif dropped:
+        deps.out(f"食い違った応答 {dropped} 件（使わない）")
+
+
+def _cache_dir(path: str) -> Path:
+    c = Path(path)
+    c.mkdir(parents=True, exist_ok=True)
+    os.chmod(c, 0o700)
+    (c / "raw").mkdir(exist_ok=True)
+    os.chmod(c / "raw", 0o700)
+    return c
+
+
+def _write_index(c: Path, index: list[dict]) -> None:
+    tmp = c / (CACHE_INDEX + ".tmp")
+    _write_json(tmp, index)
+    os.replace(tmp, c / CACHE_INDEX)
 
 
 def _allowed_response_path(p: Path, root: Path) -> bool:
@@ -183,18 +286,22 @@ def _trades_and_instruments(store, uid: str):
 
 
 def cmd_plan(a, store, uid, deps: Deps) -> int:
+    cache = load_cache(a.cache)  # 目録が読めなければ何も書かずに止める
     d = _workdir(a.dir)
     table = _load_table(a.table)
     trades, instruments = _trades_and_instruments(store, uid)
     found = plan.targets(trades, frozenset(a.replace or ()))
-    pages = load_pages(d)
-    groups = plan.build_groups(pages)
+    pages, own = _all_pages(d, cache)
+    groups = plan.build_groups(pages, conflicts=cache is not None)
     history = _read_json(d / "page-history.json", [])
-    stuck = plan.stuck_of(history, len(pages))
+    # ページが進まないかは作業ディレクトリの応答の数で見る（置き場の応答は数えない）
+    stuck = plan.stuck_of(history, own)
+    # 決済の足が確定していない取引を wait にするのは置き場を渡す回だけ（渡さない回は今までどおり）
+    now = deps.clock() if cache is not None else None
     res = {tid: plan.resolve(doc, instruments.get((doc.get("record") or {}).get("instrumentId") or ""), table, groups,
-                             stuck) for tid, doc in found.items}  # fmt: skip
+                             stuck, now) for tid, doc in found.items}  # fmt: skip
     reqs = plan.requests(found.items, res)
-    _write_json(d / "page-history.json", plan.page_history(history, res, len(pages)))
+    _write_json(d / "page-history.json", plan.page_history(history, res, own, reqs))
     unmapped = sorted({(doc.get("record") or {}).get("instrumentId") or "" for tid, doc in found.items
                        if res[tid].status == "noSymbol"})  # fmt: skip
     _write_json(d / "requests.json", reqs)
@@ -210,30 +317,74 @@ def cmd_plan(a, store, uid, deps: Deps) -> int:
              f"エントリーの時刻なし {ex['noEntryTime']}）")  # fmt: skip
     deps.out("状態: " + "・".join(f"{k} {v}" for k, v in sorted(status.items())))
     deps.out(f"記号が決まらない銘柄 {len(unmapped)} 個（unmapped.json）・取得の頼み {len(reqs)} 件（requests.json）")
+    _print_cache(deps, cache, groups)
     if stuck:
         deps.out(f"ページが進まない頼み {len(stuck)} 件（古い側が尽きたとみなした）")
     return 0
 
 
 def cmd_ingest(a, deps: Deps) -> int:
-    d = _workdir(a.dir)
-    reqs = _read_json(d / "requests.json")
+    if not a.cache:
+        return _ingest(a, deps, None, None)
+    if Path(a.cache).exists():
+        _cache_index(Path(a.cache))  # 目録が読めなければ、置き場にも触る前に止める（ロックの後にもう一度読む）
+    c = _cache_dir(a.cache)
+    # 同時の ingest（リハーサルと本番を並べる）で目録の更新が消えないように、目録の読みから書きまでを 1 本にする
+    with open(c / CACHE_LOCK, "a") as lock:
+        os.chmod(c / CACHE_LOCK, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            return _ingest(a, deps, c, _cache_index(c))
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _ingest(a, deps: Deps, cache: Path | None, index: list[dict] | None) -> int:
+    reqs = _read_json(Path(a.dir) / "requests.json")
     if reqs is None and not a.reuse:
         raise Usage("requests.json が無い（先に plan）")
-    wanted = {plan.group_key(r["symbol"], r["timeframe"]) for r in reqs or []}
+    d = _workdir(a.dir)
+    wanted = {plan.group_key(r["symbol"], r["timeframe"]): r for r in reqs or []}
     pages = _read_json(d / "pages.json", [])
-    seen = {p["sha256"] for p in pages}
-    added = refused = 0
+    by_sha = {p["sha256"]: p for p in pages}
+    cached = {e["sha256"] for e in index or []}
+    added = refused = stored = 0
+
+    def to_cache(raw: bytes, entry: dict, page: plan.Page) -> None:
+        # 置き場に入れるのは、頼みと照らせた（窓が分かる）成功の応答だけ（#410・C119 の R1）
+        nonlocal stored
+        if cache is None or index is None or page.failed or entry["sha256"] in cached:
+            return
+        lo, hi = coverage.day_ms(entry.get("dateFrom")), coverage.day_ms(entry.get("dateTo"))
+        if lo is None or hi is None:
+            return
+        # 頼んだ窓（date_from の 0 時 〜 date_to の翌日 0 時）の外の足があれば、別の頼みの応答の取り違えとみなして
+        # 置き場に入れない（作業ディレクトリには今どおり入る）
+        if page.rows[0]["time"] < lo or page.rows[-1]["time"] >= hi + coverage.DAY_MS:
+            return
+        name = entry["sha256"] + ".json"
+        (cache / "raw" / name).write_bytes(raw)
+        os.chmod(cache / "raw" / name, 0o600)
+        index.append({"file": name, "sha256": entry["sha256"], "fetchedAt": entry["fetchedAt"],
+                      "symbol": page.symbol, "timeframe": page.timeframe, "bars": len(page.rows),
+                      "hasMore": page.has_more, "nextDateTo": page.next_date_to, "dateFrom": entry["dateFrom"],
+                      "dateTo": entry["dateTo"]})  # fmt: skip
+        cached.add(entry["sha256"])
+        stored += 1
 
     def add(raw: bytes, fetched_at: int, check: bool) -> bool:
         nonlocal added
         digest = hashlib.sha256(raw).hexdigest()
-        if digest in seen:
-            return True
         try:
             obj = json.loads(raw)
         except ValueError:
             return False
+        if digest in by_sha:
+            old = by_sha[digest]
+            page = _page_of(old, obj)
+            if page is not None:
+                to_cache(raw, old, page)
+            return True
         entry = {"file": f"{len(pages) + 1:04d}.json", "sha256": digest, "fetchedAt": fetched_at}
         page = _page_of(entry, obj)
         if page is None or (check and plan.group_key(page.symbol, page.timeframe) not in wanted):
@@ -242,9 +393,14 @@ def cmd_ingest(a, deps: Deps) -> int:
         os.chmod(d / "raw" / entry["file"], 0o600)
         entry.update({"symbol": page.symbol, "timeframe": page.timeframe, "bars": len(page.rows),
                       "hasMore": page.has_more, "failed": page.failed})  # fmt: skip
+        if check:
+            # 頼んだ窓（plan の判定が覆う範囲を見るのに使う。--reuse の応答は窓が分からないので持たない）
+            req = wanted[plan.group_key(page.symbol, page.timeframe)]
+            entry.update({"dateFrom": req.get("date_from"), "dateTo": req.get("date_to")})
         pages.append(entry)
-        seen.add(digest)
+        by_sha[digest] = entry
         added += 1
+        to_cache(raw, entry, page)
         return True
 
     if a.reuse:
@@ -268,6 +424,10 @@ def cmd_ingest(a, deps: Deps) -> int:
             refused += 1
     _write_json(d / "pages.json", pages)
     deps.out(f"取り込んだ応答 {added} 件・読まなかった {refused} 件・合計 {len(pages)} 件")
+    if cache is not None and index is not None:
+        if stored:
+            _write_index(cache, index)
+        deps.out(f"置き場に足した応答 {stored} 件・置き場の合計 {len(index)} 件")
     return 0
 
 
@@ -288,18 +448,21 @@ def merge_manifest(old: list[dict], new: list[dict]) -> list[dict]:
 
 
 def cmd_attach(a, store, uid, deps: Deps) -> int:
+    cache = load_cache(a.cache)  # 目録が読めなければ何も書かずに止める
     d = _workdir(a.dir)
     table = _load_table(a.table)
     trades, instruments = _trades_and_instruments(store, uid)
     found = plan.targets(trades, frozenset(a.replace or ()))
-    pages = load_pages(d)
-    groups = plan.build_groups(pages)
-    stuck = plan.stuck_of(_read_json(d / "page-history.json", []), len(pages))
+    pages, own = _all_pages(d, cache)
+    groups = plan.build_groups(pages, conflicts=cache is not None)
+    stuck = plan.stuck_of(_read_json(d / "page-history.json", []), own)
     manifest = _read_json(d / "manifest.json", [])
+    _print_cache(deps, cache, groups)
     try:
         report, written = attach.attach_all(store, uid, found, instruments, groups, table, deps.clock,
                                             dry_run=a.dry_run, replace=frozenset(a.replace or ()),
-                                            stuck=stuck)  # fmt: skip
+                                            stuck=stuck,
+                                            now=deps.clock() if cache is not None else None)  # fmt: skip
     except attach.NotFetched as e:
         raise Usage(f"取り込みが済んでいない取引が {e.count} 件ある"
                     "（plan の取得の頼みが 0 になるまで取ってから）") from None
@@ -418,11 +581,14 @@ def _parser() -> argparse.ArgumentParser:
     s = mode("plan")
     s.add_argument("--table")
     s.add_argument("--replace", nargs="*")
+    s.add_argument("--cache")
     s = mode("ingest")
     s.add_argument("--reuse")
+    s.add_argument("--cache")
     s.add_argument("files", nargs="*")
     s = mode("attach")
     s.add_argument("--table")
+    s.add_argument("--cache")
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--replace", nargs="*")
     mode("readback")

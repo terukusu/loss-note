@@ -2,7 +2,7 @@
 
 - ``continuous``: 時間足ごとに切れ目の無い架空の足（``helpers.bars.series`` と同じ形。価格は lo〜hi）
 - ``response_columns`` / ``response_rows``: TradingView のコネクタ ``get-ohlcv`` の応答の形（列 / 行）の合成
-- ``page``: 道具の ``plan.Page``
+- ``page``: 道具の ``plan.Page``（``date_from`` / ``date_to`` = 頼んだ窓。省くと窓の無い応答 = 今までの読み。#410）
 - ``nikkei_future`` / ``nikkei_option`` / ``cfd``: 銘柄の文書（架空）
 - ``pending_doc``: 振り返り待ちの取引の文書の形（保存の形 record・snapshot。純関数のテスト用）
 """
@@ -51,8 +51,9 @@ def response_rows(symbol: str, tf: str, rows: list[dict], **kw) -> dict:
 
 
 def page(symbol: str, tf: str, rows: list[dict], fetched_at: int, *, has_more: bool = False,
-         next_date_to: str | None = None, currency: str = "JPY", failed: bool = False) -> Page:  # fmt: skip
-    return Page(symbol, tf, fetched_at, rows, has_more, next_date_to, currency, failed)
+         next_date_to: str | None = None, currency: str = "JPY", failed: bool = False, date_from: str | None = None,
+         date_to: str | None = None) -> Page:  # fmt: skip
+    return Page(symbol, tf, fetched_at, rows, has_more, next_date_to, currency, failed, date_from, date_to)
 
 
 def pending_doc(instrument: dict, entries: list[dict], exit_: dict, *, side: str | None = "L", iid: str = "I1",

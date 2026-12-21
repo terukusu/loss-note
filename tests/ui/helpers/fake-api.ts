@@ -48,6 +48,9 @@
 // - 足のデータ（#365・#386）: GET /api/trades/<id>/bars = opts.bars の本文（鍵 = 取引の ID。本物の bars.bars_response の形）。無い取引・
 //   足の無い取引は 404。失敗させる鍵は 'GET /api/trades/bars'（例: 409 = 知らない版・'throw'）。PUT などほかの方法は 405（calls に残る =
 //   画面が足の入口へ書かないことの確かめ）
+// - 足の依頼（#404・C120・C121）: PUT / DELETE /api/trades/<id>/bars-request（本物の順: 無い取引 404 → 要約あり 409
+//   { error: 'conflict', reason: 'hasBars' } → 時刻のあるエントリーが無い 400 noEntryTime → 印 { requestedAt } を置いて 200 + 取引。
+//   DELETE は印を外して 200 + 取引（印が無ければ何も変えない）。失敗させる鍵は 'PUT /api/trades/bars-request'・'DELETE /api/trades/bars-request'
 // 本物との形のずれは api/tests/test_manual_entry_fixture.py・test_statement_entry_fixture.py（画面が作った本文を本物に通す）で塞ぐ
 
 import {
@@ -591,15 +594,18 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     // 振り返り待ちの列（#370）は別の鍵 'GET /api/trades?pending' で失敗させる
     const isPendingQueue = method === 'GET' && path === '/api/trades?pending=true';
     const barsPath = /^\/api\/trades\/([^/?]+)\/bars$/.exec(path);
+    const barsRequestPath = /^\/api\/trades\/([^/?]+)\/bars-request$/.exec(path);
     const failKey = isPendingQueue
       ? 'GET /api/trades?pending'
-      : barsPath && method === 'GET'
-        ? 'GET /api/trades/bars'
-        : isRange
-          ? 'GET /api/trades?range'
-          : method === 'GET' && path.startsWith('/api/trades?')
-            ? 'GET /api/trades'
-            : key;
+      : barsRequestPath
+        ? `${method} /api/trades/bars-request`
+        : barsPath && method === 'GET'
+          ? 'GET /api/trades/bars'
+          : isRange
+            ? 'GET /api/trades?range'
+            : method === 'GET' && path.startsWith('/api/trades?')
+              ? 'GET /api/trades'
+              : key;
     const f = opts.fail?.[failKey] ?? once.get(failKey);
     once.delete(failKey);
     if (f === 'throw')
@@ -836,6 +842,32 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       if (ranged !== undefined) return ranged ? json(200, ranged) : json(400, { error: 'invalid' });
       const page = tradesPage(trades, q);
       return page ? json(200, page) : json(400, { error: 'invalid' });
+    }
+    if (barsRequestPath && (method === 'PUT' || method === 'DELETE')) {
+      const id = decodeURIComponent(barsRequestPath[1] ?? '');
+      const i = trades.findIndex((x) => x.id === id);
+      if (i < 0) return json(404, { error: 'not_found' });
+      const t = trades[i] as StoredTrade;
+      const { barsRequest: had, ...rest } = t;
+      if (method === 'DELETE') {
+        if (had === undefined) return json(200, t);
+        clock += 1;
+        trades[i] = { ...rest, updatedAt: Math.max(clock, t.updatedAt + 1) };
+        return json(200, trades[i]);
+      }
+      if (t.bars !== undefined) return json(409, { error: 'conflict', reason: 'hasBars' });
+      if (!(t.record.entries ?? []).some((e) => typeof e.time === 'number'))
+        return json(400, {
+          error: 'invalid',
+          issues: [{ field: 'barsRequest', kind: 'noEntryTime' }],
+        });
+      clock += 1;
+      trades[i] = {
+        ...rest,
+        barsRequest: { requestedAt: clock },
+        updatedAt: Math.max(clock, t.updatedAt + 1),
+      };
+      return json(200, trades[i]);
     }
     if (barsPath) {
       if (method !== 'GET') return json(405, { error: 'method_not_allowed' });

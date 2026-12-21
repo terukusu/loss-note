@@ -5,7 +5,12 @@
 //   作らない。読めなかった枠は failed（その枠だけ [もう一度読み込む]）。画面を離れたら（dispose）handle を close する
 // - 画像・取引は記憶の中だけ（端末の保存先・URL・履歴に書かない）。失敗は決まった文言だけ
 import type { EmotionTagId } from '../../../core/emotion-tags';
-import type { AccountRecord, InstrumentRecord, StoredTrade } from '../../../core/record';
+import type {
+  AccountRecord,
+  BarsRequest,
+  InstrumentRecord,
+  StoredTrade,
+} from '../../../core/record';
 import { isEmptyReflection, type Reflection } from '../../../core/reflection';
 import { ALL_SLOTS, type AnySlot, type ChartSlot, type ExtraSlot } from './charts';
 import { loadGroupOf } from './group-controller';
@@ -85,6 +90,11 @@ export interface DetailController {
   applyEmotionTags(tags: readonly EmotionTagId[]): void;
   /** Good / More を保存できた: 読んだ取引の Good / More だけを差し替える（#123。判定・チャートは変えない） */
   applyReflection(r: Reflection): void;
+  /**
+   * 足の依頼を送れた（#404・C121）: 読んだ取引の最上位の barsRequest（null = 外した）と updatedAt だけを差し替える
+   * （判定・チャートは変えない）
+   */
+  applyBarsRequest(req: BarsRequest | null, updatedAt?: number): void;
   /** 両建てのまとまりを読み直す（読めなかったとき） */
   reloadGroup(): Promise<void>;
   /** 崩れたまとまりを解く（DELETE。解けたら取引を読み直す）。解けたら true */
@@ -267,6 +277,16 @@ export function createTradeDetailController(deps: {
       if (disposed || state.phase !== 'ready') return;
       const { reflection: _old, ...rest } = state.trade;
       set({ ...state, trade: isEmptyReflection(r) ? rest : { ...rest, reflection: r } });
+    },
+    applyBarsRequest(req, updatedAt) {
+      if (disposed || state.phase !== 'ready') return;
+      const { barsRequest: _old, ...rest } = state.trade;
+      // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）
+      const base =
+        updatedAt === undefined
+          ? rest
+          : { ...rest, updatedAt: Math.max(rest.updatedAt, updatedAt) };
+      set({ ...state, trade: req ? { ...base, barsRequest: req } : base });
     },
     async reloadGroup() {
       if (state.phase !== 'ready' || state.group?.phase !== 'failed') return;

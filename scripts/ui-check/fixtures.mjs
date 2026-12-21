@@ -572,6 +572,31 @@ export const ANSWERED_WITH_BARS = (() => {
   );
   return { ...t, bars: summary };
 })();
+/**
+ * 足の依頼（#404・設計書 C121 の T-D5）: 足の要約の無い答えのある取引。エントリーに時刻あり（10:10）・印なし / 依頼中 /
+ * 付けられなかった（priceMismatch）。詳細の単位の手順の文脈だけに入れる（ほかの手順の件数を変えない）
+ */
+const reqEntry = [{ price: 100, quantity: 10000, time: T_1110 - 50 * 60_000 }];
+export const TX_BARS_READY = exampleTrade('tx-req', 1700000004030, { entries: reqEntry });
+export const TX_BARS_REQUESTED = exampleTrade(
+  'tx-reqd',
+  1700000004031,
+  { entries: reqEntry },
+  { barsRequest: { requestedAt: 1800000000000 } },
+);
+export const TX_BARS_FAILED = exampleTrade(
+  'tx-reqf',
+  1700000004032,
+  { entries: reqEntry },
+  {
+    barsRequest: {
+      requestedAt: 1800000000000,
+      failure: { reason: 'priceMismatch', at: 1800000060000 },
+    },
+  },
+);
+/** 足の依頼（#404・C121 の T-A13）: 足の要約の無い・エントリーに時刻のある振り返り待ち（答えの単位の手順の文脈だけに入れる） */
+export const PX_BARS_READY = pendingTrade('px-req', 1700000004033, { entries: reqEntry });
 /** 架空のオプションの銘柄（#377。乗数 1,000・円建て） */
 export const FAKE_OPT_QRV = {
   ...FAKE_US30,
@@ -1431,6 +1456,8 @@ export async function installFakeApi(context, opts = {}) {
     bars: { ...(opts.bars ?? {}) },
     barsGets: [],
     barsWrites: [],
+    /** 足の依頼（#404・C121）: 届いた要求（{ method, id }） */
+    barsRequests: [],
   };
   let seq = 0;
   let clock = 1800000000000;
@@ -1776,6 +1803,37 @@ export async function installFakeApi(context, opts = {}) {
       return json(route, 200, { items, next });
     }
     // 取引 1 件・チャート（Issue #9。形は routes.py の get_trade / update_trade / delete_trade / get_chart）
+    // 足の依頼（#404・C120・C121。形は routes.py の put / delete_bars_request。本物の順: 無い取引 404 → 要約あり 409 hasBars →
+    // 時刻のあるエントリーが無い 400 → 印を置いて 200 + 取引。DELETE は印を外して 200 + 取引）
+    const barsReqM = /^\/api\/trades\/([^/]+)\/bars-request$/.exec(path);
+    if (barsReqM && (req.method() === 'PUT' || req.method() === 'DELETE')) {
+      const id = decodeURIComponent(barsReqM[1]);
+      api.barsRequests.push({ method: req.method(), id });
+      const i = api.trades.findIndex((x) => x.id === id);
+      if (i < 0) return json(route, 404, { error: 'not_found' });
+      const { barsRequest: had, ...rest } = api.trades[i];
+      if (req.method() === 'DELETE') {
+        if (had !== undefined) {
+          clock += 1;
+          api.trades[i] = { ...rest, updatedAt: Math.max(clock, rest.updatedAt + 1) };
+        }
+        return json(route, 200, api.trades[i]);
+      }
+      if (rest.bars !== undefined)
+        return json(route, 409, { error: 'conflict', reason: 'hasBars' });
+      if (!(rest.record.entries ?? []).some((e) => typeof e.time === 'number'))
+        return json(route, 400, {
+          error: 'invalid',
+          issues: [{ field: 'barsRequest', kind: 'noEntryTime' }],
+        });
+      clock += 1;
+      api.trades[i] = {
+        ...rest,
+        barsRequest: { requestedAt: clock },
+        updatedAt: Math.max(clock, rest.updatedAt + 1),
+      };
+      return json(route, 200, api.trades[i]);
+    }
     // 足のデータ（#365・#386。形は routes.py の get_bars）: 読むだけ。書く方法は 405（画面が足の入口へ書かないことの確かめ）
     const barsM = /^\/api\/trades\/([^/]+)\/bars$/.exec(path);
     if (barsM) {

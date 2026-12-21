@@ -3,6 +3,7 @@
 // - 1 画面目に判定のカード（バッジ・LC の物差し〔主役。崩れの文の後・数の前。#231・C66〕・R・リスク・損益・理由・3 つのタップの答えの札）とチャート 2 枚を横に並べる
 //   （押すと全画面で見る層）。追加のチャート（#89）は 2 枚の下に同じ形で並べる
 // - 足の要約のある取引はチャートの並びの後ろに当時の足（見るだけ。#387・C113。components/BarsChart.tsx の mode 'view'）
+// - 足の要約の無い取引は同じ所に足の依頼の段（［チャートを作る］ と依頼の 4 つの状態。#404・C121。components/BarsRequest.tsx）
 // - チャートの下に「なぜ」のカード 1 枚（題は判定の段・心理 → Good / More → 総評。#248・C69）
 // - 「すべての欄」「総評」は次の画面（押せる行。その場で開かない。総評の行は「なぜ」のカードの最後）
 // - 比較のシートは見るだけ。［編集で今の値にする］ で編集を「今の値」を選んだ状態で開く（写し直すのは編集の保存のとき。#31 の P4）
@@ -26,6 +27,11 @@ import {
 import { api, signOutActive } from '../auth/session';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { BarsChart, type BarsChartProps, useBarsChart } from '../components/BarsChart';
+import {
+  BarsRequestView,
+  type BarsRequestViewProps,
+  useBarsRequest,
+} from '../components/BarsRequest';
 import { Button, IconButton, RowLink } from '../components/Button';
 import { EXTRA_TITLE } from '../components/ChartPanel';
 import { useEmotionChoices } from '../components/EmotionChoices';
@@ -43,6 +49,7 @@ import { hasManyAccounts, tradeAccountName, verdictAsideText } from '../lib/acco
 import { answerHref } from '../lib/answer-queue';
 import { APP_NAME } from '../lib/app-name';
 import { type DraftFacts, detailBarsTrade, storedFacts } from '../lib/bars-chart';
+import { enterTimeHref } from '../lib/bars-request';
 import { type AnySlot, isMainSlot } from '../lib/charts';
 import { INTERVIEW_BUTTON, interviewGrade } from '../lib/chat';
 import { ChatContext } from '../lib/chat-context';
@@ -278,6 +285,15 @@ function TradeDetailScreen({
     api,
     prefix: 'detail',
   });
+  // 足の依頼（#404・C121）: 足の要約の無い取引だけ。状態は保存した取引で決め、送れた印は詳細の controller に写す
+  const barsRequest = useBarsRequest(state.phase === 'ready' ? state.trade : null, {
+    api,
+    prefix: 'detail',
+    onSaved: (req, updatedAt) => controller.applyBarsRequest(req, updatedAt),
+    // 出せないときの ［時刻を入れる］（振り返り待ちは答えの画面・答えのある取引は編集の画面。#404 のデザインレビュー 5）
+    timeHref:
+      state.phase === 'ready' ? enterTimeHref(state.trade, editBlock(state.trade) === null) : null,
+  });
   // AI に聞くの会話のシート（#305 の ［この取引を振り返る］。殻に 1 つ。無い = テスト・部品だけの描画）
   const chatHost = useContext(ChatContext);
   // 取引が読めたら、タブ・履歴の名前も見出しと同じにする
@@ -304,6 +320,7 @@ function TradeDetailScreen({
       }
       state={state}
       {...(bars ? { bars } : {})}
+      {...(barsRequest ? { barsRequest } : {})}
       sheet={sheet}
       onSheet={onSheet}
       {...(emotionState ? { emotion: emotionState } : {})}
@@ -423,6 +440,8 @@ export interface TradeDetailViewProps {
   readonly state: DetailState;
   /** 当時の足（#387・C113。見るだけ。足の要約の無い取引・省けば出さない） */
   readonly bars?: Omit<BarsChartProps, 'disabled'>;
+  /** 足の依頼の段（#404・C121。足の要約の無い取引だけ。省けば出さない） */
+  readonly barsRequest?: Omit<BarsRequestViewProps, 'disabled'>;
   readonly hidden: ReadonlySet<string>;
   readonly notFound: JSX.Element;
   readonly onDelete: () => void;
@@ -666,7 +685,12 @@ function DetailBody(p: TradeDetailViewProps) {
       <ChartsView {...p} />
       {/* 当時の足（#387・C113）: スクショのチャートの並びの後ろ・「なぜ」の前（1 画面目の判定のカードとチャート 2 枚には足さない）。
           見るだけ（押す・← → は足を選んで見出しの行に時刻と OHLC。LC に入れない） */}
-      {p.bars ? <BarsChart {...p.bars} /> : null}
+      {p.bars ? (
+        <BarsChart {...p.bars} />
+      ) : p.barsRequest ? (
+        // 足の要約の無い取引（#404・C121）: 同じ置き場に ［チャートを作る］ と依頼の状態
+        <BarsRequestView {...p.barsRequest} />
+      ) : null}
       {/* なぜの段（#248・C69）: 心理 → Good / More → 総評を 1 枚のカードに。判定のカードとチャート 2 枚を最初の画面に収める
           （#131 の D131）ため、チャートの下に置く */}
       <DetailWhy {...p} />
@@ -789,8 +813,10 @@ function ChartsView(p: TradeDetailViewProps) {
   const edit = editable ? (
     <PartEdit id={state.trade.id} edit={DETAIL_PART_EDIT.charts} draft={p.editDraft === true} />
   ) : null;
-  // 当時の足を描く取引でスクショが 1 枚も無ければ、空の 2 枠を 1 行に縮めて当時の足を 1 画面目へ（#387 のデザインレビュー）
-  if (chartsCompact(all, p.bars !== undefined)) {
+  // 当時の足を描く取引（と依頼の段を出す取引。#404）でスクショが 1 枚も無ければ、空の 2 枠を 1 行に縮めて当時の足を 1 画面目へ
+  // （#387 のデザインレビュー）
+  // 依頼の段を出す取引（足の要約が無い。#404 のデザインレビュー 2）も同じ: 当時の足の置き場を 1 画面目へ寄せる
+  if (chartsCompact(all, p.bars !== undefined || p.barsRequest !== undefined)) {
     return (
       <section class="dcharts dcharts--none" aria-labelledby="detail-charts-title">
         <h2 class="sr-only" id="detail-charts-title">

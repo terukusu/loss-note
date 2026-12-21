@@ -30,6 +30,8 @@ import {
   PENDING_NO_UNDERLYING,
   PENDING_TRADES,
   REVIEW_S1,
+  TX_BARS_FAILED,
+  TX_BARS_READY,
   waitSaved,
 } from '../fixtures.mjs';
 import { accountsGroup, chartsGroup, fxGroup, pagesGroup, zoomPagesGroup } from '../groups.mjs';
@@ -51,7 +53,7 @@ import {
 /**
  * 画面の検査の単位「取引の詳細」: 詳細（物差し・口座 2 つ・外貨建て・心理・Good / More・チャート 7 枚）と、
  * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・判定のピクトグラム D68・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326・
- * 当時の足（見るだけ）T-D4
+ * 当時の足（見るだけ）T-D4・足の依頼 T-D5
  */
 export const id = 'detail';
 export const title = '取引の詳細';
@@ -69,7 +71,7 @@ export async function zoom(vp) {
   await zoomPagesGroup(vp, id);
 }
 
-/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D68・D131・R231・BK326・T-D4） */
+/** 手順（RP1・DI1・T-D1・H58・T-D2・T-D3・D68・D131・R231・BK326・T-D4・D393・T-D5） */
 export async function flows(kit) {
   const {
     browser,
@@ -694,7 +696,7 @@ export async function flows(kit) {
         await shot('detail-compare');
         await closeSheets(p);
         // 編集（全画面のシート。下のタブを隠す）と比較のシート
-        await p.locator('a[href="/trades/x-e6/edit"]').click();
+        await p.locator('#detail-edit').click();
         await waitReady(p, '取引を編集');
         await p.locator('#edit-submit').waitFor();
         expectEq(await p.locator('.appnav').isVisible(), false, `${theme}: 編集の下のタブ`);
@@ -1644,5 +1646,180 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。上の帯は「決済 2026/11/05」だけ・すべての欄は「· 時刻なし」`;
+  });
+
+  // T-D5（#404・設計書 C121・AC-6）: 足の要約の無い取引の詳細の足の依頼の段。(a) 時刻のある取引（tx-req）: 並び
+  // verdict,charts,request,why・段の上端がチャートの並びの下端より下・［チャートを作る］ を押すと PUT 1 本・「チャートを依頼中」・
+  // フォーカスがボタンのまま・再読み込みしても依頼中・［取り消す］ で DELETE 1 本・［チャートを作る］ に戻る。(b) 付けられなかった
+  // （tx-reqf）: 理由の文と ［もう一度依頼する］。(c) 日付だけ（t-day）: 文だけ・ボタン 0。(d) 要約のある取引（tx-bars）: 依頼の段 0。
+  // (e) 編集の画面に .bars--request が 0。360×780・844×390・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0。
+  // --shots は detail-bars-request-ready / -requested / -failed / -notime
+  await check('T-D5', async () => {
+    const seen = [];
+    const SEC = '#detail-bars-request';
+    const ACT = '#detail-bars-request-action';
+    const LINE = '#detail-bars-request-line';
+    const REQUESTED_LINE = 'チャートを依頼中です。付くとここに表示されます';
+    const firstScreen = [];
+    for (const [w, h] of [
+      [360, 780],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+          hasTouch: w < 1024,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c, {
+          trades: [
+            ...REVIEW_S1,
+            TX_BARS_READY,
+            TX_BARS_FAILED,
+            DAY_ONLY_ANSWERED,
+            ANSWERED_WITH_BARS,
+          ],
+          bars: { 'tx-bars': PENDING_BARS_DOC },
+        });
+        const p = await c.newPage();
+        const errors = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        const tag = `${w}×${h} ${theme}`;
+        const look = async (what) => {
+          await settle(p);
+          const m = await measure(p, w <= 390, TAP);
+          const bad = [
+            ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+            ...m.small.map((x) => `当たり<44 ${x}`),
+            ...m.clipped.map((x) => `はみ出し ${x}`),
+          ];
+          if (bad.length > 0) throw new Error(`${what}: ${bad.join(' / ')}`);
+          seen.push(what);
+        };
+        const shot = async (slug) => {
+          if (!opts.shots) return;
+          await settle(p);
+          await p.locator(SEC).scrollIntoViewIfNeeded();
+          await p.screenshot({ path: join(opts.shots, `${w}x${h}-${theme}-${slug}.png`) });
+        };
+        const lineText = async () => ((await p.locator(LINE).textContent()) ?? '').trim();
+        const actText = async () => ((await p.locator(ACT).textContent()) ?? '').trim();
+        const reqs = (m) => fake.barsRequests.filter((r) => r.method === m).length;
+        try {
+          // (a) 出せる → 依頼中 → 取り消す
+          await p.goto(`${base}/trades/tx-req`);
+          await waitDetail(p);
+          await p.locator(SEC).waitFor({ timeout: 15000 });
+          const order = await p.evaluate(() =>
+            [
+              ...document.querySelectorAll(
+                'main .verdict, main .dcharts, #detail-bars-request, main .dwhy',
+              ),
+            ]
+              .map((e) =>
+                e.id === 'detail-bars-request'
+                  ? 'request'
+                  : e.classList.contains('dcharts')
+                    ? 'charts'
+                    : e.classList.contains('dwhy')
+                      ? 'why'
+                      : 'verdict',
+              )
+              .filter((x, i, a) => a.indexOf(x) === i),
+          );
+          expectEq(order.join(','), 'verdict,charts,request,why', `${tag} 並び`);
+          const below = await p.evaluate(() => {
+            const r = document.querySelector('#detail-bars-request')?.getBoundingClientRect();
+            const ch = document.querySelector('main .dcharts')?.getBoundingClientRect();
+            return r && ch ? Math.round(r.top - ch.bottom) : null;
+          });
+          if (below === null || below < 0)
+            throw new Error(`${tag} 段がチャートの並びより上（${below}）`);
+          // スクショの無い取引はチャートの並びが 1 行「スクショなし」（依頼の段を 1 画面目へ寄せる。#404 のデザインレビュー 2）
+          expectEq(await p.locator('main .dcharts--none').count(), 1, `${tag} スクショなしの 1 行`);
+          const top = await p.evaluate(() =>
+            Math.round(document.querySelector('#detail-bars-request').getBoundingClientRect().top),
+          );
+          firstScreen.push(`${w}×${h} ${top}px`);
+          if (w === 360 && top >= h)
+            throw new Error(`${tag} 依頼の段が 1 画面目の外（上端 ${top}px）`);
+          expectEq(await actText(), 'チャートを作る', `${tag} 出せるのボタン`);
+          expectEq(await lineText(), '', `${tag} 出せるの文`);
+          await look(`${tag} 出せる`);
+          await shot('detail-bars-request-ready');
+          await p.locator(ACT).click();
+          await expectPollAsync(async () => (await lineText()) === REQUESTED_LINE, `${tag} 依頼中`);
+          expectEq(reqs('PUT'), 1, `${tag} PUT`);
+          expectEq(await actText(), '依頼を取り消す', `${tag} 依頼中のボタン`);
+          expectEq(
+            ((await p.locator(`${SEC} .badge--pending`).textContent()) ?? '').trim(),
+            '依頼中',
+            `${tag} 依頼中の札`,
+          );
+          expectEq(
+            await p.evaluate(() => document.activeElement?.id ?? ''),
+            'detail-bars-request-action',
+            `${tag} フォーカス`,
+          );
+          await look(`${tag} 依頼中`);
+          await shot('detail-bars-request-requested');
+          await p.reload();
+          await waitDetail(p);
+          await p.locator(SEC).waitFor({ timeout: 15000 });
+          expectEq(await lineText(), REQUESTED_LINE, `${tag} 開き直しても依頼中`);
+          await p.locator(ACT).click();
+          await expectPollAsync(
+            async () => (await actText()) === 'チャートを作る',
+            `${tag} 取り消す`,
+          );
+          expectEq(reqs('DELETE'), 1, `${tag} DELETE`);
+          expectEq(reqs('PUT'), 1, `${tag} PUT は 1 本のまま`);
+          // (b) 付けられなかった
+          await p.goto(`${base}/trades/tx-reqf`);
+          await waitDetail(p);
+          await p.locator(SEC).waitFor({ timeout: 15000 });
+          expectEq(await lineText(), '足の価格が記録と合いませんでした', `${tag} 理由の文`);
+          expectEq(await actText(), 'もう一度依頼する', `${tag} 付けられなかったのボタン`);
+          await look(`${tag} 付けられなかった`);
+          await shot('detail-bars-request-failed');
+          // (c) 日付だけ: 文だけ
+          await p.goto(`${base}/trades/t-day`);
+          await waitDetail(p);
+          await p.locator(SEC).waitFor({ timeout: 15000 });
+          expectEq(
+            await lineText(),
+            'エントリーの時刻を入れるとチャートを作れます',
+            `${tag} 出せないの文`,
+          );
+          expectEq(
+            await p.locator(`${SEC} button:not(.info)`).count(),
+            0,
+            `${tag} 出せないのボタン`,
+          );
+          // 時刻を入れに行く道（#404 のデザインレビュー 5。振り返り待ちは答えの画面・答えのある取引は編集の画面）
+          const toTime = await p
+            .locator(`${SEC} a#detail-bars-request-action`)
+            .getAttribute('href');
+          if (!toTime || !/^\/trades\/t-day\/(edit|answer)$/.test(toTime))
+            throw new Error(`${tag} 出せないの ［時刻を入れる］ の行き先（${toTime}）`);
+          await look(`${tag} 出せない`);
+          await shot('detail-bars-request-notime');
+          // (d) 要約のある取引: 当時の足のまま・依頼の段なし
+          await p.goto(`${base}/trades/tx-bars`);
+          await waitDetail(p);
+          await p.locator('#detail-bars').waitFor({ timeout: 15000 });
+          expectEq(await p.locator(SEC).count(), 0, `${tag} 要約ありに依頼の段`);
+          // (e) 編集の画面には出さない
+          await p.goto(`${base}/trades/tx-req/edit`);
+          await waitReady(p, '取引を編集');
+          expectEq(await p.locator('.bars--request').count(), 0, `${tag} 編集の画面に依頼の段`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。並び verdict,charts,request,why・押すと PUT 1 本で依頼中（フォーカスはボタン・開き直しても依頼中）・取り消すで DELETE 1 本・理由の文・日付だけは文と ［時刻を入れる］・要約ありと編集の画面に段なし・依頼の段の上端（${[...new Set(firstScreen)].join(' / ')}）`;
   });
 }

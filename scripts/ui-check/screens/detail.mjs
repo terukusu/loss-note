@@ -1026,9 +1026,9 @@ export async function flows(kit) {
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（相手を選ぶシート・まとまりの画面・直すシート・メンバーの詳細・一覧）・結ぶとまとまりの画面・解いて [元に戻す] で結び直す`;
   });
 
-  // PR369（#369・設計書 C105・9.2）: 振り返り待ちの見え方。取引の一覧の行（判定の名前の場所に「振り返り待ち」・R とリスクの段が無い・
-  // 月の見出しの「振り返り待ち N」）、詳細（判定のカードの代わりの「振り返り待ち」のカード・R / 物差し / 答えの札 / 「なぜ」の
-  // カードが無い。#370 で事実の段に損益・カードの直後に ［答えを入れる］）、ホームの直近の取引（「振り返り待ち · 日付」）、振り返りのタブの 1 行「振り返り待ち 2 件は数えていません」。
+  // PR369（#369・設計書 C105・9.2）: 振り返り待ちの見え方。取引の一覧の行（判定の名前の場所に「振り返り待ち」・R とリスクの段が無く、
+  // 右の列の 1 段目に事実の損益（#380。px-1 = −3,000円・px-3 = 長い金額 −1,234,567円 = 例 E10）・月の見出しの「振り返り待ち N」）、詳細（判定のカードの代わりの「振り返り待ち」のカード・R / 物差し / 答えの札 / 「なぜ」の
+  // カードが無い。#370 で事実の段に損益・カードの直後に ［答えを入れる］）、ホームの直近の取引（「振り返り待ち · 日付」・右に事実の損益。#380）、振り返りのタブの 1 行「振り返り待ち 2 件は数えていません」。
   // 幅 360 / 390 × ダーク / ライトで横スクロール 0・当たり 44px 未満 0・はみ出し 0・ページのエラー 0。--shots は 390×844 のダークと
   // ライトを撮る（pr369-list・pr369-detail・pr369-home・pr369-review）
   await check('PR369', async () => {
@@ -1090,13 +1090,48 @@ export async function flows(kit) {
             true,
             `${tag} 一覧の行の名前`,
           );
-          expectEq(
-            await row
-              .locator('.traderow__nums:not(.traderow__nums--empty), .traderow__r, .traderow__risk')
-              .count(),
-            0,
-            `${tag} 一覧の行の R とリスク`,
-          );
+          // 右の列は事実の損益の 1 段だけ（R・リスクの段は無い。#380・C105）
+          for (const [tid, want] of [
+            ['px-1', '−3,000円'],
+            // 明細の損益なし = 事実から計算（S・150 → 149.5 × 10,000）
+            ['px-2', '+5,000円'],
+            ['px-3', '−1,234,567円'],
+          ]) {
+            const r = p.locator(`a.traderow[href="/trades/${tid}"]`);
+            expectEq(
+              (await r.locator('.traderow__nums--pending .traderow__r').allTextContents())
+                .map((x) => x.trim())
+                .join('|'),
+              want,
+              `${tag} 一覧の行 ${tid} の損益`,
+            );
+            expectEq(
+              await r.locator('.traderow__risk').count(),
+              0,
+              `${tag} 一覧の行 ${tid} のリスク`,
+            );
+            expectEq(
+              (await r.getAttribute('aria-label'))?.endsWith(`振り返り待ち 損益 ${want}`),
+              true,
+              `${tag} 一覧の行 ${tid} の読み上げの名前`,
+            );
+            // 長い金額でも 1 行（行の高さ = 1 行の字の高さの 1.5 倍未満）・「振り返り待ち」の文字を切らない（はみ出しは look が測る）
+            const lines = await r
+              .locator('.traderow__nums--pending .traderow__r')
+              .evaluate((el) => {
+                const lh =
+                  Number.parseFloat(getComputedStyle(el).lineHeight) ||
+                  el.getBoundingClientRect().height;
+                return el.getBoundingClientRect().height < lh * 1.5;
+              });
+            expectEq(lines, true, `${tag} 一覧の行 ${tid} の損益が 1 行`);
+            // 金額は名前の行に置き、2 行目（振り返り待ち · 時刻）は 1 行（金額の下まで伸ばす。#380 のデザインレビュー 2）
+            const sub = await r.locator('.traderow__sub').evaluate((el) => {
+              const lh = Number.parseFloat(getComputedStyle(el).lineHeight);
+              return el.getBoundingClientRect().height < lh * 1.5;
+            });
+            expectEq(sub, true, `${tag} 一覧の行 ${tid} の 2 行目が 1 行`);
+          }
           // 月の見出しの数（今日が 1 日なら 2 件が 2 つの月に分かれるので、月ごとの数の合計で見る）
           const sums = await p.locator('.tradelist-month__sum').allTextContents();
           const pend = sums.reduce((n, t) => n + Number(/振り返り待ち (\d+)/.exec(t)?.[1] ?? 0), 0);
@@ -1171,6 +1206,22 @@ export async function flows(kit) {
             .locator('.homerow', { hasText: '振り返り待ち · ' })
             .first()
             .waitFor({ state: w >= 390 ? 'visible' : 'attached', timeout: 15000 });
+          // 振り返り待ちの行の右の列は事実の損益（#380）。390 では見えること
+          const homePx1 = p.locator(
+            'a.homerow[href="/trades/px-1"] .homerow__nums--pending .homerow__r',
+          );
+          expectEq(
+            ((await homePx1.textContent()) ?? '').trim(),
+            '−3,000円',
+            `${tag} ホームの行の損益`,
+          );
+          if (w >= 390)
+            expectEq(await homePx1.isVisible(), true, `${tag} ホームの行の損益が見える`);
+          expectEq(
+            await p.locator('a.homerow[href="/trades/px-1"] .homerow__risk').count(),
+            0,
+            `${tag} ホームの行のリスク`,
+          );
           await look(`${tag} ホーム`, w);
           await shot('pr369-home', w, h, theme);
           // 振り返りのタブ（直近 7 日）
@@ -1190,7 +1241,70 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一覧の行と月の見出し・詳細のカード（R・物差し・答えの札・なぜのカードなし）・ホームの行・振り返りの 1 行）`;
+    // ホームの長い金額（例 E10 をホームの直近の先頭に置く）: 金額が 1 行・2 行目が 1 行・横 0・はみ出し 0（#380 のコードレビュー 2）
+    {
+      // 直近の先頭（rv-7 = 今日の 10:00 の 1 分後）。360×780 でも隠れない
+      const latest = Math.max(...REVIEW_S1.map((t) => t.record.exit.time)) + 60000;
+      const homeLong = {
+        ...PENDING_MANY_ENTRIES,
+        record: {
+          ...PENDING_MANY_ENTRIES.record,
+          exit: { ...PENDING_MANY_ENTRIES.record.exit, time: latest },
+        },
+      };
+      const h2 = await recordContext({ trades: [...REVIEW_S1, homeLong] });
+      try {
+        for (const [w, h] of [
+          [360, 780],
+          [390, 844],
+        ]) {
+          for (const theme of THEMES) {
+            const tag = `${w} ${theme} ホームの長い金額`;
+            await h2.p.setViewportSize({ width: w, height: h });
+            await h2.p.goto(`${base}/`);
+            await waitReady(h2.p, 'ホーム');
+            await h2.p.evaluate(
+              (t) => document.documentElement.setAttribute('data-theme', t),
+              theme,
+            );
+            const row = h2.p.locator('a.homerow[href="/trades/px-3"]');
+            await row.waitFor({ state: 'attached', timeout: 15000 });
+            expectEq(
+              (
+                (await row.locator('.homerow__nums--pending .homerow__r').textContent()) ?? ''
+              ).trim(),
+              '−1,234,567円',
+              `${tag} の文字`,
+            );
+            for (const sel of ['.homerow__nums--pending .homerow__r', '.homerow__sub']) {
+              const one = await row.locator(sel).evaluate((el) => {
+                const lh = Number.parseFloat(getComputedStyle(el).lineHeight);
+                return Number.isNaN(lh) || el.getBoundingClientRect().height < lh * 1.5;
+              });
+              expectEq(one, true, `${tag} ${sel} が 1 行`);
+            }
+            await settle(h2.p);
+            const m = await measure(h2.p, w === 360, TAP);
+            const bad = [
+              ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+              ...m.small.map((x) => `当たり<44 ${x}`),
+              ...m.clipped.map((x) => `はみ出し ${x}`),
+            ];
+            if (bad.length > 0) throw new Error(`${tag}: ${bad.join(' / ')}`);
+            seen.push(tag);
+            if (opts.shots && w === 360)
+              await h2.p.screenshot({
+                path: join(opts.shots, `${w}x${h}-${theme}-pr380-home-long.png`),
+                fullPage: true,
+              });
+          }
+        }
+        expectEq(h2.errors.length, 0, 'ホームの長い金額 ページのエラー');
+      } finally {
+        await h2.c.close();
+      }
+    }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一覧の行と月の見出し・詳細のカード（R・物差し・答えの札・なぜのカードなし）・ホームの行・ホームの長い金額・振り返りの 1 行）`;
   });
 
   // PR377（#377・設計書 C108・AC-13・AC-14 の PR-1 分）: 向き・原資産の価格の無い足つきの振り返り待ち（px-nu）の見え方。取引の一覧の

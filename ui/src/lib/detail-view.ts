@@ -7,7 +7,6 @@ import { hasDateOnly } from '../../../core/date-only';
 import type { Grade, Judgment } from '../../../core/judge';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
-  accountCurrencyOf,
   isPendingReview,
   lacksUnderlyingPrice,
   type StoredTrade,
@@ -17,9 +16,9 @@ import { badgeModel, type Tier } from './badge';
 import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
 import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
-import { formatMoney, formatPrice, formatQuantity, totalQuantity } from './format';
+import { formatPrice, formatQuantity, totalQuantity } from './format';
 import type { GroupDetail } from './trade-detail-controller';
-import type { ChartSlotView } from './trade-view';
+import { type ChartSlotView, factPnlText } from './trade-view';
 
 /** 開いているシート（TradeDetailScreen が持つ。View は受けて描くだけ） */
 export type DetailSheet =
@@ -133,10 +132,11 @@ export function pendingFacts(
   const entry = r.entries.map((e) => priceText(e.price)).join(' / ');
   const exit = priceText(r.exit.price);
   const pnl = factPnlYen(t);
+  // 文字は一覧・ホームの振り返り待ちの行と同じ出どころ（#380。factPnlText は pnl が無いときだけ無い）
   const pnlRow =
     pnl === undefined
       ? { label: '損益', value: DASH }
-      : { label: '損益', value: formatMoney(pnl, accountCurrencyOf(t.snapshot)), pnl };
+      : { label: '損益', value: factPnlText(t) ?? DASH, pnl };
   if (r.legs) {
     return [
       { label: 'イン（原資産）', value: entry },

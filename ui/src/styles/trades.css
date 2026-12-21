@@ -188,8 +188,10 @@
   stroke-width: 2.8;
 }
 
-/* 振り返り待ちの行の空の数字の列（デザインレビュー 5）: R の 2 段の列と同じ幅を空け、名前の右端を隣の行とそろえる */
-.traderow__nums--empty {
+/* 振り返り待ちの右の列（空の列と事実の損益の列。#369 のデザインレビュー 5・#380）: R の 2 段の列と同じ幅を取り、名前の右端と
+   数字の右端を隣の行とそろえる */
+.traderow__nums--empty,
+.traderow__nums--pending {
   min-width: 4.5rem;
 }
 
@@ -335,6 +337,44 @@
   color: var(--ink-2);
 }
 
+/* 事実の損益のある振り返り待ちの行（#380 のデザインレビュー 2）: 金額を名前の行に置き、2 行目（「振り返り待ち · 日付」）を金額の
+   下まで伸ばす（幅 360 でも銘柄名を詰めすぎず、日付を 3 行目に落とさない）。札と › は 2 行の真ん中。全部の幅で同じ形 */
+.traderow--pnl {
+  grid-template-areas:
+    "mark title nums chev"
+    "mark sub sub chev";
+  row-gap: 2px;
+}
+
+.traderow--pnl .traderow__main {
+  display: contents;
+}
+
+.traderow--pnl .traderow__title {
+  grid-area: title;
+  align-self: end;
+}
+
+.traderow--pnl .traderow__sub {
+  grid-area: sub;
+  align-self: start;
+}
+
+.traderow--pnl .traderow__nums {
+  align-self: end;
+}
+
+/* 期間の取引の画面の添え（振り返り待ちには出ないが、出ても 3 行目に名前の列の幅で置く） */
+.traderow--pnl .traderow__extra,
+.traderow--pnl .traderow__note {
+  grid-column: 2 / 4;
+}
+
+/* 事実の損益（#380 のデザインレビュー 1）: 大きさの段 row と色（ink）は R と同じ。太さだけ 1 段下げて、判定の数（R）と形で分ける */
+.traderow__nums--pending .traderow__r {
+  font-weight: var(--fw-medium);
+}
+
 /* 幅 360 の一覧（列 340px 以下）: 行の列の間を詰めて、判定の名前を欠けにくくする（#132 デザイン a2）。区切り線の左端も合わせる */
 @container (max-width: 340px) {
   .traderow {
@@ -353,6 +393,14 @@
       "mark main chev"
       "mark nums chev";
     grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  /* 事実の損益のある振り返り待ちの行も、金額を 3 段目に回す（#380） */
+  .traderow--pnl {
+    grid-template-areas:
+      "mark title chev"
+      "mark sub chev"
+      "mark nums chev";
   }
 
   .traderow__nums {

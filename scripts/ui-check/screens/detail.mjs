@@ -1914,7 +1914,7 @@ export async function flows(kit) {
   // T-D5（#404・設計書 C121・AC-6）: 足の要約の無い取引の詳細の足の依頼の段。(a) 時刻のある取引（tx-req）: 並び
   // verdict,charts,request,why・段の上端がチャートの並びの下端より下・［チャートを作る］ を押すと PUT 1 本・「チャートを依頼中」・
   // フォーカスがボタンのまま・再読み込みしても依頼中・［取り消す］ で DELETE 1 本・［チャートを作る］ に戻る。(b) 付けられなかった
-  // （tx-reqf）: 理由の文と ［もう一度依頼する］。(c) 日付だけ（t-day）: 文だけ・ボタン 0。(d) 要約のある取引（tx-bars）: 依頼の段 0。
+  // （tx-reqf）: 理由の文・見出しの行に ［イン・決済を直す］・理由の下に ［もう一度作る］（#428）。(c) 日付だけ（t-day）: 文だけ・ボタン 0。(d) 要約のある取引（tx-bars）: 依頼の段 0。
   // (e) 編集の画面に .bars--request が 0。360×780・844×390・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0。
   // --shots は detail-bars-request-ready / -requested / -failed / -notime。#417（C125・AC-2・AC-3）: 札「依頼中」は状態の行の頭・
   // 付けられなかったは理由の下に次にすること・どの状態も見出しの行が 1 行（操作の上端 < 題の下端）
@@ -1924,7 +1924,7 @@ export async function flows(kit) {
     const ACT = '#detail-bars-request-action';
     const LINE = '#detail-bars-request-line';
     // 状態の行の textContent = 札 + 文（#417 R2）
-    const REQUESTED_LINE = '依頼中、付くとここに表示されます';
+    const REQUESTED_LINE = '作成待ち、できたら、ここに表示します';
     const firstScreen = [];
     for (const [w, h] of [
       [360, 780],
@@ -1973,14 +1973,13 @@ export async function flows(kit) {
         const actText = async () => ((await p.locator(ACT).textContent()) ?? '').trim();
         const reqs = (m) => fake.barsRequests.filter((r) => r.method === m).length;
         // #417 AC-3: 見出しの行が 1 行（右端の操作の上端が題の下端より上）
-        const headOneLine = async (what) => {
-          const g = await p.evaluate(() => {
+        // 見出しの行の操作（既定 = ［チャートを作る］ などの操作。直す場所のある理由は直す場所のボタン = #428）
+        const headOneLine = async (what, sel = '#detail-bars-request-action') => {
+          const g = await p.evaluate((s) => {
             const t = document.querySelector('#detail-bars-request-title')?.getBoundingClientRect();
-            const a = document
-              .querySelector('#detail-bars-request-action')
-              ?.getBoundingClientRect();
+            const a = document.querySelector(s)?.getBoundingClientRect();
             return t && a ? { top: Math.round(a.top), bottom: Math.round(t.bottom) } : null;
-          });
+          }, sel);
           if (g === null) throw new Error(`${what}: 題か操作が無い`);
           if (!(g.top < g.bottom))
             throw new Error(
@@ -2059,10 +2058,10 @@ export async function flows(kit) {
           await p.locator(ACT).click();
           await expectPollAsync(async () => (await lineText()) === REQUESTED_LINE, `${tag} 依頼中`);
           expectEq(reqs('PUT'), 1, `${tag} PUT`);
-          expectEq(await actText(), '依頼を取り消す', `${tag} 依頼中のボタン`);
+          expectEq(await actText(), '取り消す', `${tag} 依頼中のボタン`);
           expectEq(
             ((await p.locator(`${LINE} .badge--pending`).textContent()) ?? '').trim(),
-            '依頼中',
+            '作成待ち',
             `${tag} 依頼中の札（状態の行の頭）`,
           );
           expectEq(
@@ -2095,36 +2094,36 @@ export async function flows(kit) {
           await p.locator(SEC).waitFor({ timeout: 15000 });
           expectEq(
             ((await p.locator(`${LINE} .bars__reqreason`).textContent()) ?? '').trim(),
-            '足の価格が記録と合いませんでした',
+            'チャートの価格がイン・決済と合いませんでした',
             `${tag} 理由の文`,
           );
-          expectEq(
-            ((await p.locator(`${LINE} .bars__reqnext`).textContent()) ?? '').trim(),
-            'イン・決済を確認して、もう一度依頼できます',
-            `${tag} 次にすること`,
-          );
-          expectEq(await actText(), 'もう一度依頼する', `${tag} 付けられなかったのボタン`);
-          await headOneLine(`${tag} 付けられなかった`);
-          // 直す場所への道（#417 のデザインレビュー 2）: 取引の欄（編集の画面）への tonal の小さいボタン・見出しの行の外
+          // 直す場所のある理由（#428 のデザインレビュー 5）: 見出しの行の操作 = 直す場所（編集の画面へのリンク・2 番目の重さ）、
+          // ［もう一度作る］ は理由の下。次にすることの 1 行はボタンと同じことを言うので出さない
+          expectEq(await p.locator(`${LINE} .bars__reqnext`).count(), 0, `${tag} 次にすること`);
           const fix = p.locator('#detail-bars-request-fix');
           expectEq(((await fix.textContent()) ?? '').trim(), 'イン・決済を直す', `${tag} 直す道`);
           expectEq(await fix.getAttribute('href'), '/trades/tx-reqf/edit', `${tag} 直す道の行き先`);
           expectEq(
             await p.locator(`${SEC} .bars__reqhead #detail-bars-request-fix`).count(),
-            0,
-            `${tag} 直す道が見出しの行に`,
+            1,
+            `${tag} 直す道が見出しの行に無い`,
           );
+          expectEq(
+            (
+              (await p.locator(`${SEC} .bars__reqfix #detail-bars-request-action`).textContent()) ??
+              ''
+            ).trim(),
+            'もう一度作る',
+            `${tag} 理由の下の ［もう一度作る］`,
+          );
+          await headOneLine(`${tag} 付けられなかった`, '#detail-bars-request-fix');
           await look(`${tag} 付けられなかった`);
           await shot('detail-bars-request-failed');
           // (c) 日付だけ: 文だけ
           await p.goto(`${base}/trades/t-day`);
           await waitDetail(p);
           await p.locator(SEC).waitFor({ timeout: 15000 });
-          expectEq(
-            await lineText(),
-            'エントリーの時刻を入れるとチャートを作れます',
-            `${tag} 出せないの文`,
-          );
+          expectEq(await lineText(), '時刻を入れるとチャートを作れます', `${tag} 出せないの文`);
           expectEq(
             await p.locator(`${SEC} button:not(.info)`).count(),
             0,

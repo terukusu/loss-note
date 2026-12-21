@@ -1017,6 +1017,17 @@
   }
 }
 
+/* 明細の損益から逆算した乗数の 1 行と ［入れる］（#428 のレビュー）: 欄の下に注記の大きさで。ボタンは 2 番目の重さの小さい形 */
+.fimport__addsuggest {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-2);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
 /* ［閉じる］ の帯: シートの中身の下に貼り付ける（設定の銘柄のシートの帯と同じ置き方） */
 .fimport__addbar {
   position: sticky;

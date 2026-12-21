@@ -237,6 +237,23 @@ describe('使わない言葉が画面に出ない（#74 AC-1）', () => {
     expect(BANNED.length).toBeGreaterThan(30);
   });
 
+  it('当時の足のチャートの「付ける」の言い方を使わない言葉に持つ（#428 の AC-9・設計書 C127）', () => {
+    expect(BANNED).toEqual(
+      expect.arrayContaining([
+        'チャートを付け',
+        'チャートはもう付',
+        '付くと',
+        'データが付',
+        '付けられなかった',
+        '足を付け',
+        '足が付',
+        'チャートが付',
+        'ときに付き',
+        'もう一度依頼',
+      ]),
+    );
+  });
+
   it('画面のソースの文字列に使わない言葉が 0 件', () => {
     expect(bannedHits(SCREEN, BANNED, KEEP_WORDS, KEEP_IN_TEXT)).toEqual([]);
   });

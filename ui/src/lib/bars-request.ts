@@ -13,15 +13,16 @@ import type { DayFields } from './date-only-view';
 
 /** 付けられなかった理由の文（API の bars_request.FAILURE_REASONS と同じ鍵。共有の fixture bars-request.json で突き合わせる） */
 export const FAILURE_TEXT: Readonly<Record<BarsRequestFailureReason, string>> = {
-  noSymbol: '銘柄に合うチャートが見つかりませんでした',
-  noBars: 'その期間の足がありませんでした',
-  priceMismatch: '足の価格が記録と合いませんでした',
-  currencyMismatch: '足の通貨が記録と合いませんでした',
-  noBarAtTime: '取引の時刻の足がありませんでした',
+  // 利用者の言葉（画面で呼ぶ「チャート」「イン・決済」「価格の通貨」「エントリー・決済の時刻」）で言う。#428 のデザインレビュー 5
+  noSymbol: 'この銘柄のチャートが見つかりませんでした',
+  noBars: '保有した期間の足が見つかりませんでした',
+  priceMismatch: 'チャートの価格がイン・決済と合いませんでした',
+  currencyMismatch: 'チャートの通貨が価格の通貨と合いませんでした',
+  noBarAtTime: 'エントリー・決済の時刻の足が見つかりませんでした',
   writeRejected: 'チャートを保存できませんでした',
 };
 /** 知らない理由（画面より新しい道具が書いた理由など） */
-export const FAILURE_UNKNOWN = 'チャートを付けられませんでした';
+export const FAILURE_UNKNOWN = 'チャートを作れませんでした';
 
 /**
  * 付けられなかった理由の下の次にすること（#417 R5・設計書 C125）: 本人が記録・設定で直せる理由だけ。銘柄の対応表に無い・期間の
@@ -30,9 +31,10 @@ export const FAILURE_UNKNOWN = 'チャートを付けられませんでした';
  */
 export const FAILURE_NEXT: Readonly<Partial<Record<BarsRequestFailureReason, string>>> = {
   // 幅 360px の状態の行で 1 行（21 字まで。#417 のデザインレビュー 3）
-  priceMismatch: 'イン・決済を確認して、もう一度依頼できます',
-  currencyMismatch: '価格の通貨を確認して、もう一度依頼できます',
-  noBarAtTime: '取引の時刻を確認して、もう一度依頼できます',
+  // 直す場所のボタンが無い画面だけに出す（ボタンがあれば同じことを言うので出さない。#428 のデザインレビュー 5）
+  priceMismatch: 'イン・決済を確認してから、もう一度作れます',
+  currencyMismatch: '価格の通貨を確認してから、もう一度作れます',
+  noBarAtTime: '時刻を確認してから、もう一度作れます',
 };
 
 /** 次にすることの直す場所（#417 のデザインレビュー 2）: record = 取引の欄（イン・決済）/ instrument = 銘柄の設定 / time = 時刻 */
@@ -92,14 +94,15 @@ const REASONS = Object.keys(FAILURE_TEXT) as readonly BarsRequestFailureReason[]
 export const BARS_REQUEST_TEXT = {
   title: '当時の足',
   request: 'チャートを作る',
-  /** 依頼中の状態の行の文（頭に札「依頼中」が付くので「依頼中」を重ねない。#417 R2） */
-  requested: '付くとここに表示されます',
-  /** 依頼中の札（振り返り待ちと同じ破線の中立の札） */
-  requestedBadge: '依頼中',
-  cancel: '依頼を取り消す',
-  cancelName: 'チャートの依頼を取り消す',
-  retry: 'もう一度依頼する',
-  noTime: 'エントリーの時刻を入れるとチャートを作れます',
+  /** 依頼中の状態の行の文（頭に札「依頼中」が付くので「依頼中」を重ねない。#417 R2。当時の足のチャートは「作る」と言う。#428） */
+  requested: 'できたら、ここに表示します',
+  /** 依頼中の札（振り返り待ちと同じ破線の中立の札。押した ［チャートを作る］ と言葉をそろえる。#428） */
+  requestedBadge: '作成待ち',
+  cancel: '取り消す',
+  cancelName: 'チャートの作成を取り消す',
+  retry: 'もう一度作る',
+  /** 幅 360 で「ます」だけが折れない短さ（見出しの行の ［時刻を入れる］ と言葉をそろえる。#428 のデザインレビュー 7） */
+  noTime: '時刻を入れるとチャートを作れます',
   /** 答えの画面で日付だけのエントリーに時・分を入れて、まだ保存していない間（#417 のデザインレビュー 1） */
   unsavedTime: '時刻を保存するとチャートを作れます',
   /** 出せないの道（詳細 = 答えの画面の「時刻」の段・編集の画面へのリンク / 答えの画面 = 同じ画面の時・分の欄へ。#417 R3） */
@@ -115,15 +118,15 @@ export const BARS_REQUEST_GUARD_MS = 700;
 /** 「i」（4 つの状態すべて。常に出すのは状態の 1 行だけ = ui-guidelines P1・C70） */
 export const BARS_REQUEST_INFO = {
   label: '当時の足のチャート',
-  body: '依頼したチャートは、当時の足を取得する処理を行ったときに付きます。すぐには表示されません。付くとここに当時の足が表示され、付けられなかったときは理由が表示されます。理由が表示されたら、もう一度依頼できます。',
+  body: '［チャートを作る］ を押すと、当時の足のデータを取り込んだときに、この取引のチャートを作ります。すぐにはできません。できたら、ここに表示します。作れなかったときは理由を表示するので、直してからもう一度押してください。',
 } as const;
 
 /** 送れなかったときの文（状態の文の下の赤の 1 行。ボタンは残す） */
 export const BARS_REQUEST_FAILED = {
   network: '通信できませんでした。もう一度押してください。',
   notFound: 'この取引は見つかりませんでした。',
-  hasBars: 'チャートはもう付いています。開き直すと表示されます。',
-  other: '依頼を保存できませんでした。',
+  hasBars: 'チャートはもうできています。開き直すと表示されます。',
+  other: 'チャートの作成を送れませんでした。もう一度押してください。',
 } as const;
 
 export const barsRequestPath = (tradeId: string) =>

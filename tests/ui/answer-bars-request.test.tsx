@@ -196,7 +196,7 @@ describe('E3・E4 日付だけの取引', () => {
     const tree = view(c, rc);
     const sec = byId(tree, IDS.section) as El;
     expect(sec).toBeDefined();
-    expect(line(tree)).toBe('エントリーの時刻を入れるとチャートを作れます');
+    expect(line(tree)).toBe('時刻を入れるとチャートを作れます');
     const buttons = all([sec], (e) => e.type === 'button' && e.props.class !== 'info');
     expect(buttons).toHaveLength(1);
     expect(buttons[0]?.props.id).toBe(IDS.action);
@@ -218,7 +218,7 @@ describe('E3・E4 日付だけの取引', () => {
     c.update(set('entryClocks', ['']));
     c.update(set('exitClock', '15:00'));
     const back = view(c, rc);
-    expect(line(back)).toBe('エントリーの時刻を入れるとチャートを作れます');
+    expect(line(back)).toBe('時刻を入れるとチャートを作れます');
     expect(text(action(back) as El)).toBe('時刻を入れる');
   });
 
@@ -259,7 +259,7 @@ describe('E3・E4 日付だけの取引', () => {
     const tree = view(c, rc);
     expect(c.getState().timesSaved).toBe(true);
     expect(timesNote(tree)).toBe('時刻を保存しました');
-    expect(line(tree)).toBe('エントリーの時刻を入れるとチャートを作れます');
+    expect(line(tree)).toBe('時刻を入れるとチャートを作れます');
     expect(text(action(tree) as El)).toBe('時刻を入れる');
   });
 });

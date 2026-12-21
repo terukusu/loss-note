@@ -468,7 +468,15 @@
 
 /* 付けられなかった理由は誤りの 1 行の形（.field__error。状態の行の中の 1 行）、その下に次にすること（注記の形 = 状態の行の色のまま。#417 R5） */
 .bars__reqreason {
+  display: block;
   font-weight: var(--fw-medium);
+}
+
+/* 状態の行の文は文節で折る（幅 360 で「した」「ます」だけが次の行に落ちない。#428 のデザインレビュー 7） */
+.bars__reqreason,
+.bars__reqtext,
+.bars__reqnext {
+  word-break: auto-phrase;
 }
 
 .bars__reqnext {

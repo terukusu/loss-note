@@ -16,7 +16,7 @@ import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../f
  * 一覧に無い名前から足す銘柄（#390・C111。IM8）: 一覧に無い先物とオプションの名前 → 「追加する銘柄 N ›」とシート・乗数待ちの
  * ポジション → 乗数を入れて ［取り込む］ で銘柄を先に追加してから取引を保存。11 銘柄のシート（IM9）。
  * 株の約定履歴の CSV（#393・C117。IM10）: 時刻の無い CSV → 行の時刻の欄は日付だけ「11/2 → 11/5」（時・分なし・同じ日は 1 つ・月の束）・追加する銘柄の
- * シートの「空なら JPY」→ ［取り込む］ で日付だけの振り返り待ちを保存。
+ * シートの価格の通貨の JPY（#428 で選ぶ欄）→ ［取り込む］ で日付だけの振り返り待ちを保存。
  * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空先物W・架空指数QRV・架空指数VQ・架空株X）。PDF は合成のファイル tests/fixtures/pdf/ui-check-*.pdf
  * （tests/ui/ui-check-pdf-fixture.test.ts が作る。パスワード fake-ui-pw）。値はすべて架空
  */
@@ -894,7 +894,8 @@ export async function flows(kit) {
 
   // IM8（#390 の AC-1・AC-4・AC-6・AC-7・画面の契約）: 一覧に無い先物の名前とオプションの名前 → 設定のカードの「追加する銘柄 2 ›」
   // （札「乗数の入力 1」）・乗数待ちのポジションの行は押せず数に入らない → シートで乗数を入れると数に入る → ［取り込む］ で銘柄を
-  // 先に 2 件追加してから取引 3 件を保存（仮の ID を送らない）。4 つの窓 × ダーク / ライトで測って撮る
+  // 先に 2 件追加してから取引 3 件を保存（仮の ID を送らない）。#428: 価格の通貨は選ぶ欄（datalist なし）・先物は価格の通貨を
+  // 選んでも乗数の空で誤りを出さない（本文に乗数を入れない）。4 つの窓 × ダーク / ライトで測って撮る
   await check('IM8', async () => {
     const seen = [];
     for (const [w, h] of SIZES)
@@ -943,13 +944,70 @@ export async function flows(kit) {
           });
           await look(p, `${tag} 追加する銘柄のシート`, w, seen);
           await shot(p, 'import-additions-sheet', w, h, theme);
+          // #428 の AC-1・AC-3: 価格の通貨は選ぶ欄（文字の欄 + datalist にしない）。オプション = 口座の通貨を表示し空の選択肢なし・
+          // 先物 = 先頭「未設定」
+          expectEq(await sheet.locator('datalist').count(), 0, `${tag} シートに datalist が無い`);
+          expectEq(
+            await sheet.locator('select#import-add-0-cur, select#import-add-1-cur').count(),
+            2,
+            `${tag} 価格の通貨は選ぶ欄`,
+          );
+          expectEq(
+            JSON.stringify(
+              await sheet
+                .locator('#import-add-0-cur, #import-add-1-cur')
+                .evaluateAll((els) =>
+                  els.map((e) => [
+                    /** @type {HTMLSelectElement} */ (e).value,
+                    /** @type {HTMLSelectElement} */ (e).options[0]?.textContent ?? '',
+                  ]),
+                ),
+            ),
+            JSON.stringify([
+              ['JPY', 'JPY'],
+              ['', '未設定'],
+            ]),
+            `${tag} 価格の通貨の既定の表示`,
+          );
+          // 「未設定」は置き文字の色（決めた値と見分ける）・シートの下は ［完了］（#428 のデザインレビュー 2・8）
+          {
+            const [set, unset] = await sheet
+              .locator('#import-add-0-cur, #import-add-1-cur')
+              .evaluateAll((els) => els.map((e) => getComputedStyle(e).color));
+            if (set === unset) throw new Error(`${tag} 「未設定」の色が決めた値と同じ`);
+            expectEq(
+              await sheet.locator('.btn', { hasText: '完了' }).count(),
+              1,
+              `${tag} シートの下の ［完了］`,
+            );
+          }
           await sheet
             .locator('.fimport__add', { hasText: 'オプション' })
             .locator('input')
             .first()
             .fill('1000');
           await p.getByText('取り込む（3 件）').first().waitFor({ timeout: 10000 });
+          // #428 の AC-4（#390 の E5 を上書き）: 先物は価格の通貨を選んでも乗数の空で誤りを出さない・主のボタンを止めない
+          await sheet.locator('#import-add-1-cur').selectOption('USD');
+          await p.waitForFunction(
+            () =>
+              /** @type {HTMLSelectElement | null} */ (document.querySelector('#import-add-1-cur'))
+                ?.value === 'USD',
+            null,
+            { timeout: 5000 },
+          );
+          expectEq(
+            await sheet.locator('.field__error').count(),
+            0,
+            `${tag} 乗数の空で誤りが出ない`,
+          );
+          expectEq(
+            await p.locator(`${SUBMIT}[disabled]`).count(),
+            0,
+            `${tag} 乗数の空で主のボタンを止めない`,
+          );
           await look(p, `${tag} 乗数を入れた後のシート`, w, seen);
+          await shot(p, 'import-additions-currency', w, h, theme);
           await p.keyboard.press('Escape');
           await sheet.waitFor({ state: 'detached', timeout: 10000 });
           expectEq(await p.locator('.fimport__askmult').count(), 0, `${tag} 乗数を入れた後`);
@@ -961,6 +1019,12 @@ export async function flows(kit) {
           expectEq(adds.length, 2, `${tag} 銘柄の追加`);
           const opt = adds.find((x) => x.body.productForm === 'option');
           expectEq(opt?.body.multiplier, 1000, `${tag} オプションの乗数`);
+          const fut = adds.find((x) => x.body.productForm === 'future');
+          expectEq(
+            JSON.stringify([fut?.body.priceCurrency, 'multiplier' in (fut?.body ?? {})]),
+            JSON.stringify(['USD', false]),
+            `${tag} 先物は価格の通貨だけ（乗数は既定 1）`,
+          );
           const ids = new Set(fake.instruments.map((i) => i.id));
           expectEq(
             fake.posts.filter((b) => !ids.has(b.instrumentId)).length,
@@ -1023,7 +1087,7 @@ export async function flows(kit) {
 
   // IM10（#393 の AC-11 の取り込みの確認の行・AC-9・画面の契約）: 株の約定履歴の CSV（一覧に無い 架空株X）→ 取引 3 件の行の時刻の欄は
   // 日付だけ（「11/2 → 11/5」・同じ日の「11/10」・月の束「2026年11月」・行のどの文字にも時・分なし）・投信の行は数えない・追加する銘柄のシートの
-  // 「空なら JPY」→ ［取り込む］ で銘柄を足してから日付だけの振り返り待ち 3 件を保存。4 つの窓 × ダーク / ライトで測って撮る
+  // 価格の通貨の JPY（#428 で選ぶ欄）→ ［取り込む］ で銘柄を足してから日付だけの振り返り待ち 3 件を保存。4 つの窓 × ダーク / ライトで測って撮る
   await check('IM10', async () => {
     const seen = [];
     for (const [w, h] of SIZES)
@@ -1076,15 +1140,19 @@ export async function flows(kit) {
           const sheet = p.locator('dialog#import-additions-sheet[open]');
           await sheet.waitFor({ timeout: 10000 });
           const sheetText = (await sheet.textContent()) ?? '';
-          if (!sheetText.includes('空なら JPY') || !sheetText.includes('空なら 1'))
+          if (!sheetText.includes('空なら 1'))
             throw new Error(`${tag}: 追加する銘柄の添えが株の既定でない`);
+          // 価格の通貨は選ぶ欄が既定の JPY を表示し、空の選択肢「未設定」を置かない（#428）
           expectEq(
             JSON.stringify([
               await sheet.locator('#import-add-0-mult').getAttribute('placeholder'),
-              await sheet.locator('#import-add-0-cur').getAttribute('placeholder'),
+              await sheet
+                .locator('select#import-add-0-cur')
+                .evaluate((e) => /** @type {HTMLSelectElement} */ (e).value),
+              await sheet.locator('#import-add-0-cur option', { hasText: '未設定' }).count(),
             ]),
-            JSON.stringify(['1', 'JPY']),
-            `${tag} 欄の置き文字に既定値`,
+            JSON.stringify(['1', 'JPY', 0]),
+            `${tag} 乗数の置き文字と価格の通貨の既定`,
           );
           await look(p, `${tag} 株の追加する銘柄のシート`, w, seen);
           await shot(p, 'import-stock-additions', w, h, theme);

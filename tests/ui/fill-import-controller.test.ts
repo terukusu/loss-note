@@ -693,9 +693,24 @@ describe('追加する銘柄の保存（#390）', () => {
     expect(c.savedTrades()[0]?.snapshot.instrument.multiplier).toBe(1000);
   });
 
-  it('E5: 価格の通貨だけ → 押しても銘柄を足さず取引も送らない（主のボタンの理由は fill-import-view.test）', async () => {
+  it('#428（#390 の E5 を上書き）: 先物で価格の通貨だけ → 乗数を送らずに銘柄を足し（API の既定 1）、取引も送る', async () => {
     const { fake, c } = await start([E1Z]);
     const id = c.getState().model?.additions[0]?.id as string;
+    c.setAddition(id, 'priceCurrency', 'USD');
+    await c.submit();
+    expect(instPosts(fake)).toHaveLength(1);
+    const body = bodyOf(instPosts(fake)[0] ?? {});
+    expect(body).toMatchObject({ priceCurrency: 'USD' });
+    expect(body).not.toHaveProperty('multiplier');
+    expect(posts(fake)).toHaveLength(1);
+    expect(c.savedTrades()[0]?.snapshot.instrument.multiplier).toBe(1);
+    expect(c.savedTrades()[0]?.snapshot.instrument.priceCurrency).toBe('USD');
+  });
+
+  it('乗数の形の誤り（0）→ 押しても銘柄を足さず取引も送らない（主のボタンの理由は fill-import-view.test）', async () => {
+    const { fake, c } = await start([E1Z]);
+    const id = c.getState().model?.additions[0]?.id as string;
+    c.setAddition(id, 'multiplier', '0');
     c.setAddition(id, 'priceCurrency', 'USD');
     await c.submit();
     expect(instPosts(fake)).toHaveLength(0);

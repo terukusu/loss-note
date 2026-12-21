@@ -1467,11 +1467,7 @@ export async function flows(kit) {
           // 日付だけ: 出せない → ［時刻を入れる］ → 決済だけ保存 → エントリーを保存 → 出せる → 依頼中
           await p.goto(`${base}/trades/px-day/answer`);
           await p.locator(SEC).waitFor({ timeout: 15000 });
-          expectEq(
-            await text(p, LINE),
-            'エントリーの時刻を入れるとチャートを作れます',
-            `${tag} 出せないの文`,
-          );
+          expectEq(await text(p, LINE), '時刻を入れるとチャートを作れます', `${tag} 出せないの文`);
           expectEq(await text(p, ACT), '時刻を入れる', `${tag} 出せないの操作`);
           expectEq(
             await p.locator(`${SEC} button:not(.info)`).count(),
@@ -1539,7 +1535,7 @@ export async function flows(kit) {
           );
           await p.locator(ACT).click();
           await expectPollAsync(
-            async () => (await text(p, LINE)) === '依頼中、付くとここに表示されます',
+            async () => (await text(p, LINE)) === '作成待ち、できたら、ここに表示します',
             `${tag} 依頼中`,
           );
           expectEq(
@@ -1562,8 +1558,12 @@ export async function flows(kit) {
           // 依頼中: 札「依頼中」は状態の行の頭
           await p.goto(`${base}/trades/px-reqd/answer`);
           await p.locator(SEC).waitFor({ timeout: 15000 });
-          expectEq(await text(p, ACT), '依頼を取り消す', `${tag} 依頼中の操作`);
-          expectEq(await text(p, LINE), '依頼中、付くとここに表示されます', `${tag} 依頼中の行`);
+          expectEq(await text(p, ACT), '取り消す', `${tag} 依頼中の操作`);
+          expectEq(
+            await text(p, LINE),
+            '作成待ち、できたら、ここに表示します',
+            `${tag} 依頼中の行`,
+          );
           expectEq(await p.locator(`${LINE} .badge--pending`).count(), 1, `${tag} 札の置き場`);
           await headOneLine(`${tag} 依頼中`);
           await lcOnFirst(`${tag} 依頼中`, false);
@@ -1572,15 +1572,15 @@ export async function flows(kit) {
           // 付けられなかった: 理由と次にすること
           await p.goto(`${base}/trades/px-reqf/answer`);
           await p.locator(SEC).waitFor({ timeout: 15000 });
-          expectEq(await text(p, ACT), 'もう一度依頼する', `${tag} 付けられなかったの操作`);
+          expectEq(await text(p, ACT), 'もう一度作る', `${tag} 付けられなかったの操作`);
           expectEq(
             await text(p, `${LINE} .bars__reqreason`),
-            '足の価格が記録と合いませんでした',
+            'チャートの価格がイン・決済と合いませんでした',
             `${tag} 理由`,
           );
           expectEq(
             await text(p, `${LINE} .bars__reqnext`),
-            'イン・決済を確認して、もう一度依頼できます',
+            'イン・決済を確認してから、もう一度作れます',
             `${tag} 次にすること`,
           );
           // 答えの画面は価格の食い違いの直す道を置かない（時刻だけ同じ画面の欄へ。#417 のデザインレビュー 2）

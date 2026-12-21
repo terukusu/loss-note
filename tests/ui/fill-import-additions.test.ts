@@ -2,12 +2,13 @@
 // 値はすべて架空
 import { describe, expect, it } from 'vitest';
 import {
-  ADDITION_MSG,
   addableName,
   additionBody,
   additionValuesOf,
   type InstrumentAddition,
+  inferredMultiplier,
   isPendingId,
+  type MultiplierFacts,
   pendingIdOf,
   pendingInstrumentOf,
   readAddition,
@@ -36,16 +37,17 @@ describe('readAddition（R4）', () => {
     ['先物・空 / 空 → 既定（送らない）', FUT, '', '', null, null, {}, false, true],
     ['先物・1000 / 空', FUT, '1,000', '', 1000, null, {}, false, true],
     ['先物・1000 / jpy → 大文字', FUT, '1000', 'jpy', 1000, 'JPY', {}, false, true],
+    // #428 が #390 の E5（価格の通貨だけで乗数が空は誤り）を上書き: 乗数は送らない = API の既定 1
     [
-      'E5: 先物・空 / USD → 乗数の誤り',
+      '#428: 先物・空 / USD → 乗数は空のまま（誤りなし）',
       FUT,
       '',
       'USD',
       null,
       'USD',
-      { multiplier: ADDITION_MSG.multiplierRequired },
+      {},
       false,
-      false,
+      true,
     ],
     [
       '先物・0 → 正の数の誤り',
@@ -132,6 +134,20 @@ describe('additionBody（E3・E4・E7）', () => {
     expect(additionBody(FUT, readAddition(FUT, t('1000', 'JPY'), 'JPY'))).toMatchObject({
       multiplier: 1000,
       priceCurrency: 'JPY',
+    });
+  });
+  it('#428 の例 #3: 先物・乗数 空・USD → 価格の通貨だけを送り乗数は送らない（API の既定 1）・仮の銘柄は乗数 1', () => {
+    expect(additionBody(FUT, readAddition(FUT, t('', 'USD'), 'JPY'))).toEqual({
+      name: '先物Z',
+      underlying: 'Z',
+      underlyingKind: 'other',
+      productForm: 'future',
+      priceCurrency: 'USD',
+    });
+    const v = additionValuesOf({ [FUT.id]: t('', 'USD') })[FUT.id];
+    expect(pendingInstrumentOf('先物Z', FUT.create, v, 'JPY')).toMatchObject({
+      multiplier: 1,
+      priceCurrency: 'USD',
     });
   });
   it('E7: オプション・乗数 1000 → 商品の形 オプション・価格の通貨 JPY（原資産の種類 その他は送らない = #118 と同じ）', () => {
@@ -237,5 +253,90 @@ describe('株の約定履歴の既定（defaults。#393・C117）', () => {
       pendingInstrumentOf(STOCK.name, STOCK.create, { multiplier: 100, priceCurrency: null }, 'USD')
         .multiplier,
     ).toBe(100);
+  });
+});
+
+// #428 のレビュー F1: 明細の損益から逆算する乗数（値はすべて架空）
+describe('inferredMultiplier（明細の損益から逆算する乗数）', () => {
+  const tr = (
+    side: 'L' | 'S',
+    entries: readonly [number, number][],
+    exit: number,
+    pnl: number | undefined,
+    fees: readonly number[] = [],
+  ): MultiplierFacts =>
+    ({
+      side,
+      entries: entries.map(([price, quantity]) => ({ price, quantity, time: 0 })),
+      exit: { price: exit, time: 1 },
+      ...(pnl === undefined ? {} : { statementPnlYen: pnl }),
+      fees: fees.map((amountYen) => ({ amountYen })),
+    }) as unknown as MultiplierFacts;
+
+  it('L: (損益 + 手数料) ÷ ((決済 − イン) × 数量) = (4,900 + 100) ÷ ((105 − 100) × 1) = 1,000', () => {
+    expect(inferredMultiplier([tr('L', [[100, 1]], 105, 4900, [100])], null, 'JPY')).toBe(1000);
+  });
+  it('S の負け: 値動き = −(110 − 100) × 2 = −20、(−9,800 + 200) ÷ (−20) = 480', () => {
+    // S で上がって負け: 値動き = −(110 − 100) × 2 = −20、net = −9,800 + 200 = −9,600 → 480
+    expect(inferredMultiplier([tr('S', [[100, 2]], 110, -9800, [200])], null, 'JPY')).toBe(480);
+  });
+  it('エントリーが 2 つ: Σ s(決済 − イン_i) × 数量_i = (106 − 100) × 1 + (106 − 102) × 1 = 10 → 1,000 ÷ 10 = 100', () => {
+    expect(
+      inferredMultiplier(
+        [
+          tr(
+            'L',
+            [
+              [100, 1],
+              [102, 1],
+            ],
+            106,
+            1000,
+          ),
+        ],
+        'JPY',
+        'JPY',
+      ),
+    ).toBe(100);
+  });
+  it('有効数字 6 桁に丸める（1,000 ÷ 3 = 333.333…→ 333.333）', () => {
+    expect(inferredMultiplier([tr('L', [[100, 3]], 101, 1000)], null, 'JPY')).toBe(333.333);
+  });
+  it('取引ごとに同じ値ならその値・違えば null・逆算できない取引は数えない', () => {
+    const a = tr('L', [[100, 1]], 105, 5000);
+    const b = tr('S', [[200, 2]], 190, 20000);
+    const odd = tr('L', [[100, 1]], 105, 500);
+    const noPnl = tr('L', [[100, 1]], 105, undefined);
+    expect(inferredMultiplier([a, b, noPnl], null, 'JPY')).toBe(1000);
+    expect(inferredMultiplier([a, odd], null, 'JPY')).toBeNull();
+  });
+  it('出さない: 価格の通貨が口座の通貨と違う・値動き 0・損益 0・符号が合わない・候補なし', () => {
+    const a = tr('L', [[100, 1]], 105, 5000);
+    expect(inferredMultiplier([a], 'USD', 'JPY')).toBeNull();
+    expect(inferredMultiplier([tr('L', [[100, 1]], 100, 5000)], null, 'JPY')).toBeNull();
+    expect(inferredMultiplier([tr('L', [[100, 1]], 105, 0)], null, 'JPY')).toBeNull();
+    expect(inferredMultiplier([tr('L', [[100, 1]], 105, -5000)], null, 'JPY')).toBeNull();
+    expect(inferredMultiplier([], null, 'JPY')).toBeNull();
+  });
+  it('性質: L と S を入れ替えて値動きと損益の符号を反転しても同じ値・数量を k 倍して損益も k 倍なら同じ値', () => {
+    let seed = 7;
+    const rnd = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let i = 0; i < 200; i++) {
+      const mult = [1, 10, 100, 1000, 0.1][Math.floor(rnd() * 5)] as number;
+      const entry = 100 + Math.round(rnd() * 1000) / 10;
+      const d = (Math.round(rnd() * 200) + 1) / 10;
+      const q = Math.floor(rnd() * 5) + 1;
+      const k = Math.floor(rnd() * 4) + 1;
+      const pnl = d * q * mult;
+      const l = inferredMultiplier([tr('L', [[entry, q]], entry + d, pnl)], null, 'JPY');
+      const sv = inferredMultiplier([tr('S', [[entry, q]], entry - d, pnl)], null, 'JPY');
+      const lk = inferredMultiplier([tr('L', [[entry, q * k]], entry + d, pnl * k)], null, 'JPY');
+      expect(l).toBe(Number(mult.toPrecision(6)));
+      expect(sv).toBe(l);
+      expect(lk).toBe(l);
+    }
   });
 });

@@ -121,6 +121,19 @@ variable "ai_daily_usd" {
   }
 }
 
+# ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036）。試す順のコンマ区切り。空 = 使わない
+# （作成待ちにするだけ）。取り出し元の利用規約が自分の居住地で使えるかは、使う人が確かめてから入れる
+variable "chart_sources" {
+  description = "公開の相場データの取り出し元（コンマ区切り・試す順。\"\" = 使わない / \"hyperliquid\"）"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = contains(["", "hyperliquid"], var.chart_sources)
+    error_message = "chart_sources は空か hyperliquid。"
+  }
+}
+
 # federation の識別子（#55）。ID の形は Anthropic の WIF reference（platform.claude.com/docs/en/manage-claude/wif-reference の
 # 「Environment variables」: ルール fdrl_...・組織は UUID・サービスアカウント svac_...・ワークスペース wrkspc_...）に合わせる。
 # 秘密ではないが利用者ごとの値なので、リポジトリに置かず GitHub の secrets から受け、plan に出さない

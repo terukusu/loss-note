@@ -1,0 +1,551 @@
+"""［チャートを作る］ でその場で足を取って付ける（Issue #431・設計書 C128・ADR-0036）。
+
+通信はしない: 公開 API の応答は架空の値で作り、urllib の ``open`` の代わりを差し込む。値・時刻・取引はすべて架空。
+"""
+
+import io
+import json
+import urllib.error
+
+import pytest
+from conftest import ApiClient
+from helpers.bars import bars_count, jst
+from helpers.emulator import PROJECT
+from helpers.memory_store import MemoryStore
+from helpers.records import load_fixture, t1
+
+from loss_note_api import bars, bars_request, chart_make, chart_source, date_only
+from loss_note_api.app import create_app
+from loss_note_api.bars_attach.plan import targets
+from loss_note_api.chart_source import HYPERLIQUID_URL, HyperliquidSource, SourceUnavailable, parse_candles
+from loss_note_api.runtime import AUTH_EMULATOR, FIRESTORE_EMULATOR
+
+A = "chartMakeUserA"
+MIN = 60_000
+HOUR = 60 * MIN
+DAY = 24 * HOUR
+M5 = 5 * MIN
+
+
+class Res(io.BytesIO):
+    def __init__(self, body: bytes, status: int = 200):
+        super().__init__(body)
+        self.status = status
+
+
+class Upstream:
+    """公開 API の代わり。頼まれた記号・時間足・期間の足を返す（値の中心 price・欠ける時刻 gaps）"""
+
+    def __init__(self, price: float = 50_000.0, half: float = 20.0):
+        self.price, self.half = price, half
+        self.requests: list = []
+        self.first = 0  # これより前の足は無い
+        self.gaps: set[int] = set()
+        self.reply = None  # 決まった応答か例外
+        self.on_call = None
+
+    @property
+    def bodies(self) -> list[dict]:
+        return [json.loads(r.data) for r in self.requests]
+
+    def open(self, req, timeout):
+        assert 0 < timeout <= chart_source.TIMEOUT_SECONDS
+        self.requests.append(req)
+        if self.on_call:
+            self.on_call()
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        if self.reply is not None:
+            return self.reply
+        q = json.loads(req.data)["req"]
+        step = bars.TIMEFRAME_MS[q["interval"]]
+        t = max(q["startTime"], self.first)
+        t += -t % step
+        out = []
+        while t <= q["endTime"]:
+            if t not in self.gaps:
+                out.append(candle(q["coin"], q["interval"], t, self.price, self.half))
+            t += step
+        return Res(json.dumps(out).encode())
+
+
+def candle(coin, tf, t, price=50_000.0, half=20.0) -> dict:
+    return {"t": t, "T": t + bars.TIMEFRAME_MS[tf] - 1, "s": coin, "i": tf, "o": str(price), "c": str(price),
+            "h": str(price + half), "l": str(price - half), "v": "0.5", "n": 3}  # fmt: skip
+
+
+@pytest.fixture
+def up():
+    return Upstream()
+
+
+@pytest.fixture
+def chart_api(monkeypatch, clock, up):
+    monkeypatch.setenv(AUTH_EMULATOR, "127.0.0.1:9099")
+    monkeypatch.setenv(FIRESTORE_EMULATOR, "127.0.0.1:8080")
+    env = {AUTH_EMULATOR: "127.0.0.1:9099", FIRESTORE_EMULATOR: "127.0.0.1:8080", "GOOGLE_CLOUD_PROJECT": PROJECT}
+    store = MemoryStore()
+    app = create_app(env, store=store, clock=clock, chart_sources=(HyperliquidSource(open_fn=up.open),))
+    return ApiClient(app, store, "memory")
+
+
+def make(api, now: int, *, ago: int = 2 * DAY, hold: int = HOUR, price: float = 50_000.0, name: str = "日本225",
+         inst: dict | None = None, **over) -> tuple[str, int]:  # fmt: skip
+    """now の ago 前に決済した取引（イン = 決済 = price）。(取引の ID, エントリーの時刻)"""
+    iid = api.instrument(A, name, **{"priceCurrency": "JPY", "productForm": "spotCfd", **(inst or {})})["id"]
+    exit_t = now - ago
+    entry = exit_t - hold
+    res = api.post("/api/trades", A, t1(iid, lc=price - 100, entries=[{"price": price, "quantity": 1, "time": entry}],
+                                        exit={"time": exit_t, "price": price, "reason": "lc"}, **over))  # fmt: skip
+    assert res.status_code == 201, res.get_json()
+    return res.get_json()["id"], entry
+
+
+def press(api, tid: str) -> dict:
+    res = api.put(f"/api/trades/{tid}/bars-request", A)
+    assert res.status_code == 200, res.get_json()
+    return res.get_json()
+
+
+def assert_tried(api, tid: str, res: dict, reason: str) -> None:
+    mark = res["barsRequest"]
+    assert set(mark) == {"requestedAt", "tried"}
+    assert mark["tried"]["reason"] == reason and mark["tried"]["at"] >= mark["requestedAt"]
+    assert "bars" not in res and bars_count(api, A) == 0
+    assert api.get(f"/api/trades/{tid}", A).get_json()["barsRequest"] == mark
+
+
+# ── できた（AC-1・AC-5）──
+
+
+def test_makes_chart_in_the_same_request(chart_api, clock, up):
+    now = clock()
+    tid, entry = make(chart_api, now)
+    res = press(chart_api, tid)
+    assert "barsRequest" not in res
+    assert res["bars"]["timeframe"] == "5m"
+    got = chart_api.get(f"/api/trades/{tid}/bars", A).get_json()
+    assert (got["symbol"], got["source"]) == ("xyz:JP225", "Hyperliquid")
+    rows = got["bars"]
+    i = max(k for k, r in enumerate(rows) if r["time"] <= entry)
+    # 前 200 本・保有 1 時間（12 本）・後 50 本
+    assert i == 200 and len(rows) == 200 + 1 + 12 + 50
+    assert len(up.requests) == 1
+
+
+def test_sends_only_symbol_timeframe_and_period(chart_api, clock, up):
+    tid, entry = make(chart_api, clock(), price=50_001.0)
+    press(chart_api, tid)
+    (req,), (body,) = up.requests, up.bodies
+    assert req.full_url == HYPERLIQUID_URL and req.get_method() == "POST"
+    assert set(req.headers) == {"Content-type", "User-agent"} and req.headers["User-agent"] == "loss-note"
+    assert set(body) == {"type", "req"} and body["type"] == "candleSnapshot"
+    assert set(body["req"]) == {"coin", "interval", "startTime", "endTime"}
+    # 期間は足の区切りに丸める（エントリー・決済の時刻そのものを送らない）
+    assert body["req"]["startTime"] % M5 == 0 and body["req"]["endTime"] % M5 == 0
+    assert "50001" not in req.data.decode()
+
+
+def test_old_trade_uses_longer_timeframe(chart_api, clock, up):
+    """E6: 30 日前の 1 時間の保有 → 5 分足は 5,000 本（約 17 日）の外なので、要求を送らずに 15 分足"""
+    tid, _ = make(chart_api, clock(), ago=30 * DAY)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "15m"
+    assert [b["req"]["interval"] for b in up.bodies] == ["15m"]
+
+
+def test_timeframe_of_the_trade_is_used(chart_api, clock, up):
+    tid, _ = make(chart_api, clock(), timeframe="1h")
+    assert press(chart_api, tid)["bars"]["timeframe"] == "1h"
+
+
+def test_listing_gap_steps_up(chart_api, clock, up):
+    """エントリーの時刻の足だけ欠けた: 1 段長い足（時刻を含む足がある）で作る"""
+    now = clock()
+    # エントリー・決済を 15 分の区切りの 7 分後に置く（欠けた 5 分足は 15 分足の区切りと重ならない）
+    tid, entry = make(chart_api, now, ago=now % (15 * MIN) - 7 * MIN + 2 * DAY)
+    up.gaps = {entry - entry % M5}
+    assert press(chart_api, tid)["bars"]["timeframe"] == "15m"
+
+
+def test_exit_date_only_is_not_forming(chart_api, clock, up):
+    """決済が日付だけ（時刻 = その日の終わり）の今日の取引は、途中の足で止めない"""
+    now = clock()
+    day = date_only.day_end_ms(date_only.jst_day_of(now))
+    iid = chart_api.instrument(A, "日本225", productForm="spotCfd")["id"]
+    body = {**t1(iid), "entries": [{"price": 50_000.0, "quantity": 1, "time": now - 30 * HOUR}],
+            "exit": {"time": day, "price": 50_000.0, "dateOnly": True}}  # fmt: skip
+    res = chart_api.post("/api/trades", A, body)
+    assert res.status_code == 201, res.get_json()
+    assert "bars" in press(chart_api, res.get_json()["id"])
+
+
+# ── 作れなかった（AC-2・AC-3）──
+
+
+@pytest.mark.parametrize("name,inst,over", [
+    ("日経225mini", {"productForm": "future"}, {"contractMonth": "2027-03"}),
+    ("日経225", {"productForm": "future"}, {}),
+    ("NYダウ", {}, {}),
+    ("VIX", {}, {}),
+    ("架空指数X", {}, {}),
+    ("日経225", {"underlying": "TOPIX"}, {}),
+    ("日経225", {"underlying": "日経225mini"}, {}),
+])  # fmt: skip
+def test_unsupported_symbol_sends_nothing(chart_api, clock, up, name, inst, over):
+    tid, _ = make(chart_api, clock(), name=name, inst=inst, **over)
+    assert_tried(chart_api, tid, press(chart_api, tid), "noSymbol")
+    assert up.requests == []
+
+
+def test_option_position_sends_nothing(chart_api, clock, up):
+    """E4: オプションのポジションは入口を通しても要求を送らない"""
+    iid = chart_api.instrument(A, "日経225オプション", priceCurrency="JPY", productForm="option",
+                               underlying="日経225")["id"]  # fmt: skip
+    record = {**load_fixture("option-legs.json")["items"][0]["record"], "instrumentId": iid}
+    res = chart_api.post("/api/trades", A, record)
+    assert res.status_code == 201, res.get_json()
+    tid = res.get_json()["id"]
+    assert_tried(chart_api, tid, press(chart_api, tid), "noSymbol")
+    assert up.requests == []
+
+
+def test_price_mismatch(chart_api, clock, up):
+    up.price = 40_000.0
+    tid, _ = make(chart_api, clock())
+    assert_tried(chart_api, tid, press(chart_api, tid), "priceMismatch")
+
+
+@pytest.mark.parametrize("price,ok", [(50_270.0, True), (50_273.0, False)])
+def test_price_tolerance_is_half_percent(chart_api, clock, price, ok):
+    """高値 50,020 からの外れ: 250 / 50,270 = 0.497%・253 / 50,273 = 0.503%"""
+    tid, _ = make(chart_api, clock(), price=price)
+    assert ("bars" in press(chart_api, tid)) is ok
+
+
+def test_currency_mismatch_sends_nothing(chart_api, clock, up):
+    tid, _ = make(chart_api, clock(), inst={"priceCurrency": "USD"})
+    assert_tried(chart_api, tid, press(chart_api, tid), "currencyMismatch")
+    assert up.requests == []
+
+
+def test_too_old_or_not_listed_yet(chart_api, clock, up):
+    now = clock()
+    up.first = now - 100 * DAY
+    tid, _ = make(chart_api, now, ago=3 * 365 * DAY)
+    assert_tried(chart_api, tid, press(chart_api, tid), "noBars")
+    assert 1 <= len(up.requests) <= chart_make.MAX_FETCHES
+
+
+def test_forming_exit_bar_sends_nothing(chart_api, clock, up):
+    tid, _ = make(chart_api, clock(), ago=0)
+    assert_tried(chart_api, tid, press(chart_api, tid), "forming")
+    assert up.requests == []
+
+
+def _http_error(code: int):
+    return urllib.error.HTTPError(HYPERLIQUID_URL, code, "架空の文言", {}, io.BytesIO(b"null"))
+
+
+@pytest.mark.parametrize("reply", [
+    TimeoutError("架空"), urllib.error.URLError("架空"), _http_error(500), _http_error(429), _http_error(302),
+    Res(b"null"), Res(b"{}"), Res(b"not json"), Res(b"[" * 100_000), Res(b"[]", 204),
+    Res(b" " * (chart_source.MAX_RESPONSE_BYTES + 1)),
+])  # fmt: skip
+def test_upstream_failures(chart_api, clock, up, reply, capsys):
+    up.reply = reply
+    tid, _ = make(chart_api, clock())
+    before = chart_api.get(f"/api/trades/{tid}", A).get_json()
+    res = press(chart_api, tid)
+    assert_tried(chart_api, tid, res, "unavailable")
+    assert {k: res[k] for k in ("record", "snapshot")} == {k: before[k] for k in ("record", "snapshot")}
+    assert len(up.requests) == 1  # 自動の再試行なし
+    err = capsys.readouterr().err
+    assert '"reason":"unavailable"' in err and "架空" not in err and tid not in err
+
+
+def test_seven_presses_in_a_minute(chart_api, clock, up):
+    up.price = 40_000.0
+    tid, _ = make(chart_api, clock())
+    reasons = [press(chart_api, tid)["barsRequest"]["tried"]["reason"] for _ in range(7)]
+    assert reasons == ["priceMismatch"] * 6 + ["busy"]
+    assert len(up.requests) == 6
+
+
+def test_limiter_window_other_user_and_concurrency():
+    now = [0.0]
+    lim = chart_make.Limiter(lambda: now[0])
+    for _ in range(chart_make.USER_LIMIT):
+        assert lim.enter("a")
+        lim.leave()
+    assert not lim.enter("a")
+    assert lim.enter("b") and lim.enter("c")
+    assert not lim.enter("d")  # 同時に 2 本まで
+    lim.leave()
+    now[0] = chart_make.USER_WINDOW_SECONDS
+    assert lim.enter("a")
+    assert set(lim._used) == {"a"}  # 使い終わった利用者を残さない
+
+
+# ── 印と手元の道具（AC-6）・途中で変わった（AC-7）──
+
+
+def test_tried_mark_stays_target_of_the_tool(chart_api, clock, up):
+    up.price = 40_000.0
+    tid, _ = make(chart_api, clock())
+    press(chart_api, tid)
+    doc = chart_api.store.get_trade(A, tid)
+    assert bars_request.kind_of(doc) == "open"
+    found = targets(chart_api.store.list_trades(A))
+    assert [t for t, _ in found.items] == [tid] and found.requested == 1
+
+
+def test_chart_now_only_for_waiting_trades_that_can_be_made(chart_api, clock, up):
+    """取り出し元を使う前に出した印: 1 件の取引に chartNow。要求は送らず保存もしない"""
+    def waiting(name):
+        tid, _ = make(chart_api, clock(), name=name)
+        doc = chart_api.store.users[A]["trades"][tid]
+        chart_api.store.users[A]["trades"][tid] = {**doc, "barsRequest": {"requestedAt": clock()}}
+        return tid
+
+    get = lambda tid: chart_api.get(f"/api/trades/{tid}", A).get_json()  # noqa: E731
+    can, cannot = waiting("日本225"), waiting("NYダウ")
+    assert get(can)["chartNow"] is True and "chartNow" not in get(cannot)
+    assert up.requests == [] and "chartNow" not in chart_api.store.get_trade(A, can)
+    up.reply = TimeoutError()
+    assert "chartNow" not in press(chart_api, can) and "chartNow" not in get(can)  # 試した後は理由が出る
+    plain, _ = make(chart_api, clock(), name="US500", inst={"priceCurrency": "USD"})
+    assert "chartNow" not in get(plain)
+
+
+def test_fixing_the_price_clears_the_reason(chart_api, clock, up):
+    """価格が合わない → イン・決済を直して保存すると、理由が外れてその場で作れる（依頼は残る）。ほかの欄では外れない"""
+    up.price = 40_000.0
+    tid, _ = make(chart_api, clock())
+    assert_tried(chart_api, tid, press(chart_api, tid), "priceMismatch")
+    record = chart_api.get(f"/api/trades/{tid}", A).get_json()["record"]
+    url = f"/api/trades/{tid}"
+    other = chart_api.put(url, A, {**record, "brokenCondition": "架空の条件"}).get_json()
+    assert other["barsRequest"]["tried"]["reason"] == "priceMismatch" and "chartNow" not in other
+    fixed = {**record, "lc": 39_900, "entries": [{**record["entries"][0], "price": 40_000}],
+             "exit": {**record["exit"], "price": 40_000}}  # fmt: skip
+    res = chart_api.put(url, A, fixed)
+    assert res.status_code == 200, res.get_json()
+    assert set(res.get_json()["barsRequest"]) == {"requestedAt"} and res.get_json()["chartNow"] is True
+    assert "bars" in press(chart_api, tid)
+
+
+def test_retry_clears_reason(chart_api, clock, up):
+    up.reply = TimeoutError()
+    tid, _ = make(chart_api, clock())
+    press(chart_api, tid)
+    up.reply = None
+    res = press(chart_api, tid)
+    assert "bars" in res and "barsRequest" not in res
+
+
+@pytest.mark.parametrize("price", [50_000.0, 40_000.0])
+def test_cancel_while_fetching(chart_api, clock, up, price, capsys):
+    up.price = price
+    tid, _ = make(chart_api, clock())
+    up.on_call = lambda: chart_api.delete(f"/api/trades/{tid}/bars-request", A)
+    res = press(chart_api, tid)
+    assert "bars" not in res and "barsRequest" not in res
+    assert bars_count(chart_api, A) == 0
+    out = capsys.readouterr()
+    assert '"made"' not in out.out + out.err
+    if price == 50_000.0:
+        assert '"changed"' in out.out + out.err
+
+
+def test_edit_while_fetching(chart_api, clock, up):
+    tid, _ = make(chart_api, clock())
+
+    def edit():
+        doc = chart_api.store.users[A]["trades"][tid]
+        rec = doc["record"]
+        chart_api.store.users[A]["trades"][tid] = {**doc, "record": {**rec, "exit": {**rec["exit"], "price": 49_000.0}}}
+
+    up.on_call = edit
+    res = press(chart_api, tid)
+    assert "bars" not in res and res["record"]["exit"]["price"] == 49_000.0
+    assert set(res["barsRequest"]) == {"requestedAt"}
+
+
+def test_delete_while_fetching_is_404(chart_api, clock, up):
+    tid, _ = make(chart_api, clock())
+    up.on_call = lambda: chart_api.delete(f"/api/trades/{tid}", A)
+    assert chart_api.put(f"/api/trades/{tid}/bars-request", A).status_code == 404
+
+
+# ── 取り出し元の順と設定 ──
+
+
+class Fixed:
+    available_bars = 4_990
+
+    def __init__(self, name, sym, rows=None):
+        self.name, self.sym, self.rows, self.calls = name, sym, rows, 0
+
+    def symbol_for(self, trade, instrument):
+        return self.sym
+
+    def fetch(self, coin, timeframe, start, end, deadline):
+        self.calls += 1
+        if self.rows is None:
+            raise SourceUnavailable("unreachable")
+        return parse_candles(json.dumps([candle(coin, timeframe, t) for t in
+                                         range(start, end + 1, bars.TIMEFRAME_MS[timeframe])]).encode(),
+                             coin, timeframe, start, end)  # fmt: skip
+
+
+def test_sources_are_tried_in_order(chart_api, clock):
+    from loss_note_api.chart_symbols import Symbol
+
+    tid, _ = make(chart_api, clock())
+    doc = {**chart_api.store.get_trade(A, tid)}
+    doc[bars_request.KEY] = {"requestedAt": 1}
+    chart_api.store.users[A]["trades"][tid] = doc
+    none, down = Fixed("無い", None), Fixed("失敗", Symbol("X1", "JPY", "index"))
+    ok, after = Fixed("二つ目", Symbol("X2", "JPY", "index"), []), Fixed("後", Symbol("X3", "JPY", "index"), [])
+    got = chart_make.make_chart(chart_api.store, (none, down, ok, after), chart_make.Limiter(), A, tid, doc, clock)
+    assert bars.KEY in got and chart_api.store.get_bars(A, tid)["source"] == "二つ目"
+    assert (none.calls, down.calls, ok.calls, after.calls) == (0, 1, 1, 0)
+
+
+@pytest.mark.parametrize("value,names", [
+    (None, []), ("", []), ("off", []), ("hyperliquid", ["Hyperliquid"]),
+    (" Hyperliquid , unknown,hyperliquid", ["Hyperliquid"]),
+])  # fmt: skip
+def test_sources_from_env(value, names):
+    env = {} if value is None else {chart_source.SOURCES_VAR: value}
+    assert [s.name for s in chart_source.sources_from_env(env)] == names
+
+
+# ── 応答の検査 ──
+
+T0 = jst(2027, 1, 25, 10, 0)
+
+
+def _parse(*candles, tf="5m"):
+    return parse_candles(json.dumps(list(candles)).encode(), "BTC", tf, T0, T0 + HOUR)
+
+
+def test_parse_candles():
+    assert _parse(candle("BTC", "5m", T0, 100.5, 0.25)) == [
+        {"time": T0, "open": 100.5, "high": 100.75, "low": 100.25, "close": 100.5, "volume": 0.5}]  # fmt: skip
+    assert _parse() == []
+
+
+@pytest.mark.parametrize("over", [
+    {"s": "ETH"}, {"i": "1h"}, {"t": T0 + 2 * HOUR}, {"t": T0 - DAY}, {"t": str(T0)}, {"t": True}, {"o": 100.5},
+    {"o": "NaN"}, {"o": "1e5"}, {"o": "-1"}, {"o": "１００"}, {"h": "1"}, {"l": "60000"}, {"l": "0"}, {"v": None},
+    {"o": "1" * 40},
+])  # fmt: skip
+def test_parse_candles_rejects(over):
+    with pytest.raises(SourceUnavailable):
+        _parse({**candle("BTC", "5m", T0), **over})
+
+
+def test_parse_candles_rejects_order_and_count():
+    c = candle("BTC", "5m", T0)
+    with pytest.raises(SourceUnavailable):
+        _parse(c, c)
+    with pytest.raises(SourceUnavailable):
+        _parse(*[candle("BTC", "5m", T0)] * (bars.MAX_BARS + 2))
+
+
+def test_slow_drip_stops_at_deadline():
+    now = [0.0]
+
+    class Drip(Res):
+        def read1(self, n=-1):
+            now[0] += 4
+            return b"["
+
+    src = HyperliquidSource(open_fn=lambda req, timeout: Drip(b""), monotonic=lambda: now[0])
+    with pytest.raises(SourceUnavailable) as e:
+        src.fetch("BTC", "5m", T0, T0 + HOUR, 12.0)
+    assert e.value.args == ("timeout",) and now[0] <= 16
+
+
+def test_slow_headers_stop_at_deadline(monkeypatch):
+    """本物の opener: ヘッダが少しずつ届いて 1 回の待ちが時間切れにならなくても、全体の締め切りで返る"""
+    import socket
+    import threading
+    import time
+
+    server = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def drip():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\n")
+            for i in range(200):
+                if stop.wait(0.05):
+                    return
+                conn.sendall(f"X-{i}: 1\r\n".encode())
+
+    threading.Thread(target=drip, daemon=True).start()
+    monkeypatch.setattr(chart_source, "HYPERLIQUID_URL", f"http://127.0.0.1:{server.getsockname()[1]}/info")
+    started = time.monotonic()
+    try:
+        with pytest.raises(SourceUnavailable) as e:
+            HyperliquidSource().fetch("BTC", "5m", T0, T0 + HOUR, started + 0.4)
+        assert e.value.args == ("timeout",) and time.monotonic() - started < 2
+    finally:
+        stop.set()
+        server.close()
+
+
+def test_abandoned_receives_are_bounded():
+    import threading
+
+    gate = threading.Event()
+
+    def hang(req, timeout):
+        gate.wait(10)
+        return Res(b"[]")
+
+    src = HyperliquidSource(open_fn=hang, monotonic=lambda: 0.0)
+    try:
+        for want in ["timeout"] * chart_source.MAX_RUNNING + ["busy"]:
+            with pytest.raises(SourceUnavailable) as e:
+                src.fetch("BTC", "5m", T0, T0 + HOUR, 0.02)
+            assert e.value.args == (want,)
+    finally:
+        gate.set()
+
+
+def test_redirect_and_proxy_are_not_followed(monkeypatch):
+    """本物の opener: 転送を追わない・環境のプロキシを使わない（127.0.0.1 の偽の相手だけ）"""
+    import http.server
+    import threading
+    import urllib.request
+
+    hits = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/other")
+            self.end_headers()
+
+        do_GET = do_POST
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+        req = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/info", data=b"{}", method="POST")
+        with pytest.raises(urllib.error.HTTPError) as e:
+            chart_source._default_open(req, 2)
+        assert e.value.code == 302 and hits == ["/info"]
+    finally:
+        server.shutdown()
+        server.server_close()

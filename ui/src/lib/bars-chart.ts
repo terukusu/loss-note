@@ -52,17 +52,33 @@ export const BAR_MS: Readonly<Record<Timeframe, number>> = {
 
 // ── 文言 ──
 
-export const BARS_TITLE = '当時の足';
+export const BARS_TITLE = '当時のチャート';
 export const BARS_OUT_OF_RANGE =
   '足のデータがこの取引のエントリーの時刻を含まないため、チャートを描けません';
 export const BARS_FAILED = '足のデータを読めませんでした';
 export const BARS_LOADING = '足のデータを読み込んでいます…';
+/** 画面を開いている間にチャートができたときの知らせ（読み上げに 1 回。#431） */
+export const BARS_ARRIVED = 'チャートができました';
+/** 見える知らせ（見出しの行の右端 = 回る印のあった所） */
+export const BARS_ARRIVED_SHORT = 'できました';
+/** 知らせを出しておく時間（ミリ秒） */
+export const BARS_ARRIVED_MS = 2_600;
+/** 公開の相場データで描いたチャートの値の出どころの「i」（#431・C128。証券会社の値と別の市場の値） */
+export const BARS_SOURCE_INFO = {
+  source: 'Hyperliquid',
+  label: 'このチャートの値',
+  body: '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。証券会社の値とは少し違うことがあります。損益と判定には使いません。',
+} as const;
+/** 「i」の文に、記号も（見出しの行には出さない = 幅 360px で 1 行に収め、できた前後で高さを変えない） */
+export const barsSourceBody = (symbol: string) =>
+  `${BARS_SOURCE_INFO.body}データの記号は ${symbol} です。`;
+
 /** 押す面の読み上げの名前 */
 export const BARS_SURFACE_LABEL =
-  '当時の足のチャート。← → で足を選び、Enter で安値か高値を LC に入れます';
+  '当時のチャート。← → で足を選び、Enter で安値か高値を LC に入れます';
 /** 見るだけの押す面の読み上げの名前（取引の詳細。LC に入れることを言わない。#387・C113） */
 export const BARS_VIEW_SURFACE_LABEL =
-  '当時の足のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます';
+  '当時のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます';
 /** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
 export const BARS_PREV_LABEL = '前の足を LC に入れる';
 export const BARS_NEXT_LABEL = '次の足を LC に入れる';
@@ -80,7 +96,7 @@ export function barsHint(facts: Pick<DraftFacts, 'side' | 'option'>): string {
       : !facts.option && facts.side === 'S'
         ? '高値'
         : '安値か高値';
-  return `崩れたと見る足を押すと、その足の${which}が LC に入ります`;
+  return `足を押すと、その${which}を LC に入れます`;
 }
 
 const isTimeframe = (v: unknown): v is Timeframe =>
@@ -927,9 +943,8 @@ export function barsSubLine(
   timeframe: Timeframe,
   data?: Pick<BarsData, 'symbol' | 'source'>,
 ): readonly string[] {
-  return [TIMEFRAME_NAME[timeframe], data?.symbol ?? '', data?.source ?? ''].filter(
-    (x) => x !== '',
-  );
+  const symbol = data?.source === BARS_SOURCE_INFO.source ? '' : (data?.symbol ?? '');
+  return [TIMEFRAME_NAME[timeframe], symbol, data?.source ?? ''].filter((x) => x !== '');
 }
 
 // ── 描き分け ──

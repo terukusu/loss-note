@@ -7,6 +7,16 @@
     "noBarAtTime",
     "writeRejected"
   ],
+  "tryReasons": [
+    "noSymbol",
+    "noBars",
+    "priceMismatch",
+    "currencyMismatch",
+    "noBarAtTime",
+    "forming",
+    "unavailable",
+    "busy"
+  ],
   "responses": {
     "requested": {
       "requestedAt": 1800000000000
@@ -16,6 +26,13 @@
       "failure": {
         "reason": "priceMismatch",
         "at": 1800000060000
+      }
+    },
+    "tried": {
+      "requestedAt": 1800000000000,
+      "tried": {
+        "reason": "unavailable",
+        "at": 1800000005000
       }
     }
   }

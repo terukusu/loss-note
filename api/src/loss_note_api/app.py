@@ -33,6 +33,7 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from loss_note_api import allowlist, chat, logs, schema, statement_read, warmup, web
 from loss_note_api.auth import TokenVerifier
+from loss_note_api.chart_source import ChartSource, sources_from_env
 from loss_note_api.read_limits import ReadLimits, limits_from_env
 from loss_note_api.routes import error, invalid, make_blueprint, make_unconfigured_blueprint
 from loss_note_api.runtime import StartupRefused, decide_runtime
@@ -88,6 +89,7 @@ def create_app(
     identity_token: Callable[[], str] | None = None,
     warm: bool | None = None,
     chat_options: dict | None = None,
+    chart_sources: tuple[ChartSource, ...] | None = None,
 ) -> Flask:
     """env は環境変数（既定は os.environ）。明細の読み取りの資格情報もここから読む（ADR-0005）。
     read_timeout は読み取りの締め切りの秒数（テスト用。既定は statement_read.app_settings.APP_TIMEOUT_SECONDS）。
@@ -97,7 +99,9 @@ def create_app(
     資格情報・送り先の系統の名前を外す（明細の読み取りの子の CLI に選ばなかった方式の変数を引き継がせない。
     #55・ADR-0011）。
     warm は起動の準備をするか（#60。None = env を渡さない起動のときだけ。テストは env を渡すので既定ではしない）。
-    chat_options は会話の入口のテスト用の引数（試しの道具・偽の上流・締め切り・同時の本数。#302。本番は渡さない）"""
+    chat_options は会話の入口のテスト用の引数（試しの道具・偽の上流・締め切り・同時の本数。#302。本番は渡さない）。
+    chart_sources は当時の足の取り出し元（テスト用。既定は環境変数
+    LOSS_NOTE_CHART_SOURCES から。未設定なら使わない。#431）"""
     from_process = env is None
     env = os.environ if env is None else env
     runtime = decide_runtime(env)
@@ -136,7 +140,8 @@ def create_app(
         app.register_blueprint(
             make_blueprint(records, verifier, clock, read_config,
                            allowed=allowlist.policy_for(runtime.mode, env),
-                           read_limits=read_limits or limits_from_env(env), chat_options=chat_opts)
+                           read_limits=read_limits or limits_from_env(env), chat_options=chat_opts,
+                           chart_sources=sources_from_env(env) if chart_sources is None else chart_sources)
         )
         # 起動の準備（#60）: 資格情報の名前を外した後（背後のスレッドを起こすのはここから）。準備は裏のスレッドで進め、
         # 返るのを待たない（待つと眠っていたインスタンスの最初の HTML が準備の約 3.4 秒ぶん遅れ、スマホのホーム画面から

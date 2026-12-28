@@ -199,7 +199,7 @@ interface AliasGroup {
  * 別名の表（R4・R5）: 主な株価指数・商品・仮想通貨。同じ物を指す日本語と英語の略称（会社ごとの CFD の書き方を含む）。
  * 表に無い名前は印を除いた名前のまま
  */
-const ALIAS_GROUPS: readonly AliasGroup[] = [
+export const ALIAS_GROUPS: readonly AliasGroup[] = [
   // 株価指数
   {
     id: 'nikkei225',
@@ -338,7 +338,7 @@ const ALIAS_GROUPS: readonly AliasGroup[] = [
 ];
 
 /** 仮想通貨（後ろに決済の通貨が付いた形「BTCUSD」「BTC/JPY」も同じ物） */
-const CRYPTO_GROUPS: readonly AliasGroup[] = [
+export const CRYPTO_GROUPS: readonly AliasGroup[] = [
   { id: 'btc', kind: 'crypto', aliases: ['ビットコイン', 'bitcoin', 'btc', 'xbt'] },
   { id: 'eth', kind: 'crypto', aliases: ['イーサリアム', 'ethereum', 'eth'] },
   { id: 'xrp', kind: 'crypto', aliases: ['リップル', 'xrp'] },

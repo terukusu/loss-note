@@ -39,7 +39,8 @@ defaults:
 # から読む（公開リポジトリの Actions のログは誰でも読めるので、見出しの env の一覧・コマンドの出力に値を出さない。secrets は
 # GitHub が自動で伏せる。repository variables は使わない。例外は値を伏せる必要の無い切り替え STATEMENT_READ_CREDENTIAL と
 # STATEMENT_READ_KEY = 下の TF_VAR_statement_read_credential・TF_VAR_statement_read_key と、AI の上限の切り替え・数
-# AI_LIMIT_BYPASS・AI_USER_DAILY_COUNT・AI_USER_DAILY_USD・AI_DAILY_USD（#51）だけ。secrets にするとログの方式の名前・
+# AI_LIMIT_BYPASS・AI_USER_DAILY_COUNT・AI_USER_DAILY_USD・AI_DAILY_USD（#51）と、その場で足を取る取り出し元の名前
+# CHART_SOURCES（#431）だけ。secrets にするとログの方式の名前・
 # true・数がすべて伏せ字になり、plan・検査のログが読めなくなるため）
 env:
   TF_IN_AUTOMATION: "1"
@@ -68,6 +69,8 @@ env:
   TF_VAR_ai_user_daily_count: ${{ vars.AI_USER_DAILY_COUNT }}
   TF_VAR_ai_user_daily_usd: ${{ vars.AI_USER_DAILY_USD }}
   TF_VAR_ai_daily_usd: ${{ vars.AI_DAILY_USD }}
+  # ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036。未設定は空 = 使わない）
+  TF_VAR_chart_sources: ${{ vars.CHART_SOURCES }}
   # 画面のビルドに渡す Firebase の Web の設定（公開の JS に入る値。秘密ではない）。プロジェクト ID は GCP_PROJECT_ID を兼ねる
   VITE_FIREBASE_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}

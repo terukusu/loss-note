@@ -148,3 +148,13 @@ mise exec -- npm run ui:check -- --only review,record   # 画面の単位を選�
 mise exec -- npm run readme:shots                     # 全部を撮り直す
 mise exec -- npm run readme:shots -- --only hero,chat  # 名前に含む画像だけ
 ```
+
+## ［チャートを作る］ をその場で試す
+
+`LOSS_NOTE_CHART_SOURCES`（コンマ区切り・試す順）を付けて `npm run dev:api` を起動すると、対応する銘柄は公開の相場データから足を取って、その場でチャートになります。未設定・空なら外へつながず、作成待ちになります。知らない名前は使わずに、ログ `chart_source_unknown` を出します。
+
+```
+LOSS_NOTE_CHART_SOURCES=hyperliquid npm run dev:api
+```
+
+使えるのは `hyperliquid`（公開の API。鍵は要りません）だけです。利用規約の居住地の制限は README の注意を見てください。対応する銘柄は `api/src/loss_note_api/chart_symbols.py`、試す順と理由は [`docs/adr-0036-chart-sources.md`](adr-0036-chart-sources.md) にあります。テストは通信しません（合成の応答）。

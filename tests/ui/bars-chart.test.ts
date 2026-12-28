@@ -698,12 +698,10 @@ describe('R5 キーと読み上げ（stepSelection・barsAnnounce・barsStep）'
 
 describe('デザインレビューの直し（純関数）', () => {
   it('押せることの 1 行は向きで安値 / 高値、足を持つ取引・向きなしは安値か高値', () => {
-    expect(barsHint({ side: 'L', option: false })).toBe(
-      '崩れたと見る足を押すと、その足の安値が LC に入ります',
-    );
-    expect(barsHint({ side: 'S', option: false })).toContain('その足の高値が');
-    expect(barsHint({ side: 'L', option: true })).toContain('その足の安値か高値が');
-    expect(barsHint({ side: null, option: false })).toContain('その足の安値か高値が');
+    expect(barsHint({ side: 'L', option: false })).toBe('足を押すと、その安値を LC に入れます');
+    expect(barsHint({ side: 'S', option: false })).toContain('その高値を');
+    expect(barsHint({ side: 'L', option: true })).toContain('その安値か高値を');
+    expect(barsHint({ side: null, option: false })).toContain('その安値か高値を');
   });
 
   it('三角の向き: L のイン ▲・決済 ▼、S は逆、向きなしは L と同じ', () => {

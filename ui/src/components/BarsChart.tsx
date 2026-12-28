@@ -23,9 +23,13 @@ import {
   axisTagWidth,
   BAR_BODY,
   BAR_PITCH,
+  BARS_ARRIVED,
+  BARS_ARRIVED_MS,
+  BARS_ARRIVED_SHORT,
   BARS_LOADING,
   BARS_NEXT_LABEL,
   BARS_PREV_LABEL,
+  BARS_SOURCE_INFO,
   BARS_SURFACE_LABEL,
   BARS_TITLE,
   BARS_UI_START,
@@ -40,6 +44,7 @@ import {
   barsHint,
   barsLoadTarget,
   barsReadout,
+  barsSourceBody,
   barsStartScroll,
   barsStep,
   barsViewOf,
@@ -75,10 +80,14 @@ import {
   yOf,
 } from '../lib/bars-chart';
 import { type BarsState, createBarsController } from '../lib/bars-controller';
+import { BARS_REQUEST_TEXT } from '../lib/bars-request';
 import { formatPlain } from '../lib/format';
 import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
 import { IconButton } from './Button';
+import { Icon } from './Icon';
+import { InfoTip } from './InfoTip';
+import { CandleShadow, WaitDots, WaitSpin } from './Waiting';
 
 /** 置く画面（id の接頭辞。#387） */
 export type BarsPrefix = 'answer' | 'detail' | 'edit';
@@ -123,6 +132,10 @@ export interface BarsChartViewProps {
   readonly hover?: number | null;
   /** 物差しの帯（#415 R5。判定のカードが物差しを出していなければ null / 省く） */
   readonly bands?: BarsBands | null;
+  /** この画面を開いている間にできたチャート（#431）: 読む間は作っている間と同じ形・描いたら左から右へ現れる */
+  readonly arriving?: boolean;
+  /** できた知らせを出している間（見出しの行の右端の 1 語と読み上げ） */
+  readonly arrived?: boolean;
   /** 保存中（押せない） */
   readonly disabled?: boolean;
   readonly scrollRef?: RefObject<HTMLDivElement>;
@@ -167,18 +180,33 @@ export function BarsChartView(p: BarsChartViewProps) {
   const picked = chart !== null && sel !== null && p.ui.announce !== '';
   return (
     <section
-      class={viewOnly ? 'bars bars--view' : 'bars'}
+      class={`bars ${viewOnly ? 'bars--view' : 'bars--pick'}${p.arriving ? ' bars--arriving' : ''}`}
       id={ids.section}
       aria-labelledby={ids.title}
     >
-      {/* 見出しの行は図のカードの中の上端（ほかの部分と同じ組み）。押せることの 1 行はカードの下 = LC の欄の直前（#387 のデザインレビュー） */}
+      {/* 見出しの行は図のカードの中の上端（ほかの部分と同じ組み）。押せることの 1 行もカードの中の下端（待ちの間は同じ場所に待ちの文。#431） */}
       <div class="bars__card">
         <div class="bars__head">
-          <h2 class="bars__title" id={ids.title}>
+          <h2 class="bars__title" id={ids.title} tabIndex={-1}>
             {BARS_TITLE}
           </h2>
           {tf ? <span class="bars__tf">{tf}</span> : null}
-          {meta.length > 0 ? (
+          {/* 公開の相場データ（別の市場の値）で描いたチャートだけ、値の出どころを「i」で（#431） */}
+          {chart?.data.source === BARS_SOURCE_INFO.source ? (
+            <InfoTip
+              label={BARS_SOURCE_INFO.label}
+              body={barsSourceBody(chart.data.symbol)}
+              id={`info-${ids.section}-source`}
+            />
+          ) : null}
+          {v.kind === 'loading' && p.arriving ? <WaitSpin /> : null}
+          {/* できた知らせは回る印のあった所に。数秒で出どころに替わる（読み上げは下の role="status"） */}
+          {chart && p.arrived ? (
+            <span class="bars__arrived" aria-hidden="true">
+              <Icon name="check" />
+              {BARS_ARRIVED_SHORT}
+            </span>
+          ) : meta.length > 0 ? (
             <p class="bars__sub">
               {meta.map((s, i) => (
                 // 添えの並びは固定（記号と出どころが同じ文字でも key が重ならない）
@@ -191,10 +219,14 @@ export function BarsChartView(p: BarsChartViewProps) {
           ) : null}
         </div>
         {v.kind === 'loading' ? (
-          <div class="bars__frame bars__frame--skel">
-            <p class="bars__loading" role="status">
-              {BARS_LOADING}
-            </p>
+          <div class="bars__frame bars__frame--wait" aria-busy="true">
+            <CandleShadow look="moving" />
+            <div class="bars__waitbody">
+              <p class="bars__loading" role="status">
+                {p.arriving ? BARS_REQUEST_TEXT.making : BARS_LOADING}
+                <WaitDots />
+              </p>
+            </div>
           </div>
         ) : v.kind === 'message' ? (
           <p class="field__hint bars__message" role="status">
@@ -207,39 +239,45 @@ export function BarsChartView(p: BarsChartViewProps) {
             readout={hoverBar && hover !== null ? barsReadout(hoverBar, label(hover)) : null}
           />
         )}
+        {chart && !viewOnly ? (
+          <div class="bars__pickrow">
+            {/* 押す前は文を左の端からそろえる。押した後に ‹ › が並んでも行の高さは変えない（CSS の .bars__hint の 2 行分の高さ。#415） */}
+            {picked ? (
+              <IconButton
+                id={ids.prev}
+                icon="back"
+                label={BARS_PREV_LABEL}
+                class="bars__nudge"
+                disabled={p.disabled}
+                onClick={() => p.onInput({ type: 'nudge', dir: -1 })}
+              />
+            ) : null}
+            <p class="field__hint bars__hint" id={ids.status} role="status">
+              {p.ui.announce !== '' ? p.ui.announce : barsHint(chart.facts)}
+            </p>
+            {picked ? (
+              <IconButton
+                id={ids.next}
+                icon="chevron"
+                label={BARS_NEXT_LABEL}
+                class="bars__nudge"
+                disabled={p.disabled}
+                onClick={() => p.onInput({ type: 'nudge', dir: 1 })}
+              />
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      {v.kind !== 'chart' ? null : viewOnly ? (
+      {p.arriving ? (
+        <p class="sr-only" role="status">
+          {p.arrived && chart ? BARS_ARRIVED : ''}
+        </p>
+      ) : null}
+      {chart && viewOnly ? (
         <p class="sr-only" id={ids.status} role="status">
           {p.ui.announce}
         </p>
-      ) : (
-        <div class="bars__pickrow">
-          {/* 押す前は文を左の端からそろえる。押した後に ‹ › が並んでも行の高さは変えない（CSS の .bars__hint の 2 行分の高さ。#415） */}
-          {picked ? (
-            <IconButton
-              id={ids.prev}
-              icon="back"
-              label={BARS_PREV_LABEL}
-              class="bars__nudge"
-              disabled={p.disabled}
-              onClick={() => p.onInput({ type: 'nudge', dir: -1 })}
-            />
-          ) : null}
-          <p class="field__hint bars__hint" id={ids.status} role="status">
-            {p.ui.announce !== '' ? p.ui.announce : barsHint(v.facts)}
-          </p>
-          {picked ? (
-            <IconButton
-              id={ids.next}
-              icon="chevron"
-              label={BARS_NEXT_LABEL}
-              class="bars__nudge"
-              disabled={p.disabled}
-              onClick={() => p.onInput({ type: 'nudge', dir: 1 })}
-            />
-          ) : null}
-        </div>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -651,6 +689,13 @@ function BarsSurface(
             )
           : null}
       </svg>
+      {/* できたときの現れ方（#431）: 作っている間と同じ所の影を左から右へ拭い、下の本物の足に替える（何も無いコマを作らない）。価格の
+          目盛りと札は拭わずに薄く現れる（文字が途中で切れない） */}
+      {p.arriving ? (
+        <div class="bars__reveal" aria-hidden="true">
+          <CandleShadow look="still" />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -658,7 +703,7 @@ function BarsSurface(
 /** 画面の hook の層が渡すもの（スクロールの位置・幅は BarsChart の中で持つ） */
 export type BarsChartProps = Pick<
   BarsChartViewProps,
-  'view' | 'mode' | 'prefix' | 'ui' | 'disabled' | 'onInput' | 'bands'
+  'view' | 'mode' | 'prefix' | 'ui' | 'disabled' | 'onInput' | 'bands' | 'arriving' | 'arrived'
 >;
 
 /**
@@ -790,6 +835,19 @@ export function useBarsChart(
   const current =
     load.phase !== 'idle' && load.id === tradeId ? load : ({ phase: 'idle' } as const);
   const view = barsViewOf(summary, current, facts);
+  // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・作成待ちの読み直し。#431）
+  const without = useRef<string | null>(null);
+  if (tradeId !== null && summary === null) without.current = tradeId;
+  else if (tradeId !== null && without.current !== tradeId) without.current = null;
+  const arriving = summary !== null && without.current === tradeId;
+  const drawn = arriving && view?.kind === 'chart';
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => {
+    setArrived(drawn);
+    if (!drawn) return;
+    const t = setTimeout(() => setArrived(false), BARS_ARRIVED_MS);
+    return () => clearTimeout(t);
+  }, [drawn, tradeId]);
   if (view === null) return null;
   const mode = onLc ? 'pick' : 'view';
   return {
@@ -798,6 +856,7 @@ export function useBarsChart(
     prefix,
     ui,
     bands,
+    ...(arriving ? { arriving, arrived } : {}),
     onInput: (input) => {
       if (view.kind !== 'chart') return;
       const r = barsStep(ui, input, view, { pick: mode === 'pick' });

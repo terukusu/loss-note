@@ -1,6 +1,8 @@
 """取り込みの後に、振り返り待ちの取引へ TradingView の足を付ける管理用の道具（Issue #366・設計書 4.9・C114・ADR-0035）。
 
-アプリ（``app.py``・``routes.py``）からは import しない。手元で ``python -m loss_note_api.bars_attach`` として動かす。
+アプリ（``app.py``・``routes.py``）が import するのは I/O の無い規則の ``symbols``・``timeframes``・``slicing``・
+``checks`` だけ（その場で作る ``chart_make`` が同じ規則を使う。#431・ADR-0036）。ほかは import せず、手元で
+``python -m loss_note_api.bars_attach`` として動かす。
 計算（記号・時間足・切り出し・検査・対象）は I/O の無い純関数（``symbols``・``timeframes``・``ohlcv``・``slicing``・
 ``checks``・``coverage``・``plan``・``attach`` の ``decide``）。I/O は ``__main__``（CLI・ファイル・gcloud・
 Firestore）と ``identity`` の差し込みだけ。書くのは API と同じ ``bars_write.put``（検査・範囲・1 トランザクション）。

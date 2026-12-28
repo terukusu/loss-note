@@ -33,6 +33,7 @@ import {
   type AnsweredTrade,
   accountCurrencyOf,
   type BarsRequest,
+  type BarsSummary,
   type InstrumentRecord,
   isAnswered,
   isPendingReview,
@@ -316,7 +317,12 @@ export interface EditController {
    * 足の依頼を送れた（#404・C121。答えの画面）: 保存した取引の最上位の barsRequest（null = 外した）と updatedAt だけを差し替える
    * （下書き・判定・チャートは変えない。取引が無ければ何もしない）
    */
-  applyBarsRequest(req: BarsRequest | null, updatedAt?: number): void;
+  applyBarsRequest(
+    req: BarsRequest | null,
+    updatedAt?: number,
+    bars?: BarsSummary | null,
+    chartNow?: boolean,
+  ): void;
   dispose(): void;
 }
 
@@ -1613,16 +1619,18 @@ export function createEditController(deps: {
       dropLegNotice();
       emit();
     },
-    applyBarsRequest(req, updatedAt) {
+    applyBarsRequest(req, updatedAt, bars, chartNow) {
       const trade = state.trade;
       if (disposed || trade === null) return;
-      const { barsRequest: _old, ...rest } = trade;
+      const { barsRequest: _old, chartNow: _now, ...kept } = trade;
+      // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
+      const rest = bars ? { ...kept, bars } : kept;
       // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）
       const base =
         updatedAt === undefined
           ? rest
           : { ...rest, updatedAt: Math.max(rest.updatedAt, updatedAt) };
-      set({ trade: req ? { ...base, barsRequest: req } : base });
+      set({ trade: req ? { ...base, barsRequest: req, ...(chartNow ? { chartNow } : {}) } : base });
     },
     dispose() {
       disposed = true;

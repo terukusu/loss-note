@@ -1,0 +1,442 @@
+{
+  "groups": {
+    "nikkei225": {
+      "kind": "index",
+      "names": [
+        "日経225",
+        "日経平均",
+        "日経平均株価",
+        "日経",
+        "nikkei225",
+        "nikkei",
+        "nk225",
+        "n225",
+        "jp225",
+        "japan225",
+        "jpn225",
+        "日本225"
+      ]
+    },
+    "topix": {
+      "kind": "index",
+      "names": ["topix", "東証株価指数"]
+    },
+    "growth250": {
+      "kind": "index",
+      "names": ["グロース250", "東証グロース250", "グロース市場250"]
+    },
+    "jpx400": {
+      "kind": "index",
+      "names": ["jpx日経400", "jpx400", "jpx日経インデックス400"]
+    },
+    "nikkeivi": {
+      "kind": "index",
+      "names": ["日経vi", "日経平均vi", "日経平均ボラティリティーインデックス"]
+    },
+    "dow": {
+      "kind": "index",
+      "names": [
+        "nyダウ",
+        "ダウ",
+        "ダウ平均",
+        "ダウ30",
+        "米国30",
+        "us30",
+        "dow",
+        "dow30",
+        "dji",
+        "djia",
+        "ws30",
+        "wallstreet30"
+      ]
+    },
+    "sp500": {
+      "kind": "index",
+      "names": ["s&p500", "sp500", "us500", "spx", "spx500", "米国500", "米国s&p500"]
+    },
+    "nasdaq100": {
+      "kind": "index",
+      "names": [
+        "ナスダック100",
+        "ナスダック",
+        "米国ナスダック100",
+        "nasdaq100",
+        "nasdaq",
+        "nas100",
+        "us100",
+        "ndx",
+        "ustec",
+        "米国100"
+      ]
+    },
+    "russell2000": {
+      "kind": "index",
+      "names": ["ラッセル2000", "米国ラッセル2000", "russell2000", "us2000", "rty"]
+    },
+    "vix": {
+      "kind": "index",
+      "names": ["vix", "vix指数", "米国vi", "米国vix", "usvix", "恐怖指数"]
+    },
+    "dax": {
+      "kind": "index",
+      "names": [
+        "dax",
+        "dax40",
+        "ドイツ40",
+        "ドイツ30",
+        "ドイツdax",
+        "ger40",
+        "ger30",
+        "de40",
+        "de30",
+        "germany40",
+        "germany30"
+      ]
+    },
+    "ftse100": {
+      "kind": "index",
+      "names": ["ftse100", "英国100", "イギリス100", "uk100"]
+    },
+    "eurostoxx50": {
+      "kind": "index",
+      "names": ["ユーロ50", "ユーロストックス50", "eurostoxx50", "stoxx50", "eu50", "estx50"]
+    },
+    "cac40": {
+      "kind": "index",
+      "names": ["cac40", "フランス40", "fra40", "france40"]
+    },
+    "hangseng": {
+      "kind": "index",
+      "names": ["ハンセン", "香港ハンセン", "香港50", "hk50", "hsi", "hangseng"]
+    },
+    "chinaa50": {
+      "kind": "index",
+      "names": ["中国a50", "china50", "chinaa50", "cn50"]
+    },
+    "asx200": {
+      "kind": "index",
+      "names": ["オーストラリア200", "豪州200", "aus200", "asx200"]
+    },
+    "nifty50": {
+      "kind": "index",
+      "names": ["インド50", "nifty50", "nifty", "india50"]
+    },
+    "gold": {
+      "kind": "commodity",
+      "names": ["金", "ゴールド", "金スポット", "gold", "xauusd", "xau"]
+    },
+    "silver": {
+      "kind": "commodity",
+      "names": ["銀", "シルバー", "silver", "xagusd", "xag"]
+    },
+    "platinum": {
+      "kind": "commodity",
+      "names": ["プラチナ", "白金", "platinum", "xptusd", "xpt"]
+    },
+    "wti": {
+      "kind": "commodity",
+      "names": ["wti", "wti原油", "原油", "米国原油", "ny原油", "usoil", "crudeoil", "crude"]
+    },
+    "brent": {
+      "kind": "commodity",
+      "names": ["brent", "ブレント", "ブレント原油", "ukoil"]
+    },
+    "dubai": {
+      "kind": "commodity",
+      "names": ["ドバイ原油", "プラッツドバイ原油"]
+    },
+    "natgas": {
+      "kind": "commodity",
+      "names": ["天然ガス", "米国天然ガス", "naturalgas", "natgas", "ngas"]
+    },
+    "copper": {
+      "kind": "commodity",
+      "names": ["銅", "copper"]
+    },
+    "corn": {
+      "kind": "commodity",
+      "names": ["とうもろこし", "トウモロコシ", "コーン", "corn"]
+    },
+    "soybean": {
+      "kind": "commodity",
+      "names": ["大豆", "soybean", "soybeans"]
+    },
+    "btc": {
+      "kind": "crypto",
+      "names": ["ビットコイン", "bitcoin", "btc", "xbt"]
+    },
+    "eth": {
+      "kind": "crypto",
+      "names": ["イーサリアム", "ethereum", "eth"]
+    },
+    "xrp": {
+      "kind": "crypto",
+      "names": ["リップル", "xrp"]
+    },
+    "ltc": {
+      "kind": "crypto",
+      "names": ["ライトコイン", "litecoin", "ltc"]
+    },
+    "bch": {
+      "kind": "crypto",
+      "names": ["ビットコインキャッシュ", "bch"]
+    }
+  },
+  "cases": [
+    {
+      "name": "日本225",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "日本225 CFD",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "日本225（CFD）",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "日経 225",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "ＪＰ２２５",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "JP225",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "日経225先物",
+      "id": "alias:nikkei225",
+      "derivative": true
+    },
+    {
+      "name": "日経225先物 27/03",
+      "id": "alias:nikkei225",
+      "derivative": true
+    },
+    {
+      "name": "日経225mini",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "日経225オプション",
+      "id": "alias:nikkei225",
+      "derivative": true
+    },
+    {
+      "name": "米国500",
+      "id": "alias:sp500",
+      "derivative": false
+    },
+    {
+      "name": "S&P500",
+      "id": "alias:sp500",
+      "derivative": false
+    },
+    {
+      "name": "US500",
+      "id": "alias:sp500",
+      "derivative": false
+    },
+    {
+      "name": "ナスダック100",
+      "id": "alias:nasdaq100",
+      "derivative": false
+    },
+    {
+      "name": "米国ナスダック100",
+      "id": "alias:nasdaq100",
+      "derivative": false
+    },
+    {
+      "name": "US100",
+      "id": "alias:nasdaq100",
+      "derivative": false
+    },
+    {
+      "name": "ドル円",
+      "id": "fx:USDJPY",
+      "derivative": false
+    },
+    {
+      "name": "米ドル/円",
+      "id": "fx:USDJPY",
+      "derivative": false
+    },
+    {
+      "name": "USD/JPY",
+      "id": "fx:USDJPY",
+      "derivative": false
+    },
+    {
+      "name": "USDJPY",
+      "id": "fx:USDJPY",
+      "derivative": false
+    },
+    {
+      "name": "ユーロ/米ドル",
+      "id": "fx:EURUSD",
+      "derivative": false
+    },
+    {
+      "name": "ユーロドル",
+      "id": "fx:EURUSD",
+      "derivative": false
+    },
+    {
+      "name": "EUR/USD",
+      "id": "fx:EURUSD",
+      "derivative": false
+    },
+    {
+      "name": "ポンド/米ドル",
+      "id": "fx:GBPUSD",
+      "derivative": false
+    },
+    {
+      "name": "英ポンド/米ドル",
+      "id": "fx:GBPUSD",
+      "derivative": false
+    },
+    {
+      "name": "GBPUSD",
+      "id": "fx:GBPUSD",
+      "derivative": false
+    },
+    {
+      "name": "ユーロ/円",
+      "id": "fx:EURJPY",
+      "derivative": false
+    },
+    {
+      "name": "EUR/JPY",
+      "id": "fx:EURJPY",
+      "derivative": false
+    },
+    {
+      "name": "ポンド/円",
+      "id": "fx:GBPJPY",
+      "derivative": false
+    },
+    {
+      "name": "豪ドル/円",
+      "id": "fx:AUDJPY",
+      "derivative": false
+    },
+    {
+      "name": "円ドル",
+      "id": "fx:JPYUSD",
+      "derivative": false
+    },
+    {
+      "name": "金",
+      "id": "alias:gold",
+      "derivative": false
+    },
+    {
+      "name": "金スポット",
+      "id": "alias:gold",
+      "derivative": false
+    },
+    {
+      "name": "XAUUSD",
+      "id": "alias:gold",
+      "derivative": false
+    },
+    {
+      "name": "銀",
+      "id": "alias:silver",
+      "derivative": false
+    },
+    {
+      "name": "WTI原油",
+      "id": "alias:wti",
+      "derivative": false
+    },
+    {
+      "name": "原油",
+      "id": "alias:wti",
+      "derivative": false
+    },
+    {
+      "name": "ブレント原油",
+      "id": "alias:brent",
+      "derivative": false
+    },
+    {
+      "name": "ビットコイン",
+      "id": "alias:btc",
+      "derivative": false
+    },
+    {
+      "name": "BTCUSD",
+      "id": "alias:btc",
+      "derivative": false
+    },
+    {
+      "name": "BTC/USD",
+      "id": "alias:btc",
+      "derivative": false
+    },
+    {
+      "name": "BTC/JPY",
+      "id": "alias:btc",
+      "derivative": false
+    },
+    {
+      "name": "BTC円",
+      "id": "alias:btc",
+      "derivative": false
+    },
+    {
+      "name": "イーサリアム",
+      "id": "alias:eth",
+      "derivative": false
+    },
+    {
+      "name": "NYダウ",
+      "id": "alias:dow",
+      "derivative": false
+    },
+    {
+      "name": "米国30",
+      "id": "alias:dow",
+      "derivative": false
+    },
+    {
+      "name": "VIX",
+      "id": "alias:vix",
+      "derivative": false
+    },
+    {
+      "name": "ドイツ40",
+      "id": "alias:dax",
+      "derivative": false
+    },
+    {
+      "name": "TOPIX",
+      "id": "alias:topix",
+      "derivative": false
+    },
+    {
+      "name": "架空指数X",
+      "id": "name:架空指数x",
+      "derivative": false
+    },
+    {
+      "name": "",
+      "id": null,
+      "derivative": false
+    }
+  ]
+}

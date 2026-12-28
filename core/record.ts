@@ -257,6 +257,17 @@ export type BarsRequestFailureReason =
   | 'noBarAtTime'
   | 'writeRejected';
 
+/** ［チャートを作る］ でその場で作れなかった理由（#431・C128。API の bars_request.TRY_REASONS と同じ） */
+export type BarsTryReason =
+  | 'noSymbol'
+  | 'noBars'
+  | 'priceMismatch'
+  | 'currencyMismatch'
+  | 'noBarAtTime'
+  | 'forming'
+  | 'unavailable'
+  | 'busy';
+
 /**
  * 足の依頼の印（#404・設計書 4.9・C120・ADR-0034 の追記）。取引の文書の最上位（record の外）にあり、判定・R・集計の入力には
  * 入らない（toTradeInput に写さない）。書くのは PUT / DELETE /api/trades/{id}/bars-request と足を付ける書き込み（付けたら外れる）と
@@ -267,6 +278,8 @@ export interface BarsRequest {
   readonly requestedAt: number;
   /** 道具が付けられなかったとき（理由と書いた時刻）。出し直すと消える */
   readonly failure?: { readonly reason: BarsRequestFailureReason; readonly at: number };
+  /** その場で作れなかったとき（#431。理由と書いた時刻。印は作成待ちのまま = 手元の道具の対象）。出し直すと消える */
+  readonly tried?: { readonly reason: BarsTryReason; readonly at: number };
 }
 
 export interface StoredTrade<R extends StoredRecord = StoredRecord> {
@@ -299,6 +312,8 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly bars?: BarsSummary;
   /** 足の依頼の印（#404。依頼の出ている取引だけ鍵がある） */
   readonly barsRequest?: BarsRequest;
+  /** 作成待ちのうち、今その場で作れる銘柄（#431。1 件の取引を読んだ応答だけ・保存しない） */
+  readonly chartNow?: boolean;
 }
 
 /** 答えのある取引（振り返り待ちでない。#363）。計算の入力に写せるのはこの形だけ */

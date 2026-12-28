@@ -66,7 +66,7 @@ async function open(t: StoredTrade, over: Partial<FakeOptions> = {}) {
   // 画面の hook の層と同じ: 送れたら詳細の controller に写す
   const rc = createBarsRequestController({
     request: createRequest(fake.api),
-    onSaved: (_id, req, updatedAt) => c.applyBarsRequest(req, updatedAt),
+    onSaved: (_id, req, updatedAt, bars) => c.applyBarsRequest(req, updatedAt, bars),
   });
   return { c, rc, fake, make };
 }
@@ -220,20 +220,19 @@ describe('E5・E7 ほかの状態', () => {
     expect(all([sec], (e) => e.type === 'button' && e.props.class !== 'info')).toEqual([]);
   });
 
-  it('409 hasBars → 赤の 1 行・ボタンは残る（読み直さない）', async () => {
+  it('409 hasBars（開いた後にできていた）→ 1 回だけ読み直して、段が当時の足に替わる（#431）', async () => {
     const { c, rc, fake } = await open(PLAIN);
     // 開いた後に道具が足を付けた（偽の API の取引だけに要約を足す）
     fake.trades.splice(0, 1, { ...PLAIN, bars: answeredPlain('d1').bars } as StoredTrade);
     press(view(c, rc));
     await settle();
     const tree = view(c, rc);
-    expect(text(byId(tree, IDS.error) as El)).toBe(
-      'チャートはもうできています。開き直すと表示されます。',
-    );
-    expect(action(tree)).toBeDefined();
+    expect(byId(tree, IDS.section)).toBeUndefined();
+    const s = c.getState();
+    expect(s.phase === 'ready' && s.trade.bars).toBeTruthy();
     expect(
       fake.calls.filter((x) => x.method === 'GET' && x.path === '/api/trades/d1'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 });
 
@@ -260,7 +259,7 @@ describe('依頼の段の形（#417 AC-2・詳細）', () => {
       undefined,
       '取り消す',
       'チャートの作成を取り消す',
-      '作成待ち、できたら、ここに表示します',
+      '作成待ち、あとで作り、できたらここに表示します',
     ],
     [
       '2-3 付けられなかった',
@@ -329,7 +328,7 @@ describe('デザインレビューの直し', () => {
     expect(all([a], hasClass('draftdot'))).toHaveLength(1);
   });
 
-  it('依頼中: 破線の札「依頼中」は状態の行の頭（見出しの行に札を置かない。#417 R2）・取り消しは 1 段軽い重さ', async () => {
+  it('依頼中: 破線の札「依頼中」は題の横（#431。読み上げは状態の行の頭）・取り消しは 1 段軽い重さ', async () => {
     const { c, rc } = await open({ ...PLAIN, barsRequest: { requestedAt: at(10, 0) } });
     const tree = view(c, rc);
     const sec = byId(tree, IDS.section) as El;
@@ -337,10 +336,13 @@ describe('デザインレビューの直し', () => {
     expect(badges).toHaveLength(1);
     expect(text(badges[0] as El)).toBe('作成待ち');
     const lineEl = byId(tree, IDS.line) as El;
-    expect(all([lineEl], hasClass('badge--pending'))).toHaveLength(1);
+    expect(all([lineEl], hasClass('badge--pending'))).toEqual([]);
+    expect(text(lineEl)).toContain('作成待ち、');
     expect(lineEl.props.role).toBe('status');
     const head = all([sec], hasClass('bars__reqhead'))[0] as El;
-    expect(all([head], hasClass('badge--pending'))).toEqual([]);
+    expect(all([head], hasClass('badge--pending')).map((e) => e.props['aria-hidden'])).toEqual([
+      'true',
+    ]);
     expect(String(action(tree)?.props.class)).toContain('bars__reqact--quiet');
   });
 

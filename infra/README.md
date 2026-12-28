@@ -209,6 +209,7 @@ gh api $R/environments/prod/deployment-branch-policies --jq '[.branch_policies[]
 | Cloud Run の `LOSS_NOTE_ALLOWED_EMAILS` | （Secret Manager の `loss-note-allowed-emails` の `latest`） | 使える利用者の許可リスト（カンマ区切りのメール。#43）。値は GitHub にも Terraform にも置かない | 下の「ログインと使える利用者」 |
 | Terraform `ai_limit_bypass` | `AI_LIMIT_BYPASS`（**variable**。秘密ではない切り替えの例外。`true` のときだけ true） | AI の上限を受けない利用者（バイパス）のリストの参照（Secret Manager の `loss-note-ai-bypass-emails` の `latest`）を Cloud Run の `LOSS_NOTE_AI_BYPASS_EMAILS` に付ける（#51） | 下の「AI の上限とバイパス」で版を入れた後に設定 |
 | Terraform `ai_user_daily_count`・`ai_user_daily_usd`・`ai_daily_usd` | `AI_USER_DAILY_COUNT`・`AI_USER_DAILY_USD`・`AI_DAILY_USD`（**variable**。未設定は空 = API の既定） | AI の上限の値（利用者ごとの回数・利用者ごとの費用 USD・全体の費用 USD。#51）。Cloud Run の `LOSS_NOTE_AI_*` に入る | 変えるときだけ設定 |
+| Terraform `chart_sources` | `CHART_SOURCES`（**variable**。未設定は空 = 使わない。使うなら `hyperliquid`） | ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036）。Cloud Run の `LOSS_NOTE_CHART_SOURCES` に入る。外の接続先へ出すのは記号・時間足・期間だけ。取り出し元の利用規約が自分の居住地で使えるかを確かめてから設定する（Hyperliquid は米国・カナダのオンタリオ州などの居住者は利用不可） | `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。止めるときは `gh variable delete CHART_SOURCES -R "$REPO"` → deploy |
 
 - GCP の 4 つ（`GCP_PROJECT_ID`・`TF_STATE_BUCKET`・`GCP_SA_TF_PLAN`・`GCP_SA_TF_APPLY`）のどれかが無いと、deploy は notice を出して何もせずに成功で終わります（clone しただけのリポジトリで main への push を失敗にしない）
 - GCP の 4 つがあるのに `FIREBASE_API_KEY`・`FIREBASE_AUTH_DOMAIN` が無いと、deploy はビルドの前に足りない secret の名前を出して失敗します

@@ -8,6 +8,7 @@
 //   GET /api/trades?exitFrom&exitTo で読み、記録済みを見分ける（覆っていなければ読み直す）
 // - 保存は既存の POST /api/trades を 1 件ずつ（同時 2 本）。送る前に記録済みを読み直す（時間切れ・通信の失敗で届いたか
 //   分からない作成を 2 件にしない）。保存できた取引は記録済みに足し、できなかった取引は ［もう一度］ で送り直す
+// - 保存できた取引は onSaved で渡し、チャートを裏で作り始める（#439・C130。保存の結果の表示・［答えを入れる］ は待たせない）
 // - 保存の後は振り返り待ちの列（GET /api/trades?pending=true）を読み、ホームの行と同じ最初の件（answer-queue.ts の firstOf）
 // - CSV の値は記憶の中だけ（端末の保存先・URL・履歴に書かない）。端末に書くのは時間帯の覚え（zoneMemory）だけ（CSV の行は
 //   日本時間で時間帯を選ばせないので、時間帯の選択は時刻に時間帯の無い行を渡したときだけ出る）
@@ -240,6 +241,9 @@ export function createImportController(deps: {
   readonly api: ApiFn;
   readonly zoneMemory?: ZoneMemory;
   readonly timeoutMs?: number;
+  /** この回で保存できた取引（チャートを裏で作る列へ積む。#439）。結果を待たない。0 件でも呼ぶ（前の取り込みの件数を出し続けない）。
+   *  retry = 同じ取り込みの ［もう一度］ */
+  readonly onSaved?: (trades: readonly StoredTrade[], retry: boolean) => void;
   /** ファイル 1 つを読む（既定 = fill-csv.ts の readFillFile。テストが行を直に渡すときだけ差し替える） */
   readonly read?: (file: PickedFile) => Promise<FileRead>;
 }): ImportController {
@@ -853,6 +857,7 @@ export function createImportController(deps: {
       const run = createBatchRunner();
       let done = already;
       let auth = authStop;
+      const fresh: StoredTrade[] = [];
       await Promise.all(
         targets.map(async (c) => {
           // 仮の銘柄の ID の取引は送らない（守り。組み直しで本当の ID に当たっていなければ銘柄を足せていない）
@@ -884,12 +889,15 @@ export function createImportController(deps: {
             return;
           }
           savedHere = [...savedHere, out.trade];
+          fresh.push(out.trade);
           saved = [...saved, out.trade];
           done++;
           progress++;
           set({ saving: { done: progress, total } });
         }),
       );
+      // 画面を離れていても、保存できた取引のチャートは作る
+      deps.onSaved?.(auth ? [] : fresh, retry);
       if (disposed) return;
       failedCands = failed;
       const savedTotal = (prevSaved?.saved ?? 0) + done;

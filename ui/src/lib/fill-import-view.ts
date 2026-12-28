@@ -883,8 +883,12 @@ export function emptyReasonText(p: {
   return parts.length > 2 ? `${head} ほか ${parts.length - 2}` : head;
 }
 
-/** 保存の後の説明（次にすること） */
-export const SAVED_DESC = 'ホームの「振り返り待ち」から 1 件ずつ答えを入れられます。';
+/** 保存の後の説明（次にすること。真ん中は折らない塊） */
+export const SAVED_DESC = [
+  'ホームの「振り返り待ち」から ',
+  '1 件ずつ',
+  '答えを入れられます。',
+] as const;
 
 /** 保存の後の操作 */
 export const SAVED_ACTIONS = {

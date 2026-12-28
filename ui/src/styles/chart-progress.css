@@ -1,0 +1,203 @@
+/* 取り込んだ取引のチャートを裏で作る間と結果・一覧のチャートの印（#439。components/ChartProgress.tsx が読み込む。ui-guidelines 10.7）。
+   色は文字の色の段だけ（色相は判定だけ）。動きは作っている間の残りの足だけで、transform と opacity だけ */
+.chartprog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--radius-lg);
+  background: var(--s1);
+}
+
+.chartprog__art {
+  align-self: center;
+  max-inline-size: 100%;
+  block-size: 56px;
+}
+
+/* 終わった分は濃く（できた = 塗り・作成待ち = 輪郭・取引と合わない・作れなかった = 斜線。一覧の印と同じ形）、残りは弱く */
+.chartprog__candle {
+  fill: var(--ink);
+  stroke: var(--ink);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.chartprog__candle :is(path, rect) {
+  vector-effect: non-scaling-stroke;
+}
+
+.chartprog__candle--waiting,
+.chartprog__candle--failed {
+  fill: none;
+  stroke: var(--ink-2);
+}
+
+.chartprog__candle--moving {
+  --wait-delay: 0ms;
+  fill: var(--ink-3);
+  stroke: var(--ink-3);
+  opacity: 0.25;
+  animation: chartprog-wave 1800ms ease-in-out var(--wait-delay) infinite;
+}
+
+.chartprog--still .chartprog__candle--moving {
+  animation: none;
+}
+
+@keyframes chartprog-wave {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scaleY(0.8);
+  }
+
+  50% {
+    opacity: 0.45;
+    transform: scaleY(1.05);
+  }
+}
+
+.chartprog__candle--moving:nth-child(6n + 2) {
+  --wait-delay: -1500ms;
+}
+
+.chartprog__candle--moving:nth-child(6n + 3) {
+  --wait-delay: -1200ms;
+}
+
+.chartprog__candle--moving:nth-child(6n + 4) {
+  --wait-delay: -900ms;
+}
+
+.chartprog__candle--moving:nth-child(6n + 5) {
+  --wait-delay: -600ms;
+}
+
+.chartprog__candle--moving:nth-child(6n) {
+  --wait-delay: -300ms;
+}
+
+.chartprog__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  /* 題 + 添え 2 行の高さを取っておく（終わりの文に替わっても、下のボタンを動かさない） */
+  min-block-size: 80px;
+  text-align: center;
+}
+
+.chartprog__text .btn {
+  align-self: center;
+  margin-block-start: var(--sp-2);
+}
+
+.chartprog__head {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.chartprog__title {
+  margin: 0;
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+/* ［続きを作る］ の後に移したフォーカスの輪は出さない（base.css の h1 と同じ扱い） */
+:is(.chartprog__title, .chartline)[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.chartprog__note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+/* 広い形: 下のボタンの列と近い幅で中央に（横長のカードの中に足の列だけを浮かせない） */
+:root[data-form="wide"] .chartprog {
+  inline-size: 100%;
+  max-inline-size: 440px;
+  margin-inline: auto;
+}
+
+/* 横の形（高さ 500 未満）: 足の列を左・文を右の 1 段にして低くする */
+:root[data-form="landscape"] .chartprog {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-5);
+  padding-block: var(--sp-2);
+}
+
+:root[data-form="landscape"] .chartprog__art {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+/* 一覧の上の 1 行 */
+.chartline {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+
+.chartline--making {
+  padding-block-end: var(--sp-2);
+}
+
+.chartline__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  white-space: nowrap;
+}
+
+/* 押せる所（作れなかった件数 → 該当の行へ・［続きを作る］）: 当たり 44px */
+.chartline__go {
+  min-block-size: 44px;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--s2);
+  color: var(--ink);
+  font: inherit;
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+/* 作っている間の進み具合の線（数は文が持つ） */
+.chartline__bar {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  inline-size: 100%;
+  block-size: 2px;
+  background: var(--s2);
+}
+
+.chartline__barfill {
+  fill: var(--ink-3);
+}
+
+/* 行と件数のチャートの印 */
+.chartmark.icon {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--ink-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chartprog__candle--moving {
+    animation: none;
+  }
+}

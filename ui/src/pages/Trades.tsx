@@ -12,10 +12,14 @@ import type { JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, signOutActive } from '../auth/session';
 import { Button, buttonClass } from '../components/Button';
+import { CHART_LINE_ID, ChartStatusLine } from '../components/ChartProgress';
 import { EmptyState } from '../components/EmptyState';
 import { InfoTip } from '../components/InfoTip';
 import { PageHeader } from '../components/PageHeader';
 import { TradeMonth } from '../components/TradeRow';
+import { chartCounts, withChartResult } from '../lib/chart-mark';
+import type { ChartQueueState } from '../lib/chart-queue';
+import { useChartQueue } from '../lib/chart-queue-context';
 import { DeletionsContext, NO_HIDDEN } from '../lib/deletions-context';
 import { SplitPaneContext } from '../lib/form-context';
 import { groupRowInfo } from '../lib/position-group';
@@ -23,7 +27,13 @@ import { NavigatorContext } from '../lib/router';
 import { splitRowNav, splitSelection } from '../lib/split-view';
 import { missingInfo, monthGroups } from '../lib/trade-list';
 import { countText, endText, LIST_PAGE, notesWhileLoading } from '../lib/trade-pages';
-import { missingNotes, sortTrades, tradeRow, visibleTrades } from '../lib/trade-view';
+import {
+  missingNotes,
+  sortTrades,
+  tradeRow,
+  visibleTrades,
+  withChartMark,
+} from '../lib/trade-view';
 import { TradesCacheContext } from '../lib/trades-cache';
 import '../styles/trades.css';
 import {
@@ -202,9 +212,30 @@ function TradesScreen({
   useLayoutEffect(() => {
     pane.current?.scrollTo?.(0, 0);
   }, [selected]);
+  // チャートを裏で作っている間（#439）: できた分を読み込み済みの行に写す
+  const charts = useChartQueue();
+  const lastFailed = useRef<string | null>(null);
+  const shown =
+    charts && state.phase === 'ready'
+      ? { ...state, trades: state.trades.map((t) => withChartResult(t, charts.resultOf(t.id))) }
+      : state;
   const view = (
     <TradesView
-      state={state}
+      state={shown}
+      charts={charts?.getState() ?? null}
+      {...(charts
+        ? {
+            unsent: (id: string) => charts.unsent(id) === 'lost',
+            onResumeCharts: () => {
+              charts.resume();
+              // 押したボタンは消えるので、フォーカスを進み具合の 1 行へ
+              requestAnimationFrame(() => document.getElementById(CHART_LINE_ID)?.focus());
+            },
+          }
+        : {})}
+      onFailedChart={(mark) => {
+        lastFailed.current = goToFailedChart(mark, lastFailed.current);
+      }}
       hidden={hidden}
       empty={empty}
       {...(split
@@ -248,10 +279,33 @@ function TradesScreen({
   );
 }
 
+/** チャートのデータが取引と合わない・作れなかった行へ移る（一覧の順。続けて押すと次の該当の行、最後の次は最初）。移った行の href を返す */
+function goToFailedChart(mark: 'mismatch' | 'failed', last: string | null): string | null {
+  const rows = Array.from(
+    document.querySelectorAll(`.tradelist-card .traderow__chart--${mark}`),
+  ).flatMap((x) => x.closest<HTMLElement>('a.traderow') ?? []);
+  const next = rows[rows.findIndex((r) => r.getAttribute('href') === last) + 1] ?? rows[0];
+  if (next === undefined) return null;
+  // 押した後のフォーカスは輪が出ないことがあるので、離れるまで印を付ける
+  next.dataset.found = 'true';
+  next.addEventListener('blur', () => delete next.dataset.found, { once: true });
+  next.scrollIntoView({ block: 'center' });
+  next.focus({ preventScroll: true });
+  return next.getAttribute('href');
+}
+
 export interface TradesViewProps {
   readonly state: TradesState;
   readonly hidden: ReadonlySet<string>;
   readonly empty: JSX.Element;
+  /** チャートを裏で作る列の状態（#439。無ければ件数だけ） */
+  readonly charts?: ChartQueueState | null;
+  /** 送れないまま終わった取引か（取引に印が無くても「作れなかった」に数える） */
+  readonly unsent?: (id: string) => boolean;
+  /** ［続きを作る］ */
+  readonly onResumeCharts?: () => void;
+  /** ［取引と合わない N 件］・［作れなかった N 件］（該当の行へ） */
+  readonly onFailedChart?: (mark: 'mismatch' | 'failed') => void;
   readonly onReload: () => void;
   readonly onRelogin: () => void;
   /** [続きを読み込む]・[もう一度読み込む]（続きの読みの失敗の後） */
@@ -314,7 +368,11 @@ export function TradesView(p: TradesViewProps) {
   }
   // 両建てのまとまりのメンバー（#267・6.5）: 判定の札と R は最初の本玉の行だけ
   const rows = trades.map((t) =>
-    tradeRow(t, state.instruments, state.accounts, groupRowInfo(t, state.groups)),
+    withChartMark(
+      tradeRow(t, state.instruments, state.accounts, groupRowInfo(t, state.groups)),
+      t,
+      p.unsent?.(t.id),
+    ),
   );
   const done = state.more === 'done';
   // 「—」の理由は題の行の「i」に 1 回。続きがある間は件数を出さない（読み込んだ分だけの数になるため）
@@ -332,6 +390,15 @@ export function TradesView(p: TradesViewProps) {
     <>
       <TradesHead count={countText(rows.length, done)} info={missingInfo(notes)} />
       <section class="tradelist-card" aria-labelledby="trades-count">
+        <ChartStatusLine
+          queue={p.charts ?? null}
+          counts={chartCounts(
+            rows.map((r) => r.chart),
+            !done,
+          )}
+          onResume={p.onResumeCharts}
+          onFailed={p.onFailedChart}
+        />
         {monthGroups(rows, done).map((g) => (
           <TradeMonth key={g.key} group={g} selected={p.selected} replace={p.replaceRows} />
         ))}

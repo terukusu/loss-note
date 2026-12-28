@@ -1528,6 +1528,13 @@ export async function installFakeApi(context, opts = {}) {
     barsRequests: [],
     /** その場で作る（#431・C128。取引の ID → { wait, bars, doc } か { wait, reason }。無ければ出どころの設定なし = 作成待ちだけ） */
     chartMake: {},
+    /** 取得元のある環境か（#439・C130）: 作った応答の chartSources・1 件の chartAuto・?auto=true。chartMakeFor = ID ごとの既定の結果 */
+    chartSources: false,
+    chartMakeFor: null,
+    /** チャートを作る要求と 1 件の取引の読み直しが届かない（通信が切れた） */
+    chartDown: false,
+    /** 本人が取り消した振り返り待ち（自動で作らない） */
+    autoOff: new Set(),
   };
   let seq = 0;
   let clock = 1800000000000;
@@ -1878,7 +1885,9 @@ export async function installFakeApi(context, opts = {}) {
     const barsReqM = /^\/api\/trades\/([^/]+)\/bars-request$/.exec(path);
     if (barsReqM && (req.method() === 'PUT' || req.method() === 'DELETE')) {
       const id = decodeURIComponent(barsReqM[1]);
-      api.barsRequests.push({ method: req.method(), id });
+      const auto = new URL(req.url()).searchParams.get('auto') === 'true';
+      api.barsRequests.push({ method: req.method(), id, ...(auto ? { auto } : {}) });
+      if (api.chartDown) return route.abort('internetdisconnected');
       const i = api.trades.findIndex((x) => x.id === id);
       if (i < 0) return json(route, 404, { error: 'not_found' });
       const { barsRequest: had, ...rest } = api.trades[i];
@@ -1886,6 +1895,7 @@ export async function installFakeApi(context, opts = {}) {
         if (had !== undefined) {
           clock += 1;
           api.trades[i] = { ...rest, updatedAt: Math.max(clock, rest.updatedAt + 1) };
+          if (rest.record.pendingReview === true) api.autoOff.add(id);
         }
         return json(route, 200, api.trades[i]);
       }
@@ -1896,8 +1906,12 @@ export async function installFakeApi(context, opts = {}) {
           error: 'invalid',
           issues: [{ field: 'barsRequest', kind: 'noEntryTime' }],
         });
+      const settled = had !== undefined && had.tried?.reason !== 'busy';
+      if (auto && (!api.chartSources || api.autoOff.has(id) || settled))
+        return json(route, 200, api.trades[i]);
+      api.autoOff.delete(id);
       clock += 1;
-      const made = api.chartMake[id];
+      const made = api.chartMake[id] ?? api.chartMakeFor?.(id);
       if (made?.wait) await made.wait;
       if (made?.bars) {
         api.bars[id] = made.doc;
@@ -1947,7 +1961,17 @@ export async function installFakeApi(context, opts = {}) {
       const idx = api.trades.findIndex((x) => x.id === id);
       if (idx < 0) return json(route, 404, { error: 'not_found' });
       const prev = api.trades[idx];
-      if (req.method() === 'GET') return json(route, 200, prev);
+      if (req.method() === 'GET') {
+        if (api.chartDown) return route.abort('internetdisconnected');
+        const canAuto =
+          api.chartSources &&
+          prev.record.pendingReview === true &&
+          !api.autoOff.has(id) &&
+          prev.bars === undefined &&
+          prev.barsRequest === undefined &&
+          prev.record.entries.some((e) => typeof e.time === 'number');
+        return json(route, 200, canAuto ? { ...prev, chartAuto: true } : prev);
+      }
       if (req.method() === 'DELETE') {
         api.deletes.push(id);
         api.trades.splice(idx, 1);
@@ -2273,7 +2297,7 @@ export async function installFakeApi(context, opts = {}) {
           : {}),
       };
       api.trades.push(stored);
-      return json(route, 201, stored);
+      return json(route, 201, api.chartSources ? { ...stored, chartSources: true } : stored);
     }
     if (key === 'GET /api/ai-usage') {
       const u = api.aiUsage;

@@ -6,11 +6,13 @@
 // - 口座が 2 つ以上のときだけ口座の名前（#47）。幅によらず 1 行目の「銘柄 · L / S」の後ろ。4 字ぶん出せない行では区切りごと
 //   出さない（「…」だけの口座を作らない。CSS で 1 行の高さに切り、入らない口座は次の行へ落として見せない。設計書 9.2・#132 の
 //   デザイン a1）。口座は行の読み上げの名前（aria-label）と詳細には必ずある
+// - チャートの印（#439・C130）: 取引のタブの一覧だけ、時刻の後ろに小さな印（ある・作成待ち・取引と合わない・作れなかった。読み上げは行の名前の末尾）
 // - 月の束: 見出し（スクロールしても上に残る。h2 = 「2026年11月」と右に数）と、まとめた一覧（角丸の 1 枚の面）
 // - 色は判定の段（記号の札）だけ、数字は無色（C34）。値はテキストのノードだけ
 import { Link } from '../lib/router';
 import { listRowModel, type MonthGroup } from '../lib/trade-list';
 import type { TradeRow as Row } from '../lib/trade-view';
+import { CHART_MARK_ICON } from './ChartProgress';
 import { Icon } from './Icon';
 
 /**
@@ -67,6 +69,12 @@ export function TradeRow({
           <time class="traderow__when" dateTime={m.whenIso}>
             {m.when}
           </time>
+          {row.chart !== undefined ? (
+            <Icon
+              name={CHART_MARK_ICON[row.chart]}
+              class={`chartmark traderow__chart traderow__chart--${row.chart}`}
+            />
+          ) : null}
         </span>
         {badge ? (
           <span class="traderow__extra">

@@ -109,6 +109,71 @@ export async function flows(kit) {
     return '並び L2 → L3 → L1、各行の判定・R・リスク（出ない値は「—」を 1 つ、理由は題の行の「i」のシートに 1 回）が例どおり';
   });
 
+  // T-L6（#439・C130 の AC-8）: 一覧のチャートの印（ある・作成待ち・取引と合わない・作れなかった・なし）と上の件数の 1 行。印で行の高さが変わらない
+  await check('T-L6', async () => {
+    const [a, b, d, e, f] = monthTrades(5).map((t) => ({
+      ...t,
+      record: {
+        ...t.record,
+        entries: t.record.entries.map((x) => ({ ...x, time: t.record.exit.time - 3_600_000 })),
+      },
+    }));
+    const trades = [
+      { ...a, bars: { timeframe: '5m', count: 10, firstTime: 1, lastTime: 2 } },
+      { ...b, barsRequest: { requestedAt: 1, tried: { reason: 'noSymbol', at: 1 } } },
+      { ...d, barsRequest: { requestedAt: 1, failure: { reason: 'noBars', at: 1 } } },
+      e,
+      { ...f, barsRequest: { requestedAt: 1, tried: { reason: 'priceMismatch', at: 1 } } },
+    ];
+    for (const [w, h] of [
+      [360, 780],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const { c, p, errors } = await recordContext({ trades });
+        try {
+          await setupContext(c, theme);
+          await p.setViewportSize({ width: w, height: h });
+          await p.goto(`${base}/trades`);
+          await waitReady(p, '取引');
+          await p.locator('a.traderow').nth(4).waitFor();
+          await settle(p);
+          const tag = `${w} ${theme}`;
+          expectEq(await p.locator('.traderow__chart').count(), 4, `${tag} 印の数`);
+          expectEq(
+            await p.locator('.chartline').textContent(),
+            'チャート作成待ち 1 件取引と合わない 1 件作れなかった 1 件',
+            `${tag} 件数の 1 行`,
+          );
+          await p.locator('#trades-charts-mismatch').click();
+          expectEq(
+            await p.evaluate(() => document.activeElement?.getAttribute('href')),
+            `/trades/${f.id}`,
+            `${tag} 取引と合わない行へ`,
+          );
+          await p.locator('#trades-charts-failed').click();
+          expectEq(
+            await p.evaluate(() => document.activeElement?.getAttribute('href')),
+            `/trades/${d.id}`,
+            `${tag} 作れなかった行へ`,
+          );
+          const heights = await p
+            .locator('a.traderow')
+            .evaluateAll((as) => as.map((x) => Math.round(x.getBoundingClientRect().height)));
+          expectEq(new Set(heights).size, 1, `${tag} 行の高さ ${heights.join(',')}`);
+          const m = await measure(p, w <= 390, TAP);
+          expectEq(m.h > 0 || m.small.length > 0 || m.clipped.length > 0, false, `${tag} はみ出し`);
+          if (opts.shots) {
+            await p.screenshot({ path: join(opts.shots, `${w}x${h}-${theme}-trades-marks.png`) });
+          }
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return '印 4 種と件数の 1 行・行の高さは同じ';
+  });
+
   // T-L5（#227 AC-7・C59）: 危ない勝ちの行の R は静かな形。計画どおりの勝ちの行の R より小さい文字で、太字でない。
   // 行の R は数字の段 row（20px。#236・C62）。押した詳細の判定の枠は数字の段（hero の R・row のリスク / 損益）を持たず、
   // 崩れの文が数の段より先。

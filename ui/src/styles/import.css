@@ -1060,3 +1060,26 @@
 .fimport__pos--off .fimport__askmult {
   opacity: 1;
 }
+
+/* ── 保存の後のチャートの進み具合（#439。ChartProgress） ── */
+.fimport__keep {
+  white-space: nowrap;
+}
+
+/* 横の形: 絵を隠して余白を詰め、下のボタンを 1 行に並べて、進み具合を最初の画面に入れる */
+:root[data-form="landscape"] .fimport__done:has(+ .chartprog) {
+  padding-block: 0;
+}
+
+:root[data-form="landscape"] .fimport__done:has(+ .chartprog) .empty__art {
+  display: none;
+}
+
+:root[data-form="landscape"] .record--one.fimport .fimport__savedbar {
+  flex-direction: row;
+}
+
+:root[data-form="landscape"] .fimport .fimport__savedbar > .btn {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}

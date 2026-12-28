@@ -325,6 +325,11 @@ export const CHANGE_RULES = [
   ],
   // 足の依頼（#404・C121）: 取引の詳細（T-D5）・答えの画面（T-A13）の段と横・広いの形
   [/BarsRequest|bars-request(-controller)?\.ts$/, () => ['answer', 'detail', 'forms']],
+  // チャートを裏で作る列と進み具合・一覧のチャートの印（#439・C130）
+  [
+    /ChartProgress|chart-(queue|queue-context|mark)\.ts$|chart-progress\.css$/,
+    () => ['import', 'trades', 'answer', 'detail', 'forms'],
+  ],
   // 待ちの見せ方（#431）: 当時の足の読み込み中と、作っている間
   [/Waiting\.tsx$|waiting\.css$|bars-making\.mjs$/, () => ['answer', 'detail', 'edit', 'forms']],
   // 判定のピクトグラム・答えの札の絵（#68・C97）: 詳細の D68・判定のカード（記録する・編集の判定のシート）

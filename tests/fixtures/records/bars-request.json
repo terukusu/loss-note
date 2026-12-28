@@ -17,6 +17,7 @@
     "unavailable",
     "busy"
   ],
+  "freeTries": ["noSymbol"],
   "responses": {
     "requested": {
       "requestedAt": 1800000000000

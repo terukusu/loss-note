@@ -1936,7 +1936,7 @@ export async function flows(kit) {
     const ACT = '#detail-bars-request-action';
     const LINE = '#detail-bars-request-line';
     // 状態の行の textContent = 札 + 文（#417 R2）
-    const REQUESTED_LINE = '作成待ち、あとで作り、できたらここに表示します';
+    const REQUESTED_LINE = '作成待ち、チャートができたら、ここに表示します';
     const firstScreen = [];
     for (const [w, h] of [
       [360, 780],

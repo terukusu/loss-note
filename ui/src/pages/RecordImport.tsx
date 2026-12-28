@@ -12,6 +12,7 @@ import { api, signOutActive } from '../auth/session';
 import { AccountField } from '../components/AccountField';
 import { SheetBar } from '../components/AppBar';
 import { Button } from '../components/Button';
+import { CHART_PROGRESS_TITLE_ID, ChartProgress } from '../components/ChartProgress';
 import { EmptyArt } from '../components/EmptyArt';
 import { Icon } from '../components/Icon';
 import { InfoTip } from '../components/InfoTip';
@@ -19,6 +20,8 @@ import { MoneyNum, SplitNum } from '../components/Num';
 import { NumberField } from '../components/NumberField';
 import { CsvArt } from '../components/RecordArt';
 import { Sheet } from '../components/Sheet';
+import type { ChartQueueState } from '../lib/chart-queue';
+import { useChartQueue } from '../lib/chart-queue-context';
 import { IMPORT_KEY } from '../lib/drafts';
 import { DraftsContext } from '../lib/drafts-context';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
@@ -153,11 +156,14 @@ export function RecordImport() {
   const drafts = useContext(DraftsContext);
   const nav = useContext(NavigatorContext);
   const store = drafts?.drafts;
+  // 保存できた取引のチャートを裏で作る列（#439）
+  const charts = useChartQueue();
   const { controller, restored } = useMemo(() => {
     const create = () =>
       createImportController({
         api,
         zoneMemory: deviceZoneMemory(),
+        onSaved: (trades, retry) => charts?.add(trades, retry),
       });
     if (!store) return { controller: create(), restored: false };
     return store.acquire<ImportController>(IMPORT_KEY, () => {
@@ -222,6 +228,16 @@ export function RecordImport() {
   return (
     <RecordImportView
       state={state}
+      charts={charts?.getRound() ?? null}
+      {...(charts
+        ? {
+            onResumeCharts: () => {
+              charts.resume();
+              // 押したボタンは消えるので、フォーカスをカードの題へ
+              focusLater(CHART_PROGRESS_TITLE_ID);
+            },
+          }
+        : {})}
       onPick={(files) => {
         // 確認・0 件の画面の ［別のファイルを選ぶ］ から選び直すと、読む間は選ぶ画面に替わり押したボタンが消える。フォーカスを
         // 選ぶ画面の見出しへ移して body に落とさない（#392 のレビュー N7）
@@ -290,6 +306,10 @@ export function RecordImport() {
 
 export interface RecordImportViewProps {
   readonly state: ImportState;
+  /** チャートを裏で作る列の状態（保存の後のカード。#439） */
+  readonly charts?: ChartQueueState | null;
+  /** ［続きを作る］（止まった列を続きから） */
+  readonly onResumeCharts?: () => void;
   readonly onPick: (files: File[]) => void;
   /** パスワードのシートの ［読む］（欄の値。#391） */
   readonly onPassword?: (password: string) => void;
@@ -1312,7 +1332,13 @@ function ImportSaved(p: RecordImportViewProps) {
           {failed && s.saved > 0 ? <p class="fimport__donedesc">{savedPartText(s.saved)}</p> : null}
           {s.recorded > 0 ? <p class="fimport__note">{recordedText(s.recorded)}</p> : null}
           {p.state.error ? <p class="fimport__error">{p.state.error}</p> : null}
-          {!failed && s.saved > 0 ? <p class="fimport__donedesc">{SAVED_DESC}</p> : null}
+          {!failed && s.saved > 0 ? (
+            <p class="fimport__donedesc">
+              {SAVED_DESC[0]}
+              <span class="fimport__keep">{SAVED_DESC[1]}</span>
+              {SAVED_DESC[2]}
+            </p>
+          ) : null}
         </div>
         {failed && s.failedItems.length > 0 ? (
           <section class="fimport__failed" aria-label="保存できなかった取引">
@@ -1323,6 +1349,8 @@ function ImportSaved(p: RecordImportViewProps) {
             </ul>
           </section>
         ) : null}
+        {/* チャートを作っている間と結果（#439）。欄の最後に置き、文が替わっても上の結果を動かさない */}
+        {p.charts ? <ChartProgress state={p.charts} onResume={p.onResumeCharts} /> : null}
       </div>
       {/* 保存できなかった件があれば ［もう一度（N 件）］ を主に、［答えを入れる］ を 2 番目に、［閉じる］ を 3 番目の重さで
           （成功・0 件の画面と同じく帯から閉じられる。#392 のデザインレビュー 3） */}

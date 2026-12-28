@@ -278,7 +278,7 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
         await p.locator(ACT).click();
         await lineIs(
           p,
-          '作成待ち、この銘柄のチャートは、すぐには作れませんあとで作り、できたらここに表示します',
+          '作成待ち、この銘柄のチャートは、すぐには作れませんチャートができたら、ここに表示します',
           `${tag} 作成待ち`,
         );
         expectEq((await moving(p)).join(','), 'wait-queue', `${tag} 作成待ちの動き`);

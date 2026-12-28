@@ -22,6 +22,7 @@ import {
 import { isLongerTimeframe } from '../../../core/trade';
 import { hasManyAccounts, tradeAccountName } from './accounts';
 import { type BadgeModel, badgeModel, PENDING_LABEL, pendingBadge } from './badge';
+import { CHART_MARK_NAME, type ChartMark, listMarkOf } from './chart-mark';
 import {
   type AnySlot,
   CHART_SLOT_TEXT,
@@ -106,6 +107,8 @@ export const MISSING = '—';
 
 export interface TradeRow {
   readonly id: string;
+  /** チャートの印（取引のタブの一覧だけ。#439。withChartMark が足す） */
+  readonly chart?: ChartMark;
   readonly href: string;
   readonly grade: Grade | null;
   readonly badge: BadgeModel;
@@ -257,6 +260,12 @@ export function tradeRow(
     label: `${dateText} ${withSide(instrumentName, sideTextOf(t, 'full', dir))}${legsText === null ? '' : ` ${legsText}`}${group ? ` ${GROUP_MARK}` : ''}${accountName === undefined ? '' : ` ${accountName}`} ${group ? 'まとまりの判定 ' : ''}${badge.label} R ${rNote ?? rText} リスク ${riskNote ?? riskText}`,
     ...(group ? { groupMark: GROUP_MARK } : {}),
   };
+}
+
+/** 一覧の行にチャートの印を足す（読み上げの名前の末尾にも。印の無い取引は行をそのまま返す。#439） */
+export function withChartMark(row: TradeRow, t: StoredTrade, unsent = false): TradeRow {
+  const chart = listMarkOf(t, unsent);
+  return chart === null ? row : { ...row, chart, label: `${row.label} ${CHART_MARK_NAME[chart]}` };
 }
 
 /** 両建てのまとまりのメンバー（最初の本玉でない）の行: 判定の名前の代わりに役割の文字、R・リスクは出さない（6.5） */

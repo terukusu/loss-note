@@ -11,6 +11,8 @@ import { ShortcutsHost, ShortcutsRow } from './components/Shortcuts';
 import { DRAFT_UNDO_ID, TOAST_UNDO_ID, Toast, UNLINK_UNDO_ID } from './components/Toast';
 import { loadParts } from './devPages';
 import { RootTitleBar, Shell, tabLabel } from './layout/Shell';
+import { createChartQueue } from './lib/chart-queue';
+import { ChartQueueContext } from './lib/chart-queue-context';
 import { chatContextOf } from './lib/chat';
 import { FillHostContext } from './lib/chat-context';
 import { createChatController } from './lib/chat-controller';
@@ -321,6 +323,23 @@ export function App(props: AppProps) {
     () => createChatController({ api, hidden: () => deletions.getState().hidden, fill: fillHost }),
     [deletions, fillHost],
   );
+  // 取り込んだ取引のチャートを裏で 1 件ずつ作る列（#439）: アプリの殻に 1 つ。画面を移っても続き、ログアウトで止めて空にする
+  const chartQueue = useMemo(
+    () => createChartQueue({ api, hidden: () => deletions.getState().hidden }),
+    [deletions],
+  );
+  // 通信が戻った・画面に戻ったら、待っている・止まった列を続ける
+  useEffect(() => {
+    const onBack = () => {
+      if (document.visibilityState === 'visible') chartQueue.nudge();
+    };
+    window.addEventListener('online', onBack);
+    document.addEventListener('visibilitychange', onBack);
+    return () => {
+      window.removeEventListener('online', onBack);
+      document.removeEventListener('visibilitychange', onBack);
+    };
+  }, [chartQueue]);
   const [unlinkState, setUnlinkState] = useState<UnlinksState>(unlinks.getState());
   useEffect(() => unlinks.subscribe(setUnlinkState), [unlinks]);
   // 下のシート（#129。9.3）: 1 つでも開いている間は、トーストの取り消しの時間（削除の [元に戻す]・書きかけの知らせ）を止める
@@ -418,8 +437,9 @@ export function App(props: AppProps) {
       drafts.reset();
       unlinks.reset();
       chat.reset();
+      chartQueue.reset();
     }
-  }, [auth.kind, tradesCache, planMemory, drafts, unlinks, chat]);
+  }, [auth.kind, tradesCache, planMemory, drafts, unlinks, chat, chartQueue]);
   useEffect(() => forbiddenFlag.subscribe(setForbidden), []);
   // 使えないアカウント（#43）: ログイン・ログアウトで旗を下ろし、ログインしたら 1 度だけ読んで確かめる
   // （ホームは /api を読まないので、403 をすぐ受けて「このアカウントでは使えません」を出す。forbidden.ts）
@@ -465,6 +485,7 @@ export function App(props: AppProps) {
         drafts.reset();
         unlinks.reset();
         chat.reset();
+        chartQueue.reset();
         tradesCache.clear();
         planMemory.clear();
         // 写真の「共有」で受け取ってまだ記録する画面に入れていない画像も捨てる（#78。ログインの前に受け取った画像は、
@@ -667,7 +688,9 @@ export function App(props: AppProps) {
                               resume={cur.resume}
                             >
                               <FillHostContext.Provider value={fillHost}>
-                                {body}
+                                <ChartQueueContext.Provider value={chartQueue}>
+                                  {body}
+                                </ChartQueueContext.Provider>
                               </FillHostContext.Provider>
                             </ChatHost>
                           </InfoHost>

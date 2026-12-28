@@ -102,7 +102,7 @@ describe('結果と作成待ちは動かさない', () => {
       expect(all([head], hasClass('wait__queue'))).toHaveLength(1);
     }
     expect(text(byId(tree, IDS.line) as El)).toBe(
-      '作成待ち、この銘柄のチャートは、すぐには作れませんあとで作り、できたらここに表示します',
+      '作成待ち、この銘柄のチャートは、すぐには作れませんチャートができたら、ここに表示します',
     );
   });
 });

@@ -859,3 +859,67 @@ describe('追加する銘柄の保存（#390）', () => {
     expect(c.getState().additionTexts).toEqual({});
   });
 });
+
+describe('保存した取引のチャートを裏で作り始める（#439・C130 の AC-1・AC-7）', () => {
+  it('保存が 0 件でも空で呼ぶ（前の取り込みの件数を出し続けない）', async () => {
+    const fake = createFakeApi({
+      instruments: [...FILL_INSTRUMENTS, ...INSTRUMENTS],
+      accounts: [defaultAccount(1_000_000)],
+    });
+    const passed: number[] = [];
+    const c = createImportController({
+      api: async (path, init) =>
+        path === '/api/trades' && init?.method === 'POST'
+          ? new Response('{}', { status: 503 })
+          : fake.api(path, init),
+      zoneMemory: { read: () => 'jst', write: () => {} },
+      onSaved: (ts) => passed.push(ts.length),
+    });
+    await c.load();
+    await c.pick([csvOf([...E1, ...E2])]);
+    await tick();
+    await c.submit();
+    await tick();
+    expect(c.getState().saved?.saved).toBe(0);
+    expect(passed).toEqual([0]);
+  });
+
+  it('保存できた分だけを 1 回で渡し、［もう一度］ は増えた分だけ。保存の結果は待たせない', async () => {
+    const fake = createFakeApi({
+      instruments: [...FILL_INSTRUMENTS, ...INSTRUMENTS],
+      accounts: [defaultAccount(1_000_000)],
+      chartMake: () => null,
+    });
+    let posts = 0;
+    const passed: StoredTrade[][] = [];
+    const retries: boolean[] = [];
+    const c = createImportController({
+      api: async (path, init) => {
+        if (path === '/api/trades' && init?.method === 'POST' && ++posts === 2) {
+          return new Response('{}', { status: 503 });
+        }
+        return fake.api(path, init);
+      },
+      zoneMemory: { read: () => 'jst', write: () => {} },
+      onSaved: (ts, retry) => {
+        passed.push([...ts]);
+        retries.push(retry);
+      },
+    });
+    await c.load();
+    await c.pick([csvOf([...E1, ...E2, ...E3])]);
+    await tick();
+    const s = c.getState();
+    const n = selectedCandidates(s.model, s.excluded).length;
+    expect(n).toBeGreaterThan(1);
+    await c.submit();
+    await tick();
+    expect(c.getState().phase).toBe('saved');
+    expect(passed.map((x) => x.length)).toEqual([n - 1]);
+    expect(passed[0]?.every((t) => t.chartSources === true)).toBe(true);
+    await c.submit();
+    await tick();
+    expect(passed.map((x) => x.length)).toEqual([n - 1, 1]);
+    expect(retries).toEqual([false, true]);
+  });
+});

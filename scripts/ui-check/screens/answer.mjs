@@ -1380,6 +1380,78 @@ export async function flows(kit) {
     }),
   );
 
+  // T-A15（#439・C130 の AC-6）: 取得元のある環境で、まだチャートの無い振り返り待ちの答えの画面を開く → 押さなくても作っている形から
+  // 始まり（要求は 1 本）、できたらチャートに替わる。LC の欄は動かず、打ちかけも消えない。取り消した取引は開いても作らない
+  await check('T-A15', async () => {
+    const SEC = '#answer-bars-request';
+    const { bars: summary, ...plain } = PENDING_WITH_BARS;
+    let n = 0;
+    for (const [w, h] of [
+      [360, 780],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c, { trades: [plain] });
+        fake.chartSources = true;
+        let release = () => {};
+        fake.chartMake[plain.id] = {
+          wait: new Promise((ok) => {
+            release = ok;
+          }),
+          bars: summary,
+          doc: { ...PENDING_BARS_DOC, symbol: 'xyz:JP225', source: 'Hyperliquid' },
+        };
+        const p = await c.newPage();
+        const errors = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        const tag = `${w} ${theme}`;
+        const lcTop = () =>
+          p.evaluate(() =>
+            Math.round(document.querySelector('.record__lc').getBoundingClientRect().top),
+          );
+        const open = () => p.goto(`${base}/trades/${plain.id}/answer`);
+        try {
+          await open();
+          await p.locator(`${SEC}[aria-busy="true"]`).waitFor({ timeout: 15000 });
+          await settle(p);
+          await p.locator('#record-lc').fill('99.5');
+          const top = await lcTop();
+          if (opts.shots) {
+            await p.screenshot({
+              path: join(opts.shots, `${w}x${h}-${theme}-answer-auto-making.png`),
+            });
+          }
+          release();
+          await p.locator('#answer-bars .bars__arrived').waitFor({ timeout: 10000 });
+          await settle(p);
+          expectEq(await lcTop(), top, `${tag} LC の欄の位置`);
+          expectEq(await p.locator('#record-lc').inputValue(), '99.5', `${tag} 打ちかけの LC`);
+          expectEq(
+            JSON.stringify(fake.barsRequests),
+            JSON.stringify([{ method: 'PUT', id: plain.id, auto: true }]),
+            `${tag} 要求は 1 本`,
+          );
+          // 取り消した取引: 開いても作らず、押せる形のまま
+          fake.trades[fake.trades.findIndex((t) => t.id === plain.id)] = plain;
+          fake.autoOff.add(plain.id);
+          await open();
+          await p.locator(`${SEC}-action`).waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(fake.barsRequests.length, 1, `${tag} 取り消した取引は作らない`);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+          n++;
+        } finally {
+          await c.close();
+        }
+      }
+    return `${n} とおりで、開いただけで 1 本だけ送ってチャートに替わる・LC の欄が動かない・取り消した取引は作らない`;
+  });
+
   // T-A13（#404・設計書 C121・AC-5 の E3・E4・AC-6。#417 の C125・AC-1・AC-3〜AC-6）: 足の要約の無い振り返り待ちの答えの画面の
   // 足の依頼の段。置き場はチャートの 2 枠の後ろ・LC の枠の前（当時の足と同じ所）。日付だけ（px-day）: 文「エントリーの時刻を入れると
   // チャートを作れます」と ［時刻を入れる］ → 押すと同じ画面の時・分の欄へフォーカス（要求 0・URL 同じ）→ 決済 15:00 だけを
@@ -1545,7 +1617,7 @@ export async function flows(kit) {
           );
           await p.locator(ACT).click();
           await expectPollAsync(
-            async () => (await text(p, LINE)) === '作成待ち、あとで作り、できたらここに表示します',
+            async () => (await text(p, LINE)) === '作成待ち、チャートができたら、ここに表示します',
             `${tag} 依頼中`,
           );
           expectEq(
@@ -1571,7 +1643,7 @@ export async function flows(kit) {
           expectEq(await text(p, ACT), '取り消す', `${tag} 依頼中の操作`);
           expectEq(
             await text(p, LINE),
-            '作成待ち、あとで作り、できたらここに表示します',
+            '作成待ち、チャートができたら、ここに表示します',
             `${tag} 依頼中の行`,
           );
           expectEq(

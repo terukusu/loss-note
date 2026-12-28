@@ -3,6 +3,7 @@
 // API の列挙のずれを塞ぐ。変わったら `UPDATE_FIXTURES=1 npx vitest run tests/ui/bars-request-fixture.test.ts` で書き直す。値は架空
 import { describe, expect, it } from 'vitest';
 import { FAILURE_TEXT, parseBarsRequest, TRY_TEXT } from '../../ui/src/lib/bars-request';
+import { CHART_FREE_TRIES } from '../../ui/src/lib/chart-queue';
 
 const node = (
   globalThis as unknown as {
@@ -26,6 +27,8 @@ describe('足の依頼の fixture', () => {
       failureReasons: Object.keys(FAILURE_TEXT),
       // その場で作れなかった理由（#431・C128。API の bars_request.TRY_REASONS）
       tryReasons: Object.keys(TRY_TEXT),
+      // API が歯止めに数えない理由（#439。chart_make が歯止めの前に返すもの）
+      freeTries: [...CHART_FREE_TRIES],
       responses: {
         requested: { requestedAt: REQUESTED_AT },
         failed: {

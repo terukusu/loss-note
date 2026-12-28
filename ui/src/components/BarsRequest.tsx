@@ -11,20 +11,23 @@
 //   （disabled でなく aria-disabled。押しても controller が 2 本目を送らない）。［チャートを作る］ は枠に替わって無くなるので、見出しへ移す
 // - 出せないの操作: 詳細 = 時刻を入れに行くリンク（timeHref）、答えの画面 = 同じ画面の時・分の欄へフォーカスを移すボタン（onEnterTime。
 //   要求を送らない・URL を変えない。#417 R3）
-// - 状態の行は role="status"（「作成待ち、あとで作り、できたらここに表示します」が読み上がる）。送れなかったときは赤の 1 行（role="alert"）
+// - 状態の行は role="status"（「作成待ち、チャートができたら、ここに表示します」が読み上がる）。送れなかったときは赤の 1 行（role="alert"）
 // - 作っている間（#431・C128）: 押した瞬間に、要求を待たずに段を当時の足のカードと同じ組・同じ大きさの枠に替える（framed）。中は波のように
 //   ゆらぐ足の影と「チャートを作っています」+ 点 3 つ、押した所（見出しの行の右端）に回る印。4 秒を過ぎたら文を替える。できたら同じ
 //   大きさの当時の足に替わる（BarsChart の arriving）。作れなかったら同じ枠のまま影を止めて理由と操作を出す（この画面を開いている間は
 //   枠のまま = 下の欄を動かさない。開き直すと行だけの形）
 // - 作成待ち（手元の道具の番）は題の横の札（ゆっくり明滅する点 1 つ）と破線の輪郭だけ。画面が見えている間は、戻ってきたときと 1 分ごとに
 //   取引を読み直す（取引を開いてから 60 回まで・404 とログイン切れで止める）
+// - 裏で作る列（#439・C130）: 列にある取引を開いたら先に作り、作っている間は押したときと同じ枠を出す。答えの画面だけ、API が
+//   chartAuto を付けた振り返り待ちは開いたときに作り始める（要求は 1 つの取引で 1 回）。結果は列の応答を onSaved で写す
 // BarsRequestView は hook を持たない。購読と controller は useBarsRequest（画面の hook の層）
 import '../styles/bars.css';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BarsRequest, BarsSummary, StoredTrade } from '../../../core/record';
 import { pendingBadge } from '../lib/badge';
 import {
   answerBarsRequestState,
+  BARS_REQUEST_FAILED,
   BARS_REQUEST_INFO,
   BARS_REQUEST_SEP,
   BARS_REQUEST_SLOW_MS,
@@ -45,6 +48,8 @@ import {
   createBarsRequestController,
   pollWaiting,
 } from '../lib/bars-request-controller';
+import { chartMarkWith, withChartResult } from '../lib/chart-mark';
+import { useChartQueue } from '../lib/chart-queue-context';
 import { type ApiFn, createRequest } from '../lib/request';
 import { isEditableTarget } from '../lib/shortcuts';
 import { Button, buttonClass } from './Button';
@@ -270,13 +275,18 @@ export function useBarsRequest(
   const { api, prefix } = deps;
   const tradeId = trade?.id ?? null;
   // 応答が届いた時点の取引と onSaved（描くたびに替わる閉包を controller に渡し直さない）
-  const live = useRef({ tradeId, trade, onSaved: deps.onSaved });
-  live.current = { tradeId, trade, onSaved: deps.onSaved };
+  const queue = useChartQueue();
+  // この画面で押した取引（結果が届いたら、裏で作る列に残った「作れなかった」「まだ作っていない」を消す。#439）
+  const pressed = useRef<StoredTrade | null>(null);
+  const live = useRef({ tradeId, trade, onSaved: deps.onSaved, queue });
+  live.current = { tradeId, trade, onSaved: deps.onSaved, queue };
   const controller = useMemo(
     () =>
       createBarsRequestController({
         request: createRequest(api),
         onSaved: (id, req, updatedAt, bars, now) => {
+          const t = pressed.current;
+          if (t?.id === id) live.current.queue?.handled(id, chartMarkWith(t, req, bars ?? null));
           if (live.current.tradeId === id) live.current.onSaved(req, updatedAt, bars, now);
         },
         current: (id) => (live.current.tradeId === id ? live.current.trade : null),
@@ -301,7 +311,37 @@ export function useBarsRequest(
       ? answerBarsRequestState(trade, deps.entryTyped === true)
       : barsRequestState(trade);
   const mine = ctl.tradeId === tradeId;
-  const making = mine && ctl.busy === 'request';
+
+  // 裏で作る列（#439）
+  const open = state?.kind === 'ready' || state?.kind === 'requested';
+  const auto =
+    prefix === 'answer' &&
+    trade?.chartAuto === true &&
+    state?.kind === 'ready' &&
+    queue !== null &&
+    tradeId !== null &&
+    !queue.attempted(tradeId);
+  const queued = open && tradeId !== null && (auto || queue?.has(tradeId) === true);
+  useEffect(() => {
+    if (queue && tradeId !== null && queued) queue.open(tradeId, auto);
+  }, [queue, tradeId, queued, auto]);
+  // 止まった列の残りの取引を開いたら、その取引から続ける（開いたときの 1 回だけ。また止まれば押せる形に戻る）
+  useEffect(() => {
+    if (queue && tradeId !== null && queue.unsent(tradeId) === 'left') queue.open(tradeId, false);
+  }, [queue, tradeId]);
+  const result = tradeId === null ? undefined : queue?.resultOf(tradeId);
+  // 描く前に写す（作っている枠 → 結果の間に、押す前の形を 1 回描かない）
+  useLayoutEffect(() => {
+    if (trade === null || result === undefined || withChartResult(trade, result) === trade) return;
+    live.current.onSaved(
+      result.barsRequest ?? null,
+      result.updatedAt,
+      result.bars ?? null,
+      result.chartNow === true,
+    );
+  }, [trade, result]);
+
+  const making = queued || (mine && ctl.busy === 'request');
 
   // 4 秒を過ぎたら文を替える（動きっぱなしで何も言わない時間を作らない。要求そのものは controller の上限で必ず終わる）
   const [slow, setSlow] = useState(false);
@@ -314,6 +354,9 @@ export function useBarsRequest(
 
   // この画面で押した取引は、結果も枠のまま出す（取り消したら行だけの形へ）
   const [framedId, setFramedId] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (queued) setFramedId(tradeId);
+  }, [queued, tradeId]);
   // 押した後はボタンが無くなるので、フォーカスを見出しへ（本人がほかへ移したら追わない）。結果が出て 1 回見たら下ろす
   // （その後の描き直しで、押した所から外れたフォーカスを引き戻さない）
   const follow = useRef<'off' | 'on' | 'last'>('off');
@@ -358,10 +401,15 @@ export function useBarsRequest(
     state,
     // 送っている間は取引によらず押せない形（分割で右を替えても、押せる見た目なのに押しても何も起きない、を作らない）
     busy: ctl.busy,
-    error: mine ? ctl.error : null,
+    error:
+      (mine ? ctl.error : null) ??
+      // 裏で送れないまま終わった取引（#439）。押して送れたら状態が替わって消える
+      (state.kind === 'ready' && ctl.busy === null && queue?.unsent(tradeId)
+        ? BARS_REQUEST_FAILED.other
+        : null),
     making,
     slow: making && slow,
-    framed: framedId === tradeId,
+    framed: queued || framedId === tradeId,
     ...(deps.timeHref ? { timeHref: deps.timeHref } : {}),
     ...(deps.onEnterTime ? { onEnterTime: deps.onEnterTime } : {}),
     fix: failureFixOf(state, {
@@ -374,7 +422,9 @@ export function useBarsRequest(
       if (!controller.canSend()) return;
       follow.current = 'on';
       if (op === 'request') setFramedId(tradeId);
+      pressed.current = trade;
       void controller.send(tradeId, op).then(() => {
+        pressed.current = null;
         if (op === 'cancel' && controller.getState().error === null) setFramedId(null);
         if (follow.current === 'on') follow.current = 'last';
         setSettled((n) => n + 1);

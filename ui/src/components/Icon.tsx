@@ -36,6 +36,9 @@ export type IconName =
   | 'download'
   | 'sparkle'
   | 'calc'
+  | 'candle'
+  | 'candleWait'
+  | 'candleNone'
   | TapPictoName;
 
 const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
@@ -176,6 +179,30 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
     <>
       <path d="M10.5 4 12.3 8.7 17 10.5l-4.7 1.8L10.5 17l-1.8-4.7L4 10.5l4.7-1.8z" />
       <path d="M18 14.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" />
+    </>
+  ),
+  // ── 取引の一覧のチャートの印（#439・設計書 C130）: ある = 塗った足 2 本 / 作成待ち = 輪郭だけの足 2 本 / 作れなかった = 輪郭の足 1 本に
+  // 斜線（行の中では 18px なので、枠いっぱいに描き、破線・重ねる線にしない）
+  candle: () => (
+    <>
+      <path d="M7 3v19M17 1.5v19" />
+      <g fill="currentColor">
+        <rect x="3" y="8.5" width="8" height="9" rx="1" />
+        <rect x="13" y="5" width="8" height="10.5" rx="1" />
+      </g>
+    </>
+  ),
+  candleWait: () => (
+    <>
+      <path d="M7 3v5.5M7 17.5V22M17 1.5V5M17 15.5v5" />
+      <rect x="3" y="8.5" width="8" height="9" rx="1" />
+      <rect x="13" y="5" width="8" height="10.5" rx="1" />
+    </>
+  ),
+  candleNone: () => (
+    <>
+      <path d="M12 1.5V6M12 18v4.5M2.5 20.5l19-17" />
+      <rect x="7" y="6" width="10" height="12" rx="1" />
     </>
   ),
   // ── 決済までの行動の答えの札の絵（#68・設計書 C97。選び方は lib/pictogram.ts）。判定の記号 ○ △ × − と別の形

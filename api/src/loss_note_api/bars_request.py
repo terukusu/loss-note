@@ -17,11 +17,16 @@
   ``failure`` とは別の鍵 ``tried: {reason, at}``（理由は ``TRY_REASONS``。``noBars`` は試した取り出し元の
   名前 ``sources`` も）を足す。印の種類は ``open`` のまま =
   手元の道具の対象に残る。出し直すと消える
+- 自動で作る（#439・C130）: 取り込みの後と答えの画面を開いたとき、画面が ``PUT …/bars-request?auto=true`` を送る。
+  試していない取引だけが対象（``auto_open``）。振り返り待ちの作成待ちを本人が取り消したら、最上位に
+  ``chartAutoOff: true`` を残し（``cancelled``）、自動では二度と作らない（［チャートを作る］ を押すか足が付くと外れる）
 """
 
 from loss_note_api import bars
 
 KEY = "barsRequest"
+# 振り返り待ちの作成待ちを本人が取り消した印（取引の最上位。応答・書き出しには出さない。#439）
+AUTO_OFF = "chartAutoOff"
 # 要約のある取引への依頼（409 conflict の reason）
 HAS_BARS = "hasBars"
 # 時刻のあるエントリーが無い取引への依頼（400 invalid の kind。足の入口の範囲の検査と同じ語）
@@ -91,5 +96,24 @@ def after_record_change(doc: dict, old_record: dict) -> dict:
 
 
 def without(doc: dict) -> dict:
-    """印を外した文書（入力を書き換えない。ほかの鍵と値は保つ）"""
-    return {k: v for k, v in doc.items() if k != KEY}
+    """印（と、取り消した印）を外した文書（入力を書き換えない。ほかの鍵と値は保つ）"""
+    return {k: v for k, v in doc.items() if k not in (KEY, AUTO_OFF)}
+
+
+def cancelled(doc: dict) -> dict:
+    """本人が取り消した後の文書。振り返り待ちだけ ``chartAutoOff`` を残す（自動で作るのは振り返り待ちだけなので）"""
+    out = without(doc)
+    return {**out, AUTO_OFF: True} if (doc.get("record") or {}).get("pendingReview") is True else out
+
+
+def auto_open(doc: dict) -> bool:
+    """自動の要求（``?auto=true``）で作ってよいか: 本人が取り消していず、まだ結果の出ていない取引（印が無い・
+    試した理由の無い作成待ち・歯止めで試せなかった ``busy``）。結果の出た取引を自動で試し直さない"""
+    if doc.get(AUTO_OFF) is True:
+        return False
+    if KEY not in doc:
+        return True
+    if kind_of(doc) != "open":
+        return False
+    tried = doc[KEY].get("tried")
+    return not tried or tried.get("reason") == "busy"

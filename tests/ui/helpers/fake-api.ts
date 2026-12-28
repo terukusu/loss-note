@@ -71,6 +71,7 @@ import {
   DEFAULT_ACCOUNT_NAME,
   type InstrumentBody,
   type InstrumentRecord,
+  isPendingReview,
   type PerformanceUnit,
   type SettingsRecord,
   type StoredPositionGroup,
@@ -424,6 +425,8 @@ function json(status: number, body: unknown): Response {
 export function createFakeApi(opts: FakeOptions = {}): FakeApi {
   const instruments: InstrumentRecord[] = [...(opts.instruments ?? [])];
   const trades: StoredTrade[] = [...(opts.trades ?? [])];
+  /** 本人が取り消した振り返り待ち（自動で作らない。#439） */
+  const autoOff = new Set<string>();
   const groups: StoredPositionGroup[] = [...(opts.groups ?? [])];
   const calls: FakeCall[] = [];
   const charts = new Map<string, FakeChart>();
@@ -600,7 +603,7 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     // 振り返り待ちの列（#370）は別の鍵 'GET /api/trades?pending' で失敗させる
     const isPendingQueue = method === 'GET' && path === '/api/trades?pending=true';
     const barsPath = /^\/api\/trades\/([^/?]+)\/bars$/.exec(path);
-    const barsRequestPath = /^\/api\/trades\/([^/?]+)\/bars-request$/.exec(path);
+    const barsRequestPath = /^\/api\/trades\/([^/?]+)\/bars-request(\?auto=true)?$/.exec(path);
     const failKey = isPendingQueue
       ? 'GET /api/trades?pending'
       : barsRequestPath
@@ -855,10 +858,13 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       if (i < 0) return json(404, { error: 'not_found' });
       const t = trades[i] as StoredTrade;
       const { barsRequest: had, ...rest } = t;
+      const auto = barsRequestPath[2] !== undefined;
+      const settled = had !== undefined && had.tried?.reason !== 'busy';
       if (method === 'DELETE') {
         if (had === undefined) return json(200, t);
         clock += 1;
         trades[i] = { ...rest, updatedAt: Math.max(clock, t.updatedAt + 1) };
+        if (isPendingReview(t.record)) autoOff.add(id);
         return json(200, trades[i]);
       }
       if (t.bars !== undefined) return json(409, { error: 'conflict', reason: 'hasBars' });
@@ -867,6 +873,9 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
           error: 'invalid',
           issues: [{ field: 'barsRequest', kind: 'noEntryTime' }],
         });
+      // 自動（#439）: 取得元なし・取り消した・結果が出ている取引は何も書かない
+      if (auto && (!opts.chartMake || autoOff.has(id) || settled)) return json(200, t);
+      autoOff.delete(id);
       clock += 1;
       // その場で作る（#431。形は chart_make.py）: 要約を付けて印を外すか、作成待ちの印に試した理由を書く
       const made = opts.chartMake?.(id);
@@ -915,7 +924,17 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       const idx = trades.findIndex((x) => x.id === id);
       if (idx < 0) return json(404, { error: 'not_found' });
       const prev = trades[idx] as StoredTrade;
-      if (method === 'GET') return json(200, prev);
+      if (method === 'GET') {
+        // 答えの画面を開いたら作り始めてよい取引（#439。chart_make.can_make_auto）
+        const canAuto =
+          opts.chartMake !== undefined &&
+          isPendingReview(prev.record) &&
+          !autoOff.has(id) &&
+          prev.bars === undefined &&
+          prev.barsRequest === undefined &&
+          prev.record.entries.some((e) => typeof e.time === 'number');
+        return json(200, canAuto ? { ...prev, chartAuto: true } : prev);
+      }
       if (method === 'DELETE') {
         trades.splice(idx, 1);
         for (const slot of ALL_SLOTS) charts.delete(`${id}-${slot}`);
@@ -1252,6 +1271,7 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       };
       for (const [slot, c] of Object.entries(parts)) charts.set(`${stored.id}-${slot}`, c);
       trades.push(stored);
+      if (opts.chartMake) return json(201, { ...stored, chartSources: true });
       if (plan === 'saveThenThrow') throw new TypeError('ネットワークの誤り（偽物。保存の後）');
       return json(201, stored);
     }

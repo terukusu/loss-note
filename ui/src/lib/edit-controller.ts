@@ -1622,7 +1622,7 @@ export function createEditController(deps: {
     applyBarsRequest(req, updatedAt, bars, chartNow) {
       const trade = state.trade;
       if (disposed || trade === null) return;
-      const { barsRequest: _old, chartNow: _now, ...kept } = trade;
+      const { barsRequest: _old, chartNow: _now, chartAuto: _auto, ...kept } = trade;
       // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
       const rest = bars ? { ...kept, bars } : kept;
       // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）

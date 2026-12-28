@@ -314,6 +314,10 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly barsRequest?: BarsRequest;
   /** 作成待ちのうち、今その場で作れる銘柄（#431。1 件の取引を読んだ応答だけ・保存しない） */
   readonly chartNow?: boolean;
+  /** 答えの画面を開いたら、押さなくてもチャートを作り始めてよい振り返り待ち（#439。chartNow と同じく 1 件の応答だけ・保存しない） */
+  readonly chartAuto?: boolean;
+  /** チャートをその場で作る取得元のある環境か（#439。取引を作った応答だけ・保存しない） */
+  readonly chartSources?: boolean;
 }
 
 /** 答えのある取引（振り返り待ちでない。#363）。計算の入力に写せるのはこの形だけ */

@@ -161,9 +161,9 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
       error: null,
     });
   });
-  it('依頼中: 札「依頼中」+「あとで作り、できたらここに表示します」・［取り消す］（読み上げは「チャートの作成を取り消す」）', () => {
+  it('依頼中: 札「依頼中」+「チャートができたら、ここに表示します」・［取り消す］（読み上げは「チャートの作成を取り消す」）', () => {
     expect(barsRequestView({ kind: 'requested' }, idle)).toEqual({
-      line: 'あとで作り、できたらここに表示します',
+      line: 'チャートができたら、ここに表示します',
       tone: 'hint',
       badge: '作成待ち',
       next: null,
@@ -213,7 +213,7 @@ describe('barsRequestView（#417 AC-2 の表）', () => {
       { kind: 'requested' },
       '［取り消す］',
       '作成待ち',
-      'あとで作り、できたらここに表示します',
+      'チャートができたら、ここに表示します',
       null,
     ],
     [
@@ -487,7 +487,7 @@ describe('作っている間・作成待ちの理由（#431）', () => {
         expect(v.next).toBe(
           other
             ? '別のデータで作り、できたらここに表示します'
-            : 'あとで作り、できたらここに表示します',
+            : 'チャートができたら、ここに表示します',
         );
         expect(v.action?.label).toBe('取り消す');
         kinds[reason] = v.second ? `待つ + ${v.second.label}` : '待つ';

@@ -257,7 +257,7 @@ const stockCsvFile = () => ({
   ),
 });
 
-/** 手順（IM1〜IM10） */
+/** 手順（IM1〜IM11） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq } = kit;
 
@@ -1181,5 +1181,355 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（株の約定履歴の日付だけの行・時・分なし・投信を数えない・追加する銘柄のシートの株の既定・日付だけの振り返り待ち 3 件を保存）`;
+  });
+
+  /** チャートの進み具合の題が窓の中で、下の帯に隠れていない（横の形でも最初の画面で気づける） */
+  const cardInWindow = async (p, tag, h) => {
+    const g = await p.evaluate(() => {
+      const t = document.querySelector('.chartprog__title').getBoundingClientRect();
+      const bar = document.querySelector('.fimport__savedbar').getBoundingClientRect();
+      return { top: t.top, bottom: t.bottom, bar: bar.top };
+    });
+    if (h < 500 && (g.top < 0 || g.bottom > g.bar))
+      throw new Error(`${tag}: 進み具合が下の帯に隠れる ${JSON.stringify(g)}`);
+  };
+
+  // IM11（#439・C130。AC-1〜AC-4・AC-7）: 取得元のある環境で 20 件を取り込む → 保存の後の画面でチャートを裏で作り始める（送るのは
+  // ?auto=true で 1 本ずつ）。作っている間も ［答えを入れる］ は押せる・足の波が動く・動きを減らす設定では止まる → 画面を離れて
+  // 一覧へ移っても続き、一覧の上の 1 行に進み具合・できた行から印が替わる → 終わると件数。幅 4 つ × ダーク / ライト
+  await check('IM11', async () => {
+    const seen = [];
+    const made = {
+      bars: { timeframe: '5m', count: 100, firstTime: 1, lastTime: 2 },
+      doc: {},
+    };
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme);
+        const tag = `${w} ${theme}`;
+        const puts = () => fake.barsRequests.filter((r) => r.method === 'PUT');
+        const title = () => p.locator('.chartprog__title').textContent();
+        const cardHeight = () =>
+          p.evaluate(() =>
+            Math.round(document.querySelector('.chartprog').getBoundingClientRect().height),
+          );
+        const waves = () =>
+          p.evaluate(
+            () =>
+              document.getAnimations().filter((a) => a.animationName === 'chartprog-wave').length,
+          );
+        // n 件目の結果: 1・2 = 対応する銘柄が無い、3 = 待たせてからできる、4 = 取得の失敗、ほか = 対応する銘柄が無い
+        const run = async () => {
+          let release = () => {};
+          const wait = new Promise((ok) => {
+            release = ok;
+          });
+          const seenIds = [];
+          fake.chartSources = true;
+          fake.chartMakeFor = (id) => {
+            if (!seenIds.includes(id)) seenIds.push(id);
+            const n = seenIds.indexOf(id) + 1;
+            if (n === 3) return { wait, ...made };
+            return { reason: n === 4 ? 'unavailable' : 'noSymbol' };
+          };
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          await pickFiles(p, [csv('twenty.csv', pairs(20, 0))]);
+          await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+          await p.locator(SUBMIT).click();
+          await p.locator('.chartprog').waitFor({ timeout: 20000 });
+          await p
+            .locator('.chartprog__title', { hasText: '3 / 20 件' })
+            .waitFor({ timeout: 10000 });
+          return release;
+        };
+        try {
+          let release = await run();
+          expectEq(await title(), 'チャートを作っています 3 / 20 件', `${tag} 作っている間`);
+          expectEq(puts().length, 3, `${tag} 1 本ずつ`);
+          await settle(p);
+          const high = await cardHeight();
+          expectEq(
+            puts().every((r) => r.auto === true),
+            true,
+            `${tag} 自動の印`,
+          );
+          expectEq(await p.locator(SUBMIT).isEnabled(), true, `${tag} 答えを入れるを押せる`);
+          expectEq(
+            await p.evaluate(() => document.activeElement?.id),
+            'import-saved-title',
+            `${tag} 保存の後のフォーカスは結果の見出し`,
+          );
+          await cardInWindow(p, tag, h);
+          expectEq((await waves()) > 0, true, `${tag} 波`);
+          await look(p, `${tag} チャートを作っている間`, w, seen);
+          await shot(p, 'import-charts-making', w, h, theme);
+          // 動きを止めて撮る前に確かめる（JS で止めた動きは CSS の animation: none でも残るため）
+          await p.emulateMedia({ reducedMotion: 'reduce' });
+          await p
+            .waitForFunction(
+              () => !document.getAnimations().some((a) => a.animationName === 'chartprog-wave'),
+              null,
+              { timeout: 5000 },
+            )
+            .catch(() => {
+              throw new Error(`${tag}: 動きを減らす設定でも波が止まらない`);
+            });
+          await p.emulateMedia({ reducedMotion: 'no-preference' });
+          release();
+          await p
+            .locator('.chartprog__title', { hasText: 'チャート 1 件できました' })
+            .waitFor({ timeout: 20000 });
+          expectEq(puts().length, 20, `${tag} 全件`);
+          expectEq(await cardHeight(), high, `${tag} カードの高さ`);
+          expectEq(
+            ((await p.locator('.chartprog__text').textContent()) ?? '').replace(
+              /^.*できました/,
+              '',
+            ),
+            '18 件はいま作れるデータがありません1 件は取引を開くと作り直せます',
+            `${tag} 内訳`,
+          );
+          await look(p, `${tag} チャートの結果`, w, seen);
+          await shot(p, 'import-charts-done', w, h, theme);
+          if (w === 360 || w === 1440) {
+            // もう 1 回取り込み、作っている間に一覧へ移る
+            fake.trades.length = 0;
+            fake.barsRequests.length = 0;
+            release = await run();
+            // 動きのコマ（JS で止めた動きは残るので、この後の撮影に使わない回で撮る）
+            if (opts.shots && w === 360) {
+              for (let k = 0; k < 4; k++) {
+                await p.evaluate((t) => {
+                  for (const a of document.getAnimations()) {
+                    if (a.effect?.getComputedTiming().iterations !== Infinity) continue;
+                    a.pause();
+                    a.currentTime = 1800 + t;
+                  }
+                }, k * 300);
+                await p.screenshot({
+                  path: join(opts.shots, `${w}x${h}-${theme}-import-charts-wave-${k + 1}.png`),
+                });
+              }
+            }
+            await p.locator('.fimport__savedbar .btn', { hasText: '閉じる' }).click();
+            await p.waitForURL((u) => u.pathname !== '/record/import', { timeout: 10000 });
+            await settle(p);
+            if (await p.locator('.appbar__close').isVisible()) {
+              await p.locator('.appbar__close').click();
+              await settle(p);
+            }
+            await p.locator('.appnav__link[href="/trades"]').click();
+            await p.locator('.chartline', { hasText: '3 / 20 件' }).waitFor({ timeout: 15000 });
+            const marks = () => p.locator('.traderow__chart').count();
+            const before = await marks();
+            const line = await p
+              .locator('.chartline__barfill')
+              .evaluate((x) => x.getAttribute('width'));
+            expectEq(line, '10', `${tag} 進み具合の線（2 / 20 件）`);
+            await look(p, `${tag} 作っている間の一覧`, w, seen);
+            await shot(p, 'trades-charts-making', w, h, theme);
+            release();
+            await p
+              .locator('.chartline', { hasText: '作成待ち 18 件' })
+              .waitFor({ timeout: 20000 });
+            expectEq((await marks()) > before, true, `${tag} できた行から印が付く`);
+            await look(p, `${tag} 終わった後の一覧`, w, seen);
+            await shot(p, 'trades-charts-done', w, h, theme);
+            // 作れなかった件数を押すと、該当の行へ
+            await p.locator('#trades-charts-failed').click();
+            await settle(p);
+            const at = await p.evaluate(() => {
+              const el = document.activeElement;
+              const b = el?.getBoundingClientRect();
+              return {
+                failed: el?.querySelector('.traderow__chart--failed') !== null,
+                inside: b !== undefined && b.top >= 0 && b.bottom <= window.innerHeight,
+              };
+            });
+            expectEq(JSON.stringify(at), '{"failed":true,"inside":true}', `${tag} 該当の行へ`);
+            if (opts.shots) {
+              await p.screenshot({
+                path: join(opts.shots, `${w}x${h}-${theme}-trades-charts-found.png`),
+              });
+            }
+          }
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（20 件を 1 本ずつ・波・動きを減らす設定・画面を移っても続く・一覧の進み具合と印・終わりの件数）`;
+  });
+
+  // IM12（#439・C130 の状態の一覧）: 全件できた・全件できなかった・間を空けて待っている・通信が切れて待っている・止まった →
+  // ［続きを作る］ で同じ件数の続きから。時計は進めて待たない
+  await check('IM12', async () => {
+    const seen = [];
+    const made = { bars: { timeframe: '5m', count: 100, firstTime: 1, lastTime: 2 }, doc: {} };
+    for (const [w, h] of SIZES.filter(([x]) => x !== 390))
+      for (const theme of THEMES)
+        for (const kind of ['all', 'none', 'busy', 'offline']) {
+          const { c, p, fake, errors } = await context(w, h, theme);
+          const tag = `${w} ${theme} ${kind}`;
+          const puts = () => fake.barsRequests.length;
+          try {
+            await p.clock.install();
+            fake.chartSources = true;
+            let n = 0;
+            fake.chartMakeFor = () => {
+              n++;
+              if (kind === 'none') return { reason: 'unavailable' };
+              return kind === 'busy' && n === 3 ? { reason: 'busy' } : made;
+            };
+            /** 時計を進めて、題か添えが text になるまで */
+            const until = async (text) => {
+              for (let i = 0; i < 40; i++) {
+                if ((await p.locator('.chartprog__text', { hasText: text }).count()) > 0) return;
+                await p.clock.runFor(3_000);
+                await p.waitForTimeout(80);
+              }
+              throw new Error(
+                `${tag}: 「${text}」にならない（${await p.locator('.chartprog__text').textContent()}）`,
+              );
+            };
+            await p.goto(`${base}/record/import`);
+            await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+            await pickFiles(p, [csv('five.csv', pairs(5, 9))]);
+            await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+            await p.locator(SUBMIT).click();
+            await p.locator('.chartprog').waitFor({ timeout: 20000 });
+            if (kind === 'all') await until('チャート 5 件できました');
+            if (kind === 'none') {
+              await until('チャートは作れませんでした');
+              await until('5 件は取引を開くと作り直せます');
+            }
+            if (kind === 'busy') await until('少し間を空けて、続きを作ります');
+            if (kind === 'offline') {
+              await until('2 / 5 件');
+              fake.chartDown = true;
+              await until('通信できません。つながると続けます');
+            }
+            await cardInWindow(p, tag, h);
+            await look(p, tag, w, seen);
+            await shot(p, `import-charts-${kind}`, w, h, theme);
+            if (kind === 'busy') {
+              await until('チャート 5 件できました');
+              expectEq(puts(), 6, `${tag} 同じ取引をもう一度`);
+            }
+            if (kind === 'offline') {
+              for (let i = 0; i < 12; i++) {
+                await p.clock.runFor(30_000);
+                await p.waitForTimeout(80);
+              }
+              await until('件はまだ作っていません');
+              await look(p, `${tag} 止まった`, w, seen);
+              await shot(p, 'import-charts-halted', w, h, theme);
+              const before = puts();
+              await p.clock.runFor(120_000);
+              expectEq(puts(), before, `${tag} 止まったら送らない`);
+              if (w === 360) {
+                // 一覧からも続けられる
+                await p.locator('.fimport__savedbar .btn', { hasText: '閉じる' }).click();
+                await p.waitForURL((u) => u.pathname !== '/record/import', { timeout: 10000 });
+                // 記録する画面が下にあれば閉じる（画面の移りの途中で押さない）
+                for (let i = 0; i < 20; i++) {
+                  await p.clock.runFor(500);
+                  await p.waitForTimeout(100);
+                  if (await p.locator('.appnav__link[href="/trades"]').isVisible()) break;
+                  await p
+                    .locator('.appbar__close')
+                    .click({ timeout: 1000 })
+                    .catch(() => {});
+                }
+                await p.locator('.appnav__link[href="/trades"]').click();
+                await p.locator('#charts-resume').waitFor({ timeout: 15000 });
+                await look(p, `${tag} 止まった一覧`, w, seen);
+                await shot(p, 'trades-charts-halted', w, h, theme);
+              }
+              fake.chartDown = false;
+              await p.locator('#charts-resume').click();
+              if (w === 360) {
+                for (let i = 0; i < 10; i++) {
+                  await p.clock.runFor(3_000);
+                  await p.waitForTimeout(80);
+                  if (i === 0)
+                    expectEq(
+                      await p.evaluate(() => document.activeElement?.id),
+                      'trades-charts',
+                      `${tag} 続きを作るの後のフォーカス`,
+                    );
+                }
+                expectEq(
+                  await p.locator('.traderow__chart--made').count(),
+                  5,
+                  `${tag} 続きから全部`,
+                );
+              } else {
+                await until('チャート 5 件できました');
+                expectEq(
+                  await p.evaluate(() => document.activeElement?.id),
+                  'charts-progress-title',
+                  `${tag} 続きを作るの後のフォーカス`,
+                );
+              }
+            }
+            expectEq(errors.length, 0, `${tag} ページのエラー`);
+          } finally {
+            await c.close();
+          }
+        }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（全件できた・全件できなかった・間を空ける・通信が切れた・止まった → 続きを作る）`;
+  });
+
+  // IM13（#439 の AC-2・AC-3）: 1 件目を作っている間に ［答えを入れる］ → 答えの画面は作っている枠（要求は増えない）→ 一覧から 4 件目を
+  // 開くと作っている枠 → 1 件目が終わったら 4 件目を先に作る
+  await check('IM13', async () => {
+    const { c, p, fake, errors } = await context(390, 844, 'dark');
+    try {
+      const made = { bars: { timeframe: '5m', count: 100, firstTime: 1, lastTime: 2 }, doc: {} };
+      const gates = [];
+      fake.chartSources = true;
+      fake.chartMakeFor = () => ({ wait: new Promise((ok) => gates.push(ok)), ...made });
+      await p.goto(`${base}/record/import`);
+      await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+      await pickFiles(p, [csv('five.csv', pairs(5, 9))]);
+      await p.locator(SUBMIT).waitFor({ timeout: 20000 });
+      await p.locator(SUBMIT).click();
+      await p.locator('.chartprog').waitFor({ timeout: 20000 });
+      const order = [...fake.trades]
+        .sort((a, b) => a.record.exit.time - b.record.exit.time)
+        .map((t) => t.id);
+      const frame = '#answer-bars-request[aria-busy="true"]';
+      await p.locator(SUBMIT).click();
+      await p.waitForURL(`**/trades/${order[0]}/answer*`, { timeout: 10000 });
+      await p.locator(frame).waitFor({ timeout: 10000 });
+      expectEq(fake.barsRequests.length, 1, '1 件目は送り直さない');
+      await p.locator('.appbar__close').click();
+      await p.waitForURL((u) => !u.pathname.endsWith('/answer'), { timeout: 10000 });
+      await settle(p);
+      if (await p.locator('.appbar__close').isVisible()) {
+        await p.locator('.appbar__close').click();
+        await settle(p);
+      }
+      await p.locator('.appnav__link[href="/trades"]').click();
+      await p.locator(`a.traderow[href="/trades/${order[3]}"]`).click();
+      await p.locator('a', { hasText: '答えを入れる' }).first().click();
+      await p.waitForURL(`**/trades/${order[3]}/answer*`, { timeout: 10000 });
+      await p.locator(frame).waitFor({ timeout: 10000 });
+      gates[0]();
+      await p.waitForTimeout(500);
+      expectEq(
+        fake.barsRequests.map((r) => order.indexOf(r.id) + 1).join(),
+        '1,4',
+        '開いた取引を先に作る',
+      );
+      gates[1]();
+      await p.locator('#answer-bars').waitFor({ timeout: 10000 });
+      expectEq(errors.length, 0, 'ページのエラー');
+    } finally {
+      await c.close();
+    }
+    return '作っている間に答えの画面へ進める・4 件目を開くと作っている枠が出て 1 → 4 の順に作る';
   });
 }

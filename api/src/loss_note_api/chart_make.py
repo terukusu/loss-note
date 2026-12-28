@@ -17,7 +17,10 @@
   日付だけの決済は時刻が日の終わりなのでエントリーの足だけを見る。ただし足が遅れて配られる取り出し元では、決済の日
   （日本時間）の終わりまで配られていなければ ``forming``（決済の日の無いチャートを付けない）
 - 1 日の費用の上限に達した取り出し元は ``noBars``（待つ側の理由。押し直しても作れないので）
-- 連打の歯止め（``Limiter``）はインスタンスの記憶の中: 利用者ごとに 1 分 6 回、同時に 2 本。超えたら待たせずに ``busy``
+- 連打の歯止め（``Limiter``）はインスタンスの記憶の中: 利用者ごとに 1 分 24 回、同時に 2 本。超えたら
+  待たせずに ``busy``。
+  取り込みの後の自動（#439）は画面が 3 秒以上空けて 1 件ずつ送る（1 分 20 回）ので、残りの 4 回が手で押す分。
+  取り出し元の規約の上限（Hyperliquid は IP ごとに 1 分 1200 の重み。約 300 本の足の要求 1 本で約 25）の半分ほど
 - 取っている間に印・記録が変わった（取り消した・直した）取引には付けず、理由も書かない
 """
 
@@ -46,7 +49,7 @@ TEMPORARY = {
 # 試した取り出し元の名前を印に残す前（#431）の noBars は、Hyperliquid だけで試したもの
 _TRIED_BEFORE = ("Hyperliquid",)
 TOTAL_SECONDS = 12.0
-USER_LIMIT = 6
+USER_LIMIT = 24
 USER_WINDOW_SECONDS = 60.0
 MAX_CONCURRENT = 2
 
@@ -208,6 +211,17 @@ def can_make_now(sources: tuple[ChartSource, ...], store: Store, uid: str, doc: 
         return False
     instrument = store.get_instrument(uid, (doc.get("record") or {}).get("instrumentId") or "")
     return any(s.name not in done and s.symbol_for(doc, instrument) is not None for s in sources)
+
+
+def can_make_auto(sources: tuple[ChartSource, ...], store: Store, uid: str, doc: dict) -> bool:
+    """答えの画面を開いたときに、押さなくても作り始めてよい取引か（要求は送らない。#439・C130）: 振り返り待ちで、足も
+    作成待ちの印も無く、本人が取り消していず、記号の決まる取り出し元がある。1 度作り始めると印か足が付くので 1 回だけ"""
+    if not sources or (doc.get("record") or {}).get("pendingReview") is not True:
+        return False
+    if bars_request.KEY in doc or not bars_request.auto_open(doc) or bars_request.issue_of(doc) is not None:
+        return False
+    instrument = store.get_instrument(uid, doc["record"].get("instrumentId") or "")
+    return any(s.symbol_for(doc, instrument) is not None for s in sources)
 
 
 def _ms(started: float, monotonic: Callable[[], float]) -> float:

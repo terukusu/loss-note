@@ -304,6 +304,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 「作れなかった N 件」から移った行（#439） */
+.traderow[data-found] {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* チャートの印（#439）: 時刻の後ろ。文字の行の高さを変えない */
+.traderow__chart.icon {
+  align-self: center;
+  margin-inline-start: var(--sp-2);
+}
+
 .traderow__nums {
   grid-area: nums;
   display: flex;

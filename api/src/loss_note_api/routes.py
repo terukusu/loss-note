@@ -70,7 +70,8 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 足を付ける書き込み（``bars_write.put``）が同じトランザクションで印を外す。応答は取引の応答で、印があるときだけ
 ``barsRequest`` を返す（一覧・書き出しも同じ）。公開の相場データの取り出し元があれば（``chart_source``。
 既定は無し）、PUT は印を書いた後に同じ要求の中で足を取って付け、付かなければ印に試した理由を書く
-（``chart_make``。#431・C128・ADR-0036）。
+（``chart_make``。#431・C128・ADR-0036）。``?auto=true``（取り込みの後・答えの画面を開いたとき。#439・C130）は、
+取り出し元が無い・もう結果が出ている・本人が取り消した取引では何も書かずに今の取引を返す。
 
 日付だけの時刻（Issue #393・設計書 C115・4.2）: エントリーの ``day``（``time`` の代わり）と決済の ``dateOnly: true``
 （``time`` はその日の日本時間の終わり）。検査は ``schema.validate_trade``。直しは保存済みが日付だけ（決済の印か
@@ -493,15 +494,20 @@ def make_blueprint(
             return invalid([{"field": "accountId", "kind": "notFound"}])
         except InvalidRecord as e:
             return invalid(e.issues)
-        res = jsonify(trade_response(tid, doc))
+        # チャートをその場で作る取り出し元がある環境か（#439）: 取り込みの画面が、
+        # 保存した取引のチャートを続けて作るかを決める
+        res = jsonify({**trade_response(tid, doc), **({"chartSources": True} if chart_sources else {})})
         res.status_code = 201
         return res
 
     def with_chart_now(trade_id: str, doc: dict) -> dict:
-        """1 件の取引の応答。作成待ちのうち今その場で作れる銘柄だけ ``chartNow`` を足す（#431。保存しない）"""
+        """1 件の取引の応答。作成待ちのうち今その場で作れる銘柄だけ ``chartNow``（#431）、答えの画面を開いたら
+        押さなくても作り始めてよい振り返り待ちだけ ``chartAuto``（#439）を足す（どちらも保存しない・外へ要求しない）"""
         res = trade_response(trade_id, doc)
         if chart_make.can_make_now(chart_sources, store, g.uid, doc):
             res["chartNow"] = True
+        if chart_make.can_make_auto(chart_sources, store, g.uid, doc):
+            res["chartAuto"] = True
         return res
 
     @bp.get("/trades/<path:trade_id>")
@@ -765,12 +771,22 @@ def make_blueprint(
 
     @bp.put("/trades/<path:trade_id>/bars-request")
     def put_bars_request(trade_id: str):
+        # 自動で作る（#439）: ?auto=true のときだけ。重ねた指定・ほかの値は 400
+        autos = request.args.getlist("auto")
+        if autos and autos != ["true"]:
+            return invalid([{"field": "auto", "kind": "invalid"}])
+        left = False  # 何もしない（読んだ文書のまま返す）
+
         def mutate(doc: dict) -> dict:
+            nonlocal left
             issue = bars_request.issue_of(doc)
             if issue == bars_request.HAS_BARS:
                 raise Conflict(issue)
             if issue is not None:
                 raise InvalidRecord([{"field": bars_request.KEY, "kind": issue}])
+            left = bool(autos) and (not chart_sources or not bars_request.auto_open(doc))
+            if left:
+                return doc
             # 出し直しは前の印（理由も）を捨てる
             now = clock()
             return {**bars_request.without(doc), bars_request.KEY: bars_request.request_of(now),
@@ -778,6 +794,8 @@ def make_blueprint(
 
         # その場で作る（#431）: 印を書き終えてから（途中で落ちても依頼は残る）。取り出し元が無ければ印だけ
         def make(doc: dict) -> dict | None:
+            if left:
+                return doc
             return chart_make.make_chart(store, chart_sources, chart_limiter, g.uid, trade_id, doc, clock)
 
         return write_bars_request(trade_id, mutate, make if chart_sources else None)
@@ -788,7 +806,7 @@ def make_blueprint(
             # 印が無ければ読んだ文書のまま（同じ値で書く = 何も変えない。updatedAt も進めない）
             if bars_request.KEY not in doc:
                 return doc
-            return {**bars_request.without(doc), "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}
+            return {**bars_request.cancelled(doc), "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}
 
         return write_bars_request(trade_id, mutate)
 

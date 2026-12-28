@@ -19,6 +19,7 @@ from loss_note_api.app import create_app
 from loss_note_api.bars_attach.plan import targets
 from loss_note_api.chart_source import HYPERLIQUID_URL, HyperliquidSource, SourceUnavailable, parse_candles
 from loss_note_api.runtime import AUTH_EMULATOR, FIRESTORE_EMULATOR
+from loss_note_api.schema import PENDING_ANSWER_FIELDS
 
 A = "chartMakeUserA"
 MIN = 60_000
@@ -263,12 +264,26 @@ def test_upstream_failures(chart_api, clock, up, reply, capsys):
     assert '"reason":"unavailable"' in err and "架空" not in err and tid not in err
 
 
-def test_seven_presses_in_a_minute(chart_api, clock, up):
+def test_presses_in_a_minute(chart_api, clock, up):
     up.price = 40_000.0
     tid, _ = make(chart_api, clock())
-    reasons = [press(chart_api, tid)["barsRequest"]["tried"]["reason"] for _ in range(7)]
-    assert reasons == ["priceMismatch"] * 6 + ["busy"]
-    assert len(up.requests) == 6
+    reasons = [press(chart_api, tid)["barsRequest"]["tried"]["reason"] for _ in range(25)]
+    assert reasons == ["priceMismatch"] * 24 + ["busy"]
+    assert len(up.requests) == 24
+
+
+def test_sixty_trades_three_seconds_apart_never_hit_the_limit():
+    """#439 の AC-5: 取り込みの後の自動は 3 秒ごと。60 件続けても歯止めに当たらず、手で押す分も残る"""
+    now = [0.0]
+    lim = chart_make.Limiter(lambda: now[0])
+    for i in range(60):
+        now[0] = i * 3.0
+        assert lim.enter("a"), i
+        lim.leave()
+    for _ in range(4):
+        assert lim.enter("a")
+        lim.leave()
+    assert not lim.enter("a")
 
 
 def test_limiter_window_other_user_and_concurrency():
@@ -555,3 +570,137 @@ def test_redirect_and_proxy_are_not_followed(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ── 自動で作る（#439・C130）──
+
+
+def make_pending(api, now: int, name: str = "日本225", **over) -> str:
+    iid = api.instrument(A, name, priceCurrency="JPY", productForm="spotCfd")["id"]
+    body = pending_body(iid, now - 2 * DAY - HOUR, now - 2 * DAY, 50_000.0)
+    res = api.post("/api/trades", A, {**body, **over})
+    assert res.status_code == 201, res.get_json()
+    return res.get_json()["id"]
+
+
+def pending_body(iid: str, entry: int, exit_t: int, price: float) -> dict:
+    body = t1(iid, lc=price - 100, entries=[{"price": price, "quantity": 1, "time": entry}],
+              exit={"time": exit_t, "price": price, "reason": "lc"})  # fmt: skip
+    return {**{k: v for k, v in body.items() if k not in PENDING_ANSWER_FIELDS}, "pendingReview": True,
+            "exit": {"time": exit_t, "price": price}}  # fmt: skip
+
+
+def auto(api, tid: str):
+    return api.put(f"/api/trades/{tid}/bars-request?auto=true", A)
+
+
+def view(api, tid: str) -> dict:
+    return api.get(f"/api/trades/{tid}", A).get_json()
+
+
+def raw(api, tid: str) -> dict:
+    return api.store.users[A]["trades"][tid]
+
+
+def test_auto_flag_only_for_untried_pending_trades(chart_api, clock, up):
+    """AC-6: 自動の対象は R4 のすべてを満たす取引だけ。調べる読み取りは外へ要求せず保存もしない"""
+    can = make_pending(chart_api, clock())
+    answered, _ = make(chart_api, clock(), name="US500", inst={"priceCurrency": "USD"})
+    no_symbol = make_pending(chart_api, clock(), name="NYダウ")
+    assert view(chart_api, can)["chartAuto"] is True
+    assert "chartAuto" not in view(chart_api, answered) and "chartAuto" not in view(chart_api, no_symbol)
+    assert up.requests == [] and "chartAuto" not in raw(chart_api, can)
+    listed = chart_api.get("/api/trades", A).get_json()["items"]
+    assert not any("chartAuto" in t for t in listed)
+    assert "bars" in auto(chart_api, can).get_json() and "chartAuto" not in view(chart_api, can)
+
+
+def test_cancelled_pending_is_never_made_automatically(chart_api, clock, up):
+    """例 6: 取り消した振り返り待ちは自動で作らない。押せば作れて、取り消した印は外れる"""
+    up.price = 40_000.0
+    tid = make_pending(chart_api, clock())
+    assert auto(chart_api, tid).get_json()["barsRequest"]["tried"]["reason"] == "priceMismatch"
+    assert chart_api.delete(f"/api/trades/{tid}/bars-request", A).status_code == 200
+    got = view(chart_api, tid)
+    assert not {"chartAuto", "chartAutoOff", "barsRequest"} & set(got)
+    before, sent = raw(chart_api, tid), len(up.requests)
+    assert "barsRequest" not in auto(chart_api, tid).get_json()
+    assert raw(chart_api, tid) == before and len(up.requests) == sent
+    up.price = 50_000.0
+    assert "bars" in press(chart_api, tid) and "chartAutoOff" not in raw(chart_api, tid)
+
+
+def test_auto_does_not_repeat_a_result_but_repeats_busy(chart_api, clock, up):
+    up.price = 40_000.0
+    tid = make_pending(chart_api, clock())
+    auto(chart_api, tid)
+    assert auto(chart_api, tid).get_json()["barsRequest"]["tried"]["reason"] == "priceMismatch"
+    assert len(up.requests) == 1
+    doc = raw(chart_api, tid)
+    chart_api.store.users[A]["trades"][tid] = {
+        **doc, "barsRequest": {"requestedAt": clock(), "tried": {"reason": "busy", "at": clock()}}}  # fmt: skip
+    up.price = 50_000.0
+    assert "bars" in auto(chart_api, tid).get_json()
+    assert auto(chart_api, tid).status_code == 409  # hasBars
+
+
+@pytest.mark.parametrize("query", ["auto=false", "auto=1", "auto=true&auto=true", "auto="])
+def test_auto_value_is_checked(chart_api, clock, up, query):
+    tid = make_pending(chart_api, clock())
+    assert chart_api.put(f"/api/trades/{tid}/bars-request?{query}", A).status_code == 400
+    assert "barsRequest" not in raw(chart_api, tid) and up.requests == []
+
+
+def test_auto_without_sources_writes_nothing(api, clock):
+    """例 9: 取り出し元の無い環境では印も付けない（手で押す依頼は今のまま）"""
+    tid = make_pending(api, clock())
+    before = api.store.get_trade(A, tid)
+    res = auto(api, tid)
+    assert res.status_code == 200 and not {"barsRequest", "chartAuto"} & set(res.get_json())
+    assert api.store.get_trade(A, tid) == before
+    assert "barsRequest" in press(api, tid)
+
+
+def test_create_tells_that_charts_can_be_made(chart_api, api, clock):
+    """取り込みの画面が続けて作るかを決める印: 取り出し元のある環境の作成の応答だけ。保存しない"""
+    for a, want in ((chart_api, True), (api, None)):
+        iid = a.instrument(A, "日本225", priceCurrency="JPY", productForm="spotCfd")["id"]
+        body = pending_body(iid, clock() - 2 * DAY - HOUR, clock() - 2 * DAY, 50_000.0)
+        res = a.post("/api/trades", A, body).get_json()
+        assert res.get("chartSources") is want
+        assert "chartSources" not in a.store.get_trade(A, res["id"]) and "chartSources" not in view(a, res["id"])
+
+
+def test_free_tries_match_the_screen(monkeypatch):
+    """歯止めに数えない理由は、画面が次の取引まで間を空けない理由（fixture の freeTries）と同じ"""
+
+    class Counting(chart_make.Limiter):
+        entered = 0
+
+        def enter(self, uid):
+            type(self).entered += 1
+            return super().enter(uid)
+
+    class Source:
+        name = "架空"
+
+        def __init__(self, symbol):
+            self.symbol = symbol
+
+        def symbol_for(self, _doc, _instrument):
+            return self.symbol
+
+    monkeypatch.setattr(chart_make, "covers", lambda *_a: True)
+    free = []
+    for reason in bars_request.TRY_REASONS:
+        monkeypatch.setattr(chart_make, "collect", lambda *_a, _r=reason, **_k: chart_make.NotMade(_r))
+        lim = Counting(lambda: 0.0)
+        Counting.entered = 0
+        source = Source(None if reason == "noSymbol" else object())
+        if reason == "busy":
+            lim.enter = lambda _uid, _l=lim: Counting.enter(_l, "x") and False
+        got = chart_make._collect_limited((source,), lim, A, {}, None, 0, 0.0, lambda: 0.0)
+        assert got.reason == reason
+        if Counting.entered == 0:
+            free.append(reason)
+    assert free == load_fixture("bars-request.json")["freeTries"]

@@ -14,7 +14,9 @@
         "jp225",
         "japan225",
         "jpn225",
-        "日本225"
+        "日本225",
+        "日本225円",
+        "nky"
       ]
     },
     "topix": {
@@ -185,6 +187,21 @@
   "cases": [
     {
       "name": "日本225",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "日本225円",
+      "id": "alias:nikkei225",
+      "derivative": false
+    },
+    {
+      "name": "日本225ドル",
+      "id": "name:日本225ドル",
+      "derivative": false
+    },
+    {
+      "name": "NKY",
       "id": "alias:nikkei225",
       "derivative": false
     },

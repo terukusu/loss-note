@@ -31,6 +31,8 @@ NIKKEI225_ALIASES = (
     "japan225",
     "jpn225",
     "日本225",
+    "日本225円",
+    "nky",
 )
 MONTH_CODES = "FGHJKMNQUVXZ"
 MINI_PREFIX = "OSE:NK225M"

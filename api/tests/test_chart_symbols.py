@@ -41,6 +41,12 @@ def test_no_symbol_for_unsupported_things():
 
 @pytest.mark.parametrize("name,underlying,want", [
     ("日本225", None, "xyz:JP225"),
+    ("日本225円", None, "xyz:JP225"),
+    ("NKY", None, "xyz:JP225"),
+    # ドル建ての日経平均・レバレッジ商品は値が違うので決めない
+    ("日本225ドル", None, None),
+    ("日経ドル", None, None),
+    ("日経レバ", None, None),
     ("架空の口座の名前", "日経平均", "xyz:JP225"),
     # 片方でも別の物・足の無い物と読めたら決めない（両方の向き）
     ("日本225", "TOPIX", None),

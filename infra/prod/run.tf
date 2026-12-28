@@ -34,10 +34,12 @@ locals {
   # AI の上限（#51・ADR-0014）。バイパスのリストの入れ物（infra/bootstrap の google_secret_manager_secret.ai_bypass_emails と同じ名前）
   ai_bypass_secret = "loss-note-ai-bypass-emails"
   # 上限の値は指定したものだけ載せる（無ければ API のコードの既定）
-  ai_limit_values = {
+  optional_values = {
     LOSS_NOTE_AI_USER_DAILY_COUNT = var.ai_user_daily_count
     LOSS_NOTE_AI_USER_DAILY_USD   = var.ai_user_daily_usd
     LOSS_NOTE_AI_DAILY_USD        = var.ai_daily_usd
+    # その場で足を取る取り出し元（#431・ADR-0036。空 = 使わない）
+    LOSS_NOTE_CHART_SOURCES = var.chart_sources
   }
 }
 
@@ -150,7 +152,7 @@ resource "google_cloud_run_v2_service" "app" {
       }
 
       dynamic "env" {
-        for_each = { for k, v in local.ai_limit_values : k => v if v != "" }
+        for_each = { for k, v in local.optional_values : k => v if v != "" }
         content {
           name  = env.key
           value = env.value

@@ -68,7 +68,9 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 読まない）。取引の文書の最上位の印 ``barsRequest``（``record`` の外。版は上げない。形は ``bars_request``）を出す・
 出し直す（前の理由を捨てる）・取り消す。要約のある取引は 409 ``hasBars``、時刻のあるエントリーが無い取引は 400。
 足を付ける書き込み（``bars_write.put``）が同じトランザクションで印を外す。応答は取引の応答で、印があるときだけ
-``barsRequest`` を返す（一覧・書き出しも同じ）。
+``barsRequest`` を返す（一覧・書き出しも同じ）。公開の相場データの取り出し元があれば（``chart_source``。
+既定は無し）、PUT は印を書いた後に同じ要求の中で足を取って付け、付かなければ印に試した理由を書く
+（``chart_make``。#431・C128・ADR-0036）。
 
 日付だけの時刻（Issue #393・設計書 C115・4.2）: エントリーの ``day``（``time`` の代わり）と決済の ``dateOnly: true``
 （``time`` はその日の日本時間の終わり）。検査は ``schema.validate_trade``。直しは保存済みが日付だけ（決済の印か
@@ -89,6 +91,7 @@ from loss_note_api import (
     bars,
     bars_request,
     bars_write,
+    chart_make,
     chart_read,
     charts,
     chat,
@@ -108,6 +111,7 @@ from loss_note_api import (
     trade_version,
 )
 from loss_note_api.auth import AuthUnavailable, InvalidToken, TokenVerifier, bearer_token
+from loss_note_api.chart_source import ChartSource
 from loss_note_api.logs import log_event
 from loss_note_api.read_limits import ReadLimits
 from loss_note_api.store import (
@@ -362,10 +366,13 @@ def make_blueprint(
     allowed: frozenset[str] | None = None,
     read_limits: ReadLimits | None = None,
     chat_options: dict | None = None,
+    chart_sources: tuple[ChartSource, ...] = (),
 ) -> Blueprint:
     """allowed は許可リスト（``allowlist.policy_for`` の結果。None = 制限しない）。chat_options は会話の入口の
-    テスト用の引数（``chat.register`` の tools・extra_env・deadline_seconds・max_concurrent。本番は渡さない）"""
+    テスト用の引数（``chat.register`` の tools・extra_env・deadline_seconds・max_concurrent。本番は渡さない）。
+    chart_sources は当時の足をその場で取る公開の相場データの取り出し元（試す順。空 = 使わない。#431）"""
     bp = Blueprint("records", __name__, url_prefix="/api")
+    chart_limiter = chart_make.Limiter()
 
     def build_default(settings: dict | None) -> dict:
         # 既定の口座（移し替え）。設定の資金・許容リスク・資金の履歴から作る
@@ -490,12 +497,19 @@ def make_blueprint(
         res.status_code = 201
         return res
 
+    def with_chart_now(trade_id: str, doc: dict) -> dict:
+        """1 件の取引の応答。作成待ちのうち今その場で作れる銘柄だけ ``chartNow`` を足す（#431。保存しない）"""
+        res = trade_response(trade_id, doc)
+        if chart_make.can_make_now(chart_sources, store, g.uid, doc):
+            res["chartNow"] = True
+        return res
+
     @bp.get("/trades/<path:trade_id>")
     def get_trade(trade_id: str):
         doc = store.get_trade(g.uid, trade_id) if valid_id(trade_id) else None
         if doc is None:
             return error(404, "not_found")
-        return trade_response(trade_id, doc)
+        return with_chart_now(trade_id, doc)
 
     @bp.put("/trades/<path:trade_id>")
     def update_trade(trade_id: str):
@@ -584,6 +598,7 @@ def make_blueprint(
                 "snapshot": snapshot,
                 "record": new_record,
             }
+            new = bars_request.after_record_change(new, doc["record"])
             return with_chart_summary(new, chart_docs) if chart_docs else new
 
         def regroup(group: dict, old: dict, new: dict) -> dict | None:
@@ -618,7 +633,7 @@ def make_blueprint(
             return error(409, "conflict", reason=e.reason)
         if doc is None:
             return error(404, "not_found")
-        return trade_response(trade_id, doc)
+        return with_chart_now(trade_id, doc)
 
     @bp.delete("/trades/<path:trade_id>")
     def delete_trade(trade_id: str):
@@ -732,7 +747,7 @@ def make_blueprint(
     # 経路は足の入口と同じく /trades/<path:trade_id> より先に当たる（GET …/bars-request は取引の GET に落ちて ID の形で
     # 404）。読む・検査する・書くは保存先の 1 トランザクション（set_emotion_tags の「読んで mutate を当てて書く」口を
     # 1 件で使う）。mutate が例外を投げれば何も書かない
-    def write_bars_request(trade_id: str, mutate) -> Response | dict:
+    def write_bars_request(trade_id: str, mutate, after=None) -> Response | dict:
         if not valid_id(trade_id):
             return error(404, "not_found")
         try:
@@ -745,7 +760,8 @@ def make_blueprint(
             return invalid(e.issues)
         if docs is None:
             return error(404, "not_found")
-        return trade_response(trade_id, docs[0])
+        doc = docs[0] if after is None else after(docs[0])
+        return error(404, "not_found") if doc is None else with_chart_now(trade_id, doc)
 
     @bp.put("/trades/<path:trade_id>/bars-request")
     def put_bars_request(trade_id: str):
@@ -760,7 +776,11 @@ def make_blueprint(
             return {**bars_request.without(doc), bars_request.KEY: bars_request.request_of(now),
                     "updatedAt": next_updated_at(now, doc.get("updatedAt"))}  # fmt: skip
 
-        return write_bars_request(trade_id, mutate)
+        # その場で作る（#431）: 印を書き終えてから（途中で落ちても依頼は残る）。取り出し元が無ければ印だけ
+        def make(doc: dict) -> dict | None:
+            return chart_make.make_chart(store, chart_sources, chart_limiter, g.uid, trade_id, doc, clock)
+
+        return write_bars_request(trade_id, mutate, make if chart_sources else None)
 
     @bp.delete("/trades/<path:trade_id>/bars-request")
     def delete_bars_request(trade_id: str):

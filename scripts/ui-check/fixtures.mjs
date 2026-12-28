@@ -1526,6 +1526,8 @@ export async function installFakeApi(context, opts = {}) {
     barsWrites: [],
     /** 足の依頼（#404・C121）: 届いた要求（{ method, id }） */
     barsRequests: [],
+    /** その場で作る（#431・C128。取引の ID → { wait, bars, doc } か { wait, reason }。無ければ出どころの設定なし = 作成待ちだけ） */
+    chartMake: {},
   };
   let seq = 0;
   let clock = 1800000000000;
@@ -1895,9 +1897,23 @@ export async function installFakeApi(context, opts = {}) {
           issues: [{ field: 'barsRequest', kind: 'noEntryTime' }],
         });
       clock += 1;
+      const made = api.chartMake[id];
+      if (made?.wait) await made.wait;
+      if (made?.bars) {
+        api.bars[id] = made.doc;
+        api.trades[i] = {
+          ...rest,
+          bars: made.bars,
+          updatedAt: Math.max(clock, rest.updatedAt + 1),
+        };
+        return json(route, 200, api.trades[i]);
+      }
       api.trades[i] = {
         ...rest,
-        barsRequest: { requestedAt: clock },
+        barsRequest: {
+          requestedAt: clock,
+          ...(made?.reason ? { tried: { reason: made.reason, at: clock } } : {}),
+        },
         updatedAt: Math.max(clock, rest.updatedAt + 1),
       };
       return json(route, 200, api.trades[i]);

@@ -15,6 +15,15 @@ def test_failure_reasons_match_screen():
     assert list(bars_request.FAILURE_REASONS) == fixture["failureReasons"]
 
 
+def test_try_reasons_match_screen():
+    """その場で作れなかった理由（#431・C128）"""
+    fixture = load_fixture("bars-request.json")
+    assert list(bars_request.TRY_REASONS) == fixture["tryReasons"]
+    tried = fixture["responses"]["tried"]
+    assert bars_request.tried_of({"requestedAt": tried["requestedAt"]}, tried["tried"]["reason"],
+                                 tried["tried"]["at"]) == tried  # fmt: skip
+
+
 def test_request_shape_matches_screen():
     fixture = load_fixture("bars-request.json")
     requested = fixture["responses"]["requested"]

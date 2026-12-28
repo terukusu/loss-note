@@ -68,6 +68,8 @@
   --dur-fast: 120ms;
   --dur-base: 200ms;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* 左から拭き替える動き（出だしを緩く = 左から描かれるのが見える。#431） */
+  --ease-wipe: cubic-bezier(0.5, 0.1, 0.35, 1);
   /* シートの出入り（下のシート・全画面のシート。U3 #129・U4 #130 で使う） */
   --dur-sheet: 320ms;
   --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);

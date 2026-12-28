@@ -1,0 +1,192 @@
+/* 待ちの見せ方（#431・ui-guidelines 10.7。部品 components/Waiting.tsx が読み込む）。今まさに処理している間だけ動かす。動きは transform と
+   opacity だけ・色は文字の色の段だけ（色相は判定だけ）。繰り返す動きは読み込み中の印だけに許す（P9 の例外）。動きを減らす設定では
+   すべて止める（文と静かな影だけで同じ意味が伝わる） */
+.wait__candles {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wait__svg {
+  flex: none;
+  block-size: 100%;
+}
+
+.wait__candle {
+  fill: var(--ink-3);
+  opacity: 0.3;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.wait__candle--down {
+  opacity: 0.45;
+}
+
+/* 止まった影は一定の濃さ */
+.wait__candles--still .wait__candle {
+  opacity: 0.3;
+}
+
+/* 順番待ち: 塗らない破線の輪郭（まだ描いていない場所） */
+.wait__candles--outline .wait__candle {
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.55;
+}
+
+.wait__candles--outline .wait__wick {
+  display: none;
+}
+
+.wait__candles--outline rect {
+  vector-effect: non-scaling-stroke;
+}
+
+/* 波: 12 本で 1 周（1.8 秒）。負の遅れで始まるので、押した瞬間から波の形になっている */
+.wait__candles--moving .wait__candle {
+  --wait-delay: 0ms;
+  animation: wait-wave 1800ms ease-in-out var(--wait-delay) infinite;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 2) {
+  --wait-delay: -1650ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 3) {
+  --wait-delay: -1500ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 4) {
+  --wait-delay: -1350ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 5) {
+  --wait-delay: -1200ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 6) {
+  --wait-delay: -1050ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 7) {
+  --wait-delay: -900ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 8) {
+  --wait-delay: -750ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 9) {
+  --wait-delay: -600ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 10) {
+  --wait-delay: -450ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n + 11) {
+  --wait-delay: -300ms;
+}
+
+.wait__candles--moving .wait__candle:nth-child(12n) {
+  --wait-delay: -150ms;
+}
+
+@keyframes wait-wave {
+  0%,
+  100% {
+    opacity: 0.22;
+    transform: scaleY(0.7);
+  }
+
+  50% {
+    opacity: 0.85;
+    transform: scaleY(1.12);
+  }
+}
+
+/* 文の後ろの点 3 つ */
+.wait__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: var(--sp-1);
+}
+
+.wait__dot {
+  --wait-delay: 0ms;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  animation: wait-dot 1200ms ease-in-out var(--wait-delay) infinite;
+}
+
+.wait__dot:nth-child(2) {
+  --wait-delay: 160ms;
+}
+
+.wait__dot:nth-child(3) {
+  --wait-delay: 320ms;
+}
+
+@keyframes wait-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  30% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+
+/* 押した所の小さな回る印 */
+.wait__spin {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 2px solid var(--line-2);
+  border-block-start-color: var(--ink-2);
+  border-radius: var(--radius-pill);
+  animation: wait-spin 900ms linear infinite;
+}
+
+@keyframes wait-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* 順番待ち: 今まさに処理しているわけではないので、ゆっくりした明滅の点 1 つだけ（波・回る印を出さない） */
+.wait__queue {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-3);
+  animation: wait-queue 3200ms ease-in-out infinite;
+}
+
+@keyframes wait-queue {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wait__candles--moving .wait__candle,
+  .wait__dot,
+  .wait__spin,
+  .wait__queue {
+    animation: none;
+  }
+}

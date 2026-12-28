@@ -151,11 +151,12 @@ describe('AC-5 表示の条件と置き場（E1・E3・E4・E5）', () => {
     expect(ix(EDIT_PLAN_TITLE_ID) < ix(IDS.section)).toBe(true);
     expect(ix(IDS.section) < ix(LC_INPUT_ID)).toBe(true);
     expect(all([plan], hasClass('bars__pickrow'))).toHaveLength(1);
-    // 見出しの行は図のカードの中・押せることの 1 行はカードの下（LC の欄の直前。#387 のデザインレビュー）
+    // 見出しの行は図のカードの中・押せることの 1 行もカードの中の下端（#431）
     const section = all([plan], (e) => e.props.id === IDS.section)[0] as El;
     const kids = section.children.filter((n): n is El => typeof n !== 'string');
-    expect(kids.map((e) => cls(e).join(' '))).toEqual(['bars__card', 'bars__pickrow']);
+    expect(kids.map((e) => cls(e).join(' '))).toEqual(['bars__card']);
     expect(all([kids[0] as El], hasClass('bars__head'))).toHaveLength(1);
+    expect(all([kids[0] as El], hasClass('bars__pickrow'))).toHaveLength(1);
     // 決済の札は見るだけ（詳細）だけ。LC を選ぶ画面は イン と LC の札
     expect(all(tree, hasClass('bars__tag--exit'))).toEqual([]);
     expect(all(tree, hasClass('bars__tag--entry'))).toHaveLength(1);

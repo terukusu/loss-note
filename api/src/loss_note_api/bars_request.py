@@ -13,6 +13,9 @@
 - 理由を書く（#404 の PR-C・C122）: 管理用の道具が依頼の取引に足を付けられなかったとき、``bars_write.fail_request`` が
   ``failure_of`` の印に置き換える（依頼した時刻は保つ）。印の種類は ``kind_of``（理由なし ``open`` /
   理由あり ``failed``）
+- その場で試した結果（#431・C128）: ［チャートを作る］ で API が公開の相場データから作れなかったときは、
+  ``failure`` とは別の鍵 ``tried: {reason, at}``（理由は ``TRY_REASONS``）を足す。印の種類は ``open`` のまま =
+  手元の道具の対象に残る。出し直すと消える
 """
 
 from loss_note_api import bars
@@ -24,6 +27,10 @@ HAS_BARS = "hasBars"
 NO_ENTRY_TIME = "noEntryTime"
 # 管理用の道具が付けられなかった理由（#404 の R6。書く口は道具の側 = PR-C）
 FAILURE_REASONS = ("noSymbol", "noBars", "priceMismatch", "currencyMismatch", "noBarAtTime", "writeRejected")
+# その場で作れなかった理由（#431・C128。書く口は chart_make だけ）: 上と同じ語の 5 つと、決済の足がまだ途中（forming）・
+# 取り出し元から取れなかった（unavailable）・続けて押しすぎ（busy）
+TRY_REASONS = ("noSymbol", "noBars", "priceMismatch", "currencyMismatch", "noBarAtTime", "forming", "unavailable",
+               "busy")  # fmt: skip
 
 
 def issue_of(doc: dict) -> str | None:
@@ -56,6 +63,28 @@ def failure_of(req: dict, reason: str, now: int) -> dict:
     if reason not in FAILURE_REASONS:
         raise ValueError(reason)
     return {"requestedAt": req["requestedAt"], "failure": {"reason": reason, "at": now}}
+
+
+def tried_of(req: dict, reason: str, now: int) -> dict:
+    """その場で作れなかった理由を持つ印（種類は ``open`` のまま。依頼した時刻は前の値のまま）"""
+    if reason not in TRY_REASONS:
+        raise ValueError(reason)
+    return {"requestedAt": req["requestedAt"], "tried": {"reason": reason, "at": now}}
+
+
+# その場で作れなかった理由が当てはまる事実（どれかを直したら、理由は古い）
+_TRIED_FACTS = ("instrumentId", "entries", "exit", "timeframe", "contractMonth")
+
+
+def after_record_change(doc: dict, old_record: dict) -> dict:
+    """取引を直した後の文書: 事実（銘柄・エントリー・決済・時間足）が変わったら ``tried`` を外す（依頼は残す）。
+    直した値でもう一度その場で作れるようにする（#431 の再レビュー A）"""
+    req = doc.get(KEY)
+    if not isinstance(req, dict) or "tried" not in req:
+        return doc
+    if all(doc["record"].get(k) == old_record.get(k) for k in _TRIED_FACTS):
+        return doc
+    return {**doc, KEY: {k: v for k, v in req.items() if k != "tried"}}
 
 
 def without(doc: dict) -> dict:

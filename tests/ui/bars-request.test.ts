@@ -1,6 +1,6 @@
 // 足の依頼の純関数（#404・設計書 C121）: 段の状態（保存した取引だけで決める）・見え方・応答の印の検査・理由の文。値はすべて架空
 import { describe, expect, it } from 'vitest';
-import type { StoredTrade } from '../../core/record';
+import type { BarsTryReason, StoredTrade } from '../../core/record';
 import {
   answerBarsRequestState,
   answerTimesSavedText,
@@ -19,6 +19,7 @@ import {
   hasEntryTime,
   parseBarsRequest,
   TIMES_SAVED_TEXT,
+  TRY_TEXT,
 } from '../../ui/src/lib/bars-request';
 import { answeredPlain, at, plainPending } from './helpers/bars-examples';
 
@@ -160,9 +161,9 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
       error: null,
     });
   });
-  it('依頼中: 札「依頼中」+「できたら、ここに表示します」・［取り消す］（読み上げは「チャートの作成を取り消す」）', () => {
+  it('依頼中: 札「依頼中」+「あとで作り、できたらここに表示します」・［取り消す］（読み上げは「チャートの作成を取り消す」）', () => {
     expect(barsRequestView({ kind: 'requested' }, idle)).toEqual({
-      line: 'できたら、ここに表示します',
+      line: 'あとで作り、できたらここに表示します',
       tone: 'hint',
       badge: '作成待ち',
       next: null,
@@ -212,7 +213,7 @@ describe('barsRequestView（#417 AC-2 の表）', () => {
       { kind: 'requested' },
       '［取り消す］',
       '作成待ち',
-      'できたら、ここに表示します',
+      'あとで作り、できたらここに表示します',
       null,
     ],
     [
@@ -298,7 +299,7 @@ describe('answerTimesSavedText（#417 AC-6）', () => {
   it('文', () => {
     expect(TIMES_SAVED_TEXT).toEqual({
       plain: '時刻を保存しました',
-      toRequest: '時刻を保存しました。上の「当時の足」からチャートを作れます',
+      toRequest: '時刻を保存しました。上の「当時のチャート」からチャートを作れます',
     });
   });
 });
@@ -442,5 +443,105 @@ describe('failureFixOf・failureFixHrefs（#417 のデザインレビュー 2）
     expect(Object.keys(FAILURE_FIX).sort()).toEqual(Object.keys(FAILURE_NEXT).sort());
     for (const t of Object.values(FAILURE_NEXT))
       expect([...(t ?? '')].length).toBeLessThanOrEqual(21);
+  });
+});
+
+// ［チャートを作る］ でその場で作る（#431・設計書 C128）
+describe('作っている間・作成待ちの理由（#431）', () => {
+  const idle = { busy: null, error: null } as const;
+
+  it('作っている間は文だけ（4 秒を過ぎたら替わる）・操作なし・前の誤りや理由を残さない', () => {
+    for (const st of [
+      { kind: 'ready' },
+      { kind: 'requested', tried: 'unavailable' },
+      { kind: 'failed', reason: 'priceMismatch' },
+    ] as const) {
+      const v = barsRequestView(st, { busy: 'request', error: 'E', making: true });
+      expect(v).toEqual({
+        line: 'チャートを作っています',
+        tone: 'hint',
+        badge: null,
+        next: null,
+        action: null,
+        error: null,
+      });
+      expect(
+        barsRequestView(st, { busy: 'request', error: null, making: true, slow: true }).line,
+      ).toBe('時間がかかっています。お待ちください');
+    }
+  });
+
+  it('理由とこの後は 1 行に収まる長さ。待つ理由（札と ［取り消す］）と押す理由（［もう一度作る］ だけ）のどちらか 1 つ', () => {
+    const kinds: Record<string, string> = {};
+    for (const [reason, text] of Object.entries(TRY_TEXT)) {
+      expect([...text].length, text).toBeLessThanOrEqual(21);
+      const v = barsRequestView({ kind: 'requested', tried: reason as BarsTryReason }, idle);
+      expect(v.line).toBe(text);
+      if (v.badge === null) {
+        expect([...(v.next ?? '')].length).toBeLessThanOrEqual(21);
+        expect([v.action?.label, v.second]).toEqual(['もう一度作る', undefined]);
+        kinds[reason] = '押す';
+      } else {
+        expect(v.badge).toBe('作成待ち');
+        const other = ['priceMismatch', 'currencyMismatch', 'noBarAtTime'].includes(reason);
+        expect(v.next).toBe(
+          other
+            ? '別のデータで作り、できたらここに表示します'
+            : 'あとで作り、できたらここに表示します',
+        );
+        expect(v.action?.label).toBe('取り消す');
+        kinds[reason] = v.second ? `待つ + ${v.second.label}` : '待つ';
+      }
+    }
+    expect(kinds).toEqual({
+      noSymbol: '待つ',
+      noBars: '待つ',
+      priceMismatch: '待つ',
+      currencyMismatch: '待つ + もう一度作る',
+      noBarAtTime: '待つ',
+      forming: '押す',
+      unavailable: '押す',
+      busy: '押す',
+    });
+  });
+
+  it('取ったデータが合わないときの直す場所: 詳細は編集の画面へ・答えの画面は取引の欄のシート。ほかの待つ理由には無い', () => {
+    const st = (tried: BarsTryReason) => ({ kind: 'requested', tried }) as const;
+    const hrefs = { record: '/r', time: '/t', instrument: '/i' };
+    expect(failureFixOf(st('priceMismatch'), { hrefs })).toEqual({
+      label: 'イン・決済を直す',
+      href: '/r',
+    });
+    const open = () => {};
+    expect(failureFixOf(st('priceMismatch'), { onRecord: open })).toEqual({
+      label: 'イン・決済を直す',
+      press: open,
+    });
+    expect(failureFixOf(st('currencyMismatch'), { onRecord: open })).toBeNull();
+    expect(failureFixOf(st('noSymbol'), { hrefs })).toBeNull();
+    expect(failureFixOf(st('unavailable'), { hrefs })).toBeNull();
+    expect(
+      failureFixOf({ kind: 'failed', reason: 'priceMismatch' }, { onRecord: open }),
+    ).toBeNull();
+  });
+
+  it('まだ試していない作成待ちで、今その場で作れる銘柄（chartNow）は ［今すぐ作る］', () => {
+    const t = { ...plain({ barsRequest: { requestedAt: 1 } }), chartNow: true };
+    const st = barsRequestState(t);
+    expect(st).toEqual({ kind: 'requested', now: true });
+    if (!st) return;
+    const v = barsRequestView(st, idle);
+    expect(v.second).toMatchObject({ label: '今すぐ作る', op: 'request' });
+    expect([v.action?.label, v.badge]).toEqual(['取り消す', '作成待ち']);
+    const tried = plain({ barsRequest: { requestedAt: 1, tried: { reason: 'busy', at: 2 } } });
+    expect(barsRequestState({ ...tried, chartNow: true })).toEqual({
+      kind: 'requested',
+      tried: 'busy',
+    });
+  });
+
+  it('知らない理由・崩れた形は理由なしの作成待ち', () => {
+    for (const tried of [{ reason: 'novel', at: 1 }, null, 'x', { reason: 3 }])
+      expect(parseBarsRequest({ requestedAt: 1, tried })).toEqual({ requestedAt: 1 });
   });
 });

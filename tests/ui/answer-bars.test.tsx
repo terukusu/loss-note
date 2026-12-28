@@ -304,7 +304,10 @@ describe('AC-1 表示の条件（D1〜D6）', () => {
     fake.hold();
     const p = bc.load('d1');
     const tree = view(c, bc);
-    expect(all(tree, (e) => cls(e).includes('bars__frame--skel'))).toHaveLength(1);
+    expect(all(tree, (e) => cls(e).includes('bars__frame--wait'))).toHaveLength(1);
+    // 枠は「足を押すと…」の行の分も含めた高さ（読み終わっても下の LC の欄が動かない。#431）
+    expect(all(tree, (e) => cls(e).includes('bars--pick'))).toHaveLength(1);
+    expect(all(tree, (e) => cls(e).includes('bars__pickrow'))).toEqual([]);
     expect(text(tree)).toContain('足のデータを読み込んでいます…');
     fake.release();
     await p;
@@ -345,7 +348,7 @@ describe('AC-2 見出し（D1）', () => {
     expect(text(expand(vn))).toContain('SAME · SAME');
   });
 
-  it('見出し「当時の足」と時間足の札・記号 · 出どころの添え。スクショの 2 枠の section とは別', async () => {
+  it('見出し「当時のチャート」と時間足の札・記号 · 出どころの添え。スクショの 2 枠の section とは別', async () => {
     const { c, bc } = await open(D1);
     const tree = view(c, bc);
     const title = byId(tree, BARS_TITLE_ID) as El;
@@ -739,17 +742,17 @@ describe('KEEP-2 記録する画面・すべての欄・総評は足を読まず
 });
 
 describe('デザインレビューの直し（押せることの 1 行・‹ ›・印の札・読み出し・高さ）', () => {
-  it('押す前は見える 1 行「崩れたと見る足を押すと、その足の安値が LC に入ります」（S は高値・足を持つ取引は安値か高値）', async () => {
+  it('押す前は見える 1 行「足を押すと、その安値を LC に入れます」（S は高値・足を持つ取引は安値か高値）', async () => {
     const { c, bc } = await open(D1);
     const status = byId(view(c, bc), BARS_STATUS_ID) as El;
     expect(cls(status)).toContain('field__hint');
     expect(cls(status)).not.toContain('sr-only');
     expect(status.props.role).toBe('status');
-    expect(text(status)).toBe('崩れたと見る足を押すと、その足の安値が LC に入ります');
+    expect(text(status)).toBe('足を押すと、その安値を LC に入れます');
     const s = await open(plainPending('s1', { side: 'S' }));
-    expect(text(byId(view(s.c, s.bc), BARS_STATUS_ID) as El)).toContain('その足の高値が');
+    expect(text(byId(view(s.c, s.bc), BARS_STATUS_ID) as El)).toContain('その高値を');
     const o = await open(optionPending('o1'));
-    expect(text(byId(view(o.c, o.bc), BARS_STATUS_ID) as El)).toContain('その足の安値か高値が');
+    expect(text(byId(view(o.c, o.bc), BARS_STATUS_ID) as El)).toContain('その安値か高値を');
     // 押す前は ‹ › を出さない
     expect(byId(view(c, bc), BARS_PREV_ID)).toBeUndefined();
   });

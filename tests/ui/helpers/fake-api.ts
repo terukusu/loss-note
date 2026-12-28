@@ -65,6 +65,8 @@ import {
   type AccountBody,
   type AccountRecord,
   accountIdOf,
+  type BarsSummary,
+  type BarsTryReason,
   DEFAULT_ACCOUNT_ID,
   DEFAULT_ACCOUNT_NAME,
   type InstrumentBody,
@@ -184,6 +186,10 @@ export interface FakeOptions {
   readonly aiUsage?: unknown;
   /** GET /api/trades/<id>/bars の本文（#386。鍵 = 取引の ID） */
   readonly bars?: Readonly<Record<string, unknown>>;
+  /** ［チャートを作る］ でその場で作った結果（#431。無い・null = 出どころの設定なし = 作成待ちだけ） */
+  readonly chartMake?: (
+    id: string,
+  ) => { readonly bars: BarsSummary } | { readonly reason: BarsTryReason } | null;
 }
 
 export interface FakeApi {
@@ -862,9 +868,18 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
           issues: [{ field: 'barsRequest', kind: 'noEntryTime' }],
         });
       clock += 1;
+      // その場で作る（#431。形は chart_make.py）: 要約を付けて印を外すか、作成待ちの印に試した理由を書く
+      const made = opts.chartMake?.(id);
+      if (made && 'bars' in made) {
+        trades[i] = { ...rest, bars: made.bars, updatedAt: Math.max(clock, t.updatedAt + 1) };
+        return json(200, trades[i]);
+      }
       trades[i] = {
         ...rest,
-        barsRequest: { requestedAt: clock },
+        barsRequest: {
+          requestedAt: clock,
+          ...(made ? { tried: { reason: made.reason, at: clock } } : {}),
+        },
         updatedAt: Math.max(clock, t.updatedAt + 1),
       };
       return json(200, trades[i]);

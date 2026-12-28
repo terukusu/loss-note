@@ -8,9 +8,17 @@
   --bars-h: 200px;
   /* 右の価格の目盛りの帯の幅（bars-chart.ts の AXIS_W と同じ値。図の中の読み出しを帯に掛けない） */
   --bars-axis: 52px;
+  /* 図の下の時刻の目盛りの帯（bars-chart.ts の TIME_BAND と同じ値。待ちの影と本物の足の図の高さをそろえる） */
+  --bars-time: 28px;
+  /* 図の下の「足を押すと…」の行（押して LC の画面だけ）の分の高さ */
+  --bars-foot: 0px;
   display: grid;
   gap: var(--sp-1);
   min-width: 0;
+}
+
+.bars--pick {
+  --bars-foot: calc(var(--sp-2) + var(--tap));
 }
 
 :root[data-form="wide"] .bars {
@@ -130,11 +138,6 @@
 .bars__card .bars__frame {
   border: 0;
   border-radius: 0;
-}
-
-.bars__frame--skel {
-  display: grid;
-  place-items: center;
 }
 
 .bars__loading {
@@ -404,8 +407,15 @@
    その差の半分だけ上へ寄せる（依頼が付いて当時の足に替わっても題が跳ねない。#417 のデザインレビュー 5） */
 .bars__reqhead {
   align-items: center;
+  /* 題・「i」・札「作成待ち」・［取り消す］ が幅 360px で 1 行に入る間隔 */
+  column-gap: var(--sp-1);
   min-height: var(--tap);
   margin-block-start: calc(var(--sp-2) - (var(--tap) - var(--fs-md) * var(--lh-body)) / 2);
+}
+
+/* 枠の中（カードの上の余白がある）: 当たりの高さの分を上下で打ち消し、見出しの行の高さを図のカードと同じにする */
+.bars--framed .bars__reqhead {
+  margin-block: calc((var(--fs-md) * var(--lh-body) - var(--tap)) / 2);
 }
 
 .bars__reqhead .bars__title {
@@ -436,17 +446,11 @@
   padding-block-end: var(--sp-2);
 }
 
-/* 依頼中の札（振り返り待ちと同じ破線の中立の札 = components.css の .badge--pending）。状態の行の頭に小さく、文と縦の中央をそろえる
-   （#417 のデザインレビュー 6） */
-.bars__reqstate {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+/* 依頼中の札（振り返り待ちと同じ破線の中立の札 = components.css の .badge--pending）。題の横に小さく（枠でも行だけの形でも同じ位置） */
+.badge.bars__reqbadge {
+  flex: none;
   gap: var(--sp-1);
-}
-
-.bars__reqbadge {
-  padding-block: 1px;
+  padding: 1px 6px;
   font-size: var(--fs-xs);
 }
 
@@ -487,5 +491,144 @@
 /* 付けられなかった理由の直す場所への道（#417 のデザインレビュー 2）: 状態の行の下の左端に tonal の小さいボタン 1 つ */
 .bars__reqfix {
   display: flex;
+  gap: var(--sp-2);
   padding-block-end: var(--sp-1);
+}
+
+/* 待ちの枠（#431）: 上に足の影・下に文。高さは図（と「足を押すと…」の行）と同じ = 替わっても下の欄を動かさない。作っている間の影は、
+   できたときに本物の足が描かれる所（図の高さ − 時刻の帯）にぴったり重ねる */
+.bars__frame--wait {
+  display: flex;
+  flex-direction: column;
+  block-size: calc(var(--bars-h) + var(--bars-foot));
+}
+
+.bars__frame--wait .wait__candles {
+  flex: none;
+  block-size: calc(var(--bars-h) - var(--bars-time));
+}
+
+/* 結果・順番待ちの文は 2 行とボタンになるので、影のほうを縮める */
+.bars__frame--said {
+  gap: var(--sp-2);
+}
+
+.bars__frame--said .wait__candles {
+  flex: 1 1 0;
+  block-size: auto;
+}
+
+.bars__waitbody {
+  display: grid;
+  flex: 1 0 auto;
+  align-content: center;
+  justify-items: center;
+  gap: var(--sp-1);
+  text-align: center;
+}
+
+.bars__frame--said .bars__waitbody {
+  flex: none;
+}
+
+.bars__waitbody .bars__reqline,
+.bars__waitbody .bars__reqerror {
+  padding-block-end: 0;
+}
+
+.bars__waitacts {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.bars__waitacts .bars__reqact,
+.bars__reqfix .bars__reqact {
+  margin-inline-start: 0;
+}
+
+/* 図の下の行は当たりの高さ（44px）の分だけ文の上下に空きがあるので、カードの下の余白を詰める（#431 の再レビュー D） */
+.bars--pick .bars__card:not(.bars__reqcard) {
+  padding-block-end: var(--sp-1);
+}
+
+.bars--pick .bars__frame--said {
+  padding-block-end: var(--sp-2);
+}
+
+/* 押した所（見出しの行の右端）の回る印。見出しの行の高さを変えない */
+.bars__head .wait__spin {
+  align-self: center;
+  margin-inline-start: auto;
+}
+
+.bars__title[tabindex="-1"]:focus {
+  outline: none;
+}
+
+/* できたチャートが左から右へ現れる（#431）: 作っている間と同じ所の影を、覆いごと右へ動かして拭う。中の影は逆へ同じだけ動かすので、
+   止まって見える = 左は本物・右は影で、何も無いコマが無い。transform と opacity だけ・480ms。動きを減らす設定では 0 */
+.bars__reveal {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  block-size: calc(var(--bars-h) - var(--bars-time));
+  overflow: hidden;
+  background: var(--s1);
+  pointer-events: none;
+  animation: bars-reveal calc(var(--dur-sheet) * 1.5) var(--ease-wipe) forwards;
+}
+
+.bars__reveal .wait__candles {
+  block-size: 100%;
+  animation: bars-reveal-in calc(var(--dur-sheet) * 1.5) var(--ease-wipe) forwards;
+}
+
+@keyframes bars-reveal {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes bars-reveal-in {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+/* 価格と時刻の目盛り・札・知らせ・出どころ・「足を押すと…」の行は、拭わずに薄く現れる */
+.bars--arriving .bars__over {
+  z-index: 3;
+}
+
+.bars--arriving .bars__over,
+.bars--arriving .bars__time,
+.bars--arriving .bars__mtag,
+.bars--arriving .bars__pickrow,
+.bars--arriving .bars__sub,
+.bars__arrived {
+  animation: bars-appear calc(var(--dur-sheet) * 1.5) var(--ease-wipe);
+}
+
+@keyframes bars-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* できた知らせ: 見出しの行の右端（回る印のあった所）。数秒で出どころに替わる（部品が外す） */
+.bars__arrived {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--sp-1);
+  margin-inline-start: auto;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.bars__arrived .icon {
+  inline-size: 16px;
+  block-size: 16px;
 }

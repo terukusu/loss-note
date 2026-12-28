@@ -438,8 +438,10 @@ function TradeAnswerScreen({
   const barsRequest = useBarsRequest(state.trade, {
     api,
     prefix: 'answer',
-    onSaved: (req, updatedAt) => controller.applyBarsRequest(req, updatedAt),
+    onSaved: (req, updatedAt, bars, now) => controller.applyBarsRequest(req, updatedAt, bars, now),
     ...(dayEntry === null ? {} : { onEnterTime: () => focusFixField(ENTRY_CLOCK_ID(dayEntry)) }),
+    // 取ったデータと合わなかったときの直す場所（取引の欄のシート。#431 の再レビュー A）
+    onFixRecord: () => onSheet({ kind: 'fields', step: 'main' }),
     // 時・分を入れて保存する前は「時刻を保存するとチャートを作れます」（#417 のデザインレビュー 1）
     entryTyped:
       state.dayFields !== undefined &&

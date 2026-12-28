@@ -8,6 +8,7 @@ import type { EmotionTagId } from '../../../core/emotion-tags';
 import type {
   AccountRecord,
   BarsRequest,
+  BarsSummary,
   InstrumentRecord,
   StoredTrade,
 } from '../../../core/record';
@@ -94,7 +95,12 @@ export interface DetailController {
    * 足の依頼を送れた（#404・C121）: 読んだ取引の最上位の barsRequest（null = 外した）と updatedAt だけを差し替える
    * （判定・チャートは変えない）
    */
-  applyBarsRequest(req: BarsRequest | null, updatedAt?: number): void;
+  applyBarsRequest(
+    req: BarsRequest | null,
+    updatedAt?: number,
+    bars?: BarsSummary | null,
+    chartNow?: boolean,
+  ): void;
   /** 両建てのまとまりを読み直す（読めなかったとき） */
   reloadGroup(): Promise<void>;
   /** 崩れたまとまりを解く（DELETE。解けたら取引を読み直す）。解けたら true */
@@ -278,15 +284,20 @@ export function createTradeDetailController(deps: {
       const { reflection: _old, ...rest } = state.trade;
       set({ ...state, trade: isEmptyReflection(r) ? rest : { ...rest, reflection: r } });
     },
-    applyBarsRequest(req, updatedAt) {
+    applyBarsRequest(req, updatedAt, bars, chartNow) {
       if (disposed || state.phase !== 'ready') return;
-      const { barsRequest: _old, ...rest } = state.trade;
+      const { barsRequest: _old, chartNow: _now, ...kept } = state.trade;
+      // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
+      const rest = bars ? { ...kept, bars } : kept;
       // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）
       const base =
         updatedAt === undefined
           ? rest
           : { ...rest, updatedAt: Math.max(rest.updatedAt, updatedAt) };
-      set({ ...state, trade: req ? { ...base, barsRequest: req } : base });
+      set({
+        ...state,
+        trade: req ? { ...base, barsRequest: req, ...(chartNow ? { chartNow } : {}) } : base,
+      });
     },
     async reloadGroup() {
       if (state.phase !== 'ready' || state.group?.phase !== 'failed') return;

@@ -248,7 +248,9 @@ describe('E3・E4 日付だけの取引', () => {
     await c.saveTimes();
     const tree = view(c, rc);
     expect(timesNote(tree)).toBe(TIMES_SAVED_TEXT.toRequest);
-    expect(timesNote(tree)).toBe('時刻を保存しました。上の「当時の足」からチャートを作れます');
+    expect(timesNote(tree)).toBe(
+      '時刻を保存しました。上の「当時のチャート」からチャートを作れます',
+    );
     expect(text(action(tree) as El)).toBe('チャートを作る');
   });
 
@@ -400,6 +402,11 @@ describe('置き場・E5', () => {
     expect(after.draft).toBe(before.draft);
     expect(after.preview).toBe(before.preview);
     expect(after.read).toBe(before.read);
+    // chartNow は渡した値だけ（前の値を残さない。#431 の再レビュー 13）
+    c.applyBarsRequest({ requestedAt: 8 }, undefined, null, true);
+    expect(c.getState().trade?.chartNow).toBe(true);
+    c.applyBarsRequest({ requestedAt: 9 });
+    expect('chartNow' in (c.getState().trade ?? {})).toBe(false);
     c.applyBarsRequest(null);
     expect('barsRequest' in (c.getState().trade ?? {})).toBe(false);
   });

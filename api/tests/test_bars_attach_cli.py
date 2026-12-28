@@ -189,8 +189,11 @@ def test_reuse_copies_previous_pages(tmp_path):
 
 
 def test_app_does_not_import_bars_attach():
+    """アプリが使ってよいのは I/O の無い規則の 4 つだけ（#431・ADR-0036）"""
     code = ("import sys\nfrom loss_note_api import app, routes, web, store, bars_write\n"
-            "assert not [m for m in sys.modules if m.startswith('loss_note_api.bars_attach')]\n")  # fmt: skip
+            "p = 'loss_note_api.bars_attach'\n"
+            "assert {m for m in sys.modules if m.startswith(p)} == "
+            "{p, *(p + '.' + x for x in ('symbols', 'timeframes', 'slicing', 'checks'))}\n")  # fmt: skip
     subprocess.run([sys.executable, "-c", code], check=True)
 
 

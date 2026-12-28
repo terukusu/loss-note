@@ -14,7 +14,8 @@
   ``failure_of`` の印に置き換える（依頼した時刻は保つ）。印の種類は ``kind_of``（理由なし ``open`` /
   理由あり ``failed``）
 - その場で試した結果（#431・C128）: ［チャートを作る］ で API が公開の相場データから作れなかったときは、
-  ``failure`` とは別の鍵 ``tried: {reason, at}``（理由は ``TRY_REASONS``）を足す。印の種類は ``open`` のまま =
+  ``failure`` とは別の鍵 ``tried: {reason, at}``（理由は ``TRY_REASONS``。``noBars`` は試した取り出し元の
+  名前 ``sources`` も）を足す。印の種類は ``open`` のまま =
   手元の道具の対象に残る。出し直すと消える
 """
 
@@ -65,11 +66,13 @@ def failure_of(req: dict, reason: str, now: int) -> dict:
     return {"requestedAt": req["requestedAt"], "failure": {"reason": reason, "at": now}}
 
 
-def tried_of(req: dict, reason: str, now: int) -> dict:
-    """その場で作れなかった理由を持つ印（種類は ``open`` のまま。依頼した時刻は前の値のまま）"""
+def tried_of(req: dict, reason: str, now: int, sources: tuple[str, ...] = ()) -> dict:
+    """その場で作れなかった理由を持つ印（種類は ``open`` のまま。依頼した時刻は前の値のまま）。``noBars`` だけは試した
+    取り出し元の名前 ``sources`` も残す（後で取り出し元が増えたら、もう一度その場で作れると分かる。#432）"""
     if reason not in TRY_REASONS:
         raise ValueError(reason)
-    return {"requestedAt": req["requestedAt"], "tried": {"reason": reason, "at": now}}
+    names = {"sources": list(sources)} if reason == "noBars" and sources else {}
+    return {"requestedAt": req["requestedAt"], "tried": {"reason": reason, "at": now, **names}}
 
 
 # その場で作れなかった理由が当てはまる事実（どれかを直したら、理由は古い）

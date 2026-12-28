@@ -124,13 +124,31 @@ variable "ai_daily_usd" {
 # ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036）。試す順のコンマ区切り。空 = 使わない
 # （作成待ちにするだけ）。取り出し元の利用規約が自分の居住地で使えるかは、使う人が確かめてから入れる
 variable "chart_sources" {
-  description = "公開の相場データの取り出し元（コンマ区切り・試す順。\"\" = 使わない / \"hyperliquid\"）"
+  description = "公開の相場データの取り出し元（コンマ区切り・試す順。\"\" = 使わない / \"hyperliquid\" / \"dukascopy\" / 2 つをつなげたもの）"
   type        = string
   default     = ""
 
   validation {
-    condition     = contains(["", "hyperliquid"], var.chart_sources)
-    error_message = "chart_sources は空か hyperliquid。"
+    condition     = contains(["", "hyperliquid", "dukascopy", "hyperliquid,dukascopy", "dukascopy,hyperliquid"], var.chart_sources)
+    error_message = "chart_sources は空か、hyperliquid と dukascopy をコンマでつなげたもの（空白なし）。"
+  }
+}
+
+# Dukascopy の公式の S3（Requester Pays）を読む AWS のロール（#432・ADR-0037）。秘密ではないが AWS のアカウント ID を含むので、
+# リポジトリに置かず GitHub の secret から受け、plan に出さない（sensitive）。作り方は infra/README.md「Dukascopy の足」
+variable "dukascopy_role_arn" {
+  description = "Dukascopy の S3 を読む AWS のロールの ARN（chart_sources に dukascopy があるときは必須）"
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^(arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,256})?$", var.dukascopy_role_arn))
+    error_message = "dukascopy_role_arn は AWS のロールの ARN か空。"
+  }
+  validation {
+    condition     = !(strcontains(var.chart_sources, "dukascopy") && var.dukascopy_role_arn == "")
+    error_message = "chart_sources に dukascopy があるときは dukascopy_role_arn が必須。"
   }
 }
 

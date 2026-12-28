@@ -29,7 +29,7 @@ import {
   BARS_LOADING,
   BARS_NEXT_LABEL,
   BARS_PREV_LABEL,
-  BARS_SOURCE_INFO,
+  BARS_SOURCE_LABEL,
   BARS_SURFACE_LABEL,
   BARS_TITLE,
   BARS_UI_START,
@@ -158,6 +158,7 @@ export function BarsChartView(p: BarsChartViewProps) {
   const viewOnly = p.mode === 'view';
   const [tf, ...meta] = v.sub;
   const chart = v.kind === 'chart' ? v : null;
+  const sourceBody = chart ? barsSourceBody(chart.data) : null;
   const sel = p.ui.selected;
   // 図の中の左上の読み出し: マウスで指した足（優先）。見るだけでは、押した・← → で選んだ足も（指・キーで読む道。#387）。
   // 見出しの行には置かない = 指す・押す前後で見出しの行の高さと出どころが変わらない（#415）
@@ -192,10 +193,10 @@ export function BarsChartView(p: BarsChartViewProps) {
           </h2>
           {tf ? <span class="bars__tf">{tf}</span> : null}
           {/* 公開の相場データ（別の市場の値）で描いたチャートだけ、値の出どころを「i」で（#431） */}
-          {chart?.data.source === BARS_SOURCE_INFO.source ? (
+          {sourceBody ? (
             <InfoTip
-              label={BARS_SOURCE_INFO.label}
-              body={barsSourceBody(chart.data.symbol)}
+              label={BARS_SOURCE_LABEL}
+              body={sourceBody}
               id={`info-${ids.section}-source`}
             />
           ) : null}

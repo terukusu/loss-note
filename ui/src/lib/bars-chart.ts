@@ -63,15 +63,22 @@ export const BARS_ARRIVED = 'チャートができました';
 export const BARS_ARRIVED_SHORT = 'できました';
 /** 知らせを出しておく時間（ミリ秒） */
 export const BARS_ARRIVED_MS = 2_600;
-/** 公開の相場データで描いたチャートの値の出どころの「i」（#431・C128。証券会社の値と別の市場の値） */
-export const BARS_SOURCE_INFO = {
-  source: 'Hyperliquid',
-  label: 'このチャートの値',
-  body: '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。証券会社の値とは少し違うことがあります。損益と判定には使いません。',
-} as const;
-/** 「i」の文に、記号も（見出しの行には出さない = 幅 360px で 1 行に収め、できた前後で高さを変えない） */
-export const barsSourceBody = (symbol: string) =>
-  `${BARS_SOURCE_INFO.body}データの記号は ${symbol} です。`;
+/** 公開の相場データで描いたチャートの値の出どころの「i」の題（#431・C128。証券会社の値と別の値） */
+export const BARS_SOURCE_LABEL = 'このチャートの値';
+const SOURCE_BODY: ReadonlyMap<string, string> = new Map([
+  ['Hyperliquid', '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。'],
+  ['Dukascopy', 'スイスの銀行 Dukascopy が公開している値（売値）で描いています。'],
+]);
+/** 値の意味が名前から分からない記号の 1 文（#432。VIX は指数そのものではない） */
+const SYMBOL_NOTE: ReadonlyMap<string, string> = new Map([
+  ['VOLIDXUSD', 'VIX 指数そのものではなく、期近の VIX 先物に近い値です。'],
+]);
+/** 「i」の文（公開の相場データでなければ null）。記号もここで言う（見出しの行には出さない = 幅 360px で 1 行に収め、できた前後で高さを変えない） */
+export function barsSourceBody(data: Pick<BarsData, 'symbol' | 'source'>): string | null {
+  const body = SOURCE_BODY.get(data.source ?? '');
+  if (body === undefined) return null;
+  return `${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は ${data.symbol} です。`;
+}
 
 /** 押す面の読み上げの名前 */
 export const BARS_SURFACE_LABEL =
@@ -943,7 +950,7 @@ export function barsSubLine(
   timeframe: Timeframe,
   data?: Pick<BarsData, 'symbol' | 'source'>,
 ): readonly string[] {
-  const symbol = data?.source === BARS_SOURCE_INFO.source ? '' : (data?.symbol ?? '');
+  const symbol = data && barsSourceBody(data) === null ? data.symbol : '';
   return [TIMEFRAME_NAME[timeframe], symbol, data?.source ?? ''].filter((x) => x !== '');
 }
 

@@ -71,6 +71,8 @@ env:
   TF_VAR_ai_daily_usd: ${{ vars.AI_DAILY_USD }}
   # ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036。未設定は空 = 使わない）
   TF_VAR_chart_sources: ${{ vars.CHART_SOURCES }}
+  # Dukascopy の S3 を読む AWS のロール（#432・ADR-0037。アカウント ID を含むので secret。dukascopy を選んだときだけ必須）
+  TF_VAR_dukascopy_role_arn: ${{ secrets.DUKASCOPY_ROLE_ARN }}
   # 画面のビルドに渡す Firebase の Web の設定（公開の JS に入る値。秘密ではない）。プロジェクト ID は GCP_PROJECT_ID を兼ねる
   VITE_FIREBASE_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}

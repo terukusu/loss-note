@@ -1,0 +1,773 @@
+"""Dukascopy の 1 分足から当時の足を作る（Issue #432・設計書 C129・ADR-0037）。
+
+通信はしない: S3 の応答は架空の値の 1 分足を同じ形（raw LZMA）に固めて返す。値・時刻・取引はすべて架空。
+"""
+
+import http.client
+import lzma
+import random
+import socket
+import struct
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from conftest import ApiClient
+from helpers.emulator import PROJECT
+from helpers.memory_store import MemoryStore
+from helpers.records import t1
+
+from loss_note_api import (
+    aws_web_identity,
+    bars,
+    bars_request,
+    chart_budget,
+    chart_make,
+    chart_source,
+    chart_symbols,
+    date_only,
+)
+from loss_note_api import chart_dukascopy as d
+from loss_note_api.app import create_app
+from loss_note_api.aws_web_identity import Credentials, CredentialsUnavailable
+from loss_note_api.bars_attach.plan import targets
+from loss_note_api.chart_dukascopy import DAY_MS, FEEDS, DukascopySource, File, minutes_of, plan_files
+from loss_note_api.chart_source import HyperliquidSource, SourceTooWide, SourceUnavailable
+from loss_note_api.runtime import AUTH_EMULATOR, FIRESTORE_EMULATOR
+from loss_note_api.store import StoreUnavailable
+
+A = "dukascopyUserA"
+MIN, HOUR = 60_000, 3_600_000
+
+
+def utc(y, mo, dd, h=0, mi=0) -> int:
+    return int(datetime(y, mo, dd, h, mi, tzinfo=UTC).timestamp() * 1000)
+
+
+# 2027-01-29 は金曜
+NOW = utc(2027, 1, 29, 3, 0)
+
+
+def pack(raw: bytes) -> bytes:
+    return lzma.compress(raw, format=lzma.FORMAT_ALONE)
+
+
+def is_open(t: int) -> bool:
+    """架空の市場: 土曜と、日曜の 23:00 UTC より前は閉まっている"""
+    x = datetime.fromtimestamp(t / 1000, UTC)
+    return x.weekday() != 5 and (x.weekday() != 6 or x.hour >= 23)
+
+
+def day_file(first: int, price: int, half: int = 20, **row) -> bytes:
+    rows = []
+    for i in range(1440):
+        v = 0.5 if is_open(first + i * MIN) else 0.0
+        rows.append(struct.pack(">5If", i * 60, price, price, price - half, price + half, v))
+    for i, r in row.get("over", {}).items():
+        rows[i] = struct.pack(">5If", *r)
+    return pack(b"".join(rows))
+
+
+def month_file(first: int, days: int, price: int, half: int = 20) -> bytes:
+    ask = struct.pack(">4If", 9, 9, 9, 9, 1.0)  # Ask の側は使わない
+    return pack(b"".join(
+        ask + struct.pack(">4If", price, price, price - half, price + half, 0.5 if is_open(first + i * MIN) else 0.0)
+        for i in range(days * 1440)))  # fmt: skip
+
+
+class Res:
+    def __init__(self, status=200, body=b"", headers=None):
+        self.status, self._body = status, body
+        self._headers = {"Content-Length": str(len(body))} if headers is None else headers
+
+    def getheader(self, name):
+        return self._headers.get(name)
+
+    def read1(self, n):
+        out, self._body = self._body[:n], self._body[n:]
+        return out
+
+
+class S3:
+    """公式の S3 の代わり。price は割る前の整数"""
+
+    def __init__(self, price: int):
+        self.price, self.paths, self.headers = price, [], []
+        self.missing: set[str] = set()
+        self.reply = None
+        self.cache: dict = {}
+        self.lock = threading.Lock()
+        self.closed = 0
+
+    def connect(self, host, timeout):
+        assert host == d.HOST and 0 < timeout <= d.TIMEOUT_SECONDS
+        return Conn(self)
+
+    def answer(self, path):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        if self.reply is not None:
+            return self.reply()
+        if path in self.missing:
+            return Res(404, b"<Error/>")
+        with self.lock:
+            if path not in self.cache:
+                p = path.strip("/").split("/")
+                y, mo = int(p[1]), int(p[2][:2]) + 1
+                if len(p) == 3:
+                    following = date(y + mo // 12, mo % 12 + 1, 1)
+                    self.cache[path] = month_file(utc(y, mo, 1), (following - date(y, mo, 1)).days, self.price)
+                else:
+                    self.cache[path] = day_file(utc(y, mo, int(p[3])), self.price)
+            return Res(200, self.cache[path])
+
+
+class Conn:
+    def __init__(self, s3):
+        self.s3 = s3
+
+    def request(self, method, path, headers):
+        assert method == "GET"
+        with self.s3.lock:
+            self.s3.paths.append(path)
+            self.s3.headers.append(headers)
+        self.path = path
+
+    def getresponse(self):
+        return self.s3.answer(self.path)
+
+    def close(self):
+        self.s3.closed += 1
+
+
+class Creds:
+    def __init__(self):
+        self.forgotten, self.fail = 0, None
+
+    def get(self):
+        if self.fail:
+            raise CredentialsUnavailable(self.fail)
+        return Credentials("EXAMPLEKEY", "EXAMPLESECRET", "EXAMPLETOKEN", 0)
+
+    def forget(self):
+        self.forgotten += 1
+
+
+class Hyper:
+    """直近だけの取り出し元（要求は数えるだけ・足は出さない）"""
+
+    name = "Hyperliquid"
+    available_bars = 4_990
+    symbol_for = staticmethod(HyperliquidSource().symbol_for)
+
+    def __init__(self):
+        self.calls = []
+
+    def session(self):
+        return self
+
+    def available_until(self, now):
+        return now
+
+    def fetch(self, coin, timeframe, start, end, deadline):
+        self.calls.append(timeframe)
+        step = bars.TIMEFRAME_MS[timeframe]
+        return [{"time": t, "open": 150.0, "high": 150.1, "low": 149.9, "close": 150.0, "volume": 1.0}
+                for t in range(start, end + 1, step)]  # fmt: skip
+
+
+@pytest.fixture
+def env(monkeypatch):
+    monkeypatch.setenv(AUTH_EMULATOR, "127.0.0.1:9099")
+    monkeypatch.setenv(FIRESTORE_EMULATOR, "127.0.0.1:8080")
+    return {AUTH_EMULATOR: "127.0.0.1:9099", FIRESTORE_EMULATOR: "127.0.0.1:8080", "GOOGLE_CLOUD_PROJECT": PROJECT}
+
+
+class Client(ApiClient):
+    """トークンの期限を架空の今より後にする"""
+
+    @staticmethod
+    def headers(uid, **kw):
+        return ApiClient.headers(uid, exp_offset=10**9, **kw)
+
+
+class World:
+    def __init__(self, env, price):
+        self.now = NOW
+        self.store, self.s3, self.creds, self.hyper = MemoryStore(), S3(price), Creds(), Hyper()
+
+        def clock():
+            self.now += 1
+            return self.now
+
+        self.duka = DukascopySource(self.creds, chart_budget.reserve_fn(self.store, clock),
+                                    connect=self.s3.connect, clock=lambda: self.now / 1000)  # fmt: skip
+        self.api = Client(create_app(env, store=self.store, clock=clock, chart_sources=(self.hyper, self.duka)),
+                          self.store, "memory")  # fmt: skip
+
+    def press(self, name, entry, hold, price, *, side="L", currency="USD", form="spotCfd", **over) -> dict:
+        iid = self.api.instrument(A, name, priceCurrency=currency, productForm=form)["id"]
+        lc = price * (0.99 if side == "L" else 1.01)
+        body = t1(iid, side=side, lc=lc, entries=[{"price": price, "quantity": 1, "time": entry}],
+                  **{"exit": {"time": entry + hold, "price": price, "reason": "lc"}, **over})  # fmt: skip
+        res = self.api.post("/api/trades", A, body)
+        assert res.status_code == 201, res.get_json()
+        self.tid = res.get_json()["id"]
+        res = self.api.put(f"/api/trades/{self.tid}/bars-request", A)
+        assert res.status_code == 200, res.get_json()
+        return res.get_json()
+
+    def bars(self) -> dict:
+        return self.api.get(f"/api/trades/{self.tid}/bars", A).get_json()
+
+
+def reason(res: dict) -> str:
+    assert "bars" not in res
+    return res["barsRequest"]["tried"]["reason"]
+
+
+@pytest.fixture
+def dow(env):
+    return World(env, 40_000_000)
+
+
+# ── 足が付く（AC-1）──
+
+
+def test_dow_five_minutes(dow):
+    entry = utc(2027, 1, 14, 14, 2)  # 木曜
+    res = dow.press("NYダウ", entry, 2 * HOUR, 40_000.0)
+    assert res["bars"]["timeframe"] == "5m" and "barsRequest" not in res
+    got = dow.bars()
+    assert (got["symbol"], got["source"]) == ("USA30IDXUSD", "Dukascopy")
+    i = max(k for k, r in enumerate(got["bars"]) if r["time"] <= entry)
+    assert i == 200 and len(got["bars"]) == 200 + 1 + 24 + 50
+    assert got["bars"][i] == {"time": utc(2027, 1, 14, 14, 0), "open": 40_000.0, "high": 40_000.02,
+                              "low": 39_999.98, "close": 40_000.0, "volume": 2.5}  # fmt: skip
+    # 14:00 の 201 本前（前日の 21:15）から、18:20 まで
+    assert sorted(dow.s3.paths) == ["/USA30IDXUSD/2027/00/13/BID_candles_min_1.bi5",
+                                    "/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"]  # fmt: skip
+    assert dow.hyper.calls == [] and dow.s3.closed > 0
+    assert dow.store.chart_spend == {"2027-01-29": {"files": 2, "bytes": 2 * d.DAY_BYTES}}
+
+
+def test_vix_four_hours(env):
+    w = World(env, 2_000)
+    res = w.press("VIX", utc(2027, 1, 5, 9), 6 * 24 * HOUR, 20.0, side="S")
+    assert res["bars"]["timeframe"] == "4h"
+    assert w.bars()["symbol"] == "VOLIDXUSD"
+    # 12 月は月のファイル 1 個、1 月は日のファイル
+    assert "/VOLIDXUSD/2026/11_candles_min_1.bi5" in w.s3.paths
+    assert all(p.startswith("/VOLIDXUSD/2027/00/") for p in w.s3.paths if "candles_min_1.bi5" in p and "2027" in p)
+
+
+def test_old_trade_keeps_its_timeframe(env):
+    """R2: 直近だけの取り出し元の 1 時間足で妥協しない"""
+    w = World(env, 150_000)
+    res = w.press("ドル円", utc(2026, 10, 28, 5), 2 * HOUR, 150.0, currency="JPY")
+    assert res["bars"]["timeframe"] == "5m" and w.bars()["source"] == "Dukascopy"
+    assert w.hyper.calls == []
+
+
+def test_recent_trade_uses_the_first_source(env):
+    w = World(env, 150_000)
+    w.press("ドル円", utc(2027, 1, 26, 5), 2 * HOUR, 150.0, currency="JPY")
+    assert w.bars()["source"] == "Hyperliquid"
+    assert w.s3.paths == []
+
+
+def test_monday_reaches_back_to_friday(dow):
+    res = dow.press("米国30", utc(2027, 1, 18, 0, 30), HOUR, 40_000.0)
+    assert res["bars"]["timeframe"] == "5m"
+    assert "/USA30IDXUSD/2027/00/15/BID_candles_min_1.bi5" in dow.s3.paths
+    times = [r["time"] for r in dow.bars()["bars"]]
+    assert not any(utc(2027, 1, 16) <= t < utc(2027, 1, 17, 23) for t in times)  # 閉まっている間の足は無い
+
+
+def test_date_only_exit_waits_for_the_whole_day(dow):
+    """B1: 決済の日（日本時間）の終わりまで配られていなければ付けない。配られた後は決済の日まで入る"""
+    end = date_only.day_end_ms("2027-01-28")  # 14:59:59.999Z
+    entry = utc(2027, 1, 26, 14)
+    dow.now = utc(2027, 1, 28, 20)  # 配られているのは 27 日まで
+    exit_ = {"time": end, "price": 40_000.0, "reason": "lc", "dateOnly": True}
+    assert reason(dow.press("ダウ", entry, HOUR, 40_000.0, exit=exit_)) == "forming"
+    assert dow.s3.paths == []
+    dow.now = NOW
+    res = dow.api.put(f"/api/trades/{dow.tid}/bars-request", A).get_json()
+    assert dow.bars()["bars"][-1]["time"] + bars.TIMEFRAME_MS[res["bars"]["timeframe"]] > end
+
+
+# ── 一時の失敗で長い足に妥協しない（B2）──
+
+OLD = utc(2026, 10, 28, 5)  # 直近だけの取り出し元には 5 分足が無い
+
+
+@pytest.mark.parametrize("reply,cred,spend,want", [
+    (None, "sts", None, "unavailable"), (None, "identityToken", None, "unavailable"),
+    (lambda: Res(403), None, None, "unavailable"), (lambda: Res(503), None, None, "unavailable"),
+    (TimeoutError(), None, None, "unavailable"), (lambda: Res(200, b"x"), None, None, "unavailable"),
+    (None, None, {"files": d.DAILY_FILES, "bytes": 0}, "noBars"),
+])  # fmt: skip
+def test_temporary_failure_never_settles_for_longer_bars(env, reply, cred, spend, want):
+    w = World(env, 150_000)
+    w.s3.reply, w.creds.fail = reply, cred
+    if spend:
+        w.store.chart_spend["2027-01-29"] = spend
+    assert reason(w.press("ドル円", OLD, 2 * HOUR, 150.0, currency="JPY")) == want
+    assert w.hyper.calls == []
+    w.s3.reply = w.creds.fail = None  # 直った後は合う時間足で付く
+    w.store.chart_spend.clear()
+    assert w.api.put(f"/api/trades/{w.tid}/bars-request", A).get_json()["bars"]["timeframe"] == "5m"
+
+
+@pytest.mark.parametrize("why", ["busy", "missing", "timeout"])
+def test_temporary_busy_and_missing_are_unavailable(env, monkeypatch, why):
+    def fail(*_a):
+        raise SourceUnavailable(why)
+
+    w = World(env, 150_000)
+    monkeypatch.setattr(DukascopySource, "fetch", fail)
+    assert reason(w.press("ドル円", OLD, 2 * HOUR, 150.0, currency="JPY")) == "unavailable"
+    assert w.hyper.calls == []
+
+
+@pytest.mark.parametrize("name,reply,price", [
+    ("ドル円", lambda: Res(404), 150_000),  # 足が無い（noBars）
+    ("ドル円", None, 160_000),  # 価格が合わない
+    ("ビットコイン", None, 150_000),  # 記号が無い
+])  # fmt: skip
+def test_permanent_failure_goes_on_to_the_next_source(env, name, reply, price):
+    w = World(env, price)
+    w.s3.reply = reply
+    currency = "USD" if name == "ビットコイン" else "JPY"
+    res = w.press(name, OLD, 2 * HOUR, 150.0, currency=currency)
+    assert res["bars"]["timeframe"] == "1h" and w.bars()["source"] == "Hyperliquid"
+
+
+def test_temporary_failure_of_the_first_source_may_use_the_same_timeframe(env):
+    w = World(env, 150_000)
+
+    def down(*_a):
+        raise SourceUnavailable("unreachable")
+
+    w.hyper.fetch = down
+    res = w.press("ドル円", utc(2027, 1, 26, 5), 2 * HOUR, 150.0, currency="JPY")
+    assert res["bars"]["timeframe"] == "5m" and w.bars()["source"] == "Dukascopy"
+
+
+def test_every_reason_is_either_temporary_or_permanent():
+    later = set(chart_make.TEMPORARY.values()) - {"noBars"}  # noBars は 1 日の上限だけが一時
+    permanent = {"noSymbol", "noBars", "noBarAtTime", "priceMismatch", "currencyMismatch"}
+    assert later == {"unavailable", "forming"}
+    assert later | permanent | {"busy"} == set(bars_request.TRY_REASONS)  # busy は取り出し元に行く前の連打の歯止め
+    assert set(chart_make.TEMPORARY) == {"unavailable", "budget", "forming"}
+
+
+# ── 試した後に取り出し元が増えた（N1）──
+
+
+@pytest.mark.parametrize("tried,sources,can", [
+    ({"reason": "noSymbol"}, "HD", True), ({"reason": "noSymbol"}, "H", False),
+    ({"reason": "noBars"}, "HD", True), ({"reason": "noBars", "sources": ["Hyperliquid"]}, "HD", True),
+    ({"reason": "noBars", "sources": ["Hyperliquid", "Dukascopy"]}, "HD", False),
+    ({"reason": "priceMismatch"}, "HD", False), ({"reason": "unavailable"}, "HD", False),
+])  # fmt: skip
+def test_chart_now_after_a_source_is_added(dow, tried, sources, can):
+    dow.press("ダウ", utc(2027, 1, 29), HOUR, 40_000.0)  # forming
+    doc = dow.store.get_trade(A, dow.tid)
+    doc = {**doc, "barsRequest": {"requestedAt": 1, "tried": {**tried, "at": 2}}}
+    chosen = tuple({"H": dow.hyper, "D": dow.duka}[c] for c in sources)
+    assert chart_make.can_make_now(chosen, dow.store, A, doc) is can
+
+
+def test_no_bars_remembers_the_sources(env):
+    w = World(env, 150_000)
+    w.hyper.fetch = lambda *_a: []
+    w.s3.reply = lambda: Res(404)
+    w.press("ドル円", OLD, HOUR, 150.0, currency="JPY")
+    tried = w.api.get(f"/api/trades/{w.tid}", A).get_json()
+    assert set(tried["barsRequest"]["tried"]["sources"]) == {"Hyperliquid", "Dukascopy"}
+    assert "chartNow" not in tried
+
+
+def test_one_press_shares_the_file_limit(dow):
+    """N6: 1 回押す間の取り直しも合わせて 48 ファイル・16 MiB"""
+    one = dow.duka.session()
+    span = (utc(2027, 1, 4), utc(2027, 1, 27))
+    began = time.monotonic()
+    one.fetch("USA30IDXUSD", "5m", *span, began + 30)
+    sent = len(dow.s3.paths)
+    assert d.MAX_FILES / 2 < sent <= d.MAX_FILES
+    with pytest.raises(SourceTooWide):
+        one.fetch("USA30IDXUSD", "15m", *span, began + 30)
+    assert len(dow.s3.paths) == sent
+    assert dow.duka.session().fetch("USA30IDXUSD", "15m", *span, began + 30)  # 次に押すと 0 から
+
+
+@pytest.mark.parametrize("status", [400, 403])
+def test_rejected_credentials_are_dropped(dow, status):
+    dow.s3.reply = lambda: Res(status)
+    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) == "unavailable"
+    assert dow.creds.forgotten > 0
+
+
+# ── 要求しない（AC-2）──
+
+
+@pytest.mark.parametrize("name,entry,form,want", [
+    ("NYダウ", utc(2027, 1, 29, 0, 0), "spotCfd", "forming"),  # 今日の決済
+    ("TOPIX", utc(2027, 1, 14, 14), "spotCfd", "noSymbol"),
+    ("NYダウ先物", utc(2027, 1, 14, 14), "spotCfd", "noSymbol"),
+    ("NYダウ", utc(2027, 1, 14, 14), "future", "noSymbol"),
+])  # fmt: skip
+def test_sends_nothing(dow, name, entry, form, want):
+    assert reason(dow.press(name, entry, HOUR, 40_000.0, form=form)) == want
+    assert dow.s3.paths == [] and dow.store.chart_spend == {}
+
+
+def test_yesterday_is_not_ready_until_one_o_clock(dow):
+    entry = utc(2027, 1, 28, 14)
+    dow.now = utc(2027, 1, 29, 0, 59)
+    assert reason(dow.press("ダウ", entry, HOUR, 40_000.0)) == "forming"
+    dow.now = utc(2027, 1, 29, 1, 0)
+    res = dow.api.put(f"/api/trades/{dow.tid}/bars-request", A).get_json()
+    assert res["bars"]["timeframe"] == "5m"
+
+
+def test_daily_budget(dow):
+    entry = utc(2027, 1, 14, 14)
+    size = 2 * d.DAY_BYTES
+    dow.store.chart_spend["2027-01-29"] = {"files": d.DAILY_FILES - 2, "bytes": d.DAILY_BYTES - size}
+    assert "bars" in dow.press("ダウ", entry, HOUR, 40_000.0)  # ちょうどは送る
+    sent = len(dow.s3.paths)
+    assert reason(dow.press("US30", entry, HOUR, 40_000.0)) == "noBars"
+    assert len(dow.s3.paths) == sent
+    dow.now += DAY_MS  # 次の日は 0 から
+    assert "bars" in dow.api.put(f"/api/trades/{dow.tid}/bars-request", A).get_json()
+
+
+@pytest.mark.parametrize("over", [{"files": d.DAILY_FILES - 1, "bytes": 0},
+                                  {"files": 0, "bytes": d.DAILY_BYTES - d.DAY_BYTES}])  # fmt: skip
+def test_budget_one_over(dow, over):
+    dow.store.chart_spend["2027-01-29"] = over
+    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) == "noBars"
+    assert dow.s3.paths == [] and dow.store.chart_spend["2027-01-29"] == over
+
+
+def test_budget_store_down_sends_nothing(dow):
+    dow.store.fail_limits = True
+    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) == "unavailable"
+    assert dow.s3.paths == []
+
+
+def test_budget_is_shared_between_instances(api, clock):
+    """2 つのインスタンス（同じ保存先）から同時に来ても上限を超えない（記憶とエミュレーターの両方）"""
+    day = f"2027-02-{random.randrange(10, 28)}"
+    with ThreadPoolExecutor(6) as pool:
+        def one(_):
+            try:
+                return api.store.reserve_chart_source(day, 10, 100, 35, 10_000)
+            except StoreUnavailable:
+                return False
+
+        got = list(pool.map(one, range(6)))
+    assert 1 <= sum(got) <= 3
+    while api.store.reserve_chart_source(day, 10, 100, 35, 10_000):
+        pass
+    assert api.store.reserve_chart_source(day, 5, 100, 35, 10_000)
+    assert not api.store.reserve_chart_source(day, 1, 0, 35, 10_000)
+
+
+# ── 失敗（AC-4・AC-6）──
+
+BAD_ROW = {600: (600 * 60, 40_000_000, 40_000_000, 40_000_001, 40_000_020, 0.5)}  # 安値 > 始値
+BAD_TIME = {600: (601 * 60, 40_000_000, 40_000_000, 39_999_980, 40_000_020, 0.5)}
+NAN = {600: (600 * 60, 40_000_000, 40_000_000, 39_999_980, 40_000_020, float("nan"))}
+T = utc(2027, 1, 14)
+
+
+@pytest.mark.parametrize("reply,why", [
+    (lambda: Res(403, b"<Error>EXAMPLEKEY</Error>"), "denied"),
+    (lambda: Res(301), "status"), (lambda: Res(503), "status"), (lambda: Res(204), "status"),
+    (TimeoutError("EXAMPLEKEY"), "unreachable"),
+    (lambda: Res(200, b"", {"Content-Length": str(d.DAY_BYTES + 1)}), "tooLarge"),
+    (lambda: Res(200, b"x" * (d.DAY_BYTES + 1), {}), "tooLarge"),
+    (lambda: Res(200, b""), "shape"),
+    (lambda: Res(200, b"not lzma"), "shape"),
+    (lambda: Res(200, day_file(T, 40_000_000)[:-40]), "shape"),
+    (lambda: Res(200, pack(b"\0" * 24 * 1439)), "shape"),
+    (lambda: Res(200, pack(b"\0" * 24 * 1441)), "shape"),
+    (lambda: Res(200, day_file(T, 40_000_000, over=BAD_ROW)), "shape"),
+    (lambda: Res(200, day_file(T, 40_000_000, over=BAD_TIME)), "shape"),
+    (lambda: Res(200, day_file(T, 40_000_000, over=NAN)), "shape"),
+])  # fmt: skip
+def test_failures_leave_the_request(dow, capsys, reply, why):
+    dow.s3.reply = reply
+    res = dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)
+    assert reason(res) == "unavailable"
+    assert len(dow.s3.paths) <= 2  # 再試行なし
+    assert (dow.creds.forgotten > 0) is (why == "denied")
+    doc = dow.store.get_trade(A, dow.tid)
+    assert bars_request.kind_of(doc) == "open"
+    assert [t for t, _ in targets(dow.store.list_trades(A)).items] == [dow.tid]  # 手元の道具の対象に残る
+    err = capsys.readouterr().err
+    assert f'"source":"Dukascopy","reason":"{why}"' in err
+    assert "EXAMPLE" not in err and "AWS4" not in err and "EXAMPLE" not in str(res)
+
+
+@pytest.mark.parametrize("why", ["identityToken", "sts", "stsShape"])
+def test_no_credentials(dow, capsys, why):
+    dow.creds.fail = why
+    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) == "unavailable"
+    assert dow.s3.paths == [] and dow.store.chart_spend == {}
+    assert f'"reason":"{why}"' in capsys.readouterr().err
+
+
+def test_missing_weekday_is_not_a_hole(dow):
+    dow.s3.missing = {"/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"}
+    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) == "unavailable"
+
+
+def test_missing_weekend_is_closed(dow):
+    dow.s3.missing = {f"/USA30IDXUSD/2027/00/{x}/BID_candles_min_1.bi5" for x in (16, 17)}
+    assert "bars" in dow.press("ダウ", utc(2027, 1, 18, 14), HOUR, 40_000.0)
+
+
+def test_before_the_first_file_there_are_no_bars(dow):
+    dow.s3.reply = lambda: Res(404)
+    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) == "noBars"
+
+
+@pytest.mark.parametrize("price,ok", [(39_801.0, True), (39_799.0, False)])
+def test_price_check(dow, price, ok):
+    res = dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, price)
+    assert ("bars" in res) is ok
+    assert ok or reason(res) == "priceMismatch"
+
+
+def test_only_symbol_and_date_go_out(dow):
+    dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)
+    for h in dow.s3.headers:
+        assert set(h) == {"x-amz-content-sha256", "x-amz-date", "x-amz-request-payer", "x-amz-security-token",
+                          "Authorization"}  # fmt: skip
+        assert h["x-amz-request-payer"] == "requester"
+        assert dow.tid not in str(h) and A not in str(h)
+
+
+def test_slow_server_stops_at_the_deadline():
+    server = socket.create_server(("127.0.0.1", 0))
+    server.settimeout(5)
+    held = []
+
+    def serve():
+        try:
+            while True:
+                held.append(server.accept()[0])
+        except OSError:
+            pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    port = server.getsockname()[1]
+    src = DukascopySource(Creds(), lambda *_: True, clock=lambda: NOW / 1000,
+                          connect=lambda _h, t: http.client.HTTPConnection("127.0.0.1", port, timeout=t))  # fmt: skip
+    began = time.monotonic()
+    with pytest.raises(SourceUnavailable):
+        src.fetch("USA30IDXUSD", "5m", utc(2027, 1, 13, 20), utc(2027, 1, 14, 20), began + 0.4)
+    assert time.monotonic() - began < 2
+    server.close()
+    for s in held:
+        s.close()
+
+
+def test_slow_body_does_not_leave_the_threads():
+    """N3: 少しずつ届く本文でも、締め切りの後に受け取りのスレッドが残らない"""
+    server = socket.create_server(("127.0.0.1", 0))
+    over = threading.Event()
+
+    def drip(s):
+        try:
+            s.recv(65536)
+            s.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 60000\r\n\r\n")
+            while not over.wait(0.05):
+                s.sendall(b"x")
+        except OSError:
+            pass
+        finally:
+            s.close()
+
+    def serve():
+        try:
+            while True:
+                threading.Thread(target=drip, args=(server.accept()[0],), daemon=True).start()
+        except OSError:
+            pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    port = server.getsockname()[1]
+    src = DukascopySource(Creds(), lambda *_: True, clock=lambda: NOW / 1000,
+                          connect=lambda _h, t: http.client.HTTPConnection("127.0.0.1", port, timeout=t))  # fmt: skip
+    with pytest.raises(SourceUnavailable):
+        src.fetch("USA30IDXUSD", "5m", utc(2027, 1, 13, 20), utc(2027, 1, 14, 20), time.monotonic() + 0.4)
+    until = time.monotonic() + 3
+    while (left := [t for t in threading.enumerate() if t.name == "dukascopy"]) and time.monotonic() < until:
+        time.sleep(0.05)
+    over.set()
+    server.close()
+    assert left == []
+
+
+# ── ファイルの選び方（AC-5 の 1 回の上限）──
+
+
+def test_plan_covers_every_day_once():
+    rng = random.Random(432)
+    for _ in range(300):
+        start = utc(2025, 1, 1) + rng.randrange(700 * 24 * 60) * MIN
+        last = start + rng.randrange(1, 200 * 24 * 60) * MIN
+        try:
+            files = plan_files("X", start, last, NOW)
+        except SourceTooWide:
+            continue
+        assert len(files) <= d.MAX_FILES and sum(f.max_bytes for f in files) <= d.MAX_BYTES
+        days = [f.first + timedelta(days=i) for f in files for i in range(f.days)]
+        assert days == sorted(set(days))  # 重ならず、時刻の順
+        want = datetime.fromtimestamp(start / 1000, UTC).date()
+        while want <= datetime.fromtimestamp(last / 1000, UTC).date():
+            assert want in days
+            want += timedelta(days=1)
+
+
+def test_plan_limits():
+    # 月のファイル 16 個（16 MiB）ちょうどは送り、17 個は送らない
+    assert len(plan_files("X", utc(2025, 1, 1), utc(2026, 4, 30), NOW)) == 16
+    with pytest.raises(SourceTooWide):
+        plan_files("X", utc(2025, 1, 1), utc(2026, 5, 31), NOW)
+    with pytest.raises(SourceTooWide):
+        plan_files("X", 0, NOW, NOW)
+
+
+def test_month_file_is_used_three_days_after_the_month():
+    span = (utc(2027, 1, 1), utc(2027, 1, 31, 23, 59))
+    assert not any(f.monthly for f in plan_files("X", *span, utc(2027, 2, 3, 23)))
+    month = File("/X/2027/00_candles_min_1.bi5", date(2027, 1, 1), 31, True)
+    assert plan_files("X", *span, utc(2027, 2, 4))[-1] == month
+
+
+def test_weekly_and_monthly_bars_are_not_made(dow):
+    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0, timeframe="1w")) == "noBars"
+    assert dow.s3.paths == []
+
+
+# ── 1 分足 → 時間足（AC-3）──
+
+
+def test_hand_calculated_bars():
+    f = File("/X", date(2027, 1, 14), 1, False)
+    o = {  # 秒, 始, 終, 安, 高, 出来高
+        0: (0, 100, 104, 99, 105, 1.0),
+        3: (180, 104, 101, 97, 104, 2.0),
+        4: (240, 500, 500, 500, 500, 0.0),  # 値動きなし（使わない）
+        5: (300, 102, 103, 102, 110, 0.25),
+    }
+    raw = pack(b"".join(struct.pack(">5If", *o.get(i, (i * 60, 1, 1, 1, 1, 0.0))) for i in range(1440)))
+    b5, b4h, b1d = (d.Bars(tf, 10) for tf in ("5m", "4h", "1d"))
+    for b in (b5, b4h, b1d):
+        assert b.add(minutes_of(f, raw)) == 3
+    assert b5.rows() == [
+        {"time": T, "open": 10.0, "high": 10.5, "low": 9.7, "close": 10.1, "volume": 3.0},
+        {"time": T + 5 * MIN, "open": 10.2, "high": 11.0, "low": 10.2, "close": 10.3, "volume": 0.25},
+    ]
+    whole = [{"time": T, "open": 10.0, "high": 11.0, "low": 9.7, "close": 10.3, "volume": 3.25}]
+    assert b4h.rows() == b1d.rows() == whole
+
+
+def test_day_and_month_files_make_the_same_bars():
+    rng = random.Random(7)
+    first, rows = date(2026, 2, 1), []
+    for _ in range(28 * 1440):
+        o, c = rng.randrange(900, 1100), rng.randrange(900, 1100)
+        rows.append((o, c, min(o, c) - rng.randrange(5), max(o, c) + rng.randrange(5), rng.choice((0.0, 0.5, 1.25))))
+    month = pack(b"".join(struct.pack(">4If4If", 1, 1, 1, 1, 1.0, *r) for r in rows))
+    for tf in ("1m", "15m", "1h", "4h", "1d"):
+        a, b = d.Bars(tf, 100), d.Bars(tf, 100)
+        a.add(minutes_of(File("/m", first, 28, True), month))
+        for i in range(28):
+            part = rows[i * 1440:(i + 1) * 1440]
+            raw = pack(b"".join(struct.pack(">5If", k * 60, *r) for k, r in enumerate(part)))
+            b.add(minutes_of(File("/d", first + timedelta(days=i), 1, False), raw))
+        got = a.rows()
+        assert got == b.rows() and [r["time"] for r in got] == sorted({r["time"] for r in got})
+        assert all(r["low"] <= min(r["open"], r["close"]) and max(r["open"], r["close"]) <= r["high"] for r in got)
+        assert sum(r["volume"] for r in got) == sum(r[4] for r in rows)
+
+
+# ── 銘柄と設定（AC-7）──
+
+
+@pytest.mark.parametrize("name,coin", [
+    ("VIX", "VOLIDXUSD"), ("恐怖指数", "VOLIDXUSD"), ("米国VI", "VOLIDXUSD"),
+    ("US30", "USA30IDXUSD"), ("米国30", "USA30IDXUSD"), ("ダウ", "USA30IDXUSD"), ("dow", "USA30IDXUSD"),
+    ("NYダウ CFD", "USA30IDXUSD"), ("dax", "DEUIDXEUR"), ("ドイツ40", "DEUIDXEUR"),
+    ("日本225円", "JPNIDXJPY"), ("nky", "JPNIDXJPY"), ("米国500", "USA500IDXUSD"), ("US100", "USATECHIDXUSD"),
+    ("金", "XAUUSD"), ("銀", "XAGUSD"), ("WTI原油", "LIGHTCMDUSD"), ("ブレント", "BRENTCMDUSD"),
+    ("ユーロ/米ドル", "EURUSD"), ("GBPUSD", "GBPUSD"), ("ドル円", "USDJPY"), ("ポンド円", "GBPJPY"),
+    ("豪ドル/円", "AUDJPY"),
+    ("日本225ドル", None), ("TOPIX", None), ("豪ドル/米ドル", None), ("円ドル", None), ("NVDA", None), ("BTC", None),
+    ("VIX先物", None), ("US30 mini", None),
+])  # fmt: skip
+def test_names_without_underlying(name, coin):
+    sym = DukascopySource(None, None).symbol_for({"record": {}}, {"name": name, "underlying": None})
+    assert (sym.coin if sym else None) == coin
+
+
+@pytest.mark.parametrize("name,under", [
+    ("VIXY", "VIX"), ("UVXY", "VIX"), ("VXX", "VIX"), ("SVXY", "VIX"), ("VIX", "UVXY"), ("VIXブル2倍", "VIX"),
+    ("VIX ETF", "VIX"), ("ダウ ETF", "ダウ"), ("NYダウ・ダブル・ブル", "ダウ"), ("NYダウベア上場投信", "ダウ"),
+    ("日経レバ", "日経225"), ("日経平均インバース", "日経225"), ("1321", "日経225"), ("1570 日経", "日経225"),
+    ("SPY", "S&P500"), ("TQQQ", "ナスダック100"), ("2x NASDAQ", "ナスダック100"), ("GLD", "金"), ("USO", "WTI"),
+])  # fmt: skip
+def test_products_on_an_index_are_never_the_index(name, under):
+    inst = {"name": name, "underlying": under}
+    for table in (chart_symbols.HYPERLIQUID, d.SYMBOLS):
+        assert chart_symbols.symbol_for({"record": {}}, inst, table) is None
+
+
+def test_no_known_name_is_a_product():
+    known = {k for k, thing in chart_symbols.TABLE.items() if thing in chart_symbols.HYPERLIQUID or thing in d.SYMBOLS}
+    assert [k for k in known if chart_symbols._PRODUCT_MARK.search(k)] == []
+
+
+def test_feeds():
+    coins = [f.symbol.coin for f in FEEDS.values()]
+    assert len(set(coins)) == len(coins)
+    for f in FEEDS.values():
+        assert f.symbol.coin.isalnum() and f.symbol.coin.isascii()
+        assert f.symbol.coin.endswith(f.symbol.currency)
+
+
+ROLE = "arn:aws:iam::" + "0" * 12 + ":role/example"
+
+
+@pytest.mark.parametrize("value,arn,names", [
+    ("", ROLE, []),
+    ("dukascopy", ROLE, ["Dukascopy"]),
+    ("hyperliquid,dukascopy", ROLE, ["Hyperliquid", "Dukascopy"]),
+    ("hyperliquid,dukascopy", "", ["Hyperliquid"]),
+    ("dukascopy", "架空", []),
+])  # fmt: skip
+def test_sources_from_env(monkeypatch, capsys, value, arn, names):
+    def never(*_a, **_k):
+        raise AssertionError("要求を送らない")
+
+    monkeypatch.setattr(chart_source, "_default_open", never)
+    monkeypatch.setattr(aws_web_identity.WebIdentityCredentials, "_assume", never)
+    env = {chart_source.SOURCES_VAR: value, chart_source.DUKASCOPY_ROLE_VAR: arn}
+    assert [s.name for s in chart_source.sources_from_env(env)] == names
+    assert "arn:" not in capsys.readouterr().err
+
+
+def test_covers_prefers_the_source_that_reaches(dow):
+    doc = {"record": {"entries": [{"time": NOW - 90 * DAY_MS}], "exit": {"time": NOW - 90 * DAY_MS + HOUR}}}
+    assert not chart_make.covers(dow.hyper, doc, NOW) and chart_make.covers(dow.duka, doc, NOW)

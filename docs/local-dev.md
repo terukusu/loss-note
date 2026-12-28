@@ -157,4 +157,4 @@ mise exec -- npm run readme:shots -- --only hero,chat  # 名前に含む画像�
 LOSS_NOTE_CHART_SOURCES=hyperliquid npm run dev:api
 ```
 
-使えるのは `hyperliquid`（公開の API。鍵は要りません）だけです。利用規約の居住地の制限は README の注意を見てください。対応する銘柄は `api/src/loss_note_api/chart_symbols.py`、試す順と理由は [`docs/adr-0036-chart-sources.md`](adr-0036-chart-sources.md) にあります。テストは通信しません（合成の応答）。
+手元で使えるのは `hyperliquid`（公開の API。鍵は要りません）だけです。`dukascopy`（公式の S3。費用は使う人の AWS アカウントに付く）は Cloud Run の実行用 SA の ID トークンで認証するので、手元では要求を送らずに「データを取得できず」になります（[`docs/adr-0037-dukascopy-s3.md`](adr-0037-dukascopy-s3.md)）。手元の AWS の資格情報は読みません。利用規約の居住地の制限は README の注意を見てください。対応する銘柄は `api/src/loss_note_api/chart_symbols.py` と `chart_dukascopy.py`、試す順と理由は [`docs/adr-0036-chart-sources.md`](adr-0036-chart-sources.md) にあります。テストは通信しません（合成の応答）。

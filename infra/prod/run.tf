@@ -159,6 +159,16 @@ resource "google_cloud_run_v2_service" "app" {
         }
       }
 
+      # Dukascopy の S3 を読む AWS のロール（#432・ADR-0037）。取り出し元に選んだときだけ載せる（鍵は持たない。
+      # ID トークンは API がメタデータ サーバーから取る。GCP の側に要る権限は無い）
+      dynamic "env" {
+        for_each = strcontains(var.chart_sources, "dukascopy") ? ["LOSS_NOTE_DUKASCOPY_ROLE_ARN"] : []
+        content {
+          name  = env.value
+          value = var.dukascopy_role_arn
+        }
+      }
+
       # /api/health は記録（Firestore）に触れない
       startup_probe {
         http_get {

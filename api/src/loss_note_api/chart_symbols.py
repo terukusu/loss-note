@@ -1,5 +1,7 @@
-"""取引の銘柄 → 公開の相場データ（Hyperliquid の公開 API）の記号（Issue #431・設計書 C128・ADR-0036）。純関数。
+"""取引の銘柄 → 公開の相場データの記号（Issue #431・設計書 C128・ADR-0036）。純関数。
 
+- 銘柄はまず「同じ物」の ID（``nikkei225``・``fx:USDJPY``・``stock:NVDA`` など）に読み、取り出し元ごとの表
+  （ID → 記号）を引く。``HYPERLIQUID`` は Hyperliquid の公開 API の表。Dukascopy の表は ``chart_dukascopy``（#432）
 - 名前と原資産の **両方** を読む。「CFD」「現物」の印を除いたものが、下の表の書き方に **ちょうど** 当たれば「読めた」。
   書き方は ``core/instrument-guess.ts`` の別名の表・FX の組と同じ（共有の fixture ``chart-symbols.json`` で
   突き合わせる）。米国株とソラナ・ドージコインの書き方だけはここで決める（core に別名が無い）
@@ -9,12 +11,15 @@
 - 先物・オプションは決めない（無期限先物で代用しない）: 商品の形が先物・オプション、足（legs）を持つ、限月がある、名前か
   原資産に先物・オプション・大きさ・限月・取引所の記号の印がある。限月の先物とは基差があり、オプションは価格の検査を
   しないので取り違えを弾けない
+- 元の物に連動する別の商品（ETF・レバレッジ・ベア / ブル・VIXY などの商品名・銘柄コード）の印があれば、もう片方が何でも
+  決めない（``_PRODUCT_MARK``）
 - 2 つの株に読める書き方（「グーグル」= GOOGL と GOOG・「TSMC」= 米国の TSM と台湾の株）は決めない。ティッカーだけ
-- 表に無い物（ダウ・VIX・DAX・日本株など）は決めない。外へ出す記号はこの表の値だけ（利用者の打った文字を送らない）
+- 取り出し元の表に無い物（日本株など）は決めない。外へ出す記号はこの表の値だけ（利用者の打った文字を送らない）
 """
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from loss_note_api.bars_attach.symbols import id_key, product_form, underlying_kind_of
@@ -44,7 +49,7 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "ltc": ("ライトコイン", "litecoin", "ltc"),
     "bch": ("ビットコインキャッシュ", "bch"),
 }  # fmt: skip
-# 公開 API に足が無い物の書き方の写し（core の別名の表の残り）。記号は決まらないが「別の物」と読むために持つ
+# Hyperliquid に足が無い物の書き方の写し（core の別名の表の残り）。その記号は決まらないが「別の物」と読むために持つ
 UNSUPPORTED: dict[str, tuple[str, ...]] = {
     "topix": ("topix", "東証株価指数"),
     "growth250": ("グロース250", "東証グロース250", "グロース市場250"),
@@ -135,23 +140,28 @@ _AMBIGUOUS_STOCKS = {
     "goog": ("goog", "alphabet", "google", "アルファベット", "グーグル"),
     "tsmc": ("tsmc", "台湾セミコンダクター"),
 }
-# 読めたもの: 記号のある物は Symbol、足の無い物・決められない物は名前（文字）
-Thing = Symbol | str
+# 仮想通貨の「同じ物」の ID（core に別名のある物は ALIASES の鍵のまま）
+_COINS = {**{k: ALIASES[k] for k, s in SYMBOLS.items() if s.kind == "crypto"},
+          **{f"crypto:{coin}": names for coin, names in _MORE_CRYPTO.items()}}  # fmt: skip
+# Hyperliquid の表（同じ物の ID → 記号）
+HYPERLIQUID: dict[str, Symbol] = {
+    **SYMBOLS,
+    **{f"crypto:{coin}": Symbol(coin, "USD", "crypto") for coin in _MORE_CRYPTO},
+    **{f"fx:{pair}": sym for pair, sym in _FX.items()},
+    **{f"stock:{ticker}": Symbol(f"xyz:{ticker}", "USD", "stock") for ticker in _STOCKS},
+}
 
 
-def _build() -> dict[str, Thing]:
-    out: dict[str, Thing] = {}
-    for key, names in UNSUPPORTED.items():
-        out |= {id_key(n): f"other:{key}" for n in names}
-    coins = [(SYMBOLS[k], names) for k, names in ALIASES.items() if SYMBOLS[k].kind == "crypto"]
-    coins += [(Symbol(coin, "USD", "crypto"), names) for coin, names in _MORE_CRYPTO.items()]
-    for key, names in ALIASES.items():
-        out |= {id_key(n): SYMBOLS[key] for n in names}
-    for sym, names in coins:
-        out |= {id_key(n + q): sym for n in names for q in _CRYPTO_QUOTES}
-        out |= {id_key(n + q): f"other:{sym.coin}{q}" for n in names for q in _CRYPTO_OTHER_QUOTES}
+def _build() -> dict[str, str]:
+    """書き方 → 同じ物の ID（どの取り出し元の表にも無い ID は「別の物」と読むためだけに持つ）"""
+    out: dict[str, str] = {}
+    for key, names in (UNSUPPORTED | ALIASES).items():
+        out |= {id_key(n): key for n in names}
+    for key, names in _COINS.items():
+        out |= {id_key(n + q): key for n in names for q in _CRYPTO_QUOTES}
+        out |= {id_key(n + q): f"other:{key}{q}" for n in names for q in _CRYPTO_OTHER_QUOTES}
     for ticker, names in _STOCKS.items():
-        out |= {id_key(n): Symbol(f"xyz:{ticker}", "USD", "stock") for n in (ticker, *names)}
+        out |= {id_key(n): f"stock:{ticker}" for n in (ticker, *names)}
     for key, names in _AMBIGUOUS_STOCKS.items():
         out |= {id_key(n): f"other:{key}" for n in names}
     return out
@@ -171,6 +181,17 @@ _DERIVATIVE_MARK = re.compile(
     r"(?:[fghjkmnquvxz][0-9]{1,4})?(?![a-z0-9])"
     # 限月の数字（27/03・2027-03・2703・27年3月）
     r"|(?<![0-9])(?:20)?2[0-9][/\-.年](?:0?[1-9]|1[0-2])(?![0-9])|(?<![0-9])(?:20)?2[0-9](?:0[1-9]|1[0-2])(?![0-9])",
+    re.IGNORECASE,
+)
+# 指数・商品に連動する別の商品（ETF・ETN・レバレッジ・ベア / ブル・N 倍・銘柄コード 4 桁）の印。値も
+# 値動きも元の物と違い、VIX の ETF のように価格の桁が近い物は価格の検査を偶然通りうる（#432 のレビュー N2）
+_PRODUCT_MARK = re.compile(
+    r"(?<![a-z])(?:et[fnp]s?|bull|bear|inverse|leveraged?|ultra(?:pro)?|direxion|proshares|ishares)(?![a-z])"
+    r"|上場投信|投資信託|投信|レバ|インバース|ベア|ブル|倍|(?<![a-z0-9])[0-9](?:\.[0-9])?x|(?<![a-z])x[0-9]"
+    r"|(?<![a-z0-9])(?:vixy|uvxy|vxx|svxy|vixm|vxz|uvix|svix|spy|voo|ivv|upro|spx[lsu]|sso|sds|sh|dia|udow|sdow|dog"
+    r"|qqqm?|tqqq|sqqq|qld|qid|psq|ewg|dax[xz]|ewj|dxj|gldm?|iau|sgol|nugt|dust|ugl|gll|slv|sivr|agq|zsl"
+    r"|uso|usl|uco|sco|dbo|bno|fx[aebcy]|nvd[aulsx]?[lu]|tsl[lsqz]|ibit|fbtc|gbtc|bito|etha|ethe)(?![a-z0-9])"
+    r"|(?<![a-z0-9.,])[1-9][0-9]{2}[0-9a](?![a-z0-9.,])",
     re.IGNORECASE,
 )
 
@@ -205,52 +226,53 @@ _JP = "|".join(_JP_CURRENCIES)
 _ANY_PAIR = re.compile(f"(?<![a-z])(?:{_CODES}){_SEP}(?:{_CODES})(?![a-z])|(?:{_JP}){_SEP}(?:{_JP})")
 
 
-def _pair_of(key: str) -> Thing | None:
-    """FX の通貨の組（core の fxPairOf と同じ読み）。足の無い組は「別の物」"""
+def _pair_of(key: str) -> str | None:
+    """FX の通貨の組（core の fxPairOf と同じ読み）→ 同じ物の ID"""
     m = re.fullmatch(f"({_CODES})({_CODES})", key) or re.fullmatch(f"({_JP})({_JP})", key)
     if m is None:
         return None
     a, b = (_JP_CURRENCIES.get(x, x.upper()) for x in m.groups())
-    return None if a == b else _FX.get(a + b, f"other:{a}{b}")
+    return None if a == b else f"fx:{a}{b}"
 
 
-def _read(text: str) -> Thing | None:
+def _read(text: str) -> str | None:
     key = id_key(_EMPTY_PAREN.sub(" ", _SPOT_MARK.sub(" ", text)))
     return TABLE.get(key) or _pair_of(key)
 
 
-def _things_in(text: str) -> set[Thing]:
+def _things_in(text: str) -> set[str]:
     """読めない文字の中にある、物の書き方すべて"""
     low = text.lower()
     found = {TABLE[id_key(m[0])] for m in _ANY_THING.finditer(low)}
     return found | {t for m in _ANY_PAIR.finditer(low) if (t := _pair_of(id_key(m[0])))}
 
 
-def symbol_of_text(text: str | None) -> Symbol | None:
+def symbol_of_text(text: str | None, table: Mapping[str, Symbol] = HYPERLIQUID) -> Symbol | None:
     """1 つの文字 → 記号。CFD・現物の印だけを除いて、表の書き方にちょうど当たるときだけ"""
     thing = _read(unicodedata.normalize("NFKC", text)) if isinstance(text, str) else None
-    return thing if isinstance(thing, Symbol) else None
+    return table.get(thing) if thing is not None else None
 
 
-def symbol_for(trade: dict, instrument: dict | None) -> Symbol | None:
-    """取引の文書（record・snapshot）と銘柄の文書 → 記号（決まらなければ None）"""
+def symbol_for(trade: dict, instrument: dict | None, table: Mapping[str, Symbol] = HYPERLIQUID) -> Symbol | None:
+    """取引の文書（record・snapshot）と銘柄の文書 → 取り出し元の表 table の記号（決まらなければ None）"""
     record = trade.get("record") or {}
     inst = instrument or {}
     if record.get("legs") or record.get("contractMonth") or product_form(trade, instrument) in ("future", "option"):
         return None
     texts = [unicodedata.normalize("NFKC", t) for t in (inst.get("name"), inst.get("underlying"))
              if isinstance(t, str) and t.strip()]  # fmt: skip
-    if any(_DERIVATIVE_MARK.search(t) for t in texts):
+    if any(_DERIVATIVE_MARK.search(t) or _PRODUCT_MARK.search(t) for t in texts):
         return None
     read = [_read(t) for t in texts]
     things = {r for r in read if r is not None}
     if len(things) != 1:
         return None
-    (sym,) = things
+    (thing,) = things
     for text, r in zip(texts, read, strict=True):
-        if r is None and _things_in(text) - {sym}:
+        if r is None and _things_in(text) - {thing}:
             return None
-    if not isinstance(sym, Symbol):
+    sym = table.get(thing)
+    if sym is None:
         return None
     kind = underlying_kind_of(trade, instrument)
     return sym if kind in (None, "other", sym.kind) else None

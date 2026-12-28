@@ -31,6 +31,7 @@ logger = logging.getLogger("loss_note_api")
 # 会話の本文・道具の入出力は出さない
 # 写真の「共有」（event=share。#78）: images・dropped = 返した枚数・返さなかった枚数（数だけ）、reason = tooLarge
 # （上限を超えた）・busy（同時の本数の上限）・crossSite（別のサイトからの送信を 303 で返した）
+# source = 当時の足の取り出し元の名前（決まった語だけ。reason は失敗の短い名前。#432）
 _ALLOWED_KEYS = frozenset(
     {"event", "method", "route", "status", "ms", "exc", "reason", "rows",
      "store_ms", "auth_ms", "sdk_ms", "cli_ms", "limit_ms", "token_ms", "read_ms", "api_ms", "cli",
@@ -38,7 +39,7 @@ _ALLOWED_KEYS = frozenset(
      "var", "fromSettings", "history", "profile",
      "warm", "warm_from", "warm_age_ms", "warm_ready_ms", "warm_end_ms", "warm_late_ms",
      "turn", "messages", "chars", "rounds", "tool_uses", "stop", "accepted_ms", "spawn_ms", "first_text_ms",
-     "settled", "doc_reads", "doc_calls", "doc_bytes", "docs", "images", "dropped"}
+     "settled", "doc_reads", "doc_calls", "doc_bytes", "docs", "images", "dropped", "source"}
 )
 
 

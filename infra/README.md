@@ -209,7 +209,8 @@ gh api $R/environments/prod/deployment-branch-policies --jq '[.branch_policies[]
 | Cloud Run の `LOSS_NOTE_ALLOWED_EMAILS` | （Secret Manager の `loss-note-allowed-emails` の `latest`） | 使える利用者の許可リスト（カンマ区切りのメール。#43）。値は GitHub にも Terraform にも置かない | 下の「ログインと使える利用者」 |
 | Terraform `ai_limit_bypass` | `AI_LIMIT_BYPASS`（**variable**。秘密ではない切り替えの例外。`true` のときだけ true） | AI の上限を受けない利用者（バイパス）のリストの参照（Secret Manager の `loss-note-ai-bypass-emails` の `latest`）を Cloud Run の `LOSS_NOTE_AI_BYPASS_EMAILS` に付ける（#51） | 下の「AI の上限とバイパス」で版を入れた後に設定 |
 | Terraform `ai_user_daily_count`・`ai_user_daily_usd`・`ai_daily_usd` | `AI_USER_DAILY_COUNT`・`AI_USER_DAILY_USD`・`AI_DAILY_USD`（**variable**。未設定は空 = API の既定） | AI の上限の値（利用者ごとの回数・利用者ごとの費用 USD・全体の費用 USD。#51）。Cloud Run の `LOSS_NOTE_AI_*` に入る | 変えるときだけ設定 |
-| Terraform `chart_sources` | `CHART_SOURCES`（**variable**。未設定は空 = 使わない。使うなら `hyperliquid`） | ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036）。Cloud Run の `LOSS_NOTE_CHART_SOURCES` に入る。外の接続先へ出すのは記号・時間足・期間だけ。取り出し元の利用規約が自分の居住地で使えるかを確かめてから設定する（Hyperliquid は米国・カナダのオンタリオ州などの居住者は利用不可） | `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。止めるときは `gh variable delete CHART_SOURCES -R "$REPO"` → deploy |
+| Terraform `chart_sources` | `CHART_SOURCES`（**variable**。未設定は空 = 使わない。使うなら `hyperliquid`・`dukascopy`・`hyperliquid,dukascopy`） | ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036）。Cloud Run の `LOSS_NOTE_CHART_SOURCES` に入る。外の接続先へ出すのは記号・時間足・期間だけ。取り出し元の利用規約が自分の居住地で使えるかを確かめてから設定する（Hyperliquid は米国・カナダのオンタリオ州などの居住者は利用不可） | `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。止めるときは `gh variable delete CHART_SOURCES -R "$REPO"` → deploy |
+| Terraform `dukascopy_role_arn` | `DUKASCOPY_ROLE_ARN`（secret。`CHART_SOURCES` に `dukascopy` があるときは必須） | Dukascopy の S3 を読む AWS のロールの ARN（アカウント ID を含むので伏せる。#432・ADR-0037）。Cloud Run の `LOSS_NOTE_DUKASCOPY_ROLE_ARN` に入る | 下の「Dukascopy の足」 |
 
 - GCP の 4 つ（`GCP_PROJECT_ID`・`TF_STATE_BUCKET`・`GCP_SA_TF_PLAN`・`GCP_SA_TF_APPLY`）のどれかが無いと、deploy は notice を出して何もせずに成功で終わります（clone しただけのリポジトリで main への push を失敗にしない）
 - GCP の 4 つがあるのに `FIREBASE_API_KEY`・`FIREBASE_AUTH_DOMAIN` が無いと、deploy はビルドの前に足りない secret の名前を出して失敗します
@@ -427,6 +428,53 @@ AI（明細・チャートの読み取りと会話。#302）の 1 日の上限�
     -d '{"structuredQuery":{"from":[{"collectionId":"statement_read_days","allDescendants":true}]}}' \
     | jq --arg d "$D" '[.[] | .document? // empty | select(.name | endswith("/" + $d)) | {count: .fields.count.integerValue, usd: ((.fields.microUsd.integerValue // "0" | tonumber) / 1000000)}]'
   ```
+
+## Dukascopy の足（#432・ADR-0037）
+
+［チャートを作る］ の 2 つ目の取り出し元。Dukascopy の公式の S3（Requester Pays）から、ダウ・VIX・DAX などと、古い取引の短い足を取ります。**費用はご自身の AWS アカウントに付きます**（アプリの上限は 1 日 2,000 ファイル・200 MiB = 約 0.02 USD）。AWS の鍵はどこにも置きません: Cloud Run の実行用 SA の ID トークンを、AWS の短い資格情報（15 分）に替えて読みます。GCP の側の権限の変更はありません。
+
+AWS のプロファイルは毎回明示します（既定のプロファイルのアカウントに作らないため）。
+
+```bash
+AWS_PROFILE_NAME=<AWS_PROFILE>; P=<PROJECT_ID>; REPO=<OWNER>/<REPO>
+aws sts get-caller-identity --profile "$AWS_PROFILE_NAME"   # 意図したアカウントか
+
+# 実行用 SA の数値の ID（メールではなくこれで縛る。作り直した別の SA を受けない）
+SA_ID=$(gcloud iam service-accounts describe "sa-loss-note@$P.iam.gserviceaccount.com" --project "$P" --format='value(uniqueId)')
+D=$(mktemp -d)
+cat > "$D/trust.json" <<JSON
+{"Version": "2012-10-17", "Statement": [{
+  "Effect": "Allow",
+  "Principal": {"Federated": "accounts.google.com"},
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": {"StringEquals": {
+    "accounts.google.com:aud": "$SA_ID",
+    "accounts.google.com:sub": "$SA_ID",
+    "accounts.google.com:oaud": "loss-note-dukascopy"}}}]}
+JSON
+cat > "$D/read.json" <<'JSON'
+{"Version": "2012-10-17", "Statement": [
+  {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::cfg-public-proper-wallaby/*"},
+  {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::cfg-public-proper-wallaby"}]}
+JSON
+aws iam create-role --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy --max-session-duration 3600 \
+  --assume-role-policy-document "file://$D/trust.json" --query Role.RoleName --output text
+aws iam put-role-policy --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy \
+  --policy-name read-dukascopy --policy-document "file://$D/read.json"
+rm -r "$D"
+
+# ARN は表示せずに GitHub の secret へ
+aws iam get-role --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy --query Role.Arn --output text \
+  | tr -d '\n' | gh secret set DUKASCOPY_ROLE_ARN -R "$REPO"
+gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid,dukascopy
+gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承認
+```
+
+- `s3:ListBucket` は、無いファイルを 403 ではなく 404 で受けるため（休場の日と、断られたことを見分ける）。アプリは一覧を呼びません
+- AWS の Budgets で月 1 USD の通知を置くことを勧めます（アプリの上限の外の守り）
+- 使った量は Firestore の `chart_source_spend/{UTC の日付}`（ファイル数・バイト数の上界だけ。文書は消してもよい）。作れなかった理由は Cloud Run のログ `chart_source_failed`（`denied` = ロールの方針・`sts` = 信頼の条件・`identityToken`・`missing`・`shape` = 配布の形が変わった・`budget` = 1 日の上限）
+- **止める**: `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。急ぐときは `aws iam delete-role-policy --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy --policy-name read-dukascopy`（次の要求から読めなくなり、作成待ちになる。付いた足は残る）
+- **片付ける**: 止めた後に、上の `delete-role-policy` → `aws iam delete-role --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy` → `gh secret delete DUKASCOPY_ROLE_ARN -R "$REPO"`
 
 ## 変更
 

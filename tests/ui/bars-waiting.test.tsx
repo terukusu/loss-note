@@ -6,7 +6,7 @@ import { BarsChartView } from '../../ui/src/components/BarsChart';
 import { BarsRequestView, type BarsRequestViewProps } from '../../ui/src/components/BarsRequest';
 import {
   BARS_ARRIVED,
-  BARS_SOURCE_INFO,
+  BARS_SOURCE_LABEL,
   BARS_UI_START,
   barsViewOf,
 } from '../../ui/src/lib/bars-chart';
@@ -150,8 +150,9 @@ describe('できたチャート', () => {
 
   it('公開の相場データで描いたチャートだけ「このチャートの値」の「i」', () => {
     const info = (t: Node[]) =>
-      all(t, (e) => String(e.props['aria-label']).includes(BARS_SOURCE_INFO.label));
+      all(t, (e) => String(e.props['aria-label']).includes(BARS_SOURCE_LABEL));
     expect(info(chart({ ...BARS_DOC, source: 'Hyperliquid' }))).toHaveLength(1);
+    expect(info(chart({ ...BARS_DOC, source: 'Dukascopy' }))).toHaveLength(1);
     expect(info(chart(BARS_DOC))).toHaveLength(0);
   });
 });

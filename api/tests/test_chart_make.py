@@ -389,6 +389,12 @@ class Fixed:
     def symbol_for(self, trade, instrument):
         return self.sym
 
+    def session(self):
+        return self
+
+    def available_until(self, now):
+        return now
+
     def fetch(self, coin, timeframe, start, end, deadline):
         self.calls += 1
         if self.rows is None:

@@ -538,6 +538,15 @@ describe('作っている間・作成待ちの理由（#431）', () => {
       kind: 'requested',
       tried: 'busy',
     });
+    // 試した後に取得元が増えた（#432）: 古い理由は出さず ［今すぐ作る］
+    for (const reason of ['noSymbol', 'noBars']) {
+      const old = plain({ barsRequest: { requestedAt: 1, tried: { reason, at: 2 } } });
+      expect(barsRequestState(old)).toEqual({ kind: 'requested', tried: reason });
+      expect(barsRequestState({ ...old, chartNow: true })).toEqual({
+        kind: 'requested',
+        now: true,
+      });
+    }
   });
 
   it('知らない理由・崩れた形は理由なしの作成待ち', () => {

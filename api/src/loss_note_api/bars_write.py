@@ -99,7 +99,7 @@ def fail_request(store: Store, uid: str, trade_id: str, read_request: dict, reas
 
 
 def note_try(store: Store, uid: str, trade_id: str, read_request: dict, reason: str,
-             clock: Callable[[], int]) -> dict | None:  # fmt: skip
+             clock: Callable[[], int], sources: tuple[str, ...] = ()) -> dict | None:  # fmt: skip
     """その場で作れなかった理由を印に書く（#431・C128。``bars_request.tried_of``）。印が読んだ値のままで
     要約が無いときだけ書き、ほかは何も書かない（取り消し・出し直し・別の回の書き込みを
     上書きしない）。戻り値は今の取引の文書（無ければ None）"""
@@ -107,7 +107,7 @@ def note_try(store: Store, uid: str, trade_id: str, read_request: dict, reason: 
         if doc.get(bars.KEY) or doc.get(bars_request.KEY) != read_request:
             raise NotTarget("changedSinceRead")
         now = clock()
-        return {**doc, bars_request.KEY: bars_request.tried_of(read_request, reason, now),
+        return {**doc, bars_request.KEY: bars_request.tried_of(read_request, reason, now, sources),
                 "updatedAt": next_updated_at(now, doc.get("updatedAt"))}  # fmt: skip
 
     try:

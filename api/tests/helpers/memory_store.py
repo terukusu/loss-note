@@ -59,6 +59,7 @@ class MemoryStore:
         self.fail_settle = False  # 読み取りの精算で失敗する（何も書かない）
         self.read_days: dict[str, dict[str, dict]] = {}  # 利用者の日の計上（users/{uid}/statement_read_days/{day}）
         self.spend: dict[str, dict] = {}  # 全体の日の計上（statement_read_spend/{day}）
+        self.chart_spend: dict[str, dict] = {}  # 相場データの日の計上（chart_source_spend/{day}。#432）
         self.warm_calls = 0  # 起動の準備の回数（#60）
         self.usage_reads = 0  # 使った量の読みの回数（#62）
         self.fail_warm: Exception | None = None  # 起動の準備で投げる例外（#60）
@@ -528,6 +529,17 @@ class MemoryStore:
                 self.spend[day] = {**spend, counter: int(spend.get(counter, 0)) + step,
                                    "microUsd": spent + reserve_micro}
             return decision
+
+    def reserve_chart_source(self, day, files, size, max_files, max_size):
+        with self._lock:
+            if self.fail_limits:
+                raise StoreUnavailable("test")
+            used = self.chart_spend.get(day, {})
+            total = {"files": used.get("files", 0) + files, "bytes": used.get("bytes", 0) + size}
+            if total["files"] > max_files or total["bytes"] > max_size:
+                return False
+            self.chart_spend[day] = total
+            return True
 
     def settle_read(self, uid, day, delta_micro):
         with self._lock:

@@ -154,7 +154,7 @@ export const BARS_REQUEST_TEXT = {
   cancel: '取り消す',
   cancelName: 'チャートの作成を取り消す',
   retry: 'もう一度作る',
-  /** その場で試していない作成待ちで、今その場で作れる銘柄（取引の chartNow） */
+  /** その場で試していない（か、試した後に取得元が増えた）作成待ちで、今その場で作れる銘柄（取引の chartNow） */
   now: '今すぐ作る',
   /** 幅 360 で「ます」だけが折れない短さ（見出しの行の ［時刻を入れる］ と言葉をそろえる。#428 のデザインレビュー 7） */
   noTime: '時刻を入れるとチャートを作れます',
@@ -253,7 +253,7 @@ export type BarsRequestState =
   /** 答えの画面だけ: 出せないの取引の日付だけのエントリーに時・分を入れて、保存する前（文だけ・操作なし） */
   | { readonly kind: 'unsavedTime' }
   | { readonly kind: 'ready' }
-  /** 作成待ち（手元の道具の番）。tried = その場で作れなかった理由・now = まだ試していず、今その場で作れる（#431） */
+  /** 作成待ち（手元の道具の番）。tried = その場で作れなかった理由・now = 今の取得元でまだ試していず、今その場で作れる（#431・#432） */
   | { readonly kind: 'requested'; readonly tried?: BarsTryReason; readonly now?: true }
   | { readonly kind: 'failed'; readonly reason: BarsRequestFailureReason | null };
 
@@ -267,7 +267,9 @@ export function barsRequestState(trade: StoredTrade | null): BarsRequestState | 
   const req = parseBarsRequest((trade as { barsRequest?: unknown }).barsRequest);
   if (req === null) return { kind: 'ready' };
   if (req.failure === undefined) {
-    if (req.tried) return { kind: 'requested', tried: req.tried };
+    // 試した後に取得元が増えて作れるようになった（#432。API が noSymbol・noBars だけに chartNow を付ける）: 前の理由は古い
+    const stale = trade.chartNow === true && (req.tried === 'noSymbol' || req.tried === 'noBars');
+    if (req.tried && !stale) return { kind: 'requested', tried: req.tried };
     return { kind: 'requested', ...(trade.chartNow === true ? { now: true as const } : {}) };
   }
   return { kind: 'failed', reason: req.failure.reason };

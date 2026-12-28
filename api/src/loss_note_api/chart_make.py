@@ -6,10 +6,17 @@
 同じ書き込み（``bars_write.put``）。付かなければ印に試した理由（``tried``）を書く = 手元の道具の対象に残る。
 
 - 取り出し元が複数なら、付いた所で終わる。どれも付かなければ、記号のあった最初の取り出し元の理由を残す
+- 試す順は設定の並び。ただし取引に合う時間足をさかのぼれる取り出し元を先にする（``covers``。#432・C129）:
+  並びのままだと、古い取引が直近だけの取り出し元の長い足で付いて、短い足の取れる次の取り出し元が使われない
+- 付いた足は後から作り直せないので、取引に合う時間足を取れるはずの取り出し元が **一時の失敗** で終わったら、次の
+  取り出し元には合う時間足だけを頼み、長い足で妥協しない（付かなければその理由を残す）。どの失敗が一時かは ``TEMPORARY``
 - 時間足は今の決まりから始め、取れる本数（Hyperliquid は直近 5,000 本）の外・
   エントリーの前に 50 本無い・時刻を含む足が無いときは 1 段長い足へ。
   要求は取り出し元ごとに最大 3 本、全体で ``TOTAL_SECONDS`` 秒まで
-- 決済の足がまだ途中なら要求を送らない（``forming``。少し後で作れる）
+- 決済の足がまだ途中・取り出し元にまだ無い（``available_until``）なら要求を送らない（``forming``。後で作れる）。
+  日付だけの決済は時刻が日の終わりなのでエントリーの足だけを見る。ただし足が遅れて配られる取り出し元では、決済の日
+  （日本時間）の終わりまで配られていなければ ``forming``（決済の日の無いチャートを付けない）
+- 1 日の費用の上限に達した取り出し元は ``noBars``（待つ側の理由。押し直しても作れないので）
 - 連打の歯止め（``Limiter``）はインスタンスの記憶の中: 利用者ごとに 1 分 6 回、同時に 2 本。超えたら待たせずに ``busy``
 - 取っている間に印・記録が変わった（取り消した・直した）取引には付けず、理由も書かない
 """
@@ -18,17 +25,26 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from loss_note_api import bars, bars_request, bars_write, schema
 from loss_note_api.bars_attach import checks, slicing, timeframes
 from loss_note_api.bars_attach.symbols import price_currency_of
-from loss_note_api.chart_source import ChartSource, SourceUnavailable
+from loss_note_api.chart_source import ChartSource, SourceOverBudget, SourceTooWide, SourceUnavailable
 from loss_note_api.chart_symbols import Symbol
 from loss_note_api.logs import log_event
 from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
 
 MAX_FETCHES = 3
+# collect の失敗のうち、同じ取引でも後で作れるもの（一時）。値は印に残す理由（TRY_REASONS）。ここに無い失敗
+# （noSymbol・noBars・noBarAtTime・priceMismatch・currencyMismatch）は恒久で、次の取り出し元の長い足に進んでよい
+TEMPORARY = {
+    "unavailable": "unavailable",  # 認証（sts・identityToken）・通信・断られた・形の違い・平日の欠け・時間切れ・混雑
+    "budget": "noBars",  # 1 日の費用の上限。押し直しても今日は作れないので、待つ側の理由で残す
+    "forming": "forming",  # 決済の足がまだ途中・まだ配られていない
+}
+# 試した取り出し元の名前を印に残す前（#431）の noBars は、Hyperliquid だけで試したもの
+_TRIED_BEFORE = ("Hyperliquid",)
 TOTAL_SECONDS = 12.0
 USER_LIMIT = 6
 USER_WINDOW_SECONDS = 60.0
@@ -43,6 +59,12 @@ class Made:
 @dataclass(frozen=True)
 class NotMade:
     reason: str  # bars_request.TRY_REASONS
+    temporary: bool = False  # 後で作れる失敗（TEMPORARY）
+    sources: tuple[str, ...] = ()  # 試した取り出し元の名前
+
+
+def _later(kind: str) -> NotMade:
+    return NotMade(TEMPORARY[kind], temporary=True)
 
 
 class Limiter:
@@ -75,9 +97,20 @@ class Limiter:
             self._running -= 1
 
 
+def covers(source: ChartSource, doc: dict, now: int) -> bool:
+    """取引に合う時間足（``timeframes.choose``）の足を、エントリーの前 50 本までさかのぼって取れるか"""
+    record = doc.get("record") or {}
+    entry = bars.first_entry_time(record)
+    if entry is None:
+        return True
+    step = bars.TIMEFRAME_MS[timeframes.choose(record)]
+    return entry - slicing.MIN_BEFORE * step >= now - source.available_bars * step
+
+
 def collect(source: ChartSource, symbol: Symbol, doc: dict, instrument: dict | None, now: int,
-            deadline: float) -> Made | NotMade:  # fmt: skip
-    """足を取って検査を通った本文を返す（保存しない）"""
+            deadline: float, *, exact: bool = False) -> Made | NotMade:  # fmt: skip
+    """足を取って検査を通った本文を返す（保存しない）。exact なら取引に合う時間足だけ（長い足にしない）"""
+    source = source.session()
     record = doc.get("record") or {}
     entry = bars.first_entry_time(record)
     if entry is None:
@@ -88,26 +121,36 @@ def collect(source: ChartSource, symbol: Symbol, doc: dict, instrument: dict | N
     # 通貨は応答を待たずに分かる（合わなければ要求を送らない）
     if issue := checks.currency_issue(symbol.currency, currency):
         return NotMade(issue)
+    until = source.available_until(now)
     reason = "noBars"
     fetched = 0
-    tf: str | None = timeframes.choose(record)
-    while tf is not None and fetched < MAX_FETCHES:
+    best: str = timeframes.choose(record)
+    tf: str | None = best
+    while tf is not None and (tf == best or not exact) and fetched < MAX_FETCHES:
         step = bars.TIMEFRAME_MS[tf]
         oldest = now - source.available_bars * step
         if entry - slicing.MIN_BEFORE * step < oldest:
             tf = timeframes.step_up(tf)
             continue
         exit_bar = exit_time - exit_time % step
-        if exit_.get("dateOnly") is not True and exit_bar + step > now:
-            return NotMade("forming")
+        # 日付だけの決済は時刻が日の終わり。今までの足がある取り出し元ではエントリーの足だけを見る
+        day_only = exit_.get("dateOnly") is True and until >= now
+        needed = entry - entry % step if day_only else exit_bar
+        if needed + step > until:
+            return _later("forming")
         start = max(oldest, entry - entry % step - (slicing.BEFORE + 1) * step)
-        end = min(now - now % step, exit_bar + (slicing.AFTER + 1) * step)
-        fetched += 1
+        end = min(until - until % step, exit_bar + (slicing.AFTER + 1) * step)
         try:
             got = source.fetch(symbol.coin, tf, start, end, deadline)
-        except SourceUnavailable:
-            return NotMade("unavailable")
-        rows = slicing.drop_forming(got, tf, now)
+        except SourceTooWide:
+            # 要求は送っていない。長い足なら収まることがある
+            tf = timeframes.step_up(tf)
+            continue
+        except SourceUnavailable as e:
+            log_event(event="chart_source_failed", source=source.name, reason=e.args[0])
+            return _later("budget" if isinstance(e, SourceOverBudget) else "unavailable")
+        fetched += 1
+        rows = slicing.drop_forming(got, tf, until)
         if slicing.bars_before(rows, entry) < slicing.MIN_BEFORE:
             reason, tf = "noBars", timeframes.step_up(tf)
             continue
@@ -142,20 +185,29 @@ def make_chart(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
             reason = "changed" if saved is None else "made"  # None = 取っている間に消えた
             log_event(event="chart_make", reason=reason, ms=_ms(started, monotonic))
             return saved
-        result = saved
+        # 付けられない大きさ・記録（押し直しても同じ結果）: 試した取り出し元を残して ［今すぐ作る］ を出し続けない
+        result = replace(saved, sources=tuple(s.name for s in sources))
     log_event(event="chart_make", reason=result.reason, ms=_ms(started, monotonic))
-    return bars_write.note_try(store, uid, trade_id, request, result.reason, clock)
+    return bars_write.note_try(store, uid, trade_id, request, result.reason, clock, result.sources)
 
 
 def can_make_now(sources: tuple[ChartSource, ...], store: Store, uid: str, doc: dict) -> bool:
-    """作成待ちの取引が、今その場で作れる銘柄か（要求は送らない）。その場で試していない印（取り出し元を
-    使う前に出したもの）だけを見る。1 件の取引を返すときに画面の ［今すぐ作る］ を出すか決める"""
-    if not sources or bars_request.kind_of(doc) != "open" or doc[bars_request.KEY].get("tried"):
+    """作成待ちの取引が、今その場で作れる銘柄か（要求は送らない）。1 件の取引を返すときに画面の ［今すぐ作る］ を
+    出すか決める。見るのは、その場で試していない印と、試した後に取り出し元が増えた ``noSymbol``・``noBars`` の印
+    （記号の決まる取り出し元のうち、まだ試していないものがあるとき。同じ結果になるだけのものには出さない）"""
+    if not sources or bars_request.kind_of(doc) != "open":
         return False
+    tried = doc[bars_request.KEY].get("tried")
+    done: tuple | list = ()
+    if tried:
+        if tried.get("reason") not in ("noSymbol", "noBars"):
+            return False
+        if tried["reason"] == "noBars":
+            done = tried.get("sources") or _TRIED_BEFORE
     if bars_request.issue_of(doc) is not None:
         return False
     instrument = store.get_instrument(uid, (doc.get("record") or {}).get("instrumentId") or "")
-    return any(s.symbol_for(doc, instrument) is not None for s in sources)
+    return any(s.name not in done and s.symbol_for(doc, instrument) is not None for s in sources)
 
 
 def _ms(started: float, monotonic: Callable[[], float]) -> float:
@@ -166,18 +218,23 @@ def _collect_limited(sources, limiter, uid, doc, instrument, now, started, monot
     found = [(s, symbol) for s in sources if (symbol := s.symbol_for(doc, instrument)) is not None]
     if not found:
         return NotMade("noSymbol")
+    found.sort(key=lambda x: not covers(x[0], doc, now))  # 安定な並べ替え（同じなら設定の並びのまま）
     if not limiter.enter(uid):
         return NotMade("busy")
-    first: NotMade | None = None
+    left: NotMade | None = None
+    exact = False
     try:
         for source, symbol in found:
-            result = collect(source, symbol, doc, instrument, now, started + TOTAL_SECONDS)
+            result = collect(source, symbol, doc, instrument, now, started + TOTAL_SECONDS, exact=exact)
             if isinstance(result, Made):
                 return result
-            first = first or result
+            exact = exact or (result.temporary and covers(source, doc, now))
+            # 残す理由は、後で作れる失敗が先（押し直せば・待てば作れる）。同じなら先に試した方
+            if left is None or (result.temporary and not left.temporary):
+                left = result
     finally:
         limiter.leave()
-    return first
+    return replace(left, sources=tuple(s.name for s, _ in found))
 
 
 def _attach(store, uid, trade_id, doc, request, made: Made, clock) -> dict | None | NotMade:

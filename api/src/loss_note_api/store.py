@@ -121,6 +121,8 @@ DecideRead = Callable[[int, int, int], str]
 # 計上の文書の場所（ADR-0010）
 READ_DAYS = "statement_read_days"
 READ_SPEND = "statement_read_spend"
+# 費用の付く相場データの 1 日の計上（#432・ADR-0037。文書は日付（UTC）ごとに 1 つ・ファイル数とバイト数だけ）
+CHART_SOURCE_SPEND = "chart_source_spend"
 # 起動の準備（#60）で読む、存在しない決まった文書（書かない。利用者の文書でない）
 WARM_COLLECTION = "warmup"
 WARM_DOC = "ping"
@@ -260,6 +262,10 @@ class Store(Protocol):
     # 使った量（#62）: 利用者の日の文書のうち、日付（文書の ID）が first〜last（両端を含む）のものを日付の順に
     # 最大 31 件読む（書かない。全体の日の文書は読まない）
     def read_days_between(self, uid: str, first: str, last: str) -> list[tuple[str, Doc]]: ...
+
+    # 費用の付く相場データの 1 日の計上（#432・ADR-0037。全利用者の合計）。足しても上限の内側（等しいときも）なら
+    # 計上して True、超えるなら何も書かずに False（1 つのトランザクション。同時の要求でも上限を越えて True を返さない）
+    def reserve_chart_source(self, day: str, files: int, size: int, max_files: int, max_size: int) -> bool: ...
 
     # 起動の準備（#60）: 最初の要求が払う初期化（クライアント・接続）を先に済ませる。記録を書かない・利用者の文書を
     # 読まない。失敗は例外（起動は止めない。最初の要求で作り直す）
@@ -970,6 +976,21 @@ class FirestoreStore:
         batch.set(self._user(uid).collection(READ_DAYS).document(day), inc, merge=True)
         batch.set(db.collection(READ_SPEND).document(day), inc, merge=True)
         batch.commit()
+
+    @_guard
+    def reserve_chart_source(self, day, files, size, max_files, max_size):
+        ref = self._db().collection(CHART_SOURCE_SPEND).document(day)
+
+        def body(tx):
+            snap = ref.get(transaction=tx)
+            used = snap.to_dict() if snap.exists else {}
+            total = {"files": int(used.get("files", 0)) + files, "bytes": int(used.get("bytes", 0)) + size}
+            if total["files"] > max_files or total["bytes"] > max_size:
+                return False
+            tx.set(ref, total)
+            return True
+
+        return self._transaction(body)
 
     @_guard
     def read_days_between(self, uid, first, last):

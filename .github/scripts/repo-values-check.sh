@@ -7,7 +7,7 @@
 # - 形の検査（値を知らなくても効く）: Cloud Run の URL（*.run.app のホスト名。大小無視）、Firebase のホスト名（*.firebaseapp.com・
 #   *.web.app。架空のプロジェクト demo-* を除く）、Google のドキュメント・ドライブの URL の ID（/u/0/ の形・?id= の形も）、
 #   許可の表に無いメールアドレス、/home/<名前>・/Users/<名前>、プロジェクト番号の形（projects/<10 桁以上>・service-<10 桁以上>・
-#   <10 桁以上>-compute@）、トークン・鍵・署名の形
+#   <10 桁以上>-compute@）、AWS のアカウント ID（ARN の中の 12 桁。架空の 0 だけのものを除く）、トークン・鍵・署名の形
 # - 値の検査: 環境変数 REPO_OWNER・GCP_PROJECT_ID・GCP_PROJECT_NUMBER・TF_STATE_BUCKET・FIREBASE_AUTH_DOMAIN のうち空でないものを
 #   固定文字列（大小無視・語単位）で探す。空なら飛ばしたことを 1 行出す（CI は secrets と github.repository_owner から渡す。
 #   fork の PR では secrets が空なので形の検査とオーナー名だけになる）。REPO_OWNER の例外は LICENSE の著作権表示の行
@@ -109,6 +109,8 @@ checks() {
   shape google-doc-id '(docs|drive|sheets)\.google\.com(/[A-Za-z0-9_.-]+)*/d/(e/)?[A-Za-z0-9_-]{20,}|(docs|drive)\.google\.com/[A-Za-z0-9_./-]*\?([^ ]*&)?id=[A-Za-z0-9_-]{20,}'
   shape home-path '/(home|Users)/[A-Za-z0-9._-]+'
   shape project-number '(projects/|service-)[0-9]{10,}|[0-9]{10,}-compute@'
+  # AWS のアカウント ID（ARN の中の 12 桁）。架空の 0 だけの 12 桁を許す
+  report aws-account < <(search -oE -e 'arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:[0-9]{12}' | grep -vE ':0{12}$' || true)
   # [X] などはこのファイル自身に一致させないための書き方
   # [s]k-ant-: Anthropic の API キー・OAuth トークン（接頭辞だけの説明文には当たらない。接頭辞そのものは secret-check.sh が見る）
   # A[I]za: Google の API キー（Firebase の Web の設定。ビルドの引数で渡し、リポジトリに置かない）

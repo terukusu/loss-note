@@ -21,6 +21,7 @@ import {
   barsHint,
   barsLoadTarget,
   barsReadout,
+  barsSourceBody,
   barsStep,
   barsSubLine,
   barsViewOf,
@@ -248,6 +249,24 @@ describe('R1 表示の条件（barsAvailability・barsViewOf）', () => {
       'TradingView',
     ]);
     expect(barsSubLine('1d', { symbol: 'EXAMPLE:IDX1!' })).toEqual(['日足', 'EXAMPLE:IDX1!']);
+    // 公開の相場データの記号は「i」で言う（見出しは 1 行のまま）
+    expect(barsSubLine('5m', { symbol: 'USA30IDXUSD', source: 'Dukascopy' })).toEqual([
+      '5 分足',
+      'Dukascopy',
+    ]);
+  });
+  it('値の出どころの「i」: 公開の相場データだけ・VIX は指数そのものではないと言う', () => {
+    expect(barsSourceBody({ symbol: 'xyz:JP225', source: 'Hyperliquid' })).toBe(
+      '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は xyz:JP225 です。',
+    );
+    expect(barsSourceBody({ symbol: 'USA30IDXUSD', source: 'Dukascopy' })).toBe(
+      'スイスの銀行 Dukascopy が公開している値（売値）で描いています。証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は USA30IDXUSD です。',
+    );
+    expect(barsSourceBody({ symbol: 'VOLIDXUSD', source: 'Dukascopy' })).toContain(
+      'VIX 指数そのものではなく、期近の VIX 先物に近い値です。',
+    );
+    expect(barsSourceBody({ symbol: 'EXAMPLE:IDX1!', source: 'TradingView' })).toBeNull();
+    expect(barsSourceBody({ symbol: 'EXAMPLE:IDX1!' })).toBeNull();
   });
 });
 

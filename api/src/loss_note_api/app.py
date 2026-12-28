@@ -31,7 +31,7 @@ from flask import Flask, Request, Response, g, request
 from statement_read.agent_reader import scrub_process_env
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from loss_note_api import allowlist, chat, logs, schema, statement_read, warmup, web
+from loss_note_api import allowlist, chart_budget, chat, logs, schema, statement_read, warmup, web
 from loss_note_api.auth import TokenVerifier
 from loss_note_api.chart_source import ChartSource, sources_from_env
 from loss_note_api.read_limits import ReadLimits, limits_from_env
@@ -137,11 +137,13 @@ def create_app(
         chat_opts = dict(chat_options or {})
         if "docs" not in chat_opts:
             chat_opts["docs"] = chat.docs_from_env(env)
+        if chart_sources is None:
+            chart_sources = sources_from_env(env, chart_budget.reserve_fn(records, clock))
         app.register_blueprint(
             make_blueprint(records, verifier, clock, read_config,
                            allowed=allowlist.policy_for(runtime.mode, env),
                            read_limits=read_limits or limits_from_env(env), chat_options=chat_opts,
-                           chart_sources=sources_from_env(env) if chart_sources is None else chart_sources)
+                           chart_sources=chart_sources)
         )
         # 起動の準備（#60）: 資格情報の名前を外した後（背後のスレッドを起こすのはここから）。準備は裏のスレッドで進め、
         # 返るのを待たない（待つと眠っていたインスタンスの最初の HTML が準備の約 3.4 秒ぶん遅れ、スマホのホーム画面から

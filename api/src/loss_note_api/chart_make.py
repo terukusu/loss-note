@@ -154,7 +154,7 @@ def collect(source: ChartSource, symbol: Symbol, doc: dict, instrument: dict | N
         if slicing.bars_before(rows, entry) < slicing.MIN_BEFORE:
             reason, tf = "noBars", timeframes.step_up(tf)
             continue
-        issue = checks.trade_issue(rows, record, tf, symbol.currency, currency)
+        issue = checks.trade_issue(rows, record, tf, symbol.currency, currency, tolerance=symbol.tolerance)
         if issue == "noBarAtTime":
             reason, tf = issue, timeframes.step_up(tf)
             continue

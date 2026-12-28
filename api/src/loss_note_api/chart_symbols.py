@@ -22,6 +22,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from loss_note_api.bars_attach.checks import TOLERANCE
 from loss_note_api.bars_attach.symbols import id_key, product_form, underlying_kind_of
 
 
@@ -30,6 +31,7 @@ class Symbol:
     coin: str  # 公開 API の記号
     currency: str  # 値の通貨（銘柄の価格の通貨と照らす）
     kind: str  # 原資産の種類（schema の underlyingKind の値）
+    tolerance: float = TOLERANCE  # 価格の検査の許容（売値と買値の差が広い物だけ広げる）
 
 
 # core/instrument-guess.ts の別名の表の写し（id → 書き方。idKey の形）

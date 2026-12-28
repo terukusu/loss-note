@@ -547,6 +547,18 @@ def test_price_check(dow, price, ok):
     assert ok or reason(res) == "priceMismatch"
 
 
+@pytest.mark.parametrize("price,ok", [(20.5, True), (20.52, False)])
+def test_vix_allows_the_wide_spread(env, price, ok):
+    """VIX の足は売値だけで、買値との差が 1% 近くある。許容は VIX だけ 1.5%（#437）"""
+    res = World(env, 2_000).press("VIX", utc(2027, 1, 14, 14), HOUR, price, side="S")
+    assert ("bars" in res) is ok
+    assert ok or reason(res) == "priceMismatch"
+
+
+def test_only_vix_has_a_wider_tolerance():
+    assert {k for k, f in d.FEEDS.items() if f.symbol.tolerance != 0.005} == {"vix"}
+
+
 def test_only_symbol_and_date_go_out(dow):
     dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)
     for h in dow.s3.headers:

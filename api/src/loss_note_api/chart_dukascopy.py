@@ -72,8 +72,8 @@ def _jpy(pair: str) -> Feed:
 # 対円は公式の説明に 1000 と書いてある）
 FEEDS: dict[str, Feed] = {
     "dow": Feed(Symbol("USA30IDXUSD", "USD", "index"), 1_000),
-    # VIX 指数そのものではなく、期近の VIX 先物に近い値
-    "vix": Feed(Symbol("VOLIDXUSD", "USD", "index"), 100),
+    # VIX 指数そのものではなく、期近の VIX 先物に近い値。足は売値だけで、買値との差が 1% 近くあるので許容を広げる
+    "vix": Feed(Symbol("VOLIDXUSD", "USD", "index", tolerance=0.015), 100),
     "dax": Feed(Symbol("DEUIDXEUR", "EUR", "index"), 1_000),
     "nikkei225": Feed(Symbol("JPNIDXJPY", "JPY", "index"), 1_000),
     "sp500": Feed(Symbol("USA500IDXUSD", "USD", "index"), 1_000),

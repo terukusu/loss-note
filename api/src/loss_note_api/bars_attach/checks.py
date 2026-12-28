@@ -17,12 +17,12 @@ from loss_note_api.bars_attach.slicing import containing
 TOLERANCE = 0.005
 
 
-def price_issue(rows: list[dict], t_ms: int, price: float, tf: str) -> str | None:
+def price_issue(rows: list[dict], t_ms: int, price: float, tf: str, tolerance: float = TOLERANCE) -> str | None:
     bar = containing(rows, t_ms, tf)
     if bar is None:
         return "noBarAtTime"
     gap = max(bar["low"] - price, price - bar["high"], 0)
-    return "priceMismatch" if gap > abs(price) * TOLERANCE else None
+    return "priceMismatch" if gap > abs(price) * tolerance else None
 
 
 def currency_issue(resp_currency: str | None, price_currency: str | None) -> str | None:
@@ -43,8 +43,10 @@ def points_of(record: dict) -> list[tuple[int, float]]:
 
 
 def trade_issue(rows: list[dict], record: dict, tf: str, resp_currency: str | None,
-                price_currency: str | None, *, stock: bool = False) -> str | None:  # fmt: skip
-    """通貨 → 価格（時刻の順）の最初の理由（無ければ None）。stock = 自動の株の記号の取引（含む足の無い点を見ない）"""
+                price_currency: str | None, *, stock: bool = False,
+                tolerance: float = TOLERANCE) -> str | None:  # fmt: skip
+    """通貨 → 価格（時刻の順）の最初の理由（無ければ None）。stock = 自動の株の記号の取引（含む足の無い点を見ない）。
+    tolerance = 許容（取り出し元の記号ごとに広いものがある。chart_symbols.Symbol）"""
     issue = currency_issue(resp_currency, price_currency)
     if issue:
         return issue
@@ -55,7 +57,7 @@ def trade_issue(rows: list[dict], record: dict, tf: str, resp_currency: str | No
         if legs:
             issue = None if containing(rows, t, tf) is not None else "noBarAtTime"
         else:
-            issue = price_issue(rows, t, price, tf)
+            issue = price_issue(rows, t, price, tf, tolerance)
         if issue:
             return issue
     return None

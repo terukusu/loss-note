@@ -20,6 +20,9 @@ const FIXTURE = new URL('../fixtures/records/chart-symbols.json', import.meta.ur
 
 const NAMES = [
   '日本225',
+  '日本225円',
+  '日本225ドル',
+  'NKY',
   '日本225 CFD',
   '日本225（CFD）',
   '日経 225',

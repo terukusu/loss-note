@@ -217,6 +217,8 @@ export const ALIAS_GROUPS: readonly AliasGroup[] = [
       'japan225',
       'jpn225',
       '日本225',
+      '日本225円',
+      'nky',
     ],
   },
   { id: 'topix', kind: 'index', aliases: ['topix', '東証株価指数'] },

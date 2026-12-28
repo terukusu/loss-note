@@ -30,7 +30,7 @@ class Symbol:
 # core/instrument-guess.ts の別名の表の写し（id → 書き方。idKey の形）
 ALIASES: dict[str, tuple[str, ...]] = {
     "nikkei225": ("日経225", "日経平均", "日経平均株価", "日経", "nikkei225", "nikkei", "nk225", "n225", "jp225",
-                  "japan225", "jpn225", "日本225"),
+                  "japan225", "jpn225", "日本225", "日本225円", "nky"),
     "sp500": ("s&p500", "sp500", "us500", "spx", "spx500", "米国500", "米国s&p500"),
     "nasdaq100": ("ナスダック100", "ナスダック", "米国ナスダック100", "nasdaq100", "nasdaq", "nas100", "us100", "ndx",
                   "ustec", "米国100"),

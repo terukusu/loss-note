@@ -32,7 +32,7 @@ class Clock:
 
 
 def pending_body(iid: str, entry: int = ENTRY, exit_: int = EXIT, price: int = 50_000) -> dict:
-    # 架空の足（groups）は 49,980〜50,000 の間なので、イン・決済の価格はその 0.1% の内側
+    # 架空の足（groups）は 49,980〜50,000 の間なので、イン・決済の価格はその 0.5% の内側
     return {"status": "closed", "source": "statement", "pendingReview": True, "instrumentId": iid, "side": "L",
             "contractMonth": "2027-03", "lcBasis": "chart", "stopOrderPlaced": "unanswered",
             "entries": [{"price": price, "quantity": 1, "time": entry}],

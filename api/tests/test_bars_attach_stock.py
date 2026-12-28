@@ -231,8 +231,8 @@ def test_stock_points_without_bar_skipped():
     # 昼休み・PTS の夜間のエントリー → 見ない（付ける）
     assert issue(record(jst(2026, 11, 2, 12, 0), 1)) is None
     assert issue(record(jst(2026, 11, 2, 20, 0), 1)) is None
-    # 立会の中の点は 0.1%: 高値から 0.4% 外れる → priceMismatch
-    assert issue(record(in_bar["time"], round(in_bar["high"] * 1.004, 1))) == "priceMismatch"
+    # 立会の中の点は 0.5%: 高値から 1% 外れる → priceMismatch
+    assert issue(record(in_bar["time"], round(in_bar["high"] * 1.01, 1))) == "priceMismatch"
     assert issue(record(in_bar["time"], in_bar["close"])) is None
     # 決済の時刻を入れた取引（日付だけでない）で決済が 20:00 → 見ない
     timed = record(in_bar["time"], in_bar["close"], {"time": jst(2026, 11, 5, 20, 0), "price": 1})

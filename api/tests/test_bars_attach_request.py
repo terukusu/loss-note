@@ -45,7 +45,7 @@ def fixed_clock() -> int:
 
 
 def rows_of(seed: int = 7) -> list[dict]:
-    # 架空の足は 49,980〜50,000 の間（イン 50,000・決済 49,990 はその 0.1% の内側）
+    # 架空の足は 49,980〜50,000 の間（イン 50,000・決済 49,990 はその 0.5% の内側）
     return continuous(ENTRY - 300 * M5, "5m", 500, seed=seed, lo=49_980, hi=50_000)
 
 
@@ -308,8 +308,8 @@ def test_attach_request_option_e10(api):
 
 
 def test_attach_request_failure_marks_e7(api):
-    """E7: 足の価格が記録のインから 0.1% を超えて外れる → 足を付けず、理由を印に書く（印と更新の時刻だけ）"""
-    tid = make_answered(api, price=50_100)
+    """E7: 足の価格が記録のインから 0.5% を超えて外れる → 足を付けず、理由を印に書く（印と更新の時刻だけ）"""
+    tid = make_answered(api, price=50_500)
     before = raw(api, tid)
     report, written = run(api, clock=fixed_clock)
     sums_ok(report)
@@ -330,7 +330,7 @@ def test_attach_request_failure_marks_e7(api):
 
 
 def test_dry_run_writes_no_mark(api):
-    tid = make_answered(api, price=50_100)
+    tid = make_answered(api, price=50_500)
     before = raw(api, tid)
     report, _ = run(api, dry_run=True)
     sums_ok(report)
@@ -340,7 +340,7 @@ def test_dry_run_writes_no_mark(api):
 
 def test_failure_mark_touches_only_mark(api):
     """KEEP-5: 理由を書いた後の文書から印と更新の時刻を除くと前と同じ（心理のタグ・Good / More・逆参照も保つ）"""
-    tid = make_answered(api, price=50_100)
+    tid = make_answered(api, price=50_500)
     assert api.put("/api/trade-emotions", A, {"tradeIds": [tid], "tags": ["calm"]}).status_code == 200
     set_raw(api, tid, {"positionGroupId": "groupX"})
     before = raw(api, tid)
@@ -352,7 +352,7 @@ def test_failure_mark_touches_only_mark(api):
 
 def test_rerequest_returns_to_targets_e9(api):
     """E9: 理由が書かれた後に本人が依頼し直す（理由が消える）→ 対象に戻る"""
-    tid = make_answered(api, price=50_100)
+    tid = make_answered(api, price=50_500)
     run(api)
     assert plan.targets(api.store.list_trades(A)).failed == 1
     assert api.put(f"/api/trades/{tid}/bars-request", A).status_code == 200
@@ -382,7 +382,7 @@ def test_changed_since_read_writes_nothing(api):
 
 def test_mark_changed_before_failure_write(api):
     """理由を書く直前に本人が取り消した → 理由を書かない（書かないに数える）"""
-    tid = make_answered(api, price=50_100)
+    tid = make_answered(api, price=50_500)
     found = plan.targets(api.store.list_trades(A))
     assert api.delete(f"/api/trades/{tid}/bars-request", A).status_code == 200
     report, _ = run(api, found=found)
@@ -393,7 +393,7 @@ def test_mark_changed_before_failure_write(api):
 
 def test_pending_without_request_gets_no_mark(api):
     """印の無い振り返り待ちが価格で弾かれても、印の鍵は作らない（今のまま）"""
-    tid = make_pending(api, price=50_100)
+    tid = make_pending(api, price=50_500)
     report, _ = run(api)
     sums_ok(report)
     assert report.reasons["priceMismatch"] == 1 and report.requests.targets == 0
@@ -447,7 +447,7 @@ def test_attach_request_each_reason(memory_api, monkeypatch, reason):
         tid = make_answered(api)
         g = groups(currency="USD")
     elif reason == "priceMismatch":
-        tid = make_answered(api, price=50_100)
+        tid = make_answered(api, price=50_500)
     else:
         tid = make_answered(api)
         if reason == "writeRejected":

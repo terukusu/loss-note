@@ -232,12 +232,12 @@ def _bar(t: int, low, high) -> dict:
 
 
 def test_price_check_examples():
-    # E4: イン 10:05 を含む足が 50,200〜50,350 → 外れた幅 200 = 50,000 の 0.4% ＞ 0.1%
-    rows = [_bar(E1_ENTRY, 50_200, 50_350), _bar(E1_EXIT, 49_850, 49_950)]
+    # E4: イン 10:05 を含む足が 50,400〜50,550 → 外れた幅 400 = 50,000 の 0.8% ＞ 0.5%
+    rows = [_bar(E1_ENTRY, 50_400, 50_550), _bar(E1_EXIT, 49_850, 49_950)]
     assert checks.trade_issue(rows, e1()["record"], "5m", "JPY", "JPY") == "priceMismatch"
-    # 0.1% ちょうどは通る（50,050〜: 外れた幅 50 = 0.1%）・含む足が無ければ noBarAtTime
-    assert checks.price_issue([_bar(E1_ENTRY, 50_050, 50_100)], E1_ENTRY, 50_000, "5m") is None
-    assert checks.price_issue([_bar(E1_ENTRY, 50_051, 50_100)], E1_ENTRY, 50_000, "5m") == "priceMismatch"
+    # 0.5% ちょうどは通る（50,250〜: 外れた幅 250 = 0.5%）・含む足が無ければ noBarAtTime
+    assert checks.price_issue([_bar(E1_ENTRY, 50_250, 50_300)], E1_ENTRY, 50_000, "5m") is None
+    assert checks.price_issue([_bar(E1_ENTRY, 50_251, 50_300)], E1_ENTRY, 50_000, "5m") == "priceMismatch"
     assert checks.price_issue([_bar(E1_ENTRY - M5, 50_000, 50_000)], E1_ENTRY, 50_000, "5m") == "noBarAtTime"
     # E5: 原資産の価格なし → 価格を見ない
     assert checks.trade_issue([], e5()["record"], "5m", "JPY", "JPY") is None
@@ -364,7 +364,7 @@ def test_option_checks_time_not_price_width():
     legs = e5()["record"]["legs"]
     doc = pending_doc(NIKKEI_OPTION, [{"price": 49_000, "quantity": 1, "time": E1_ENTRY}],
                       {"time": E1_EXIT, "price": 49_000}, side=None, legs=legs)  # fmt: skip
-    rows = [_bar(E1_ENTRY, 50_000, 50_100), _bar(E1_EXIT, 50_000, 50_100)]  # 2% 外れる
+    rows = [_bar(E1_ENTRY, 51_000, 51_100), _bar(E1_EXIT, 51_000, 51_100)]  # 4% 外れる
     assert checks.trade_issue(rows, doc["record"], "5m", "JPY", "JPY") is None
     assert checks.trade_issue(rows[:1], doc["record"], "5m", "JPY", "JPY") == "noBarAtTime"
     # 足の無い取引は今までどおり価格の幅で弾く

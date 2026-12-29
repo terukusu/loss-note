@@ -1158,6 +1158,13 @@
   animation: none;
 }
 
+/* 作っている間の、含み損益とプレミアムの推移の場所。間は当時のチャートのカードと同じ（できた後に高さが変わらない） */
+.pnl__stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-2);
+}
+
 .pnl__head {
   display: flex;
   align-items: center;

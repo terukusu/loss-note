@@ -13,6 +13,7 @@ dir="${1:-infra/bootstrap}"
 EXPECTED="google_artifact_registry_repository_iam_member.tf_apply_writer
 google_artifact_registry_repository_iam_member.tf_plan_reader
 google_project_iam_member.ci
+google_project_iam_member.runtime_bigquery_jobs
 google_project_iam_member.runtime_datastore
 google_secret_manager_secret_iam_member.runtime_ai_bypass_emails
 google_secret_manager_secret_iam_member.runtime_allowed_emails

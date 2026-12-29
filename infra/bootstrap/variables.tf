@@ -68,3 +68,10 @@ variable "budget_amount_jpy" {
     error_message = "budget_amount_jpy は正の整数（円）で指定する。"
   }
 }
+
+# オプションの気配の表を読む機能（#445・ADR-0041）。true にしたら、以後の apply でも true のままにする（local.auto.tfvars に書く）
+variable "option_prices" {
+  description = "オプションの気配を BigQuery から読む機能の土台（API の有効化と、実行用 SA のジョブの権限）を置くか"
+  type        = bool
+  default     = false
+}

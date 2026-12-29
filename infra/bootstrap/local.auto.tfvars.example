@@ -7,3 +7,6 @@
 
 # 月の予算（円）。既定は 3000
 # budget_amount_jpy = 3000
+
+# オプションの気配を読む機能（infra/README.md「オプションの気配」）。既定は false
+# option_prices = true

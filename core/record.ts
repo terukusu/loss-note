@@ -316,6 +316,8 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly barsRequest?: BarsRequest;
   /** 印のある取引のうち、今その場で作れるもの（#431。1 件の取引を読んだ応答と、一覧のページ（#443）だけ・保存しない） */
   readonly chartNow?: boolean;
+  /** 保有中の含み損益に使うオプションの気配を読める取引（#445。1 件の応答だけ・保存しない） */
+  readonly optionPrices?: boolean;
   /** 答えの画面を開いたら、押さなくてもチャートを作り始めてよい振り返り待ち（#439。chartNow と同じく 1 件の応答だけ・保存しない） */
   readonly chartAuto?: boolean;
   /** チャートをその場で作る取得元のある環境か（#439。取引を作った応答だけ・保存しない） */

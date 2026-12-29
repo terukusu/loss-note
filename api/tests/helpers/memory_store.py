@@ -61,6 +61,7 @@ class MemoryStore:
         self.read_days: dict[str, dict[str, dict]] = {}  # 利用者の日の計上（users/{uid}/statement_read_days/{day}）
         self.spend: dict[str, dict] = {}  # 全体の日の計上（statement_read_spend/{day}）
         self.chart_spend: dict[str, dict] = {}  # 相場データの日の計上（chart_source_spend/{day}。#432）
+        self.option_spend: dict[str, dict] = {}  # オプションの気配の日の計上（option_price_spend/{day}。#445）
         self.warm_calls = 0  # 起動の準備の回数（#60）
         self.usage_reads = 0  # 使った量の読みの回数（#62）
         self.fail_warm: Exception | None = None  # 起動の準備で投げる例外（#60）
@@ -555,6 +556,23 @@ class MemoryStore:
                 return False
             self.chart_spend[day] = total
             return True
+
+    def reserve_option_prices(self, day, queries, size, max_size):
+        with self._lock:
+            if self.fail_limits:
+                raise StoreUnavailable("test")
+            used = self.option_spend.get(day, {})
+            total = {"queries": used.get("queries", 0) + queries, "bytes": used.get("bytes", 0) + size}
+            if total["bytes"] > max_size:
+                return False
+            self.option_spend[day] = total
+            return True
+
+    def settle_option_prices(self, day, delta):
+        with self._lock:
+            if self.fail_settle:
+                raise StoreUnavailable("test")
+            self.option_spend[day]["bytes"] += delta
 
     def settle_read(self, uid, day, delta_micro):
         with self._lock:

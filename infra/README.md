@@ -45,6 +45,7 @@ docker build -t loss-note:ci . && .github/scripts/image-check.sh loss-note:ci   
 | `github_owner_id` | はい | リポジトリの所有者の数値 ID（`gh api repos/<OWNER>/<REPO> --jq .owner.id`） | 数字だけ |
 | `region` | いいえ（`asia-northeast1`） | Artifact Registry・state のバケット・後の Cloud Run の場所 | |
 | `budget_amount_jpy` | いいえ（`3000`） | このプロジェクトの月の予算（円。請求先の通貨が JPY であること） | 正の整数 |
+| `option_prices` | いいえ（`false`） | オプションの気配を読む機能の土台を置くか（下の「オプションの気配」。使うなら `local.auto.tfvars` に書き、以後の apply でも `true` のままにする） | `true` / `false` |
 
 共通のシェルの変数（以下の節はすべてこれを前提にします。値は表示しません）:
 
@@ -119,7 +120,7 @@ printf '%s.googleapis.com\n' cloudresourcemanager serviceusage cloudbilling bill
   storage artifactregistry run firestore firebaserules firebase identitytoolkit securetoken \
   | grep -cxF -f - <(gcloud services list --enabled --project="$P" --format='value(config.name)')
 
-# プロジェクト単位のロール: sa-tf-apply = roles/run.admin、sa-tf-plan = roles/run.viewer、sa-loss-note = roles/datastore.user
+# プロジェクト単位のロール: sa-tf-apply = roles/run.admin、sa-tf-plan = roles/run.viewer、sa-loss-note = roles/datastore.user（オプションの気配を使うときは roles/bigquery.jobUser も）
 for sa in sa-tf-apply sa-tf-plan sa-loss-note; do printf '%s: ' $sa
   gcloud projects get-iam-policy "$P" --flatten=bindings \
     --filter="bindings.members:serviceAccount:$sa@$P.iam.gserviceaccount.com" --format='value(bindings.role)' | sort | paste -sd, -
@@ -211,6 +212,7 @@ gh api $R/environments/prod/deployment-branch-policies --jq '[.branch_policies[]
 | Terraform `ai_user_daily_count`・`ai_user_daily_usd`・`ai_daily_usd` | `AI_USER_DAILY_COUNT`・`AI_USER_DAILY_USD`・`AI_DAILY_USD`（**variable**。未設定は空 = API の既定） | AI の上限の値（利用者ごとの回数・利用者ごとの費用 USD・全体の費用 USD。#51）。Cloud Run の `LOSS_NOTE_AI_*` に入る | 変えるときだけ設定 |
 | Terraform `chart_sources` | `CHART_SOURCES`（**variable**。未設定は空 = 使わない。使うなら `hyperliquid`・`dukascopy`・`hyperliquid,dukascopy`） | ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036）。Cloud Run の `LOSS_NOTE_CHART_SOURCES` に入る。外の接続先へ出すのは記号・時間足・期間だけ。取り出し元の利用規約が自分の居住地で使えるかを確かめてから設定する（Hyperliquid は米国・カナダのオンタリオ州などの居住者は利用不可） | `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。止めるときは `gh variable delete CHART_SOURCES -R "$REPO"` → deploy |
 | Terraform `dukascopy_role_arn` | `DUKASCOPY_ROLE_ARN`（secret。`CHART_SOURCES` に `dukascopy` があるときは必須） | Dukascopy の S3 を読む AWS のロールの ARN（アカウント ID を含むので伏せる。#432・ADR-0037）。Cloud Run の `LOSS_NOTE_DUKASCOPY_ROLE_ARN` に入る | 下の「Dukascopy の足」 |
+| Terraform `option_prices_table`・`option_prices_location` | `OPTION_PRICES_TABLE`（secret。未設定は空 = 使わない）・`OPTION_PRICES_LOCATION`（**variable**。表の置かれた場所。表があるときは必須） | オプションの気配の BigQuery の表（#445・ADR-0041）。Cloud Run の `LOSS_NOTE_OPTION_PRICES_TABLE`・`LOSS_NOTE_OPTION_PRICES_LOCATION` に入る | 下の「オプションの気配」 |
 
 - GCP の 4 つ（`GCP_PROJECT_ID`・`TF_STATE_BUCKET`・`GCP_SA_TF_PLAN`・`GCP_SA_TF_APPLY`）のどれかが無いと、deploy は notice を出して何もせずに成功で終わります（clone しただけのリポジトリで main への push を失敗にしない）
 - GCP の 4 つがあるのに `FIREBASE_API_KEY`・`FIREBASE_AUTH_DOMAIN` が無いと、deploy はビルドの前に足りない secret の名前を出して失敗します
@@ -475,6 +477,52 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 - 使った量は Firestore の `chart_source_spend/{UTC の日付}`（ファイル数・バイト数の上界だけ。文書は消してもよい）。作れなかった理由は Cloud Run のログ `chart_source_failed`（`denied` = ロールの方針・`sts` = 信頼の条件・`identityToken`・`missing`・`shape` = 配布の形が変わった・`budget` = 1 日の上限）
 - **止める**: `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。急ぐときは `aws iam delete-role-policy --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy --policy-name read-dukascopy`（次の要求から読めなくなり、［もう一度作る］ か「アプリでは作れません」の表示になる。付いた足は残る）
 - **片付ける**: 止めた後に、上の `delete-role-policy` → `aws iam delete-role --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy` → `gh secret delete DUKASCOPY_ROLE_ARN -R "$REPO"`
+
+## オプションの気配（#445・ADR-0041）
+
+日経225 オプションのポジションの「保有中の含み損益」に使う、1 時間ごとの気配の表（BigQuery）を読む設定です。**表を持っていなければ設定は要りません**（未設定なら画面に何も出ず、BigQuery へも問い合わせません）。
+
+表の列（`last_trading_day` で区切り、絞り込みの無い問い合わせを受けない設定にしておきます）:
+
+| 列 | 型 | 中身 |
+|---|---|---|
+| `last_trading_day` | DATE | 限月の最終取引日（月の区切り） |
+| `target_price` | INTEGER | 行使価格 |
+| `type` | INTEGER | 1 = コール / 2 = プット |
+| `started_at` | TIMESTAMP | その 1 時間の始まり |
+| `bid_close`・`ask_close` | INTEGER か FLOAT | その 1 時間の最後の買い気配・売り気配 |
+| `mid_close` | FLOAT | その 1 時間の最後の仲値 |
+
+読むのは月次の限月の、乗数 1,000 のオプションだけです。費用はこのプロジェクト（loss-note）に付きます。オンデマンドの料金は、請求先アカウントごとに月 1 TiB まで無料、その後は 1 TiB あたり 6.25 USD から（場所で違います。[公式の料金表](https://cloud.google.com/bigquery/pricing)。2026-12-29 に確かめた値）です。アプリの上限は、1 本の問い合わせに 64 MiB・全利用者の 1 日の合計に 5 GiB です。
+
+設定は次の順に行います（権限を付ける前にデプロイすると、「オプション価格を読めませんでした」と出ます）。
+
+```sh
+P=<PROJECT_ID>; REPO=<OWNER>/<REPO>
+SRC=<表のあるプロジェクトの ID>; DS=<DATASET>; T=<TABLE>
+SA="serviceAccount:sa-loss-note@$P.iam.gserviceaccount.com"
+
+# 1. このプロジェクトの API と、ジョブを作る権限（bootstrap。上の「初回の apply」の 4 と同じ plan → 要約 → apply）
+echo 'option_prices = true' >> infra/bootstrap/local.auto.tfvars
+#    要約は create 2 だけ: google_project_service.bigquery[0]・google_project_iam_member.runtime_bigquery_jobs[0]
+
+# 2. 表 1 つだけを読む権限（表の持ち主のアカウントで。データセット・プロジェクトには付けない）
+bq get-iam-policy --format=prettyjson --table=true "$SRC:$DS.$T"          # 前の状態を控える
+bq add-iam-policy-binding --member="$SA" --role=roles/bigquery.dataViewer --table=true "$SRC:$DS.$T" > /dev/null
+bq get-iam-policy --format=json --table=true "$SRC:$DS.$T" \
+  | jq --arg m "$SA" '[.bindings[] | select(.members | index($m)) | .role]'  # ["roles/bigquery.dataViewer"]
+
+# 3. 表の名前（表示しない）と場所 → デプロイ
+printf '%s' "$SRC.$DS.$T" | gh secret set OPTION_PRICES_TABLE -R "$REPO"
+gh variable set OPTION_PRICES_LOCATION -R "$REPO" -b "$(bq show --format=json "$SRC:$DS.$T" | jq -r .location)"
+gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承認
+```
+
+- **確かめる**: オプションのポジション（当時のチャートがあるもの）の詳細を開き、「保有中の含み損益」が出ること。Cloud Run のログ `option_prices` に `rows`・`bytes`（課金された量）が出ます。失敗は `reason` だけ（`accessDenied` = 1 か 2 の権限・`notFound` = 表の名前か場所・`bytesBilledLimitExceeded` = 1 本の上限・`budget` = 1 日の上限）。表の名前はログに出ません
+- 使った量は Firestore の `option_price_spend/{UTC の日付}`（問い合わせの数・バイト数だけ。文書は消してもよい）
+- **表を作り直したとき**は、表に付けた権限が残っているかを 2 の `get-iam-policy` で確かめます（表ごとの権限なので、消して作り直した表には付いていません）
+- **止める**: `gh secret delete OPTION_PRICES_TABLE -R "$REPO"` → deploy を承認（段と行が消えるだけで、記録は変わりません）。急ぐときは 2 の逆 = `bq remove-iam-policy-binding --member="$SA" --role=roles/bigquery.dataViewer --table=true "$SRC:$DS.$T"`
+- **片付ける**: 止めた後に、2 の逆 → `gh variable delete OPTION_PRICES_LOCATION -R "$REPO"` → `local.auto.tfvars` の `option_prices = true` を消して bootstrap を apply（ジョブの権限が消えます。API は有効のまま残ります）
 
 ## 変更
 

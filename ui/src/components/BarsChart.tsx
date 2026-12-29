@@ -2,13 +2,13 @@
 // 編集の計画の見出しの後 = 押して LC。#387・C113）。ローソク足・エントリーと決済の印・
 // LC の横線・価格と時刻の目盛り。横に動くのはチャートの入れ物の中だけ（ブラウザの横スクロールに任せる。押すは click = 払った後には
 // 発火しない）。足を押す・← → で選んで Enter / Space で、その足の安値 / 高値を LC の欄に入れる（手で打ったのと同じ道）。
-// スクショのチャートの 2 枠とは別の見出し「足のデータから描いたチャート」と添え（時間足 · 記号 · 出どころ）で分ける（R2）。
+// スクショのチャートの 2 枠とは別の見出しで分ける（R2）。値の出どころは見出しの「i」だけで言う（#462・C140）。
 // 描くのは見えている足 ± 20 本だけ。位置は SVG の属性だけで決める（style 属性を使わない = CSP）。
 // BarsChartView は hook を持たない。足の読み込み・選ぶ足・読み上げは useBarsChart（画面の hook の層。足の本体は bars-controller.ts の
 // 記憶の中だけ）、スクロールの位置と入れ物の幅は BarsChart（この部品の中だけ = 払う間に答えの画面の全体を描き直さない）が持つ。
 // mode = 'view'（取引の詳細）: 押せることの 1 行・‹ › を出さず、押す・← → は足を選んで図の中の左上に時刻と OHLC（LC に入れない）、
 // Enter / Space は扱わない。id は画面ごとの接頭辞（barsIds。分割で一覧と詳細が並んでも重ならない）。
-// 押す・指す前後で高さを変えない（#415・C123）: 読み出しは見出しの行ではなく図の枠の中の左上に重ね、見出しの行は題・時間足・出どころのまま。
+// 押す・指す前後で高さを変えない（#415・C123）: 読み出しは見出しの行ではなく図の枠の中の左上に重ね、見出しの行はそのまま。
 // 押せる 1 行は文の 2 行分の高さを持つ（‹ › の有無で高さが変わらない）
 // 物差しの帯（#415 R5・C123）: 判定のカードが LC の物差しを出している取引だけ、計画（決めた LC〜イン）と越えた（決めた LC〜決済）の
 // 価格の帯を保有の区間に、足・印・LC の線の下に重ねる（押せない・読み上げない。帯を出すかは画面の hook の層が barsBandsOf で決める）
@@ -113,7 +113,6 @@ import {
   indicatorSpeech,
   indicatorsOf,
   shapeClass,
-  shapeOf,
 } from '../lib/bars-indicators';
 import { BARS_REQUEST_TEXT } from '../lib/bars-request';
 import {
@@ -137,6 +136,8 @@ import { CHART_NOT_SAVED, CHART_TUNE_TITLE } from '../lib/chart-settings-view';
 import { ChartFullContext } from '../lib/form-context';
 import { formatPlain } from '../lib/format';
 import {
+  chartShape,
+  hasPnlPane,
   type OpenPnlView,
   openPnlDone,
   openPnlFromQuotes,
@@ -144,7 +145,6 @@ import {
   type PnlPane,
   pnlPane,
   pnlSpeech,
-  withPnlPane,
 } from '../lib/open-pnl-view';
 import { readOptionPrices } from '../lib/option-prices';
 import { TIMEFRAME_NAME } from '../lib/reasons';
@@ -182,6 +182,8 @@ export function barsIds(prefix: BarsPrefix) {
     pnl: openPnlId(prefix),
     pnlStatus: `${base}-pnl-status`,
     tune: `${base}-tune`,
+    /** ページの中の図の見出しの行のボタン（全画面の間も残るので、別の id） */
+    tuneHere: `${base}-tune-here`,
     tuneSheet: `${base}-tunesheet`,
   } as const;
 }
@@ -249,6 +251,8 @@ export interface BarsChartViewProps {
   /** 保有中の含み損益（#445。取引の詳細だけ）と、見ている時間足の段の形 */
   readonly pnl?: OpenPnlView | null;
   readonly pnlPane?: PnlPane | null;
+  /** 含み損益の段を設定で外している（#462・C140。段の代わりの 1 行も出さない・図の下の 3 つの数は出す） */
+  readonly pnlHidden?: boolean;
   /** この画面を開いている間にできたチャート（#431）: 読む間は作っている間と同じ形・描いたら左から右へ現れる */
   readonly arriving?: boolean;
   /** できた知らせを出している間（見出しの行の右端の 1 語と読み上げ） */
@@ -259,8 +263,9 @@ export interface BarsChartViewProps {
   readonly full?: boolean;
   /** 全画面で開く */
   readonly onFull?: () => void;
-  /** 指標の設定を開く（全画面の中だけ。#446） */
+  /** 指標の設定を開く（全画面の中の時間足の行。#446 / ページの中の図の見出しの行。#462） */
   readonly onTune?: () => void;
+  readonly onTuneHere?: () => void;
   /** 図の時刻の帯に重ねる知らせ（指標の設定を保存できなかった） */
   readonly chartNote?: string | null;
   /** できた動きを見せ終えた図か（全画面との行き来で描き直しても、もう一度は動かさない） */
@@ -296,9 +301,9 @@ const sectionClass = (p: BarsChartViewProps) =>
 export function BarsChartView(p: BarsChartViewProps) {
   const v = p.view;
   const ids = barsIds(p.prefix ?? 'answer');
-  const [tf, ...meta] = v.sub;
   const switcher = p.switcher ?? null;
   const chart = v.kind === 'chart' ? v : null;
+  const arrived = chart !== null && p.arrived === true;
   const sourceBody = chart ? barsSourceBody(chart.data, chart.derivative, p.mode !== 'view') : null;
   return (
     <section class={sectionClass(p)} id={ids.section} aria-labelledby={ids.title}>
@@ -309,9 +314,9 @@ export function BarsChartView(p: BarsChartViewProps) {
             {BARS_TITLE}
           </h2>
           {/* 時間足は下の切り替えが言う（#441）。切り替えの無いときだけ札で */}
-          {tf && !tabbedOf(p) ? <span class="bars__tf">{tf}</span> : null}
-          {/* 公開の相場データ（別の市場の値）で描いたチャートだけ、値の出どころを「i」で（#431） */}
-          {sourceBody ? (
+          {!arrived && !tabbedOf(p) ? <span class="bars__tf">{v.frame}</span> : null}
+          {/* 値の出どころ（#431・#462）。できた知らせを出している間は場所を譲る（幅 360px で 1 行に収める） */}
+          {sourceBody && !arrived ? (
             <InfoTip
               label={BARS_SOURCE_LABEL}
               body={sourceBody}
@@ -319,25 +324,34 @@ export function BarsChartView(p: BarsChartViewProps) {
             />
           ) : null}
           {v.kind === 'loading' && (p.arriving || switcher?.busy === 'make') ? <WaitSpin /> : null}
-          {/* できた知らせは回る印のあった所に。数秒で出どころに替わる（読み上げは下の role="status"） */}
-          {chart && p.arrived ? (
+          {/* できた知らせは回る印のあった所に数秒だけ（読み上げは下の role="status"） */}
+          {arrived ? (
             <span class="bars__arrived" aria-hidden="true">
               <Icon name="check" />
               {BARS_ARRIVED_SHORT}
             </span>
-          ) : meta.length > 0 ? (
-            <p class="bars__sub">{sourceParts(meta)}</p>
           ) : null}
         </div>
-        {/* 全画面で開く（#447）。読み込み中も場所を取る（読んだ後に見出しの行が動かない） */}
+        {/* 指標の設定（#462）と全画面（#447）。読み込み中も場所を取る（読んだ後に見出しの行が動かない） */}
         {v.kind !== 'message' ? (
-          <IconButton
-            id={ids.full}
-            icon="fullscreen"
-            label={BARS_FULL_LABEL}
-            class="bars__zoombtn bars__fullbtn"
-            {...(p.onFull ? { onClick: p.onFull } : {})}
-          />
+          <div class="bars__acts">
+            {p.onTuneHere ? (
+              <IconButton
+                id={ids.tuneHere}
+                icon="settings"
+                label={CHART_TUNE_TITLE}
+                class="bars__zoombtn"
+                onClick={p.onTuneHere}
+              />
+            ) : null}
+            <IconButton
+              id={ids.full}
+              icon="fullscreen"
+              label={BARS_FULL_LABEL}
+              class="bars__zoombtn"
+              {...(p.onFull ? { onClick: p.onFull } : {})}
+            />
+          </div>
         ) : null}
         {p.full ? (
           <>
@@ -361,16 +375,6 @@ export function BarsChartView(p: BarsChartViewProps) {
     </section>
   );
 }
-
-/** 出どころ（記号 · 提供元） */
-const sourceParts = (parts: readonly string[]) =>
-  parts.map((s, i) => (
-    // 添えの並びは固定（記号と出どころが同じ文字でも key が重ならない）
-    <span key={i} class="bars__subpart">
-      {i > 0 ? ' · ' : ''}
-      {s}
-    </span>
-  ));
 
 /** 全画面の層の中身（#447。hook を持たない）: 図・時間足の行・押した後の行。題と ✕ は層の見出しの行 */
 export function BarsFullView(props: BarsChartViewProps) {
@@ -409,7 +413,7 @@ function BarsViewStatus(p: BarsChartViewProps) {
           {indicatorSpeech(p.ind, p.ui.announce !== '' ? p.ui.selected : null)}
         </p>
       ) : null}
-      {p.pnl ? (
+      {p.pnl && !p.pnlHidden ? (
         <p class="sr-only" id={ids.pnlStatus} role="status">
           {pnlSpeech(p.pnl, p.pnlPane ?? null, p.ui.announce !== '' ? p.ui.selected : null)}
         </p>
@@ -427,7 +431,6 @@ function BarsStage(p: BarsChartViewProps) {
   const v = p.view;
   const ids = barsIds(p.prefix ?? 'answer');
   const viewOnly = p.mode === 'view';
-  const [tf] = v.sub;
   const switcher = p.switcher ?? null;
   const chart = v.kind === 'chart' ? v : null;
   const sel = p.ui.selected;
@@ -458,7 +461,7 @@ function BarsStage(p: BarsChartViewProps) {
           <div class="bars__waitbody">
             <p class="bars__loading" role="status">
               {switcher?.busy === 'make'
-                ? `${tf ?? ''}のチャートを作っています`
+                ? `${v.frame}のチャートを作っています`
                 : switcher?.busy === 'read'
                   ? ZOOM_TEXT.read
                   : p.arriving
@@ -610,7 +613,7 @@ function BarsSurface(
   const { plotH, priceY, baseY, timeY } = layout;
   const ind = p.ind ?? null;
   // 含み損益の段（#445）は一番上。指標はその下の段から
-  const drawnPnl = p.pnl && p.pnl.phase !== 'blocked' ? p.pnl : null;
+  const drawnPnl = p.pnl && p.pnl.phase !== 'blocked' && !p.pnlHidden ? p.pnl : null;
   const pnl = p.shape?.pnl ? drawnPnl : null;
   const pnlBox = pnl ? layout.panes[0] : undefined;
   const pnlPane = p.pnlPane ?? null;
@@ -1178,6 +1181,7 @@ export type BarsChartProps = Pick<
   | 'shape'
   | 'chartNote'
   | 'pnl'
+  | 'pnlHidden'
 > & {
   /** どの取引か（「US30 · L」。全画面の題。無ければ「当時のチャート」） */
   readonly name?: string;
@@ -1437,12 +1441,20 @@ export function BarsChart(p: BarsChartProps) {
       });
     },
   };
-  const [, ...source] = p.view.sub;
+  /** 指標の設定のシートを開く。閉じたら戻る先（開いた要素）にするため、先に押したボタンへフォーカスを移す */
+  const openTune =
+    settings && tune
+      ? (from: string) => () => {
+          document.getElementById(from)?.focus();
+          tune.open(ids.tuneSheet, hasPnlPane(p.pnl ?? null));
+        }
+      : null;
   return (
     <>
       <BarsChartView
         {...view}
         full={full}
+        {...(openTune ? { onTuneHere: openTune(ids.tuneHere) } : {})}
         onFull={() => {
           // Safari は押したボタンにフォーカスを移さない: 閉じたら戻る先（開いた要素）にする
           document.getElementById(ids.full)?.focus();
@@ -1455,21 +1467,10 @@ export function BarsChart(p: BarsChartProps) {
         open={full}
         title={p.name ?? BARS_TITLE}
         titleSpoken={p.name ? ` の${BARS_TITLE}` : undefined}
-        actions={source.length > 0 ? <p class="bars__sub">{sourceParts(source)}</p> : null}
         onDismiss={() => toggle(false)}
       >
         {full ? (
-          <BarsFullView
-            {...view}
-            {...(settings && tune
-              ? {
-                  onTune: () => {
-                    document.getElementById(ids.tune)?.focus();
-                    tune.open(ids.tuneSheet);
-                  },
-                }
-              : {})}
-          />
+          <BarsFullView {...view} {...(openTune ? { onTune: openTune(ids.tune) } : {})} />
         ) : null}
       </Sheet>
     </>
@@ -1531,7 +1532,7 @@ export function useBarsChart(
   const drawable = barsViewOf(summary, current, facts, derivative);
   const view: BarsView | null =
     drawable?.kind === 'chart' && chart?.pending
-      ? { kind: 'loading', sub: drawable.sub }
+      ? { kind: 'loading', frame: drawable.frame }
       : drawable;
   const pnl = useOpenPnl(controller, request, current, deps.pnl ?? null, trade, derivative);
   // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・裏で作った・読み直した。#431）
@@ -1548,7 +1549,7 @@ export function useBarsChart(
     return () => clearTimeout(t);
   }, [drawn, tradeId]);
   if (view === null) return null;
-  const shape = withPnlPane(settings ? shapeOf(settings) : undefined, pnl);
+  const shape = chartShape(settings, pnl);
   const { mode, bands: shownBands } = barsLook(view, derivative, onLc !== undefined, bands);
   return {
     view,
@@ -1560,6 +1561,7 @@ export function useBarsChart(
     ...(settings ? { settings } : {}),
     ...(shape ? { shape } : {}),
     pnl,
+    pnlHidden: settings?.show.pnl === false,
     // 設定の画面を離れた後に保存の失敗が分かったときも、図で知らせる（押す・動かすと消える）
     chartNote: chart?.phase === 'ready' && chart.error !== null ? CHART_NOT_SAVED : null,
     ...(tradeId === null ? {} : { tradeId }),

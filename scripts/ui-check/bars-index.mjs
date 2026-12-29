@@ -1,6 +1,6 @@
 // 先物・オプションの取引を日経225 の値で描いた当時のチャートの手順（#443・設計書 C137）。取引の詳細（D443）と答えの画面（A443）が
 // 同じものを使う。先物（価格に印）・足つきのオプションで原資産の価格あり / なし（なし = 時刻の縦線だけ）・足を持たないオプション
-// （縦線だけ・LC の線と LC に入れる操作なし）で、見出しが「日経225 の値」・「i」が取引そのものの値ではないと言い、横 0・当たり 0・
+// （縦線だけ・LC の線と LC に入れる操作なし）で、見出しに値の出どころを出さず（#462）、「i」が取引そのものの値ではないと言い、横 0・当たり 0・
 // はみ出し 0。値は架空。--shots は <画面>-index-future / -future-picked / -option / -nounder / -far / -premium と -info
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
@@ -124,8 +124,8 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
           await p.locator(`${SEC}-surface`).waitFor({ timeout: 15000 });
           await settle(p);
           expectEq(
-            ((await p.locator(`${SEC} .bars__sub`).textContent()) ?? '').trim(),
-            '日経225 の値',
+            ((await p.locator(`${SEC} .bars__head`).textContent()) ?? '').trim(),
+            '当時のチャート',
             `${tag} 見出し`,
           );
           const priced = k === 'future' || k === 'option';
@@ -209,5 +209,5 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
         await c.close();
       }
     }
-  return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。見出しは「日経225 の値」・原資産の価格の無い取引と足を持たないオプションは縦線だけ・足を持たないオプションは LC の線と LC に入れる操作なし`;
+  return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。見出しは「当時のチャート」だけ・原資産の価格の無い取引と足を持たないオプションは縦線だけ・足を持たないオプションは LC の線と LC に入れる操作なし`;
 }

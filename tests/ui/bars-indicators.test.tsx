@@ -340,7 +340,7 @@ describe('図の木', () => {
   };
   const viewOf = (b: Bar[]): BarsView => ({
     kind: 'chart',
-    sub: ['4 時間足', 'Hyperliquid'],
+    frame: '4 時間足',
     data: { timeframe: '4h', symbol: 'EXAMPLE', source: 'Hyperliquid', bars: b },
     model: barsChartModel(b, '4h', facts),
     facts,
@@ -386,8 +386,22 @@ describe('図の木', () => {
     const t = expand(BarsChartView(props(null)));
     expect([rows(t), lines(t)]).toEqual([[], []]);
     expect(byId(t, barsIds('answer').indicators)).toBeUndefined();
-    const wait = expand(BarsChartView(props(D, { view: { kind: 'loading', sub: ['4 時間足'] } })));
+    const wait = expand(BarsChartView(props(D, { view: { kind: 'loading', frame: '4 時間足' } })));
     expect(all(wait, hasClass('bars--panes3'))).toHaveLength(1);
+  });
+  it('#462 E5: 5 つとも消すと、足と時刻の帯だけ。足を描く高さは指標のある図と同じ', () => {
+    const none = { ...D, show: { ema: false, rsi: false, stoch: false, macd: false, pnl: false } };
+    const t = expand(BarsChartView(props(none, { height: 200, scroll: 100 })));
+    expect([rows(t), lines(t)]).toEqual([[], []]);
+    expect(all(t, (e) => /bars--(panes|legend)/.test(String(e.props.class ?? '')))).toEqual([]);
+    expect(all(t, hasClass('bars__lc'))).toHaveLength(1);
+    expect(all(t, hasClass('bars__tri'))).toHaveLength(2);
+    expect(JSON.stringify(t)).not.toMatch(/NaN|Infinity|undefined/);
+    expect(JSON.stringify(expand(BarsFullView(props(none))))).not.toMatch(/NaN|Infinity/);
+    const bare = barsLayout(200, shapeOf(none));
+    const all4 = barsLayout(pageH(200, shapeOf(D)), shapeOf(D));
+    expect(all4.plotH - all4.topRoom).toBeCloseTo(bare.plotH - bare.topRoom, 5);
+    expect(bare.baseY).toBe(bare.priceY);
   });
   it('E9・AC-4: 段の所を押しても、価格の図と同じ足を選ぶ。時刻の帯は選ばない', () => {
     const got: BarsInput[] = [];

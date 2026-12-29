@@ -1,7 +1,8 @@
 // 設定の次の画面「チャート」（#446・設計書 C136・ADR-0039）: 当時のチャートの指標の期間・色・表示する / しない。
 // - 上に見本のチャート（架空の足）。変えるとその場で変わる。縦の形ではスクロールしても上に残る
-// - 指標ごとのカード: 表示（2 択）・期間の欄・線の色（名前つきのボタン。押すと下のシートで 6 色から）
-// - 当時のチャートの全画面からは、同じ中身を下のシートで開く（ChartTuneSheet。図を閉じずに変えられる）
+// - いちばん上に表示の切り替え（押す形のチップ。#462・C140）、その下に指標ごとのカード: 期間の欄・線の色（名前つきのボタン。押すと下の
+//   シートで 6 色から）
+// - 当時のチャート（ページの中の図・全画面）からは、同じ中身を下のシートで開く（ChartTuneSheet。図を閉じずに変えられる）
 // - 変えた時点で保存（lib/chart-settings-controller.ts。殻に 1 つ）。誤りの間はその欄に理由を出し、見本も保存もその前のまま
 // ChartSettingsView は hook を持たない
 import '../styles/bars.css';
@@ -13,8 +14,8 @@ import {
   type ColorKey,
   IND_COLORS,
   type IndColor,
-  type Indicator,
   type PeriodKey,
+  type ShowKey,
 } from '../../../core/chart-settings';
 import { signOutActive } from '../auth/session';
 import {
@@ -32,8 +33,12 @@ import type { ChartSettingsState } from '../lib/chart-settings-controller';
 import {
   CHART_DEFAULTS_LABEL,
   CHART_GROUPS,
+  CHART_HIDDEN,
   CHART_SETTINGS_INFO,
   CHART_SETTINGS_LEAD,
+  CHART_SHOW,
+  CHART_SHOW_PNL_NOTE,
+  CHART_SHOW_TITLE,
   CHART_TUNE_TITLE,
   COLOR_NAME,
   colorTitle,
@@ -41,16 +46,17 @@ import {
   SAMPLE_BARS,
 } from '../lib/chart-settings-view';
 import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
-import { Button } from './Button';
+import { Button, Chip } from './Button';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
-import { Segment } from './Segment';
 import { Sheet } from './Sheet';
 import { TextField } from './TextField';
 
 export interface ChartSettingsHandle {
   readonly state: ChartSettingsState;
-  readonly onShow: (id: Indicator, on: boolean) => void;
+  /** 含み損益の切り替え: settings = 設定の画面（出る画面を添える）/ here = その段のある図から / none = 出ない図から */
+  readonly pnl: 'settings' | 'here' | 'none';
+  readonly onShow: (id: ShowKey, on: boolean) => void;
   readonly onPeriod: (key: PeriodKey, text: string) => void;
   readonly onDefaults: () => void;
   readonly onReload: () => void;
@@ -214,39 +220,53 @@ export function ChartSettingsView(p: ChartSettingsHandle & Pick<Picking, 'onPick
       </button>
     </div>
   );
+  const lead = (
+    <p class="setlead">
+      {CHART_SETTINGS_LEAD}
+      <InfoTip
+        label={CHART_SETTINGS_INFO.label}
+        body={CHART_SETTINGS_INFO.body}
+        id={CHART_SETTINGS_INFO.id}
+      />
+    </p>
+  );
   return (
     <div class="chartset">
-      <p class="setlead">
-        {CHART_SETTINGS_LEAD}
-        <InfoTip
-          label={CHART_SETTINGS_INFO.label}
-          body={CHART_SETTINGS_INFO.body}
-          id={CHART_SETTINGS_INFO.id}
-        />
-      </p>
-      <ChartSample settings={s.settings} />
+      {p.pnl === 'settings' ? lead : null}
+      <section class="card section" aria-labelledby="settings-chart-show-title">
+        <h2 class="chartset__title" id="settings-chart-show-title">
+          {CHART_SHOW_TITLE}
+        </h2>
+        <div class="chips">
+          {CHART_SHOW.filter(({ key }) => key !== 'pnl' || p.pnl !== 'none').map(
+            ({ key, label }) => (
+              <Chip
+                key={key}
+                selected={s.settings.show[key]}
+                onClick={() => p.onShow(key, !s.settings.show[key])}
+              >
+                {label}
+              </Chip>
+            ),
+          )}
+        </div>
+        {p.pnl === 'settings' ? <p class="field__hint">{CHART_SHOW_PNL_NOTE}</p> : null}
+      </section>
       {s.error !== null ? (
         <div class="notice notice--error" role="alert">
           <p>{s.error}</p>
           {relogin}
         </div>
       ) : null}
+      {p.pnl === 'settings' ? null : lead}
+      <ChartSample settings={s.settings} />
       {CHART_GROUPS.map((g) => (
         <section key={g.id} class="card section" aria-labelledby={`settings-chart-${g.id}-title`}>
           <div class="chartset__head">
             <h2 class="chartset__title" id={`settings-chart-${g.id}-title`}>
               {g.title}
             </h2>
-            <Segment
-              label={`${g.title}の表示`}
-              showLabel={false}
-              value={s.settings.show[g.id] ? 'on' : 'off'}
-              onChange={(v) => p.onShow(g.id, v === 'on')}
-              options={[
-                { value: 'on', label: 'オン' },
-                { value: 'off', label: 'オフ' },
-              ]}
-            />
+            {s.settings.show[g.id] ? null : <span class="chartset__off">{CHART_HIDDEN}</span>}
           </div>
           <div class="chartset__grid">
             {g.periods.map(({ key, label }) => {
@@ -328,7 +348,7 @@ export function ChartColorSheet(
 }
 
 /** 設定の中身と色のシート（画面のつなぎ）。画面を開いたら、ほかの端末で変えた分を取り込む */
-function useChartSettingsParts() {
+function useChartSettingsParts(pnl: ChartSettingsHandle['pnl']) {
   const { controller, state } = useChartSettings();
   const [picking, setPicking] = useState<ColorKey | null>(null);
   useEffect(() => void controller?.refresh(), [controller]);
@@ -337,10 +357,11 @@ function useChartSettingsParts() {
     body: (
       <ChartSettingsView
         state={state}
+        pnl={pnl}
         onPick={setPicking}
         onShow={controller.show}
         onPeriod={controller.period}
-        onDefaults={controller.restoreDefaults}
+        onDefaults={() => controller.restoreDefaults(pnl !== 'none')}
         onReload={() => void controller.load(true)}
         onRelogin={() => void signOutActive()}
       />
@@ -358,7 +379,7 @@ function useChartSettingsParts() {
 
 /** 設定の画面「チャート」の中身 */
 export function ChartSettingsPanel() {
-  const parts = useChartSettingsParts();
+  const parts = useChartSettingsParts('settings');
   return parts ? (
     <>
       {parts.body}
@@ -367,9 +388,13 @@ export function ChartSettingsPanel() {
   ) : null;
 }
 
-/** 当時のチャートの全画面から開く設定のシート。色のシートは並べて置く（入れ子にすると Esc で両方が閉じる） */
-function ChartTuneSheet(p: { readonly id: string; readonly onDismiss: () => void }) {
-  const parts = useChartSettingsParts();
+/** 当時のチャートから開く設定のシート。色のシートは並べて置く（入れ子にすると Esc で両方が閉じる） */
+function ChartTuneSheet(p: {
+  readonly id: string;
+  readonly pnl: boolean;
+  readonly onDismiss: () => void;
+}) {
+  const parts = useChartSettingsParts(p.pnl ? 'here' : 'none');
   return (
     <>
       <Sheet id={p.id} kind="form" open title={CHART_TUNE_TITLE} onDismiss={p.onDismiss}>
@@ -388,13 +413,16 @@ export function ChartTuneHost(p: {
   readonly pathKey: string;
   readonly children: ComponentChildren;
 }) {
-  const [id, setId] = useState<string | null>(null);
-  const tune = useMemo<ChartTune>(() => ({ open: setId, close: () => setId(null) }), []);
+  const [at, setAt] = useState<{ readonly id: string; readonly pnl: boolean } | null>(null);
+  const tune = useMemo<ChartTune>(
+    () => ({ open: (id, pnl) => setAt({ id, pnl }), close: () => setAt(null) }),
+    [],
+  );
   useEffect(() => tune.close(), [tune, p.pathKey]);
   return (
     <ChartTuneContext.Provider value={tune}>
       {p.children}
-      {id === null ? null : <ChartTuneSheet id={id} onDismiss={tune.close} />}
+      {at === null ? null : <ChartTuneSheet {...at} onDismiss={tune.close} />}
     </ChartTuneContext.Provider>
   );
 }

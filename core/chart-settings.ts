@@ -6,6 +6,9 @@
 
 export const INDICATORS = ['ema', 'rsi', 'stoch', 'macd'] as const;
 export type Indicator = (typeof INDICATORS)[number];
+/** 図に出す / 出さないを選べるもの: 指標と、保有中の含み損益の段（#462・C140） */
+export const SHOW_KEYS = [...INDICATORS, 'pnl'] as const;
+export type ShowKey = (typeof SHOW_KEYS)[number];
 
 /** 選べる色。判定の段（緑・橙・赤）と、それに近い黄・青緑・茶は置かない */
 export const IND_COLORS = ['sky', 'blue', 'purple', 'magenta', 'pink', 'gray'] as const;
@@ -38,13 +41,13 @@ export const COLOR_KEYS = [
 export type ColorKey = (typeof COLOR_KEYS)[number];
 
 export interface ChartSettings {
-  readonly show: Readonly<Record<Indicator, boolean>>;
+  readonly show: Readonly<Record<ShowKey, boolean>>;
   readonly periods: Readonly<Record<PeriodKey, number>>;
   readonly colors: Readonly<Record<ColorKey, IndColor>>;
 }
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
-  show: { ema: true, rsi: true, stoch: true, macd: true },
+  show: { ema: true, rsi: true, stoch: true, macd: true, pnl: true },
   periods: {
     ema1: 5,
     ema2: 25,
@@ -96,11 +99,12 @@ export function periodErrors(
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** 保存された値を読む（形が違えば null = 既定で描く。知らない鍵は落とす） */
+/** 保存された値を読む（形が違えば null = 既定で描く。知らない鍵は落とす。含み損益の鍵の無い前からの設定は「出す」） */
 export function parseChartSettings(v: unknown): ChartSettings | null {
   if (!isObject(v) || !isObject(v.show) || !isObject(v.periods) || !isObject(v.colors)) return null;
   const { show, periods, colors } = v;
   if (!INDICATORS.every((k) => typeof show[k] === 'boolean')) return null;
+  if (show.pnl !== undefined && typeof show.pnl !== 'boolean') return null;
   if (!COLOR_KEYS.every((k) => (IND_COLORS as readonly unknown[]).includes(colors[k]))) return null;
   if (!PERIOD_KEYS.every((k) => typeof periods[k] === 'number')) return null;
   const pick = <K extends string, V>(keys: readonly K[], from: Record<string, unknown>) =>
@@ -108,14 +112,14 @@ export function parseChartSettings(v: unknown): ChartSettings | null {
   const p = pick<PeriodKey, number>(PERIOD_KEYS, periods);
   if (Object.keys(periodErrors(p)).length > 0) return null;
   return {
-    show: pick<Indicator, boolean>(INDICATORS, show),
+    show: { ...pick<Indicator, boolean>(INDICATORS, show), pnl: show.pnl !== false },
     periods: p,
     colors: pick<ColorKey, IndColor>(COLOR_KEYS, colors),
   };
 }
 
 export const sameChartSettings = (a: ChartSettings, b: ChartSettings): boolean =>
-  INDICATORS.every((k) => a.show[k] === b.show[k]) &&
+  SHOW_KEYS.every((k) => a.show[k] === b.show[k]) &&
   PERIOD_KEYS.every((k) => a.periods[k] === b.periods[k]) &&
   COLOR_KEYS.every((k) => a.colors[k] === b.colors[k]);
 

@@ -653,10 +653,11 @@ class MemoryStore:
         with self._lock:
             col = self._col(uid, "settings")
             now = col.get(CHART_SETTINGS_DOC)
-            if chart_settings.settings_of(now) not in (base, doc["settings"]):
+            new = chart_settings.carried(now, doc)
+            if chart_settings.settings_of(now) not in (base, new["settings"]):
                 return False, copy.deepcopy(now)
-            col[CHART_SETTINGS_DOC] = copy.deepcopy(doc)
-            return True, copy.deepcopy(doc)
+            col[CHART_SETTINGS_DOC] = copy.deepcopy(new)
+            return True, copy.deepcopy(new)
 
     # ── 会話の同意（#302）──
     def get_chat_settings(self, uid):

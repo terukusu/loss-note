@@ -4,7 +4,8 @@
 // - 足を押すと名前の行がその足の値になり、カードの高さは変わらない
 // - 全画面でも価格 → 含み損益 → 指標の順で、価格の図が主役（高さが半分以上。横向きのスマートフォンは含み損益の段を外して 1 行にし、指標はそのまま）
 // - 決済が日付だけの取引は、段なしで理由の 1 行
-// --shots は detail-pnl-wait / -open / -picked / -full / -none
+// - 図の見出しの「指標の設定」で含み損益を消すと段だけが消え、3 つの値は残る（#462・C140）
+// --shots は detail-pnl-wait / -open / -picked / -full / -hidden / -none
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
@@ -185,6 +186,29 @@ export async function barsOpenPnlStep(kit, { trade }) {
           if (tf === '5m') await shot('5m');
         }
         expectEq(fake.framePuts.length, 1, `${tag} 要求の数`);
+        // 図の見出しから含み損益を消すと、段だけが消えて 3 つの値は残る（#462・C140）。開き直しても同じ。元に戻す
+        const toggle = async () => {
+          await p.locator('#detail-bars-tune-here').click();
+          await p.locator('#detail-bars-tunesheet[open]').waitFor({ timeout: 5000 });
+          await p.locator('#detail-bars-tunesheet .chips button', { hasText: '含み損益' }).click();
+          await p.keyboard.press('Escape');
+          await p
+            .locator('#detail-bars-tunesheet[open]')
+            .waitFor({ state: 'hidden', timeout: 5000 });
+        };
+        await toggle();
+        const off = await look('含み損益を消した後');
+        expectEq([off.pnl.length, off.ind.length].join(), '0,3', `${tag} 消した後の段`);
+        expectEq(await values(), text, `${tag} 消した後の 3 つの値`);
+        await shot('hidden');
+        for (let i = 0; i < 50 && fake.chartSettings?.show.pnl !== false; i++)
+          await p.waitForTimeout(100);
+        await open('pnl-now');
+        await p.locator(`${ROW} [data-pnl="loss"] .num`).first().waitFor({ timeout: 10000 });
+        expectEq((await look('開き直した後')).pnl.length, 0, `${tag} 開き直した後の段`);
+        expectEq(await values(), text, `${tag} 開き直した後の 3 つの値`);
+        await toggle();
+        expectEq((await look('戻した後')).pnl.length, 1, `${tag} 戻した後の段`);
         // 決済が日付だけ
         await open('pnl-day');
         const d = await look('日付だけ');

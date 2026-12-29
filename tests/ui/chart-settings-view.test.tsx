@@ -61,10 +61,11 @@ const log =
   (...a: unknown[]) => {
     calls.push([name, ...a]);
   };
-const tree = (s = state()) =>
+const tree = (s = state(), pnl: 'settings' | 'here' | 'none' = 'settings') =>
   expand(
     ChartSettingsView({
       state: s,
+      pnl,
       onPick: log('pick'),
       onShow: log('show'),
       onPeriod: log('period'),
@@ -76,7 +77,7 @@ const tree = (s = state()) =>
 const sheet = (picking: (typeof COLOR_KEYS)[number]) =>
   expand(ChartColorSheet({ settings: D, picking, onPick: log('pick'), onColor: log('color') }));
 
-describe('全画面から開く「指標の設定」の置き場', () => {
+describe('図から開く「指標の設定」の置き場', () => {
   it('取引の form の外 = 殻だけに置く（期間の欄の Enter で取引を保存しない）', () => {
     const src = import.meta.glob('../../ui/src/**/*.tsx', {
       eager: true,
@@ -112,6 +113,41 @@ describe('設定の画面「チャート」', () => {
     expect(colorTitle('rsi')).toBe('RSIの色');
     expect(colorTitle('macdSignal')).toBe('MACD シグナルの色');
     expect(CHART_GROUPS.map((g) => g.id)).toEqual(['ema', 'rsi', 'stoch', 'macd']);
+  });
+  it('#462: いちばん上に表示の切り替え。同じ切り替えは 1 か所だけ。押すと逆の値を頼む', () => {
+    const off = { ...D, show: { ...D.show, rsi: false, pnl: false } };
+    const chips = (pnl: 'settings' | 'here' | 'none') =>
+      all(tree(state({ settings: off }), pnl), (e) => e.props['aria-pressed'] !== undefined);
+    const five = ['移動平均', 'RSI', 'ストキャスティクス', 'MACD', '含み損益'];
+    expect(chips('settings').map(text)).toEqual(five);
+    expect(chips('here').map(text)).toEqual(five);
+    expect(chips('none').map(text)).toEqual(five.slice(0, 4));
+    expect(chips('here').map((e) => e.props['aria-pressed'])).toEqual([
+      'true',
+      'false',
+      'true',
+      'true',
+      'false',
+    ]);
+    calls.length = 0;
+    for (const e of chips('here')) (e.props.onClick as () => void)();
+    expect(calls).toEqual([
+      ['show', 'ema', false],
+      ['show', 'rsi', true],
+      ['show', 'stoch', false],
+      ['show', 'macd', false],
+      ['show', 'pnl', true],
+    ]);
+    // 図から開いたシートは切り替えが先頭。設定の画面だけ、含み損益の出る画面を添える
+    const words = (pnl: 'settings' | 'here' | 'none') =>
+      text(tree(state({ settings: off }), pnl) as never);
+    for (const pnl of ['here', 'none'] as const) {
+      expect(words(pnl).startsWith('表示移動平均')).toBe(true);
+      expect(words(pnl)).not.toContain('取引の詳細だけ');
+    }
+    expect(words('settings')).toContain('含み損益は取引の詳細だけで表示します');
+    // 表示していない指標のカード（期間と色は変えられる）
+    expect(words('here').match(/表示していません/g)).toHaveLength(1);
   });
   it('誤りは欄の下・押すと呼ぶ', () => {
     const t = tree(state({ errors: { macdFast: 'order', stochD: 'range' } }));

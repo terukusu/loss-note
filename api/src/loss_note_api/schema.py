@@ -1015,19 +1015,22 @@ def validate_chart_settings(body: Any) -> tuple[dict | None, list[Issue]]:
 
     base（画面が読んだ保存済みの設定。未保存は null）は保存済みの値と比べるだけなので、鍵があることだけを見る。
 
-    どの欄も必須・期間は範囲の中の整数・MACD は 短期 < 長期・色は一覧の ID。
+    show.pnl（含み損益の段。#462）のほかはどの欄も必須・期間は範囲の中の整数・MACD は 短期 < 長期・色は一覧の ID。
     issues は道筋と種類だけ（送った値を映さない）
     """
     c = _Checker()
 
-    def group(keys: tuple[str, ...], check: Callable[[str], Callable[[Any, str], Any]]):
+    def group(keys: tuple[str, ...], check: Callable[[str], Callable[[Any, str], Any]], optional: tuple[str, ...] = ()):
         def inner(v: Any, path: str) -> Any:
-            src = c.obj(v, path, keys)
+            src = c.obj(v, path, (*keys, *optional))
             if src is None:
                 return INVALID
             out: dict = {}
             for key in keys:
                 _put(out, key, c.field(src, key, path, check(key), required=True))
+            for key in optional:
+                if key in src:
+                    _put(out, key, c.field(src, key, path, check(key), required=True))
             return out
 
         return inner
@@ -1051,7 +1054,7 @@ def validate_chart_settings(body: Any) -> tuple[dict | None, list[Issue]]:
         if src is None:
             return INVALID
         out: dict = {}
-        show = group(chart_settings.INDICATORS, lambda _: c.boolean)
+        show = group(chart_settings.INDICATORS, lambda _: c.boolean, (chart_settings.PNL,))
         periods = group(tuple(chart_settings.PERIODS), period)
         colors = group(chart_settings.COLOR_KEYS, lambda _: c.enum(chart_settings.COLORS))
         _put(out, "show", c.field(src, "show", path, show, required=True))

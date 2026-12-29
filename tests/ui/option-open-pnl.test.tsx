@@ -264,6 +264,13 @@ describe('気配を使えない取引（#463・C141）', () => {
     expect(info).not.toMatch(/設定|環境/);
   });
 
+  it('指標の設定で含み損益を非表示にしても（#462）、3 つの値と同じく、カードの下の理由の 1 行は残る', () => {
+    const row = (v: OpenPnlView) => text(byId(chart(v, true), barsIds('detail').pnl) as El);
+    expect(row(marked('noSource'))).toContain(NO_SOURCE);
+    expect(row(marked('notTarget'))).toContain(NOT_TARGET);
+    expect(row(readyOf(ANSWERED))).toContain('最大の含み損');
+  });
+
   it('対象外の「i」は、対応しているものを言う', () => {
     expect(openPnlInfo(marked('notTarget'))).toContain(
       '日経225 オプションの月次の限月（乗数 1,000）',
@@ -355,7 +362,7 @@ describe('気配を読む', () => {
   });
 });
 
-function chart(pnl: OpenPnlView | null) {
+function chart(pnl: OpenPnlView | null, hidden = false) {
   const trade = { ...ANSWERED };
   const view = barsViewOf(
     parseBarsSummary(trade),
@@ -364,7 +371,7 @@ function chart(pnl: OpenPnlView | null) {
     'option',
   );
   if (!view) throw new Error('描けるはず');
-  const shape = withPnlPane({ legend: false, panes: 0 }, pnl);
+  const shape = withPnlPane({ legend: false, panes: 0 }, hidden ? null : pnl);
   const tree = expand(
     <BarsChart
       view={view}
@@ -372,11 +379,12 @@ function chart(pnl: OpenPnlView | null) {
       prefix="detail"
       ui={BARS_UI_START}
       onInput={() => {}}
+      pnlHidden={hidden}
       {...(pnl ? { pnl, pnlPane: pnlPane(pnl, DATA), shape } : {})}
     />,
   );
   expect(all(tree, (e) => e.props['data-pnl-pane'] !== undefined)).toHaveLength(
-    hasPnlPane(pnl) ? 1 : 0,
+    hasPnlPane(pnl) && !hidden ? 1 : 0,
   );
   return tree;
 }

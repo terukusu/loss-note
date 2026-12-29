@@ -5,6 +5,7 @@ import type {
   Indicator,
   PeriodErrorKind,
   PeriodKey,
+  ShowKey,
 } from '../../../core/chart-settings';
 import { periodRange } from '../../../core/chart-settings';
 import type { Bar } from './bars-chart';
@@ -14,7 +15,19 @@ export const CHART_SETTINGS_LEAD =
   '取引の「当時のチャート」に出す指標です。変えると、その場で保存します。';
 /** 設定の画面の外（当時のチャート）で知らせる保存の失敗 */
 export const CHART_NOT_SAVED = '指標の設定を保存できず、前の設定に戻しました';
-/** 全画面から開く設定のシートの題とボタンの名前 */
+/** 表示の切り替え（#462・C140）。押すとすぐ図に効く */
+export const CHART_SHOW_TITLE = '表示';
+export const CHART_SHOW: readonly { readonly key: ShowKey; readonly label: string }[] = [
+  { key: 'ema', label: '移動平均' },
+  { key: 'rsi', label: 'RSI' },
+  { key: 'stoch', label: 'ストキャスティクス' },
+  { key: 'macd', label: 'MACD' },
+  { key: 'pnl', label: '含み損益' },
+];
+export const CHART_SHOW_PNL_NOTE = '含み損益は取引の詳細だけで表示します';
+/** 表示していない指標のカードの題の横 */
+export const CHART_HIDDEN = '表示していません';
+/** 図から開く設定のシートの題とボタンの名前 */
 export const CHART_TUNE_TITLE = '指標の設定';
 export const CHART_SETTINGS_INFO = {
   label: '指標の計算',

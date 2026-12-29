@@ -2,6 +2,7 @@
 // - OpenPnlPlot: 当時のチャートの中の段（足ごとの幅・線・0・−1R・最大と決済の印）。スクロールする図の中
 // - OpenPnlOver: 段の名前の行と目盛り（固定の重ね）
 // - OpenPnlRow: カードの下の「最大の含み損・最大の含み益・決済」（全画面では出さない = 段の名前の行に最大が出る）
+//   オプションのポジションは、その下に足ごとのプレミアムの推移（PremiumChart.tsx。#464・C142）。どちらも出せなければ理由は 1 回だけ
 // - OpenPnlNote: 段を外した低い窓の全画面で、移動平均の名前の行の右の空きに出す同じ 1 行
 // 損益に色を付けない（ui-guidelines P2）。位置は SVG の属性だけ（style 属性を使わない = CSP）
 import type { BarsLayout } from '../lib/bars-chart';
@@ -17,10 +18,12 @@ import {
   openPnlTitle,
   type PnlPane,
   pnlRow,
+  premiumOf,
   SURE,
 } from '../lib/open-pnl-view';
 import { InfoTip } from './InfoTip';
 import { TierNum } from './Num';
+import { PremiumChart } from './PremiumChart';
 import { WaitDots } from './Waiting';
 
 type Box = BarsLayout['panes'][number];
@@ -184,7 +187,8 @@ export function OpenPnlNote(p: {
 export function OpenPnlRow({ view, id }: { readonly view: OpenPnlView; readonly id: string }) {
   const title = openPnlTitle(view);
   const reason = view.phase === 'blocked' || view.phase === 'none' ? view.reason : null;
-  return (
+  const premium = premiumOf(view);
+  const row = (
     <section class="pnl" id={id} aria-labelledby={`${id}-title`}>
       <div class="pnl__head">
         <h3 class="pnl__title" id={`${id}-title`}>
@@ -238,5 +242,18 @@ export function OpenPnlRow({ view, id }: { readonly view: OpenPnlView; readonly 
         </dl>
       )}
     </section>
+  );
+  if (premium === null || view.phase === 'blocked' || view.position === undefined) return row;
+  return (
+    <>
+      {row}
+      <PremiumChart
+        view={premium}
+        id={`${id}-premium`}
+        entry={view.position.entry}
+        exit={view.position.exit}
+        approx={APPROX}
+      />
+    </>
   );
 }

@@ -188,7 +188,7 @@ function isSession(hour: number): boolean {
  * 保有の間の立会の時間のうち、行使価格によらず気配を 1 つも見ていない時間（表の更新が決済に追い付いていない・途中で止まっていた）。
  * 1 時間も気配の無い取引日は、休みの日かもしれないので 1 日だけ除く。約定のあった日は休みではないので除かない
  */
-function missedHours(p: OptionPosition, times: readonly number[]): number[] {
+export function missedHours(p: OptionPosition, times: readonly number[]): number[] {
   // 最後の立会は SQ の前の日の 16 時まで（SQ の 9 時の 17 時間前）
   const until = Math.min(
     p.exit,

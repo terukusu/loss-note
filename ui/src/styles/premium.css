@@ -1,0 +1,150 @@
+/* 足ごとのプレミアムの推移（#464・設計書 C142。部品 components/PremiumChart.tsx）。文字と線のトークンだけ（ui-guidelines P2）:
+   買い = 実線・売り = 破線。含み損益の行（bars.css の .pnl）と同じカードの中 */
+.prem {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  min-width: 0;
+  padding-block-start: var(--sp-2);
+  border-block-start: 1px solid var(--line);
+}
+
+/* 選んだ時刻。選んでいないときは「おおよそ」 */
+.prem__when {
+  margin-inline-start: auto;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+/* 目盛り・図・札 */
+.prem__box {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 68px;
+  min-width: 0;
+}
+
+.prem__box--wide {
+  grid-template-columns: 40px minmax(0, 1fr) 96px;
+}
+
+.prem__axis,
+.prem__plot,
+.prem__tags {
+  display: block;
+  overflow: visible;
+}
+
+.prem__surface {
+  min-width: 0;
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.prem__wait {
+  display: grid;
+  place-items: center;
+}
+
+.prem__tick,
+.prem__tag {
+  font-size: var(--bars-label);
+  fill: var(--ink-2);
+}
+
+.prem__tag {
+  fill: var(--ink);
+}
+
+.prem__grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.prem__cross {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
+.prem__line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.prem__line--sell {
+  stroke-dasharray: 4 3;
+}
+
+.prem__dot {
+  fill: var(--ink);
+}
+
+.prem__mark {
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.prem__mark--entry {
+  fill: var(--s1);
+}
+
+.prem__ends {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--sp-2);
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.prem__rowhead {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  text-align: end;
+}
+
+.prem__rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+
+.prem__row {
+  display: grid;
+  grid-template-columns: 20px auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.prem__name {
+  overflow-wrap: anywhere;
+}
+
+/* 値は残りの幅で折り返す。選んでいないときの値の場所を取っておき、時刻を選んでも行の高さを変えない */
+.prem__value {
+  display: grid;
+  min-width: 0;
+  text-align: end;
+}
+
+.prem__value > span,
+.prem__value::before {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.prem__value::before {
+  content: attr(data-rest);
+  visibility: hidden;
+}

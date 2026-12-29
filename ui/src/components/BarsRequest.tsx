@@ -229,7 +229,7 @@ export function BarsRequestView(p: BarsRequestViewProps) {
         )}
         {/* 作れなかったときも、その場では場所だけ残す（下の欄が動かない。見えず、読み上げず、押せない） */}
         {p.framed && p.pnl ? (
-          <div class={p.making ? undefined : 'pnl__hold'}>
+          <div class={p.making ? 'pnl__stack' : 'pnl__stack pnl__hold'}>
             <OpenPnlRow view={p.pnl} id={openPnlId(p.prefix)} />
           </div>
         ) : null}

@@ -1725,8 +1725,11 @@ export async function flows(kit) {
           const dh = Math.abs((await headH()) - h0);
           if (!(dh <= 1)) throw new Error(`${tag}: 押した後に見出しの行の高さが ${dh}px 変わる`);
           const hd = (await p.locator('#detail-bars .bars__head').textContent()) ?? '';
-          for (const s of ['EXAMPLE:IDX1!', 'TradingView'])
-            expectEq(hd.includes(s), true, `${tag} 押した後も見出しの行に ${s}`);
+          expectEq(
+            hd,
+            '当時のチャート',
+            `${tag} 押した後の見出しの行（出どころは「i」だけ。#462）`,
+          );
           const ro = await p.evaluate(() => {
             const r = document.querySelector('#detail-bars .bars__readout');
             const a = r.getBoundingClientRect();

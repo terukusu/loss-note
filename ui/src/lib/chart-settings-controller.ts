@@ -13,13 +13,13 @@ import {
   type ColorKey,
   DEFAULT_CHART_SETTINGS,
   type IndColor,
-  type Indicator,
   mergeChartSettings,
   PERIOD_KEYS,
   type PeriodErrorKind,
   type PeriodKey,
   parseChartSettings,
   periodErrors,
+  type ShowKey,
   sameChartSettings,
 } from '../../../core/chart-settings';
 import {
@@ -63,10 +63,11 @@ export interface ChartSettingsController {
   subscribe(fn: (s: ChartSettingsState) => void): () => void;
   /** まだ読んでいなければ読む（again = 読めなかった後の読み直し） */
   load(again?: boolean): Promise<void>;
-  show(id: Indicator, on: boolean): void;
+  show(id: ShowKey, on: boolean): void;
   color(key: ColorKey, color: IndColor): void;
   period(key: PeriodKey, text: string): void;
-  restoreDefaults(): void;
+  /** 初期値に戻す。pnlShown = false は、含み損益の切り替えを出していないシートから（見えない選択は変えない。#462） */
+  restoreDefaults(pnlShown?: boolean): void;
   /** ほかの端末の変更を取り込む（待っている変更・保存があれば何もしない。読めていなければ読み直す） */
   refresh(): Promise<void>;
   /** 待っている保存をすぐ送り、送り終えるまで待つ（limitMs = 応答が来なくても、ここまでで待つのをやめる） */
@@ -298,9 +299,13 @@ export function createChartSettingsController(deps: {
       if (periods) change({ ...state.settings, periods }, { texts, errors });
       else set({ texts, errors });
     },
-    restoreDefaults() {
+    restoreDefaults(pnlShown = true) {
       if (state.phase !== 'ready') return;
-      change(DEFAULT_CHART_SETTINGS, { texts: textsOf(DEFAULT_CHART_SETTINGS), errors: {} });
+      const { show } = DEFAULT_CHART_SETTINGS;
+      const next = pnlShown
+        ? DEFAULT_CHART_SETTINGS
+        : { ...DEFAULT_CHART_SETTINGS, show: { ...show, pnl: state.settings.show.pnl } };
+      change(next, { texts: textsOf(next), errors: {} });
     },
     async refresh() {
       if (state.phase === 'failed') return this.load(true);

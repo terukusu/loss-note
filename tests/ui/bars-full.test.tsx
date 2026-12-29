@@ -48,7 +48,7 @@ const facts = {
 };
 const view: BarsView = {
   kind: 'chart',
-  sub: ['4 時間足', 'Hyperliquid'],
+  frame: '4 時間足',
   data: { timeframe: '4h', symbol: 'EXAMPLE', source: 'Hyperliquid', bars },
   model: barsChartModel(bars, '4h', facts),
   facts,
@@ -101,9 +101,31 @@ describe('ページの中のカード（AC-1・KEEP-1）', () => {
     expect(opened).toBe(1);
   });
 
+  it('#462: 見出しの行に指標の設定のボタンが 1 つ。読み込み中も場所を取り、描けないときと設定の無いときは無い', () => {
+    let opened = 0;
+    const onTuneHere = () => opened++;
+    const t = page({ onTuneHere });
+    const b = all(t, (e) => e.props['aria-label'] === '指標の設定');
+    expect(b.map((e) => [e.props.id, e.props.type])).toEqual([[IDS.tuneHere, 'button']]);
+    ((b[0] as El).props.onClick as () => void)();
+    expect(opened).toBe(1);
+    const at = (v: BarsView) => byId(page({ onTuneHere, view: v }), IDS.tuneHere);
+    expect(at({ kind: 'loading', frame: '4 時間足' })).toBeDefined();
+    expect(at({ kind: 'message', text: 'x', frame: '4 時間足' })).toBeUndefined();
+    expect(byId(page(), IDS.tuneHere)).toBeUndefined();
+    // 全画面の間、ページの中のボタンと層の中のボタンは別の id
+    expect(byId(page({ onTuneHere, full: true }), IDS.tuneHere)).toBeDefined();
+    expect(byId(layer({ onTune: onTuneHere }), IDS.tune)).toBeDefined();
+    expect(byId(layer({ onTune: onTuneHere, onTuneHere }), IDS.tuneHere)).toBeUndefined();
+  });
+
+  it('#462: 提供元の名前と記号は、図にも層にも文字・読み上げの名前にも出ない', () => {
+    for (const t of [page(), layer()]) expect(JSON.stringify(t)).not.toMatch(/Hyperliquid|EXAMPLE/);
+  });
+
   it('読み込み中も場所を取り、描けないとき（1 行）は出さない', () => {
-    expect(byId(page({ view: { kind: 'loading', sub: ['4 時間足'] } }), IDS.full)).toBeDefined();
-    const none = page({ view: { kind: 'message', text: '読めませんでした', sub: ['4 時間足'] } });
+    expect(byId(page({ view: { kind: 'loading', frame: '4 時間足' } }), IDS.full)).toBeDefined();
+    const none = page({ view: { kind: 'message', text: '読めませんでした', frame: '4 時間足' } });
     expect(byId(none, IDS.full)).toBeUndefined();
   });
 

@@ -67,7 +67,7 @@
   }
 }
 
-/* 図のカード: 見出しの行（題・時間足・出どころ）と図を 1 枚の面に（ほかの部分のカードと同じ組み。#387 のデザインレビュー） */
+/* 図のカード: 見出しの行と図を 1 枚の面に（ほかの部分のカードと同じ組み。#387 のデザインレビュー） */
 .bars__card {
   display: grid;
   gap: var(--sp-2);
@@ -93,8 +93,8 @@
   color: var(--ink);
 }
 
-/* 見出しの行と全画面のボタン（#447）: ボタンは右端の列で、行の高さを変えない（当たりは 44px）。長い出どころは行の中で折る */
-.bars__card:has(> .bars__fullbtn) {
+/* 見出しの行と、指標の設定・全画面のボタン（#447・#462）: ボタンは右端の列で、行の高さを変えない（当たりは 44px） */
+.bars__card:has(> .bars__acts) {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
@@ -108,19 +108,13 @@
   flex: none;
 }
 
-.bars__card > .bars__fullbtn {
+.bars__card > .bars__acts {
+  display: flex;
+  gap: var(--sp-2);
   grid-column: 2;
   grid-row: 1;
   align-self: center;
   margin-block: calc((var(--fs-md) * var(--lh-body) - var(--tap)) / 2);
-}
-
-/* 出どころ（記号 · TradingView）は右寄せの注記（狭い幅では 2 行目）。指した足でも消さない（#415） */
-.bars__sub {
-  margin: 0 0 0 auto;
-  font-size: var(--fs-xs);
-  color: var(--ink-3);
-  text-align: end;
 }
 
 /* 指した足・見るだけで選んだ足の読み出し「時刻 O H L C」: 図の枠の中の左上に重ねる（見出しの行・カードの高さを変えない。#415・C123）。
@@ -176,11 +170,6 @@
   align-items: center;
   min-width: 0;
   margin: 0;
-}
-
-/* 区切りの「 · 」ごとに折る（時間足・記号・出どころの途中で折らない） */
-.bars__subpart {
-  white-space: nowrap;
 }
 
 .bars__message {
@@ -442,15 +431,14 @@
   color: var(--ink-2);
 }
 
-/* 幅の広い列: 見出しの行の右に並べる（図の高さを削らない）。見出しの行は出どころを左へ寄せて場所を空ける */
+/* 幅の広い列: 見出しの行の右に並べる（図の高さを削らない） */
 @container col (min-width: 640px) {
   .bars__card:has(> .bars__tools) {
     grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
-  .bars__card:has(> .bars__tools) > .bars__fullbtn {
+  .bars__card:has(> .bars__tools) > .bars__acts {
     grid-column: 3;
-    margin-inline-start: calc(var(--sp-1) * -1);
   }
 
   .bars__card > .bars__tools {
@@ -997,7 +985,6 @@
 .bars--arriving .bars__time,
 .bars--arriving .bars__mtag,
 .bars--arriving .bars__pickrow,
-.bars--arriving .bars__sub,
 .bars__arrived {
   animation: bars-appear calc(var(--dur-sheet) * 1.5) var(--ease-wipe);
 }
@@ -1008,7 +995,7 @@
   }
 }
 
-/* できた知らせ: 見出しの行の右端（回る印のあった所）。数秒で出どころに替わる（部品が外す） */
+/* できた知らせ: 見出しの行の右端（回る印のあった所）。数秒で部品が外す */
 .bars__arrived {
   display: inline-flex;
   align-items: center;
@@ -1091,7 +1078,7 @@
   inline-size: var(--bars-tools-w);
 }
 
-/* 横の形の答え・編集: 押した後の 1 行も題の行の左に置き、題と出どころは読み上げだけにする（高さを図に使う）。幅の狭い横の窓では図の下 */
+/* 横の形の答え・編集: 押した後の 1 行も題の行の左に置き、題は読み上げだけにする（高さを図に使う）。幅の狭い横の窓では図の下 */
 @media (min-width: 800px) {
   :root[data-form="landscape"] .bars--full.bars--pick .bars__pickrow {
     position: absolute;
@@ -1113,7 +1100,7 @@
     line-height: var(--lh-tight);
   }
 
-  :root[data-form="landscape"] .sheet--chart:has(.bars--pick) :is(.sheet__title, .sheet__actions) {
+  :root[data-form="landscape"] .sheet--chart:has(.bars--pick) .sheet__title {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;

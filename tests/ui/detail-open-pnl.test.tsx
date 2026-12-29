@@ -15,6 +15,7 @@ import {
 import { indicatorsOf, shapeOf } from '../../ui/src/lib/bars-indicators';
 import { detailOpenPnl } from '../../ui/src/lib/detail-view';
 import {
+  chartShape,
   type OpenPnlView,
   openPnlDone,
   openPnlStart,
@@ -31,14 +32,16 @@ const noop = () => {};
 // L・イン 100.6（09:12）・LC 100.0・決済 100.3（09:22）。丸ごと保有した足は 09:15（100.6〜101.2）だけ
 const TRADE = answeredPlain('p1');
 
-function chart(pnl: OpenPnlView | null, selected: number | null = null) {
+function chart(pnl: OpenPnlView | null, selected: number | null = null, hidden = false) {
   const view = barsViewOf(
     parseBarsSummary(TRADE),
     { phase: 'ready', id: 'p1', data: DATA },
     storedFacts(TRADE),
   );
   if (!view) throw new Error('描けるはず');
-  const shape = withPnlPane({ legend: false, panes: 0 }, pnl);
+  const shape = hidden
+    ? { legend: false, panes: 0 }
+    : withPnlPane({ legend: false, panes: 0 }, pnl);
   return expand(
     <BarsChart
       view={view}
@@ -46,7 +49,7 @@ function chart(pnl: OpenPnlView | null, selected: number | null = null) {
       prefix="detail"
       ui={selected === null ? BARS_UI_START : { ...BARS_UI_START, selected, announce: '09:15' }}
       onInput={noop}
-      {...(pnl ? { pnl, pnlPane: pnlPane(pnl, DATA), shape } : {})}
+      {...(pnl ? { pnl, pnlPane: pnlPane(pnl, DATA), shape, pnlHidden: hidden } : {})}
     />,
   );
 }
@@ -78,6 +81,22 @@ describe('段とカードの下の行', () => {
     expect(text(byId(tree, IDS.pnl) as El)).toBe(text(byId(before, IDS.pnl) as El));
   });
 
+  it('#462 E4: 設定で外すと段と読み上げだけが消え、カードの下の 3 つの値は同じ', () => {
+    const [shown, off] = [chart(READY, 3), chart(READY, 3, true)];
+    expect(all(off, (e) => e.props['data-pnl-pane'] !== undefined)).toHaveLength(0);
+    expect(row(off)).toBe('');
+    expect(byId(off, IDS.pnlStatus)).toBeUndefined();
+    expect(text(byId(off, IDS.pnl) as El)).toBe(text(byId(shown, IDS.pnl) as El));
+    const s = (pnl: boolean) => ({
+      ...DEFAULT_CHART_SETTINGS,
+      show: { ...DEFAULT_CHART_SETTINGS.show, pnl },
+    });
+    expect(chartShape(s(true), READY)).toEqual({ legend: true, panes: 4, pnl: true });
+    expect(chartShape(s(false), READY)).toEqual({ legend: true, panes: 3 });
+    // 設定を読めない間は出す
+    expect(chartShape(null, READY)).toEqual({ legend: false, panes: 1, pnl: true });
+  });
+
   it('低い窓の全画面: 段を外し、移動平均の名前の行の右に同じ 1 行。幅が無ければ出さない', () => {
     const view = barsViewOf(
       parseBarsSummary(TRADE),
@@ -85,7 +104,12 @@ describe('段とカードの下の行', () => {
       storedFacts(TRADE),
     );
     if (!view) throw new Error('描けるはず');
-    const at = (width: number, height: number, pnl: OpenPnlView = READY as OpenPnlView) =>
+    const at = (
+      width: number,
+      height: number,
+      pnl: OpenPnlView = READY as OpenPnlView,
+      pnlHidden = false,
+    ) =>
       expand(
         BarsFullView({
           view,
@@ -97,6 +121,7 @@ describe('段とカードの下の行', () => {
           width,
           height,
           pnl,
+          pnlHidden,
           pnlPane: pnlPane(pnl, DATA),
           ind: indicatorsOf(DATA.bars, DEFAULT_CHART_SETTINGS),
           shape: withPnlPane(shapeOf(DEFAULT_CHART_SETTINGS), pnl),
@@ -110,6 +135,8 @@ describe('段とカードの下の行', () => {
       '含み損益最大 約 −0.5R / +1.0R',
     );
     expect(count(at(300, 345), 'data-pnl-note')).toBe(0);
+    // 設定で外していれば、段の代わりの 1 行も無い（#462）
+    expect(count(at(844, 345, READY as OpenPnlView, true), 'data-pnl-note')).toBe(0);
     // 計算の途中・計算できないときの 1 行も、入る幅でだけ
     const wait = openPnlStart(TRADE, true) as OpenPnlView;
     const none = openPnlDone(wait, { data: null, missed: false }, null) as OpenPnlView;

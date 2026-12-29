@@ -83,6 +83,25 @@ def test_base_without_saved_document_is_a_conflict(api):
     assert api.put(PATH, A, {"settings": mine, "base": None}).status_code == 200
 
 
+def test_pnl_choice_survives_older_screen(api):
+    """含み損益の鍵（#462）を知らない前の画面が保存しても、選んだ値は消えない。鍵が無い保存は無いまま"""
+    old = F["withoutPnl"]
+    assert schema.validate_chart_settings({"settings": old, "base": None}) == (old, [])
+    assert api.put(PATH, A, {"settings": old, "base": None}).get_json() == {"settings": old}
+    hidden = old | {"show": old["show"] | {"pnl": False}}
+    assert api.put(PATH, A, {"settings": hidden, "base": old}).get_json() == {"settings": hidden}
+    edited = old | {"show": old["show"] | {"rsi": False}}
+    kept = edited | {"show": edited["show"] | {"pnl": False}}
+    # 前の画面は、読んだ値（鍵つき）をそのまま base に送る
+    res = api.put(PATH, A, {"settings": edited, "base": hidden})
+    assert (res.status_code, res.get_json()) == (200, {"settings": kept})
+    assert api.get(PATH, A).get_json() == {"settings": kept}
+    # 応答が届かずに送り直しても成功。鍵を付ける前の base なら今の値を返して書かない
+    assert api.put(PATH, A, {"settings": edited, "base": hidden}).get_json() == {"settings": kept}
+    res = api.put(PATH, A, {"settings": old, "base": old})
+    assert (res.status_code, res.get_json()) == (409, {"error": "conflict", "settings": kept})
+
+
 def test_needs_login(api):
     assert api.get(PATH).status_code == 401
     assert api.put(PATH, None, {"settings": F["valid"][0]}).status_code == 401

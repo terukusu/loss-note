@@ -32,6 +32,7 @@ import {
   shapeClass,
   shapeOf,
 } from '../../ui/src/lib/bars-indicators';
+import { refit, startView } from '../../ui/src/lib/bars-zoom';
 import { all, byId, type El, expand, hasClass, pressSurface, text } from './helpers/bars-tree';
 
 const T0 = Date.UTC(2026, 10, 2);
@@ -88,6 +89,57 @@ describe('縦の割り付け', () => {
       expect(l.plotH / (h - TIME_BAND)).toBeGreaterThan(h > 600 ? 0.5 : 0.45);
     }
     expect(barsLayout(690, shapeOf(D)).panes[0]?.h).toBeGreaterThan(inline.panes[0]?.h as number);
+  });
+  it('段の数が増えても、隙間なく上から並び、段は合わせて半分まで', () => {
+    for (let panes = 0; panes <= 6; panes++)
+      for (const legend of [true, false]) {
+        const l = barsLayout(690, { legend, panes });
+        expect(l.panes).toHaveLength(panes);
+        let y = l.priceY + (legend ? 18 : 0);
+        for (const p of l.panes) {
+          expect(p.y).toBeCloseTo(y, 6);
+          expect(p.h).toBeGreaterThan(0);
+          y = p.y + p.h;
+        }
+        expect(y).toBeCloseTo(l.baseY, 6);
+        expect(l.plotH).toBeGreaterThanOrEqual((690 - TIME_BAND) * 0.45);
+      }
+  });
+  it('#447 の範囲の引き継ぎと両立: 全画面 → 閉じるで、段の線は足と同じ横の位置のまま・割り付けも元に戻る', () => {
+    const n = 400;
+    const entry = 180;
+    const start = (viewW: number) => startView('view', entry, 190, n, viewW);
+    const pitch = 260 / 30;
+    const at0 = start(260);
+    const page = { viewW: 260, kept: null, shown: at0, at: { pitch, scroll: 170 * pitch } };
+    const to = (l: typeof page | ReturnType<typeof refit>, viewW: number) =>
+      refit(l, viewW, n, {
+        at: { time: entry, x: (entry + 0.5) * l.at.pitch - l.at.scroll },
+        indexOf: (t) => t,
+        start,
+      });
+    const values = Array.from({ length: n }, () => 50);
+    /** 段の線の、見えている初めの足の点（窓の中の x） */
+    const firstX = (l: { at: { pitch: number; scroll: number } }) => {
+      const from = Math.round(l.at.scroll / l.at.pitch);
+      const d = linePath(
+        values,
+        from,
+        from + 29,
+        (i) => (i + 0.5) * l.at.pitch,
+        () => 0,
+      );
+      return Number(/^M([\d.]+)/.exec(d)?.[1]) - l.at.scroll;
+    };
+    const wide = to(page, 780);
+    const back = to(wide, 260);
+    // 同じ 30 本 = 1 本の幅の半分の所から始まる。段を足した高さは横の計算に入らない
+    for (const l of [page, wide, back]) expect(firstX(l)).toBeCloseTo(l.at.pitch / 2, 0);
+    expect(wide.at.pitch).toBeCloseTo(pitch * 3, 6);
+    expect(back.at.scroll).toBeCloseTo(page.at.scroll, 6);
+    const h = 200 + 18 + 164 * 0.81818;
+    expect(barsLayout(h, shapeOf(D)).plotH).toBeCloseTo(164, 1);
+    expect(barsLayout(690, shapeOf(D)).plotH).toBeGreaterThan(164);
   });
   it('E7: 4 つとも出さなければ、前と同じ割り付け・同じクラス', () => {
     expect(barsLayout(200, shapeOf(OFF))).toEqual(barsLayout(200));

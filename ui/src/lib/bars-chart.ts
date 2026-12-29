@@ -1027,13 +1027,14 @@ export const PICK_BOTTOM = PLOT_TOP + PLOT_H;
 /** 価格の図の下に足すもの（#446・C136）: 移動平均の名前の行と、指標の段の数 */
 export interface BarsShape {
   readonly legend: boolean;
-  readonly panes: 0 | 1 | 2 | 3;
+  readonly panes: number;
 }
 export const NO_SHAPE: BarsShape = { legend: false, panes: 0 };
 /** 移動平均の名前の行の高さ（px。bars.css の --bars-legend と同じ値） */
 export const LEGEND_H = 18;
-/** 段 1 つが、価格の図と段を合わせた高さに占める割合（段の数ごと。bars.css の --bars-under の係数 = n × 割合 ÷ (1 − n × 割合)） */
-export const PANE_SHARE = [0, 0.22, 0.18, 0.15] as const;
+/** 段 1 つが、価格の図と段を合わせた高さに占める割合（段の数ごと。bars.css の --bars-under の係数 = n × 割合 ÷ (1 − n × 割合)）。
+ *  段の種類を増やすときは、ここと bars.css の .bars--panes<数> に 1 行ずつ足す（対は tests/ui/cssTokens.test.ts が見る） */
+export const PANE_SHARE: readonly number[] = [0, 0.22, 0.18, 0.15];
 
 /** 図の縦の割り付け（px。上の端から） */
 export interface BarsLayout {
@@ -1054,7 +1055,7 @@ export interface BarsLayout {
 export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLayout {
   const legendH = shape.legend ? LEGEND_H : 0;
   const n = shape.panes;
-  const plotH = Math.max(40, plotHOf(chartH - legendH) * (1 - n * PANE_SHARE[n]));
+  const plotH = Math.max(40, plotHOf(chartH - legendH) * (1 - n * (PANE_SHARE[n] ?? 0.5 / n)));
   const priceY = PLOT_TOP + plotH;
   const top = priceY + legendH;
   const baseY = n === 0 ? top : Math.max(top, chartH - TIME_BAND);

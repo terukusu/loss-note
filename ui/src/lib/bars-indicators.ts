@@ -45,7 +45,7 @@ export interface Indicators {
 /** 設定 → 縦の割り付けの形（足を読む前から決まる = 読み込み中も同じ高さ） */
 export function shapeOf(s: ChartSettings): BarsShape {
   const panes = [s.show.rsi, s.show.stoch, s.show.macd].filter(Boolean).length;
-  return { legend: s.show.ema, panes: panes as BarsShape['panes'] };
+  return { legend: s.show.ema, panes };
 }
 
 /** 図の高さを決めるクラス（bars.css） */

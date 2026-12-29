@@ -1301,8 +1301,9 @@ describe('#415 当時の足の足（設計書 C123）', () => {
       decls(blocks(barsCss).find((b) => b.selector === sel)?.body ?? '').get(name) ?? '';
     expect(of('.bars--legend', '--bars-legend')).toBe(`${LEGEND_H}px`);
     expect(of('.bars', '--bars-under')).toContain(`${PLOT_TOP + TIME_BAND}px`);
-    for (const n of [1, 2, 3] as const) {
-      const under = n * PANE_SHARE[n];
+    expect(PANE_SHARE.length).toBeGreaterThan(3);
+    for (let n = 1; n < PANE_SHARE.length; n++) {
+      const under = n * (PANE_SHARE[n] as number);
       expect(Number(of(`.bars--panes${n}`, '--bars-panes'))).toBeCloseTo(under / (1 - under), 4);
     }
   });

@@ -53,9 +53,13 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
     const row = document.querySelector(`${q} .bars__head`);
     const box = (e) => e.getBoundingClientRect();
     const title = row.querySelector('.bars__title');
-    const lap = [...row.children, document.querySelector(`${q} .bars__acts`)]
-      .map(box)
-      .some((r, i, all) => i > 0 && all[i - 1].right > r.left + 0.5);
+    // 重なりは見える形（題の文字・「i」の丸・ボタン）と、押せるものどうし（「i」の当たりは余白へはみ出すので、題とは比べない）
+    const acts = [...document.querySelectorAll(`${q} .bars__acts button`)];
+    const apart = (list) =>
+      list.map(box).every((r, k, all) => k === 0 || all[k - 1].right <= r.left + 0.5);
+    const lap =
+      !apart([title, row.querySelector('.info__icon'), ...acts]) ||
+      !apart([row.querySelector('.info'), ...acts]);
     return {
       text: (row.textContent ?? '').trim(),
       lines: Math.round(box(title).height / Number.parseFloat(getComputedStyle(title).lineHeight)),

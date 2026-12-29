@@ -1,7 +1,7 @@
 // 先物・オプションの取引を日経225 の値で描いた当時のチャートの手順（#443・設計書 C137）。取引の詳細（D443）と答えの画面（A443）が
 // 同じものを使う。先物（価格に印）・足つきのオプションで原資産の価格あり / なし（なし = 時刻の縦線だけ）・足を持たないオプション
 // （縦線だけ・LC の線と LC に入れる操作なし）で、見出しが「日経225 の値」・「i」が取引そのものの値ではないと言い、横 0・当たり 0・
-// はみ出し 0。値は架空。--shots は <画面>-index-future / -option / -nounder / -premium と -info
+// はみ出し 0。値は架空。--shots は <画面>-index-future / -future-picked / -option / -nounder / -far / -premium と -info
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import {
@@ -13,7 +13,13 @@ import {
   REVIEW_S1,
 } from './fixtures.mjs';
 
-const TITLES = { future: 'future', option: 'option', nounder: 'option', premium: 'option' };
+const TITLES = {
+  future: 'future',
+  option: 'option',
+  nounder: 'option',
+  far: 'option',
+  premium: 'option',
+};
 
 export async function barsIndexStep(kit, { prefix, trade, url }) {
   const { browser, base, signedIn, expectEq } = kit;
@@ -39,6 +45,14 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
       legs,
       entries: [{ ...noPrice(rec.entries[0]), quantity: 1 }],
       exit: noPrice(rec.exit),
+    },
+    // 原資産の価格の桁違い: 足をつぶさず、縦線だけと 1 行
+    far: {
+      ...rec,
+      legs,
+      entries: [{ ...rec.entries[0], price: 1000, quantity: 1 }],
+      exit: { ...rec.exit, price: 1010 },
+      ...(rec.lc === undefined ? {} : { lc: 990 }),
     },
     premium: {
       ...rec,
@@ -127,6 +141,19 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
             answer && k !== 'premium' ? 1 : 0,
             `${tag} LC に入れる操作`,
           );
+          expectEq(
+            ((await p.locator(`${SEC} .bars__card`).textContent()) ?? '').includes(
+              '記録した原資産の価格が日経225 の値と離れています',
+            ),
+            k === 'far',
+            `${tag} 離れた価格の 1 行`,
+          );
+          // 足がつぶれない: 足の上端から下端までの広がり
+          const spread = await p.locator(`${SEC} .bars__wick`).evaluateAll((els) => {
+            const r = els.map((e) => e.getBoundingClientRect());
+            return Math.max(...r.map((x) => x.bottom)) - Math.min(...r.map((x) => x.top));
+          });
+          if (spread < 60) throw new Error(`${tag} 足がつぶれた: ${spread}px`);
           if (!priced) expectEq(await p.locator(`${SEC} .bars__band`).count(), 0, `${tag} 帯`);
           const m = await measure(p, w <= 390, TAP);
           const bad = [
@@ -140,6 +167,15 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
             .evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
           await settle(p);
           await shot(k);
+          if (answer && k === 'future') {
+            await p.locator(`${SEC}-surface`).focus();
+            await p.keyboard.press('Enter');
+            await settle(p);
+            const said = (await p.locator(`${SEC}-status`).textContent()) ?? '';
+            if (!said.includes('（日経225 の値）を LC に入れました'))
+              throw new Error(`${tag} 選んだ後の文: ${said}`);
+            await shot('future-picked');
+          }
           seen.push(tag);
           if (k !== 'future' && k !== 'premium') continue;
           await p.locator(`${SEC} .bars__head button`).first().click();

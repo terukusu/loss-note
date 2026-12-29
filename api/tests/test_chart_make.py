@@ -303,6 +303,18 @@ def test_option_without_underlying_price_needs_the_entry_bar(chart_api, clock, u
     assert res["barsRequest"]["tried"]["reason"] == "noBarAtTime"
 
 
+@pytest.mark.parametrize("price,pending", [(50_000.0, False), (None, True)])
+def test_option_exit_without_a_bar_is_still_made(chart_api, clock, up, price, pending):
+    """満期など、決済の時刻が取引時間の外: 原資産の価格の有無によらず作る（先物は今のまま）"""
+    now = mid_bar(clock)
+    exit_t = now - 2 * DAY
+    up.gaps = {exit_t - exit_t % (4 * HOUR)}
+    tid = option_position(chart_api, now, price=price, pending=pending)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "4h"
+    future, _ = make(chart_api, now, hold=DAY, name="日経225先物", inst=FUTURE)
+    assert press(chart_api, future)["bars"]["timeframe"] != "4h"
+
+
 def listed(api, tid: str) -> dict:
     (item,) = [t for t in api.get("/api/trades?limit=20", A).get_json()["items"] if t["id"] == tid]
     return item

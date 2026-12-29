@@ -149,7 +149,20 @@ def test_derivative_names_match_core(case):
     ("OSE NK225MCH27", None, True),
     ("大阪 日経225先物", None, True),
     ("日経225先物 27/03/12", None, True),
-    ("架空の口座の先物", "日経225", True),
+    ("架空の口座の取引", "日経225", True),
+    ("225先物", None, True),
+    ("225ミニ 27/03", "日経225", True),
+    ("日経225mini 12限月", None, True),
+    ("日経225先物 18/12", None, True),
+    # 読めない物の名前に先物の言葉が付く = 別の先物
+    ("長期国債先物", "日経225", False),
+    ("REIT先物", "日経225", False),
+    ("CORE30先物", "日経225", False),
+    ("架空の銀行業先物", "日経225", False),
+    ("架空の気候変動指数先物 27/03", "日経225", False),
+    ("225", None, False),
+    ("日経 2510", None, False),
+    ("日経先物 2703", None, True),
     ("先物", "日経平均", True),
     ("日経225mini 2703", "日経225", True),
     ("日経225先物", "日経225mini", True),
@@ -179,6 +192,7 @@ def test_nikkei_future_names(name, underlying, want):
 @pytest.mark.parametrize("name", [
     "日経225オプション 27年3月限 プット 40,000円", "日経225 C40000 2703", "日経225 27-03 P38500",
     "日経225ウィークリーオプション 27/03/05", "日経225 40000 コール 27/03", "日経225",
+    "日経225miniOP", "225オプション", "日経225オプション 27年3月第2週限 C52000",
 ])  # fmt: skip
 def test_nikkei_option_names(name):
     for over, inst in (({}, {"productForm": "option"}), ({"legs": [{"contractMonth": "2027-03"}]}, {})):

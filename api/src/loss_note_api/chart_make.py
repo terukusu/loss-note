@@ -239,7 +239,11 @@ def _base(source, symbol: Symbol, rows: list[dict], record: dict, currency: str 
         return NotMade("noBars")
     if slicing.containing(rows, entry, tf) is None:  # 価格の無いエントリー（C108）は下の検査が見ない
         return NotMade("noBarAtTime")
-    issue = checks.trade_issue(rows, record, tf, symbol.currency, currency, tolerance=symbol.tolerance)
+    if symbol.tolerance is None:
+        # オプション（#443・C137）: 見るのはエントリーの足だけ（決済は満期など取引時間の外が普通にある）
+        issue = checks.currency_issue(symbol.currency, currency)
+    else:
+        issue = checks.trade_issue(rows, record, tf, symbol.currency, currency, tolerance=symbol.tolerance)
     if issue:
         return NotMade(issue)
     return Made(_body(symbol, source, tf, slicing.slice_for(rows, entry, _exit_time(record, entry), tf)))

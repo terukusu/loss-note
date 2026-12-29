@@ -272,31 +272,37 @@ _DERIVATIVE_WORDS = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"(?:コール|プット|(?<![a-z])(?:call|put|[cp]))\s*[0-9]{2,3},?[0-9]{3}(?![0-9])円?",
     r"(?<![0-9,])[0-9]{2,3},?[0-9]{3}円?\s*(?:コール|プット|(?:call|put|[cp])(?![a-z]))",
     # 限月・週次の日付: 「27/03」「2027-03-12」「27年3月限」「3月限」「(2703)」「MAR27」「第2週」
-    r"(?<![0-9])(?:20)?[2-4][0-9]\s*[/\-.年]\s*(?:1[0-2]|0?[1-9])(?![0-9])"
+    r"(?<![0-9])(?:20)?[1-4][0-9]\s*[/\-.年]\s*(?:1[0-2]|0?[1-9])(?![0-9])"
     r"(?:\s*[/\-.月]\s*(?:3[01]|[12][0-9]|0?[1-9])(?![0-9])日?)?(?:\s*月)?(?:限月?|物)?",
-    r"(?<![0-9])(?:1[0-2]|0?[1-9])月(?:限|物)",
+    r"(?<![0-9])(?:1[0-2]|0?[1-9])(?:月(?:限月?|物)?|限月?)",
     r"(?<![0-9])(?:20)?[2-4][0-9](?:1[0-2]|0[1-9])(?![0-9])",
     rf"(?<![a-z]){_MONTH_NAME}\.?[\s\-']?(?:20)?[2-4][0-9](?![0-9])",
-    r"第[1-5]週",
-    # 商品の形・大きさ・取引所
+    r"第[1-5]週(?:限月?|物)?",
+    # 大きさ（「miniOP」のように続くので、商品の形より先）・商品の形・取引所
+    r"mini(?=op|[^a-z]|$)|ミニ|micro(?=op|[^a-z]|$)|マイクロ|large(?=op|[^a-z]|$)|ラージ",
     r"先物|限月|期近|期先|当限|(?<![a-z])(?:futures?|futs?)(?![a-z])",
     r"オプション|オプ|コール|プット|ウィークリー|(?<![a-z])(?:options?|op|call|put|weekly)(?![a-z])",
-    r"mini(?![a-z])|ミニ|micro(?![a-z])|マイクロ|large(?![a-z])|ラージ",
     r"大阪(?:取引所)?|大取|大証|(?<![a-z])ose(?![a-z])",
     r"(?<=[0-9])op(?![a-z])",
 ))  # fmt: skip
 # 取引所の銘柄の記号（NK225・NK225M・NK225MC + 限月の符号）。別名の表の書き方に直す
 _NK_CODE = re.compile(r"(?<![a-z0-9])nk225(?:mc|m)?(?:[fghjkmnquvxz](?:20)?[2-4]?[0-9])?(?![a-z0-9])", re.IGNORECASE)
 _OPTION_WORD = re.compile(r"オプション|オプ|コール|プット|(?<![a-z])(?:options?|op|call|put)(?![a-z])", re.IGNORECASE)
+# 「日経 2510」: 限月か、名前に付けた銘柄コードか分からない（先物・大きさの言葉も 225 も無い）
+_AMBIGUOUS_CODE = re.compile(r"\s*(?:日経|nikkei)\s*\(?[0-9]{4}\)?\s*", re.IGNORECASE)
 # 日経 225 の書き方の無い自由な名前でも、別の物とみなす言葉
 _OTHER_PRODUCT = re.compile(r"ボラ|配当|ドル|(?<![a-z])(?:vi|usd|nkd|div|vol)(?![a-z])", re.IGNORECASE)
 
 
 def _strip_derivative(text: str) -> str:
+    if _AMBIGUOUS_CODE.fullmatch(text):
+        return text
     out = _NK_CODE.sub(" nk225 ", text)
     for words in _DERIVATIVE_WORDS:
         out = words.sub(" ", out)
-    return _EMPTY_PAREN.sub(" ", out)
+    out = _EMPTY_PAREN.sub(" ", out)
+    # 「225ミニ」「225先物」（先物・オプションの言葉があるときだけの略した書き方）
+    return "日経225" if out.strip() == "225" and out.strip() != text.strip() else out
 
 
 def derivative_thing_of(text: str) -> str | None:
@@ -326,6 +332,9 @@ def _derivative_symbol_for(trade: dict, instrument: dict | None, texts: list[str
         if not option and _OPTION_WORD.search(text):
             return None
         rest = _strip_derivative(text)
+        # 「長期国債先物」「REIT先物」のように、読めない物の名前に先物・オプションの言葉が付く: 別の先物とみなす
+        if read is None and rest.strip() and rest != text:
+            return None
         if read is None and (_things_in(text) or _DERIVATIVE_MARK.search(rest) or _PRODUCT_MARK.search(rest)
                              or _OTHER_PRODUCT.search(rest)):  # fmt: skip
             return None

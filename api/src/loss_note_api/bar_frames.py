@@ -131,7 +131,7 @@ def window(entry: int, exit_: int, timeframe: str, limit: int = MAX_FRAME_BARS) 
 
 def cut(rows: list[dict], record: dict, timeframe: str, tolerance: float | None) -> list[dict] | str:
     """形成中の足を除いた並び → この取引の時間足の足か、作らない理由。決済は、範囲に入っていて足があるときだけ照らす。
-    tolerance が None なら価格を照らさない"""
+    tolerance が None なら価格を照らさない（オプション。決済の時刻に足が無くても断らない。#443）"""
     entry = bars.first_entry_time(record)
     if entry is None:
         return "noBarAtTime"
@@ -141,7 +141,7 @@ def cut(rows: list[dict], record: dict, timeframe: str, tolerance: float | None)
         return "noBarAtTime"
     exit_ = (record.get("exit") or {}).get("time")
     out = slicing.slice_for(rows, entry, exit_ if isinstance(exit_, int) else entry, timeframe)[:MAX_FRAME_BARS]
-    for t, price in checks.points_of(record):
+    for t, price in checks.points_of(record) if tolerance is not None else ():
         if slicing.containing(out, t, timeframe) and checks.price_issue(out, t, price, timeframe, tolerance):
             return "priceMismatch"
     return out

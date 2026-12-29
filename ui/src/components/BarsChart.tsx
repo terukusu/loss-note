@@ -47,6 +47,7 @@ import {
   barIndexAt,
   barsHint,
   barsLoadTarget,
+  barsLook,
   barsReadout,
   barsSourceBody,
   barsStep,
@@ -234,7 +235,7 @@ export function BarsChartView(p: BarsChartViewProps) {
   // 切り替えの行は読み込み中から場所を取る（足を読んだ後に下が動かない）
   const tabbed = switcher !== null || v.kind === 'loading';
   const chart = v.kind === 'chart' ? v : null;
-  const sourceBody = chart ? barsSourceBody(chart.data, chart.derivative) : null;
+  const sourceBody = chart ? barsSourceBody(chart.data, chart.derivative, !viewOnly) : null;
   const sel = p.ui.selected;
   // 図の中の左上の読み出し: マウスで指した足（優先）。見るだけでは、押した・← → で選んだ足も（指・キーで読む道。#387）。
   // 見出しの行には置かない = 指す・押す前後で見出しの行の高さと出どころが変わらない（#415）
@@ -348,7 +349,7 @@ export function BarsChartView(p: BarsChartViewProps) {
               />
             ) : null}
             <p class="field__hint bars__hint" id={ids.status} role="status">
-              {p.ui.announce !== '' ? p.ui.announce : barsHint(chart.facts)}
+              {p.ui.announce !== '' ? p.ui.announce : (chart.farPrice ?? barsHint(chart.facts))}
             </p>
             {picked ? (
               <IconButton
@@ -361,6 +362,9 @@ export function BarsChartView(p: BarsChartViewProps) {
               />
             ) : null}
           </div>
+        ) : null}
+        {chart?.farPrice && viewOnly ? (
+          <p class="field__hint bars__message">{chart.farPrice}</p>
         ) : null}
       </div>
       {p.arriving ? (
@@ -1198,15 +1202,13 @@ export function useBarsChart(
     return () => clearTimeout(t);
   }, [drawn, tradeId]);
   if (view === null) return null;
-  // 足を持たないオプションを指数の値で描いたとき（#443・C137）は見るだけ。読んでいる間も同じ形（押せる行の場所を取らない）
-  const timesOnly = view.kind === 'chart' ? view.timesOnly === true : derivative === 'premium';
-  const mode = onLc && !timesOnly ? 'pick' : 'view';
+  const { mode, bands: shownBands } = barsLook(view, derivative, onLc !== undefined, bands);
   return {
     view,
     mode,
     prefix,
     ui,
-    bands: timesOnly ? null : bands,
+    bands: shownBands,
     ...(tradeId === null ? {} : { tradeId }),
     switcher: current.phase === 'ready' ? (current.switcher ?? null) : null,
     onFrame: (tf) => void controller.pick(tf),

@@ -3,7 +3,7 @@
 // - 銘柄（R4）: 商品の形がオプションの銘柄の中から、記録する画面の明細のオプションの行と同じ当て方（statement-positions.ts の
 //   optionInstrumentName。原資産の名前 → 無ければ銘柄の名前）。当たらなければ、#118 と同じ名前（原資産 +「オプション」など）・
 //   原資産の種類（underlyingKindOf）の商品の形 オプションの仮の銘柄で組む（#390 の R3。乗数が入るまでポジションは乗数待ち =
-//   awaiting で、取り込む数に入れず損益を出さない）。その名前の銘柄がオプションでない形で一覧・足す銘柄にあれば「銘柄が一覧に無い」
+//   awaiting で、日経 225 の通常・ミニだけは取引所の乗数が既定なので待たない = C133。取り込む数に入れず損益を出さない）。その名前の銘柄がオプションでない形で一覧・足す銘柄にあれば「銘柄が一覧に無い」
 // - 足とポジション（R2〜R4）: core/fill-match.ts の matchFills（鍵 = 銘柄 + 限月 + P / C + 行使価格・向き = 足の売買）→
 //   core/fill-positions.ts の legsOfMatch・groupLegs。約定の履歴の CSV の行（#392）は先物と同じく、新規の行の取引日と決済の行が
 //   指す建玉（新規建日・新規建単価・新規建手数料）を渡し、建玉の指定で当てる（csvLotOf。足の新規の分の手数料 = 新規建手数料・
@@ -27,7 +27,12 @@ import {
   legsOfMatch,
   type OptionFill,
 } from '../../../core/fill-positions';
-import { underlyingKindOf, yearMonthOf } from '../../../core/instrument-guess';
+import {
+  listedOptionOf,
+  nikkei225Spelling,
+  underlyingKindOf,
+  yearMonthOf,
+} from '../../../core/instrument-guess';
 import { MAX_LEGS, positionExitOrderType, positionExitPoint } from '../../../core/option';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
@@ -278,11 +283,21 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
           year: 2000,
           month: 1,
         };
-        const create: AdditionCreate = {
-          ...(underlying === '' || underlying === m.name ? {} : { underlying }),
-          underlyingKind: underlyingKindOf(underlying, instruments, ref),
-          productForm: 'option',
-        };
+        // 日経 225 の通常・ミニは取引所の乗数を既定にして聞かない（C133）
+        const listed = listedOptionOf(name);
+        const create: AdditionCreate =
+          listed === null
+            ? {
+                ...(underlying === '' || underlying === m.name ? {} : { underlying }),
+                underlyingKind: underlyingKindOf(underlying, instruments, ref),
+                productForm: 'option',
+              }
+            : {
+                underlying: nikkei225Spelling(instruments, ref),
+                underlyingKind: 'index',
+                productForm: 'option',
+                defaults: { multiplier: listed.multiplier, priceCurrency: listed.priceCurrency },
+              };
         if (addableName(m.name, create.underlying)) {
           instrument = pendingInstrumentOf(
             m.name,
@@ -305,7 +320,9 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
   };
   /** 乗数を待っている銘柄か（足すオプションの銘柄で、乗数が入っていない） */
   const awaitingOf = (i: InstrumentRecord): boolean =>
-    isPendingId(i.id) && (input.additionValues?.[i.id]?.multiplier ?? null) === null;
+    isPendingId(i.id) &&
+    additions.find((a) => a.id === i.id)?.create.defaults === undefined &&
+    (input.additionValues?.[i.id]?.multiplier ?? null) === null;
 
   const fills: OptionFill[] = [];
   /** fills の ref → 入力の行 */

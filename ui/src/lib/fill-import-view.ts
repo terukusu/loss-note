@@ -465,27 +465,28 @@ export const additionFieldLabel = (name: string, field: keyof typeof ADDITION_FI
 
 /**
  * 追加する銘柄の乗数の欄の下の添え（空のままならどうなるか。置き文字を値の代わりに使わない。#390 のデザインレビュー 1・6）:
- * 空なら 1（オプションは乗数待ちの間「入力が必要です」・入れたら添えなし）。価格の通貨は選ぶ欄で今の値を表示するので添えを置かない
+ * 空なら 1（オプションは乗数待ちの間、乗数が何かの 1 行。必須は名前の横の札が言う・入れたら添えなし）。価格の通貨は選ぶ欄で今の値を表示するので添えを置かない
  * （同じことを 2 回言わない = ui-guidelines P1。#428）
  */
-export const ADDITION_REQUIRED = '入力が必要です';
+export const ADDITION_REQUIRED = '価格が 1 動いたときの 1 枚の損益';
 export function additionHints(
   a: Pick<InstrumentAddition, 'create'>,
   r: Pick<AdditionReading, 'awaiting'>,
 ): { readonly multiplier: string | null } {
   const option = a.create.productForm === 'option';
-  // 株の約定履歴の足す銘柄は当てた既定（#393・C117）
+  // 株の約定履歴（#393・C117）と日経 225 の先物・オプション（C133）の足す銘柄は当てた既定
   const d = a.create.defaults;
   return {
-    multiplier: option
-      ? r.awaiting
-        ? ADDITION_REQUIRED
-        : null
-      : d !== undefined
+    multiplier:
+      d !== undefined
         ? `空なら ${formatPlain(d.multiplier)}`
-        : a.create.productForm === 'future'
-          ? FUTURE_MULTIPLIER_HINT
-          : '空なら 1',
+        : option
+          ? r.awaiting
+            ? ADDITION_REQUIRED
+            : null
+          : a.create.productForm === 'future'
+            ? FUTURE_MULTIPLIER_HINT
+            : '空なら 1',
   };
 }
 
@@ -524,8 +525,8 @@ export function additionSuggestion(
 export function additionPlaceholders(a: Pick<InstrumentAddition, 'create'>): {
   readonly multiplier: string | null;
 } {
-  if (a.create.productForm === 'option') return { multiplier: null };
   const d = a.create.defaults;
+  if (a.create.productForm === 'option' && d === undefined) return { multiplier: null };
   return { multiplier: d === undefined ? '1' : formatPlain(d.multiplier) };
 }
 
@@ -599,7 +600,7 @@ export function currencyField(
   instruments: readonly { readonly priceCurrency?: string | null }[],
 ): { readonly value: string; readonly options: readonly { value: string; label: string }[] } {
   const fallback =
-    a.create.productForm === 'option' ? accountCurrency : (a.create.defaults?.priceCurrency ?? '');
+    a.create.defaults?.priceCurrency ?? (a.create.productForm === 'option' ? accountCurrency : '');
   const typed = text.priceCurrency.trim().toUpperCase();
   const value = typed === '' ? fallback : typed;
   const codes = currencyChoices(accountCurrency, instruments);
@@ -613,7 +614,7 @@ export function currencyField(
 
 /** 追加する銘柄のシートの「i」の中身 */
 export const ADDITIONS_INFO =
-  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数は空なら 1 で追加します（価格の通貨を選んでも同じです）。乗数は損益・1R・リスク（%）の計算に使うので、倍率のある先物は入力してください。明細の損益から乗数が分かる取引では、欄の下に分かった値が表示され、［入れる］ で入力できます。価格の通貨が未設定のままだと（株の約定履歴の銘柄は、選ばなければ JPY）、明細の損益の無い取引の損益と 1R は表示されません。オプションは乗数を入力するまで取り込めません。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
+  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数は、価格が 1 動いたときに 1 枚で損益がいくら動くかです（例: 日経225オプションは 1000、日経225ミニオプションは 100）。欄の下に「空なら 1000」のように表示されている銘柄は、取引所の決めた値が入っているので空のままで構いません。ほかの銘柄の乗数は空なら 1 で追加します（価格の通貨を選んでも同じです）。乗数は損益・1R・リスク（%）の計算に使うので、倍率のある先物は入力してください。明細の損益から乗数が分かる取引では、欄の下に分かった値が表示され、［入れる］ で入力できます。価格の通貨が未設定のままだと（株の約定履歴の銘柄は、選ばなければ JPY）、明細の損益の無い取引の損益と 1R は表示されません。ほかのオプションは乗数を入力するまで取り込めません。乗数は証券会社の商品の説明にあります。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
 
 /** 追加する銘柄の様子（行の札・主のボタンの押せない理由） */
 export interface AdditionsStatus {

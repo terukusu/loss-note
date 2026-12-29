@@ -27,7 +27,7 @@
 //   時刻を入れた後の保存済みにも当たる）
 import { dayEndOf, entryAfterExit, hasDateOnly, jstDayOf } from '../../../core/date-only';
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
-import { guessInstrument, yearMonthOf } from '../../../core/instrument-guess';
+import { guessInstrument, listedFutureOf, yearMonthOf } from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
   type AccountRecord,
@@ -414,19 +414,31 @@ export function buildImport(input: BuildInput): ImportModel {
   const matchOf = (
     symbol: string,
     ms: number,
+    exchange = false,
   ): { readonly instrument: InstrumentRecord | undefined; readonly contractMonth?: string } => {
     const g = guessInstrument(symbol, known, yearMonthOf(toLocalInput(ms)));
     if (g?.kind === 'exact') return { instrument: g.instrument };
     if (g?.kind === 'month') return { instrument: g.instrument, contractMonth: g.contractMonth };
     if (g?.kind === 'new' && addableName(g.name, g.create.underlying)) {
+      // 日経 225（ラージ・ミニ・マイクロの印のある名前）と日経平均VI の先物は取引所の乗数と JPY を既定にする（C133）。取引所の
+      // 約定の履歴の CSV だけ（CFD の会社の「先物」は乗数が違う）
+      const listed = exchange && g.create.productForm === 'future' ? listedFutureOf(g.name) : null;
+      const create: AdditionCreate =
+        listed === null
+          ? g.create
+          : {
+              ...g.create,
+              underlyingKind: 'index',
+              defaults: { multiplier: listed.multiplier, priceCurrency: listed.priceCurrency },
+            };
       const inst = pendingInstrumentOf(
         g.name,
-        g.create,
+        create,
         values[pendingIdOf(g.name)],
         accountCurrency,
       );
       known.push(inst);
-      pending.set(inst.id, { name: inst.name, create: g.create, sendCreate: g.guessed });
+      pending.set(inst.id, { name: inst.name, create, sendCreate: g.guessed });
       return {
         instrument: inst,
         ...(g.contractMonth === undefined ? {} : { contractMonth: g.contractMonth }),
@@ -470,7 +482,7 @@ export function buildImport(input: BuildInput): ImportModel {
       counts.unplaceable++;
     else {
       // 銘柄の当て方は記録する画面と同じ（同じ名前か、末尾の限月を外した名前。限月の年は約定の月から。足す名前は仮の銘柄）
-      const m = matchOf(row.symbol, x.ms);
+      const m = matchOf(row.symbol, x.ms, row.csv !== undefined);
       placed.push({
         row,
         image,

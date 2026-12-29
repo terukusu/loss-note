@@ -131,6 +131,21 @@ describe('足す行（R2。例 #1・#3・#4）', () => {
     });
   });
 
+  it('#449: 銘柄が「日経225オプション」でも、明細の「225ＯＰ」の行を足せる。ミニの行は足さない', () => {
+    const inst = { ...XYZ, id: 'i-n', name: '日経225オプション', underlying: '日経225' };
+    const add = (underlying: string) =>
+      planAddLegs({
+        legs: [],
+        instrumentName: inst.name,
+        instruments: [inst],
+        rows: rowsOf([{ ...ADD_C, underlying }]),
+        sheet: 1,
+        zone: null,
+      }).kind;
+    expect(add('225ＯＰ')).toBe('added');
+    expect(add('225ミニＯＰ')).toBe('none');
+  });
+
   it('銘柄の欄が空なら、行の原資産が 1 種類のときだけそれ。2 種類以上は「先に銘柄を選んでください」', () => {
     const one = rowsOf([ADD_C]);
     expect(positionUnderlying('', [XYZ], one)).toEqual({ key: underlyingKey('架空XYZ') });

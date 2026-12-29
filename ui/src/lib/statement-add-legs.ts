@@ -7,6 +7,11 @@
 //   明細の通し番号・行の損益・手数料・通貨・注文の種類。損益の合わせ方は statement-positions.ts の statementPnlWithLegs）
 // - ポジションの時刻と注文の種類（pointAfterAdd。C54・C26）: 本人が触っていなければ、エントリーの時刻 = 足のいちばん早い建て、
 //   決済の時点を決める足が足した足なら決済の時刻 = その足の決済の時刻・注文の種類 = その行の値（逆指値なら決済の理由 = LC）
+import {
+  type ListedProduct,
+  listedOptionInstrumentOf,
+  listedOptionOf,
+} from '../../../core/instrument-guess';
 import { positionExitPoint } from '../../../core/option';
 import type { InstrumentRecord } from '../../../core/record';
 import { fromLocalInput, toLocalInput } from './datetime';
@@ -53,11 +58,16 @@ export function failedText(message: string): string {
 
 /**
  * 原資産の名前の鍵（名前の同一視 4.1 の後に末尾のオプションの印「オプション」「オプ」「OP」を外す。「XYZ」「XYZオプション」
- * 「XYZOP」を同じにする。銘柄の当て方 optionInstrumentName と同じ印）
+ * 「XYZOP」を同じにする。銘柄の当て方 optionInstrumentName と同じ印）。日経 225 のオプションは書き方によらず大きさごとに 1 つの鍵
+ * （「225OP」と「日経225」は同じ・ミニは別。C133）
  */
 export function underlyingKey(name: string): string {
+  const listed = listedOptionOf(name);
+  if (listed !== null) return listedKey(listed);
   return nameKey(optionBaseOf(name) ?? name);
 }
+
+const listedKey = (p: ListedProduct): string => `listed:${p.id}:${p.size}`;
 
 /**
  * 今のポジションの原資産の鍵（R2）。銘柄の欄が決まっていればその銘柄の原資産（一覧の underlying、無ければ名前）、空なら
@@ -71,6 +81,9 @@ export function positionUnderlying(
   const name = instrumentName.trim();
   if (name !== '') {
     const inst = findInstrument(name, instruments);
+    // ミニは名前にだけ書かれていることがある（原資産は「日経225」）ので、銘柄の全体で大きさを見る
+    const listed = inst === undefined ? null : listedOptionInstrumentOf(inst);
+    if (listed !== null) return { key: listedKey(listed) };
     return { key: underlyingKey(inst?.underlying ?? name) };
   }
   const keys = new Set(

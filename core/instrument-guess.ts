@@ -3,7 +3,7 @@
 // 狂うので本人が決める。5.1・C43）。副作用の無い純関数（DOM・通信を import しない）。
 // - R1: 一覧に同じ名前（4.1 の同一視）があれば、その銘柄（何も当てない）
 // - R2: 名前の末尾の限月を読んで外す（決済の月〜後 6 年だけ。裸の 4 桁・YY/MM は先物の印があるときだけ）。外した名前が
-//   一覧にあり、商品の形も同じならその銘柄。読めない限月（決済より前など）は当てない
+//   一覧にあり、商品の形も同じならその銘柄（日経 225 のラージ・ミニ・マイクロと日経平均VI の先物は書き方が違っても当てる = C133）。読めない限月（決済より前など）は当てない
 // - R3: 商品の形 =「先物」「FUT」の印か限月 → 先物 /「CFD」「現物」→ 現物・CFD / ほか → 現物・CFD
 // - R4: 原資産 = 限月・商品の形の印・大きさの印を除いた名前。別名の表・FX の通貨の組で同じ物の銘柄が一覧にあればその書き方
 // - R5: 原資産の種類 = 一覧の同じ物の銘柄の種類（その他 以外）→ 別名の表 → FX の組 → 証券コードの形 → その他
@@ -613,6 +613,14 @@ export function guessInstrument(
     if (hit && hit.productForm === productForm) {
       return { kind: 'month', instrument: hit, contractMonth: r.contractMonth };
     }
+    // 名前の書き方だけが違う国内の取引所の先物（「VI先物」と「日経平均VI先物」。限月が「…月（限）」の名前だけ = 「MAR27」と書く
+    // CFD の会社の先物は乗数が違う。C133）
+    const listed = name.normalize('NFKC').includes('月')
+      ? listedFutureHit(r.cut, instruments)
+      : undefined;
+    if (listed) {
+      return { kind: 'month', instrument: listed, contractMonth: r.contractMonth };
+    }
     if (hit) saveName = name.trim();
   }
   const peers = r.identity === null ? [] : peersOf(r.identity.id, instruments, ref);
@@ -644,4 +652,148 @@ export function guessInstrument(
     underlyingFromList: peer !== undefined && underlying !== undefined,
     guessed,
   };
+}
+
+/** 上場商品の大きさ（regular = オプションの通常・先物のラージ・大きさが 1 つだけの商品） */
+export type ListedSize = 'regular' | 'mini' | 'micro';
+
+/** 1 枚の乗数を取引所の資料で確かめた上場商品（設計書 C133） */
+export interface ListedProduct {
+  readonly id: 'nikkei225' | 'nikkeivi';
+  readonly size: ListedSize;
+  readonly multiplier: number;
+  readonly priceCurrency: string;
+}
+
+/**
+ * 1 枚の乗数（日本取引所グループの「制度概要」の取引単位）。無い大きさ（オプションのマイクロ）は確かめられていないので置かない
+ * = 当てず、乗数を本人に聞く
+ */
+const NIKKEI225_MULTIPLIER = {
+  option: { regular: 1000, mini: 100 },
+  future: { regular: 1000, mini: 100, micro: 10 },
+} as const satisfies Record<string, Partial<Record<ListedSize, number>>>;
+const NIKKEI_VI_MULTIPLIER = 10_000;
+
+const NIKKEI225_ID = 'nikkei225';
+const isNikkei225 = (key: string): boolean => aliasOf(key)?.id === NIKKEI225_ID;
+
+/** 名前に書かれた大きさの印（none = 印なし・mixed = 2 種類以上で決められない） */
+type SizeMark = 'none' | 'mini' | 'micro' | 'large' | 'mixed';
+const SIZE_MARKS: readonly (readonly [SizeMark, RegExp])[] = [
+  ['mini', /ミニ|mini/gu],
+  ['micro', /マイクロ|micro/gu],
+  ['large', /ラージ|large/gu],
+];
+
+/** 名前 → 比べる鍵から大きさの印を外した残りと、外した印 */
+function takeSize(name: string): { readonly rest: string; readonly size: SizeMark } {
+  let rest = idKey(name).replace(/[()]/gu, '');
+  let size: SizeMark = 'none';
+  for (const [mark, pattern] of SIZE_MARKS) {
+    const next = rest.replace(pattern, '');
+    if (next !== rest) size = size === 'none' ? mark : 'mixed';
+    rest = next;
+  }
+  return { rest, size };
+}
+
+/** オプションの名前を大きさと「日経 225 か」に読む。オプションの文脈だけで使う（「225」だけでも日経 225 とみなす） */
+function readOptionName(name: string) {
+  const { rest, size } = takeSize(name);
+  const base = rest.replace(/オプション|オプ/gu, '').replace(/op$/u, '');
+  return { nikkei: base === '225' || isNikkei225(base), size };
+}
+
+function listedOption(mark: SizeMark): ListedProduct | null {
+  if (mark !== 'none' && mark !== 'mini') return null;
+  const size = mark === 'none' ? 'regular' : mark;
+  return {
+    id: NIKKEI225_ID,
+    size,
+    multiplier: NIKKEI225_MULTIPLIER.option[size],
+    priceCurrency: 'JPY',
+  };
+}
+
+/**
+ * オプションの行の原資産の名前（「225OP」「日経225ミニOP」）→ 乗数の分かる上場のオプション。ほかの物・大きさの分からない名前
+ * （マイクロなど）は null。オプションの行・オプションの形の銘柄の名前だけに使う
+ */
+export function listedOptionOf(name: string): ListedProduct | null {
+  const r = readOptionName(name);
+  return r.nikkei ? listedOption(r.size) : null;
+}
+
+/**
+ * 銘柄の一覧のオプションの形の銘柄 → 同じ見分け（名前で決まらなければ原資産で。大きさの印は名前と原資産のどちらにあっても数える）。
+ * 銘柄の乗数は見ない（当てるときは呼ぶ側が比べる）
+ */
+export function listedOptionInstrumentOf(
+  i: Pick<InstrumentRecord, 'name' | 'underlying' | 'productForm'>,
+): ListedProduct | null {
+  if (i.productForm !== 'option') return null;
+  const n = readOptionName(i.name);
+  const u = readOptionName(i.underlying ?? '');
+  if (!n.nikkei && !u.nikkei) return null;
+  if (n.size !== 'none' && u.size !== 'none' && n.size !== u.size) return null;
+  return listedOption(n.size === 'none' ? u.size : n.size);
+}
+
+/**
+ * 国内の取引所の先物の名前（「日経225mini」「VI先物」）→ 上場の先物。先物と分かっている名前だけに使う（「VI」だけでも日経平均VI と
+ * みなす）。日経 225 は大きさの印（ラージ・ミニ・マイクロ）のある名前だけ（印の無い「日経225先物」はどれか推測しない）
+ */
+export function listedFutureOf(name: string): ListedProduct | null {
+  const { rest, size: mark } = takeSize(name);
+  const base = rest.replace(/先物|futures?|fut$/gu, '');
+  if (mark === 'none' && (base === 'vi' || aliasOf(base)?.id === 'nikkeivi')) {
+    return {
+      id: 'nikkeivi',
+      size: 'regular',
+      multiplier: NIKKEI_VI_MULTIPLIER,
+      priceCurrency: 'JPY',
+    };
+  }
+  if (!isNikkei225(base) || mark === 'none' || mark === 'mixed') return null;
+  const size = mark === 'large' ? 'regular' : mark;
+  return {
+    id: NIKKEI225_ID,
+    size,
+    multiplier: NIKKEI225_MULTIPLIER.future[size],
+    priceCurrency: 'JPY',
+  };
+}
+
+/**
+ * 限月を外した先物の名前に、一覧の同じ上場の先物（同じ物・同じ大きさ・先物の形）を当てる（C133）。大きさのある日経 225 は乗数も
+ * 取引所の値と同じ銘柄だけ
+ */
+function listedFutureHit(
+  name: string,
+  instruments: readonly InstrumentRecord[],
+): InstrumentRecord | undefined {
+  const want = listedFutureOf(name);
+  if (want === null) return undefined;
+  return [...instruments].sort(compareInstruments).find((i) => {
+    if (i.productForm !== 'future') return false;
+    const own = listedFutureOf(i.name);
+    return (
+      own?.id === want.id &&
+      own.size === want.size &&
+      (want.id !== NIKKEI225_ID || i.multiplier === want.multiplier) &&
+      (i.priceCurrency ?? want.priceCurrency) === want.priceCurrency
+    );
+  });
+}
+
+/** 追加する日経 225 のオプションの原資産の書き方（一覧の日経 225 の銘柄の書き方 → 「日経225」。#140 のまとまりの鍵をそろえる） */
+export function nikkei225Spelling(
+  instruments: readonly InstrumentRecord[],
+  ref: YearMonth,
+): string {
+  const hit = peersOf(`alias:${NIKKEI225_ID}`, instruments, ref).find(
+    (p) => p.spelling !== null && isNikkei225(idKey(p.spelling)),
+  );
+  return hit?.spelling ?? '日経225';
 }

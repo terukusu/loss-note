@@ -6,7 +6,8 @@
 //   乗数 1・価格の通貨 未設定。価格の通貨を選んでも乗数の空は 1。#428 で、#390 の E5 を上書き）。オプションは乗数が必須
 //   （入れるまでポジションを取り込む数に入れない）・価格の通貨の既定は口座の通貨（#118 と同じ）
 // - 株の約定履歴（#393・C117）の足す銘柄は当てた既定（defaults = 乗数 1・価格の通貨 JPY）を持ち、空の欄はその既定で足す
-//   （CSV の形が株・円を決めている。乗数の入力を待たない・価格の通貨だけを入れても誤りにしない）
+//   （日経 225 の上場の先物・オプションも同じ = 取引所の乗数・JPY。C133。
+//   株は CSV の形が株・円を決めている。乗数の入力を待たない・価格の通貨だけを入れても誤りにしない）
 import type {
   InstrumentBody,
   InstrumentRecord,
@@ -32,7 +33,9 @@ export interface AdditionCreate {
   readonly underlying?: string;
   readonly underlyingKind: UnderlyingKind;
   readonly productForm: ProductForm;
-  /** 空の欄の既定（株の約定履歴だけ。#393）。無ければ今の既定（乗数 1・価格の通貨 未設定 / オプションは口座の通貨） */
+  /**
+   * 空の欄の既定（株の約定履歴（#393）と、日経 225・日経平均VI の上場の先物・オプション（C133））。無ければ今の既定（乗数 1・価格の通貨 未設定 / オプションは口座の通貨）
+   */
   readonly defaults?: { readonly multiplier: number; readonly priceCurrency: string };
 }
 
@@ -113,7 +116,7 @@ export function readAddition(
   }
   if (option && priceCurrency === null && errors.priceCurrency === undefined)
     priceCurrency = accountCurrency;
-  const awaiting = option && mText === '';
+  const awaiting = option && mText === '' && defaults === undefined;
   const hasError = errors.multiplier !== undefined || errors.priceCurrency !== undefined;
   return { multiplier, priceCurrency, errors, awaiting, ready: !hasError && !awaiting };
 }

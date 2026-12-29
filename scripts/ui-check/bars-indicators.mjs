@@ -295,9 +295,17 @@ export async function barsTuneStep(kit, { prefix, trade, url }) {
     try {
       await p.goto(`${base}${url('tune-now')}`);
       await p.locator(`#${prefix}-bars-surface`).waitFor({ timeout: 15000 });
+      const noPnl = async (what) =>
+        expectEq(
+          await p.locator(`[data-pnl-pane], #${prefix}-bars-pnl`).count(),
+          0,
+          `${tag} ${what}に含み損益を出さない（#445）`,
+        );
+      await noPnl('画面');
       await p.locator(`#${prefix}-bars-full`).click();
       await open(FULL);
       await settle(p);
+      await noPnl('全画面');
       if (opts.shots)
         await p.screenshot({ path: join(opts.shots, `${w}x${h}-dark-${prefix}-tune-under.png`) });
       await p.locator(`#${prefix}-bars-tune`).click();

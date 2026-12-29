@@ -64,6 +64,28 @@
   color: var(--ink);
 }
 
+/* 見出しの行と全画面のボタン（#447）: ボタンは右端の列で、行の高さを変えない（当たりは 44px）。長い出どころは行の中で折る */
+.bars__card:has(> .bars__fullbtn) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.bars__card > .bars__head--chart {
+  grid-column: 1;
+  grid-row: 1;
+  flex-wrap: nowrap;
+}
+
+.bars__head--chart .bars__title {
+  flex: none;
+}
+
+.bars__card > .bars__fullbtn {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  margin-block: calc((var(--fs-md) * var(--lh-body) - var(--tap)) / 2);
+}
+
 /* 出どころ（記号 · TradingView）は右寄せの注記（狭い幅では 2 行目）。指した足でも消さない（#415） */
 .bars__sub {
   margin: 0 0 0 auto;
@@ -109,6 +131,7 @@
 
 /* 押せることの 1 行（押した後は状態の文）と、押した後の ‹ › （隣の足を LC に）。高さは当たりの 44px で固定（押しても下が動かない） */
 .bars__pickrow {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: var(--sp-1);
@@ -137,6 +160,7 @@
 
 /* 入れ物: 横に動くのはこの中だけ（窓の横スクロール 0）。押す面の高さ 200px（当たり 44px 以上） */
 .bars__frame {
+  grid-column: 1 / -1;
   position: relative;
   max-width: 100%;
   min-width: 0;
@@ -262,6 +286,7 @@
 
 /* 時間足の切り替えと「時間の範囲」（#441・C131）: 図の下の 1 行。当たりは 44px */
 .bars__tools {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -391,16 +416,12 @@
 /* 幅の広い列: 見出しの行の右に並べる（図の高さを削らない）。見出しの行は出どころを左へ寄せて場所を空ける */
 @container col (min-width: 640px) {
   .bars__card:has(> .bars__tools) {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
-  .bars__card:has(> .bars__tools) > * {
-    grid-column: 1 / -1;
-  }
-
-  .bars__card:has(> .bars__tools) > .bars__head {
-    grid-column: 1;
-    grid-row: 1;
+  .bars__card:has(> .bars__tools) > .bars__fullbtn {
+    grid-column: 3;
+    margin-inline-start: calc(var(--sp-1) * -1);
   }
 
   .bars__card > .bars__tools {
@@ -409,7 +430,7 @@
     margin-block: calc((var(--fs-md) * var(--lh-body) - var(--tap)) / 2);
   }
 
-  .bars__frametab {
+  .bars__card > .bars__tools .bars__frametab {
     flex: none;
     padding-inline: 4px;
   }
@@ -890,4 +911,94 @@
 .bars__arrived .icon {
   inline-size: 16px;
   block-size: 16px;
+}
+
+/* 全画面（#447・設計書 C135。層は viewer.css の .sheet--chart）: 図が窓の高さを使い切り、操作は端の細い行だけ。縦の形 = 上に題の行・
+   下に時間足の行（親指の届く所）と押した後の行、横・広い形 = 時間足の行を題の行の右に並べる */
+.bars--full {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0;
+  min-inline-size: 0;
+  padding-block-end: var(--sp-1);
+}
+
+.bars--full .bars__frame,
+.bars--full .bars__frame--wait {
+  flex: 1 1 0;
+  block-size: auto;
+  min-block-size: 120px;
+  border: 0;
+  border-radius: 0;
+}
+
+/* 高さは入れ物いっぱい（伸ばした箱の割合の高さに頼らない） */
+.bars--full .bars__scroll {
+  position: absolute;
+  inset: 0;
+  block-size: auto;
+}
+
+.bars--full .wait__candles {
+  flex: 1 1 0;
+  block-size: auto;
+}
+
+.bars--full .bars__reveal {
+  inset: 0 0 var(--bars-time);
+  block-size: auto;
+}
+
+.bars--full .bars__reveal .wait__candles {
+  block-size: 100%;
+}
+
+.bars--full .bars__message {
+  margin: auto;
+}
+
+.bars--full .bars__tools,
+.bars--full .bars__pickrow {
+  flex: none;
+}
+
+/* 題の行に並べる（位置の基準は層 = 窓。題の行の高さは 44px） */
+:root[data-form="landscape"] .bars--full .bars__tools,
+:root[data-form="wide"] .bars--full .bars__tools {
+  position: absolute;
+  inset-block-start: calc(var(--safe-top) + var(--sp-1));
+  inset-inline-end: calc(var(--safe-right) + var(--sp-3) + var(--tap) + var(--sp-2));
+  inline-size: var(--bars-tools-w);
+}
+
+/* 横の形の答え・編集: 押した後の 1 行も題の行の左に置き、題と出どころは読み上げだけにする（高さを図に使う）。幅の狭い横の窓では図の下 */
+@media (min-width: 720px) {
+  :root[data-form="landscape"] .bars--full.bars--pick .bars__pickrow {
+    position: absolute;
+    inset-block-start: calc(var(--safe-top) + var(--sp-1));
+    inset-inline: calc(var(--safe-left) + var(--sp-3))
+      calc(
+        var(--safe-right) +
+        var(--sp-3) +
+        var(--tap) +
+        var(--sp-2) +
+        var(--bars-tools-w) +
+        var(--sp-2)
+      );
+    block-size: var(--tap);
+  }
+
+  :root[data-form="landscape"] .bars--full.bars--pick .bars__hint {
+    font-size: var(--fs-xs);
+    line-height: var(--lh-tight);
+  }
+
+  :root[data-form="landscape"] .sheet--chart:has(.bars--pick) :is(.sheet__title, .sheet__actions) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }

@@ -27,9 +27,10 @@ import '../styles/viewer.css';
 /**
  * info = 説明と小さな操作（広い形は押した所の吹き出し）、form = 入力のあるもの（広い形は中央のダイアログ）、
  * viewer = 画像を全画面で見る層（黒い面・✕。どの形でも窓いっぱい。#131・ui-guidelines 9.3）、
+ * chart = 当時のチャートの全画面（viewer と同じ窓いっぱい・地はテーマの面。#447・設計書 C135）、
  * chat = AI に聞く会話（縦は窓いっぱいのシート・横と広いは右のパネル。#303・設計書 C88）
  */
-export type SheetKind = 'info' | 'form' | 'viewer' | 'chat';
+export type SheetKind = 'info' | 'form' | 'viewer' | 'chart' | 'chat';
 
 export interface SheetViewProps {
   /** dialog の id（開いたボタンの aria-controls） */
@@ -58,7 +59,8 @@ export function sheetClass(
   prefer: 'above' | 'below' | undefined,
   instant = false,
 ): string {
-  return `sheet sheet--${kind}${prefer === 'above' ? ' sheet--above' : ''}${instant ? ' sheet--instant' : ''}`;
+  const base = kind === 'chart' ? 'viewer sheet--chart' : kind;
+  return `sheet sheet--${base}${prefer === 'above' ? ' sheet--above' : ''}${instant ? ' sheet--instant' : ''}`;
 }
 
 /** シートの木（hook なし）。つまみ・見出しの行（前に置くもの・題・✕）・中身（スクロールする段） */

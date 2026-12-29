@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
+import { barsFullStep } from '../bars-full.mjs';
 import {
   expectPollAsync,
   measure,
@@ -686,6 +687,16 @@ export async function flows(kit) {
       trade: ANSWERED_WITH_BARS,
       url: (id) => `/trades/${id}/edit?part=plan`,
       below: '#record-lc',
+      pick: true,
+    }),
+  );
+
+  // T-E13（#447・C135）: 当時のチャートの全画面（中身は bars-full.mjs）
+  await check('T-E13', () =>
+    barsFullStep(kit, {
+      prefix: 'edit',
+      trade: ANSWERED_WITH_BARS,
+      url: (id) => `/trades/${id}/edit?part=plan`,
       pick: true,
     }),
   );

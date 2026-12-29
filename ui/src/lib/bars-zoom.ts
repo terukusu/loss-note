@@ -109,6 +109,47 @@ export function keptAfter(
   return { ...at, pitch: zoomed ? now.pitch : (kept?.pitch ?? null) };
 }
 
+/** 見える幅 viewW での見え方: kept = 引き継いだもの（初めの見え方なら null）、shown = 本人が動かす前、at = 今 */
+export interface BarsLook {
+  readonly viewW: number;
+  readonly kept: KeptView | null;
+  readonly shown: BarsZoom;
+  readonly at: BarsZoom;
+}
+
+/** 引き継ぐものを別の見える幅に直す（k = 新しい幅 ÷ 前の幅）: 横の位置の割合と、本人が決めた範囲（本数）が同じ */
+export const scaleKept = (kept: KeptView, k: number): KeptView => ({
+  time: kept.time,
+  x: kept.x * k,
+  pitch: kept.pitch === null ? null : kept.pitch * k,
+});
+
+/**
+ * 見える幅が変わった後の見え方（全画面を開く・閉じる・向きを変える。#447・設計書 C135）。時間足の切り替えと同じく、本人が変えたもの
+ * だけを引き継ぐ: 範囲を変えていれば同じ範囲・横へ動かしただけなら基準の時刻が同じ割合の位置・何も変えていなければその幅の初めの見え方。
+ * at = 今の基準の時刻と位置、indexOf = 時刻 → 足、start = その幅の初めの見え方
+ */
+export function refit(
+  from: BarsLook,
+  viewW: number,
+  n: number,
+  bars: {
+    readonly at: { readonly time: number; readonly x: number };
+    readonly indexOf: (time: number) => number | null;
+    readonly start: (viewW: number) => BarsZoom;
+  },
+): BarsLook {
+  if (!(viewW > 0) || !(from.viewW > 0) || viewW === from.viewW) return from;
+  const now = keptAfter(from.kept, from.shown, from.at, bars.at);
+  const still =
+    now.pitch === null && Math.abs(from.at.scroll - from.shown.scroll) <= 1 && from.kept === null;
+  const kept = still ? null : scaleKept(now, viewW / from.viewW);
+  const index = kept === null ? null : bars.indexOf(kept.time);
+  const at =
+    kept !== null && index !== null ? carriedView(kept, index, n, viewW) : bars.start(viewW);
+  return { viewW, kept: index === null ? null : kept, shown: at, at };
+}
+
 /** Ctrl（⌘）とホイール → 倍率。1 回の量を抑える（マウスの 1 目盛り = 約 1.27 倍・トラックパッドは細かく） */
 export function wheelFactor(deltaY: number, deltaMode: number): number {
   const px = deltaMode === 0 ? deltaY : deltaY * 16;

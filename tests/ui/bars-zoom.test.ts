@@ -9,6 +9,7 @@ import {
   startPitch,
 } from '../../ui/src/lib/bars-chart';
 import {
+  type BarsLook,
   type BarsZoom,
   carriedView,
   clampPitch,
@@ -24,6 +25,7 @@ import {
   PITCH_MIN,
   pinchOf,
   pinchZoom,
+  refit,
   scrollForBar,
   startView,
   wheelFactor,
@@ -315,5 +317,106 @@ describe('印の重なり（4 時間足でイン・決済が同じ足）', () =>
     expect((a + b) / 2).toBe(100);
     expect(glyphXs([e, { ...x, top: 90, bottom: 100 }])).toEqual([100, 100]);
     expect(glyphXs([e])).toEqual([100]);
+  });
+});
+
+// 全画面を開く・閉じる・向きを変える（#447・設計書 C135 の R1〜R3。E の番号は Issue の例の表）。時間足の切り替え（keptAfter）と同じ「本人が変えたものだけを引き継ぐ」
+describe('見える幅が変わったときの見え方', () => {
+  const N1 = 400;
+  const ENTRY = 180;
+  const EXIT = 190;
+  const start = (viewW: number) => startView('pick', ENTRY, EXIT, N1, viewW);
+  const first = (viewW: number): BarsLook => {
+    const at = start(viewW);
+    return { viewW, kept: null, shown: at, at };
+  };
+  /** 時刻 = 足の番号。基準は見えていればエントリー、無ければ窓の中央の足 */
+  const anchor = (l: BarsLook) => {
+    const x = (ENTRY + 0.5) * l.at.pitch - l.at.scroll;
+    const i = x >= 0 && x <= l.viewW ? ENTRY : Math.floor((l.at.scroll + l.viewW / 2) / l.at.pitch);
+    return { time: i, x: (i + 0.5) * l.at.pitch - l.at.scroll };
+  };
+  const to = (l: BarsLook, viewW: number, n = N1, from = start) =>
+    refit(l, viewW, n, { at: anchor(l), indexOf: (t) => (t < n ? t : null), start: from });
+  const moved = (l: BarsLook, at: BarsZoom): BarsLook => ({ ...l, at });
+  const range = (l: BarsLook) => [l.at.scroll / l.at.pitch, (l.at.scroll + l.viewW) / l.at.pitch];
+
+  it('E1・E2: 何も変えていなければ、その幅の初めの見え方で開き、閉じると開く前とまったく同じ', () => {
+    const page = first(260);
+    const wide = to(page, 1280);
+    expect(wide.at).toEqual(start(1280));
+    expect(wide.kept).toBeNull();
+    expect(to(page, 260)).toBe(page);
+    expect(to(wide, 260).at).toEqual(page.at);
+  });
+
+  it('E3: 範囲を変えていれば（足 170〜199 の 30 本）、広い幅でも同じ 30 本。閉じると元のまま', () => {
+    const pitch = 260 / 30;
+    const page = moved(first(260), { pitch, scroll: 170 * pitch });
+    const wide = to(page, 780);
+    expect(wide.at.pitch).toBeCloseTo(pitch * 3, 9);
+    expect(range(wide)[0]).toBeCloseTo(170, 6);
+    expect(range(wide)[1]).toBeCloseTo(200, 6);
+    const back = to(wide, 260);
+    expect(back.at.pitch).toBeCloseTo(page.at.pitch, 9);
+    expect(back.at.scroll).toBeCloseTo(page.at.scroll, 6);
+  });
+
+  it('横へ動かしただけなら、幅はその幅の初めの幅で、基準の足が同じ割合の位置', () => {
+    const base = first(260);
+    const page = moved(base, { ...base.at, scroll: base.at.scroll + 40 });
+    const wide = to(page, 1300);
+    expect(wide.at.pitch).toBe(start(1300).pitch);
+    expect(anchor(wide).time).toBe(ENTRY);
+    expect(anchor(wide).x).toBeCloseTo(anchor(page).x * 5, 6);
+  });
+
+  it('E4・E5: 幅の上限で切れるときは基準の足が同じ割合の位置に残り、元の見え方から計算し直すので戻せば元のまま', () => {
+    const page = moved(first(300), { pitch: 20, scroll: 173 * 20 });
+    const wide = to(page, 1200);
+    expect(wide.at.pitch).toBe(PITCH_MAX);
+    expect(anchor(wide).x / 1200).toBeCloseTo(anchor(page).x / 300, 9);
+    expect(to(page, 300).at).toEqual({ pitch: 20, scroll: 173 * 20 });
+    // 切れた 32px からでも、引き継ぐ幅（80px）は切らずに持っているので 20px に戻る
+    expect(to(wide, 300).at.pitch).toBeCloseTo(20, 9);
+    expect(to(wide, 300).at.scroll).toBeCloseTo(173 * 20, 6);
+  });
+
+  it('足の少ない日足で窓を埋めた幅は、行き来しても引き継がない', () => {
+    // 時間足の切り替えで引き継いだもの（幅は変えていない）を持って、24 本の日足を開いた
+    const kept: KeptView = { time: 12, x: 100, pitch: null };
+    const at = carriedView(kept, 12, 24, 300);
+    const page: BarsLook = { viewW: 300, kept, shown: at, at };
+    const wide = to(page, 900, 24);
+    expect(wide.kept).toEqual({ time: 12, x: 300, pitch: null });
+    expect(to(wide, 300, 24).kept).toEqual(kept);
+  });
+
+  it('引き継ぐ時刻が足の並びに無ければ初めの見え方・幅 0 では動かさない', () => {
+    const page = moved(first(260), { pitch: 9, scroll: 1500 });
+    const lost = refit(page, 600, N1, { at: anchor(page), indexOf: () => null, start });
+    expect([lost.at, lost.kept]).toEqual([start(600), null]);
+    expect(to(page, 0)).toBe(page);
+  });
+
+  it('性質: 範囲を変えた後は、上限・下限にも端にも掛からなければ、見えている最初と最後の足が同じ', () => {
+    const next = rng(447);
+    let checked = 0;
+    for (let k = 0; k < 500; k++) {
+      const [a, b] = [200 + next() * 800, 200 + next() * 1600];
+      const pitch = clampPitch(2 + next() * 20, N1, a);
+      const scroll = Math.max(0, plotWidthOf(N1, pitch) - a) * next();
+      const page = moved(first(a), { pitch, scroll });
+      const wide = to(page, b);
+      expect(Number.isFinite(wide.at.pitch) && Number.isFinite(wide.at.scroll)).toBe(true);
+      expect(wide.at.scroll).toBeGreaterThanOrEqual(0);
+      const free = (pitch * b) / a;
+      if (free > PITCH_MAX || free < minPitch(N1, b) || N1 * pitch < a) continue;
+      if (Math.abs(wide.at.pitch - free) > 1e-9) continue;
+      checked++;
+      // 右端の余白（EDGE）の分だけ寄ることがある
+      expect(Math.abs((range(wide)[0] as number) - (range(page)[0] as number))).toBeLessThan(3);
+    }
+    expect(checked).toBeGreaterThan(200);
   });
 });

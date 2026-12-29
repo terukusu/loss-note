@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
+import { barsFullStep } from '../bars-full.mjs';
 import { barsIndexStep } from '../bars-index.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
@@ -1465,6 +1466,16 @@ export async function flows(kit) {
       trade: PENDING_WITH_BARS,
       url: (id) => `/trades/${id}/answer`,
       below: '.record__lc',
+      pick: true,
+    }),
+  );
+
+  // T-A17（#447・C135）: 当時のチャートの全画面（中身は bars-full.mjs）
+  await check('T-A17', () =>
+    barsFullStep(kit, {
+      prefix: 'answer',
+      trade: PENDING_WITH_BARS,
+      url: (id) => `/trades/${id}/answer`,
       pick: true,
     }),
   );

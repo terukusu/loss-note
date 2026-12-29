@@ -134,6 +134,8 @@ export const BARS_SURFACE_LABEL =
 /** 見るだけの押す面の読み上げの名前（取引の詳細。LC に入れることを言わない。#387・C113） */
 export const BARS_VIEW_SURFACE_LABEL =
   '当時のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます。＋ と − で時間の範囲を変えます';
+/** 全画面で開くボタン（#447） */
+export const BARS_FULL_LABEL = '当時のチャートを全画面で見る';
 /** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
 export const BARS_PREV_LABEL = '前の足を LC に入れる';
 export const BARS_NEXT_LABEL = '次の足を LC に入れる';
@@ -939,8 +941,11 @@ export function barsReadout(
 
 const decimalsOf = (step: number) => Math.max(0, -Math.floor(Math.log10(step) + 1e-9) + 1);
 
-/** 価格の目盛り（1・2・2.5・5 × 10^k の刻みのうち 5 本以下になる最も細かい刻み。2〜5 本） */
-export function priceTicks(min: number, max: number): readonly number[] {
+/** 価格の目盛りの本数の上限: ページの中の図は 5 本、全画面の高い図は 72px に 1 本まで増やす（#447） */
+export const priceTickMax = (plotH: number) => Math.max(5, Math.floor(plotH / 72));
+
+/** 価格の目盛り（1・2・2.5・5 × 10^k の刻みのうち most 本以下になる最も細かい刻み。既定は 2〜5 本） */
+export function priceTicks(min: number, max: number, most = 5): readonly number[] {
   const range = max - min;
   if (!(range > 0) || !Number.isFinite(range)) return [];
   const k0 = Math.floor(Math.log10(range)) - 2;
@@ -950,7 +955,7 @@ export function priceTicks(min: number, max: number): readonly number[] {
       const a = Math.ceil(min / step - 1e-9);
       const b = Math.floor(max / step + 1e-9);
       const count = b - a + 1;
-      if (count <= 5) {
+      if (count <= most) {
         const dec = decimalsOf(step);
         return Array.from({ length: Math.max(0, count) }, (_, i) =>
           Number(((a + i) * step).toFixed(dec)),
@@ -1065,7 +1070,25 @@ export function tradeAway(
 
 /** 押せる高さ（図の下の端 = 時刻の目盛りの帯の上まで。帯を押しても足を選ばない） */
 export const PICK_BOTTOM = PLOT_TOP + PLOT_H;
-export const pickBottomOf = (plotH: number) => PLOT_TOP + plotH;
+
+/** 図の縦の割り付け（px。上の端から） */
+export interface BarsLayout {
+  /** 価格の図の高さと、その下の端 */
+  readonly plotH: number;
+  readonly priceY: number;
+  /** 図の下の端 = 時刻の帯の上（縦の点線・保有の面・選んだ足・十字線・押せる範囲はここまで） */
+  readonly baseY: number;
+  /** 時刻の文字の中心 */
+  readonly timeY: number;
+}
+
+/** 図の高さ → 縦の割り付け（ページの中の図も全画面もここだけで決める） */
+export function barsLayout(chartH: number): BarsLayout {
+  const plotH = plotHOf(chartH);
+  const priceY = PLOT_TOP + plotH;
+  const baseY = priceY;
+  return { plotH, priceY, baseY, timeY: baseY + (chartH - baseY) / 2 };
+}
 
 /** 押した x（入れ物の中身の左端からの px）→ 足の位置 */
 export function barAtX(x: number, n: number, pitch: number = BAR_PITCH): number {

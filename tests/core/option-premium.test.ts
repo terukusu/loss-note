@@ -187,6 +187,32 @@ describe('まとめる', () => {
     expect(c?.series[0]?.marks.map((m) => m.kind)).toEqual(['entry', 'exit', 'entry', 'exit']);
   });
 
+  it('決済してから建て直すまでは線を切り、「建玉なし」（flat）にする。1 時間の中の建て直しも切る', () => {
+    const again = (out: number, back: number) =>
+      chartOf(
+        [
+          { ...P37, out: [210, T0 + out * M] },
+          { ...P37, in: [200, T0 + back * M] },
+        ],
+        quotesOf([
+          [200, 220, 180, 205],
+          [200, 220, 180, 205],
+        ]),
+      );
+    const c = again(90, 190);
+    expect(prices(c)).toEqual([[[200], [205]]]);
+    expect(c?.series[0]?.at).toEqual([200, 'flat', 'flat', 205]);
+    expect(prices(again(125, 170))).toEqual([
+      [
+        [200, 220],
+        [180, 205],
+      ],
+    ]);
+    // 同じ時刻の乗り換え・重なって持つときは切らない
+    expect(prices(again(125, 125))).toEqual([[[200, 220, 180, 205]]]);
+    expect(prices(again(170, 125))).toEqual([[[200, 220, 180, 205]]]);
+  });
+
   it('E10: 限月か売買が違えば分ける', () => {
     expect(build([P37, { ...P37, month: '2027-02' }]).lines).toHaveLength(2);
     expect(build([P37, { ...P37, side: 'sell' }]).lines).toHaveLength(2);

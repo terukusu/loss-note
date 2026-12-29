@@ -3,6 +3,7 @@
 .prem {
   grid-column: 1 / -1;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-1);
   min-width: 0;
   padding-block-start: var(--sp-2);
@@ -111,6 +112,7 @@
 
 .prem__rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-1);
   margin: 0;
   padding: 0;
@@ -120,7 +122,7 @@
 
 .prem__row {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-columns: 20px auto minmax(0, 1fr);
   align-items: center;
   gap: var(--sp-2);
 }
@@ -129,6 +131,20 @@
   overflow-wrap: anywhere;
 }
 
+/* 値は残りの幅で折り返す。選んでいないときの値の場所を取っておき、時刻を選んでも行の高さを変えない */
 .prem__value {
+  display: grid;
+  min-width: 0;
   text-align: end;
+}
+
+.prem__value > span,
+.prem__value::before {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.prem__value::before {
+  content: attr(data-rest);
+  visibility: hidden;
 }

@@ -186,7 +186,7 @@ describe('段とカードの下の行', () => {
       );
     expect(byId(request(true), IDS.pnl)).toBeDefined();
     const holds = (making: boolean) =>
-      all(request(making), (e) => e.props.class === 'pnl__hold').length;
+      all(request(making), (e) => String(e.props.class).split(' ').includes('pnl__hold')).length;
     expect(holds(true)).toBe(0);
     // 作れなかった後は、見えない形で場所だけ残す（下の欄が動かない）
     expect(byId(request(false), IDS.pnl)).toBeDefined();

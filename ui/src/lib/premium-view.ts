@@ -19,7 +19,7 @@ import { LEG_SIDE_LABEL } from './legs-form';
 export const PREMIUM_TITLE = 'オプションのプレミアムの推移';
 export const PREMIUM_VALUE_HEAD = 'プレミアム（円）';
 export const PREMIUM_INFO =
-  '原資産（先物）の値ではなく、オプションの価格の図です。足ごとの、1 時間ごとの気配の仲値（売値と買値の真ん中）です。実線は買い、破線は売りの足で、○ はイン、● は決済です。約定の価格は売値か買値に近いので、線と少し離れます。線の切れた所は気配がありません。立会の無い時間は詰めています。1 時間の途中の値は入りません。判定と集計には使いません。';
+  '原資産（先物）の値ではなく、オプションの価格の図です。足ごとの、1 時間ごとの気配の仲値（売値と買値の真ん中）です。実線は買い、破線は売りの足で、○ はイン、● は決済です。約定の価格は売値か買値に近いので、線と少し離れます。線の切れた所は、気配が無いか、建玉がありません。気配の記録がまったく無い平日は、1 日までは休みの日とみなし、線をつなぎます。立会の無い時間は詰めています。1 時間の途中の値は入りません。判定と集計には使いません。';
 export const PREMIUM_SURFACE_LABEL =
   'オプションのプレミアムの推移。← → で時刻を選ぶと、その時刻の足ごとの値を読み上げます';
 
@@ -46,7 +46,12 @@ const hasMonths = (lines: readonly PremiumLine[]) => new Set(lines.map((l) => l.
 const contractText = (l: PremiumLine, months: boolean): string =>
   `${l.optionType} ${formatPrice(l.strike)}${months ? ` ${Number(l.month.slice(5))}月` : ''}`;
 
-const AT_TEXT = { none: '気配なし', before: '未約定', after: '決済済み' } as const;
+const AT_TEXT = {
+  none: '気配なし',
+  before: '未約定',
+  after: '決済済み',
+  flat: '建玉なし',
+} as const;
 const atText = (v: PremiumAt): string =>
   typeof v === 'number' ? `約 ${formatPrice(v)}` : AT_TEXT[v];
 
@@ -57,26 +62,43 @@ export interface PremiumRow {
   readonly name: string;
   /** 選んだ時刻の値。選んでいなければ「260 → 210」（気配の 1 つも無い足は「気配なし」） */
   readonly value: string;
+  /** 選んでいないときの値（選んで短くなっても、行の高さを保つ） */
+  readonly rest: string;
+}
+
+const average = (all: readonly { readonly price: number; readonly quantity: number }[]): number =>
+  Math.round(
+    (all.reduce((sum, x) => sum + x.price * x.quantity, 0) /
+      all.reduce((sum, x) => sum + x.quantity, 0)) *
+      10,
+  ) / 10;
+
+/** 「260 → 210」。値が 2 つまでは「130 / 150」、3 つ以上なら枚数で重みをつけた「平均 140 → 90」（1 つずつの値は足の表にある） */
+function fillsText({ fills }: PremiumLine): string {
+  const sides = [fills.map((f) => f.open), fills.map((f) => f.close)].map((side) =>
+    side.map((x, i) => ({ price: x.price, quantity: fills[i]?.quantity ?? 0 })),
+  );
+  const distinct = sides.map((side) => [...new Set(side.map((x) => x.price))]);
+  const gone = fills.every((f) => f.expired) ? ' 満期で消滅' : '';
+  const text = distinct.some((d) => d.length > 2)
+    ? `平均 ${sides.map((side) => formatPrice(average(side))).join(' → ')}`
+    : distinct.map((d) => d.map(formatPrice).join(' / ')).join(' → ');
+  return `${text}${gone}`;
 }
 
 /** 図の下の行（凡例を兼ねる） */
 export function premiumRows({ lines, chart }: PremiumView, selected: number | null): PremiumRow[] {
   const months = hasMonths(lines);
-  const prices = (all: readonly number[]) => [...new Set(all)].map(formatPrice).join(' / ');
   return lines.map((l, i) => {
     const s = chart?.series[i];
     const at = selected === null ? undefined : s?.at[selected];
-    const gone = l.fills.every((f) => f.expired) ? ' 満期で消滅' : '';
+    const rest = fillsText(l);
     return {
       key: l.key,
       sell: l.side === 'sell',
       name: `${LEG_SIDE_LABEL[l.side]} ${formatPlain(l.quantity)} · ${contractText(l, months)}`,
-      value:
-        at !== undefined
-          ? atText(at)
-          : s?.runs.length === 0
-            ? AT_TEXT.none
-            : `${prices(l.fills.map((f) => f.open.price))} → ${prices(l.fills.map((f) => f.close.price))}${gone}`,
+      value: at !== undefined ? atText(at) : s?.runs.length === 0 ? AT_TEXT.none : rest,
+      rest,
     };
   });
 }

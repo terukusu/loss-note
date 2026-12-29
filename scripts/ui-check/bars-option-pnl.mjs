@@ -2,9 +2,9 @@
 // - API の印 optionPrices のある取引だけに段と行が出る。気配を頼むのは 1 回。値はいつも「おおよそ」・名前の行は「約」
 // - 計算の前後・時間足の切り替えで、カードの高さと最大が変わらない
 // - 取得元の無い環境・対象外の銘柄（#463）は、段なしで理由の 1 行だけ・要求 0 回。1 日の上限・週次の限月も理由の 1 行
-// - 足ごとのプレミアムの推移（#464・C142）: 足 2 本・4 本（限月 2 つ）で、はみ出しと札の重なり 0・押す / ← → で値・読む前後で高さが同じ・
+// - 足ごとのプレミアムの推移（#464・C142）: 足 2 本・4 本（限月 2 つ）・同じ契約 5 本で、はみ出しと札の重なり 0・押す / ← → で値・読む前後で高さが同じ・
 //   出せないときの理由は 1 回だけ
-// --shots は detail-optpnl-open / -full / -budget / -nosource / -premium / -premium-picked / -premium4
+// --shots は detail-optpnl-open / -full / -budget / -nosource / -premium / -premium-picked / -premium4 / -premium-split
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP } from './base.mjs';
 import {
@@ -86,6 +86,11 @@ export async function barsOptionPnlStep(kit, { trade }) {
       { id: 'l4', points: points((i) => 12 - i * 0.2) },
     ],
   };
+  // 同じ契約の分割の約定 5 本（値段がすべて違う）→ 線 1 本・平均の 1 行
+  const split = [130, 150, 142, 160, 155].map((a, i) =>
+    leg(`l${i + 1}`, 36000, 'sell', a, 100 - 5 * i, month),
+  );
+  const splitBody = { times, legs: split.map((l) => ({ ...body.legs[1], id: l.id })) };
   let states = 0;
   for (const [w, h, theme] of [
     [360, 780, 'light'],
@@ -106,6 +111,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
     const trades = [
       make('opt-now'),
       make('opt-four', { record: { ...make('x').record, legs: four } }),
+      make('opt-split', { record: { ...make('x').record, legs: split } }),
       make('opt-nosource', { optionPrices: 'noSource' }),
       make('opt-nottarget', { optionPrices: 'notTarget' }),
       make('opt-budget'),
@@ -121,6 +127,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
           return { status: 200, body };
         },
         'opt-four': () => ({ status: 200, body: fourBody }),
+        'opt-split': () => ({ status: 200, body: splitBody }),
         'opt-budget': () => ({ status: 429, body: { error: 'budget' } }),
       },
     });
@@ -297,6 +304,15 @@ export async function barsOptionPnlStep(kit, { trade }) {
       await p.locator(`${PREM} .prem__plot`).waitFor({ timeout: 8000 });
       await premium('プレミアム 4 本', 4);
       await shot('premium4');
+      await open('opt-split');
+      await p.locator(`${PREM} .prem__plot`).waitFor({ timeout: 8000 });
+      await premium('プレミアム 同じ契約 5 本', 1);
+      expectEq(await rows(), '平均 147.4 → 90', `${tag} 同じ契約の行`);
+      const table = await p.locator('#detail-legs, .legtable').first().textContent();
+      for (const l of split)
+        if (!table.includes(String(l.entry.price)) || !table.includes(String(l.exit.price)))
+          throw new Error(`${tag}: 足の表に ${l.entry.price} → ${l.exit.price} が無い`);
+      await shot('premium-split');
       // 取得元の無い環境・対象外の銘柄（#463）: 段なし・理由の 1 行・頼まない
       for (const [id, want] of [
         ['opt-nosource', 'オプション価格の取得元が無いため、利用できません'],
@@ -320,7 +336,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
       await look('週次');
       if (!(await rowText()).includes('この限月のオプション価格がありません'))
         throw new Error(`${tag}: 週次の理由（${await rowText()}）`);
-      expectEq(fake.priceGets.length, 2, `${tag} 取得元なし・対象外・週次の要求`);
+      expectEq(fake.priceGets.length, 3, `${tag} 取得元なし・対象外・週次の要求`);
       // 1 日の上限
       await open('opt-budget');
       await p.locator(`${ROW} .pnl__reason`).waitFor({ timeout: 8000 });
@@ -338,5 +354,5 @@ export async function barsOptionPnlStep(kit, { trade }) {
       await c.close();
     }
   }
-  return `オプションの含み損益（4 通り・${states} 状態）: 気配の要求 1 取引 1 回・プレミアム 2 本と 4 本・取得元なしと対象外は 0 回・約 / おおよそ・線の切れ目・理由の 1 行`;
+  return `オプションの含み損益（4 通り・${states} 状態）: 気配の要求 1 取引 1 回・プレミアム 2 本・4 本・同じ契約 5 本・取得元なしと対象外は 0 回・約 / おおよそ・線の切れ目・理由の 1 行`;
 }

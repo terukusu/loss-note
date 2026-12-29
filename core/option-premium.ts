@@ -24,12 +24,13 @@ export interface PremiumLine {
     readonly open: { readonly time: number; readonly price: number };
     readonly close: { readonly time: number; readonly price: number };
     readonly expired: boolean;
+    readonly quantity: number;
     readonly legId: string;
   }[];
 }
 
-/** その時刻の様子: 値（仲値）/ none = 持っているが気配なし / before = まだ建てていない / after = 決済済み */
-export type PremiumAt = number | 'none' | 'before' | 'after';
+/** その時刻の様子: 値（仲値）/ none = 持っているが気配なし / before = まだ建てていない / after = 決済済み / flat = 決済した後、同じ契約を建て直すまで */
+export type PremiumAt = number | 'none' | 'before' | 'after' | 'flat';
 
 export interface PremiumChart {
   /** 選べる時刻（1 時間に 1 つ・時刻の順。x は 0〜1） */
@@ -66,7 +67,13 @@ export function premiumLines(p: OptionPosition, legs: readonly Leg[]): readonly 
     if (!held) continue;
     const key = [held.month, l.optionType, l.strike, l.side].join('/');
     const { open, close } = held;
-    const fill = { open, close, expired: l.exit.kind === 'expired', legId: l.id };
+    const fill = {
+      open,
+      close,
+      expired: l.exit.kind === 'expired',
+      quantity: l.quantity,
+      legId: l.id,
+    };
     const line = out.get(key);
     out.set(key, {
       key,
@@ -80,6 +87,15 @@ export function premiumLines(p: OptionPosition, legs: readonly Leg[]): readonly 
   }
   return [...out.values()];
 }
+
+/** a〜b の間に、どの足も持っていない時があるか（1 時間の中で決済して建て直したときも線をつながない） */
+const isFlatBetween = ({ fills }: PremiumLine, a: number, b: number): boolean =>
+  fills.some(
+    (f) =>
+      a < f.close.time &&
+      f.close.time < b &&
+      !fills.some((o) => o.open.time <= f.close.time && f.close.time < o.close.time),
+  );
 
 /** 気配 → 図の形（持っている間の仲値が 1 つも無ければ null） */
 export function premiumChart(
@@ -119,6 +135,7 @@ export function premiumChart(
     const mids = new Map(own.map((q) => [hourOf(q.time), q]));
     const runs: { x: number; price: number }[][] = [];
     let run: { x: number; price: number }[] | null = null;
+    let last = p.entry;
     const at = hours.map(({ time: seen }): PremiumAt => {
       const q = mids.get(hourOf(seen));
       const time = q?.time ?? seen;
@@ -126,8 +143,11 @@ export function premiumChart(
       if (!isHeld || !q || q.mid === null) {
         run = null;
         if (isHeld) return 'none';
-        return line.fills.some((f) => f.open.time >= time) ? 'before' : 'after';
+        if (line.fills.every((f) => f.open.time >= time)) return 'before';
+        return line.fills.every((f) => f.close.time <= time) ? 'after' : 'flat';
       }
+      if (isFlatBetween(line, last, time)) run = null;
+      last = time;
       if (run === null) {
         run = [];
         runs.push(run);

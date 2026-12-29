@@ -219,7 +219,9 @@ export function PremiumChartView(
               />
             </svg>
             <span class="prem__name num">{r.name}</span>
-            <span class="prem__value num">{r.value}</span>
+            <span class="prem__value num" data-rest={r.rest}>
+              <span>{r.value}</span>
+            </span>
           </li>
         ))}
       </ul>

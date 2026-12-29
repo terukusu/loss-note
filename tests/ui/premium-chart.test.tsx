@@ -11,6 +11,7 @@ import {
   openPnlStart,
   premiumOf,
 } from '../../ui/src/lib/open-pnl-view';
+import { legRows } from '../../ui/src/lib/option-view';
 import {
   nearestHour,
   type PremiumView,
@@ -37,6 +38,7 @@ interface Spec {
   readonly type?: 'P' | 'C';
   readonly month?: string;
   readonly expired?: boolean;
+  readonly quantity?: number;
 }
 const P37: Spec = { strike: 37_000, side: 'buy', in: [260, IN], out: [210, OUT] };
 const P36: Spec = { strike: 36_000, side: 'sell', in: [130, IN], out: [100, OUT] };
@@ -64,7 +66,7 @@ function trade(
         contractMonth: s.month ?? '2027-01',
         strike: s.strike,
         side: s.side,
-        quantity: 1,
+        quantity: s.quantity ?? 1,
         entry: { price: s.in[0], time: s.in[1] },
         exit: { price: s.out[0], time: s.out[1], kind: s.expired ? 'expired' : 'closed' },
       })),
@@ -130,6 +132,42 @@ describe('行（凡例）', () => {
   it('同じ契約はまとめる。約定の違いは「/」で（E6）', () => {
     const v = premium(trade([P36, { ...P36, in: [150, T0 + 80 * M] }]));
     expect(rowTexts(v)).toEqual(['売り 2 · P 36,000 130 / 150 → 100']);
+  });
+
+  it('値が 3 種類以上なら、枚数で重みをつけた平均。1 つずつの値は足の表にある（はみ出さない）', () => {
+    const entries = [130, 150, 142, 160, 155];
+    const t = trade(
+      entries.map((price, i) => ({
+        ...P36,
+        in: [price, IN] as const,
+        out: [100 - 5 * i, OUT] as const,
+        quantity: i === 0 ? 2 : 1,
+      })),
+    );
+    // (130×2 + 150 + 142 + 160 + 155) / 6 = 144.5、(100×2 + 95 + 90 + 85 + 80) / 6 = 91.67
+    expect(rowTexts(premium(t))).toEqual(['売り 6 · P 36,000 平均 144.5 → 91.7']);
+    expect(legRows(t).map((r) => r.prices)).toEqual(
+      entries.map((price, i) => `${price} → ${100 - 5 * i}`),
+    );
+  });
+
+  it('満期で消えた足は「260 → 0 満期で消滅」（E7）。一部だけなら付けない', () => {
+    const sq = Date.UTC(2027, 0, 8);
+    const gone: Spec = { ...P37, out: [0, sq], expired: true };
+    const wait = (specs: readonly Spec[]) =>
+      premiumOf(openPnlStart(trade(specs), true) as OpenPnlView) as PremiumView;
+    expect(rowTexts(wait([gone]))).toEqual(['買い 1 · P 37,000 260 → 0 満期で消滅']);
+    expect(rowTexts(wait([gone, P37]))).toEqual(['買い 2 · P 37,000 260 → 0 / 210']);
+  });
+
+  it('決済してから建て直すまでの時刻は「建玉なし」', () => {
+    const v = premium(
+      trade([
+        { ...P37, out: [210, T0 + 90 * M] },
+        { ...P37, in: [200, T0 + 190 * M] },
+      ]),
+    );
+    expect(rowTexts(v, 1)).toEqual(['買い 2 · P 37,000 建玉なし']);
   });
 
   it('限月が 2 つなら、行にも札にも付ける（E10）', () => {

@@ -64,7 +64,9 @@ class ChartSource(Protocol):
 
     def available_until(self, now: int) -> int: ...  # 足のある終わり（epoch ミリ秒。この時刻より前まで）
 
-    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float) -> list[dict]: ...
+    # need = 取引のある期間（epoch ミリ秒・両端を含む）。その外の欠けは穴のまま返してよい（None = 欠けを許さない）
+    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float,
+              need: tuple[int, int] | None = None) -> list[dict]: ...  # fmt: skip
 
 
 def request_body(coin: str, timeframe: str, start: int, end: int) -> dict:
@@ -162,7 +164,8 @@ class HyperliquidSource:
     def available_until(self, now: int) -> int:
         return now
 
-    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float) -> list[dict]:
+    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float,
+              need: tuple[int, int] | None = None) -> list[dict]:  # fmt: skip
         left = deadline - self._now()
         if left <= 0:
             raise SourceUnavailable("timeout")

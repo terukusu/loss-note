@@ -71,26 +71,29 @@ export function parseTried(json: unknown): FrameReason | null {
   return t === undefined ? null : (REASONS.find((r) => r === t) ?? 'unavailable');
 }
 
-/** 選べない・取れなかった理由の 1 行（図の中の下の端に重ねる。幅 360 で 2 行まで） */
+/** 選べない・取れなかった理由の 1 行（図の時刻の帯に重ねる = 足を隠さない。幅 360 で 1 行に収まる 21 字まで） */
 export function frameNoteText(tf: Timeframe, reason: FrameReason): string {
   const name = TIMEFRAME_NAME[tf];
   switch (reason) {
     case 'noSymbol':
-      return 'この取引では、ほかの時間足を取れません';
+      return 'ほかの時間足は取れません';
     case 'noBars':
-      return `${name}のデータがありません。短い時間足ほど、古い取引では取れません`;
+      // 短い時間足ほど、さかのぼれる期間が短い
+      return tf === '4h' || tf === '1d'
+        ? `${name}のデータがありません`
+        : `${name}は、古い取引では取れません`;
     case 'priceMismatch':
-      return `取れた${name}の価格が、この取引と合いません`;
+      return `${name}の価格が、取引と合いません`;
     case 'noBarAtTime':
       return `取引の時刻の${name}がありません`;
     case 'forming':
-      return `決済の${name}がまだ途中です。確定すると選べます`;
+      return `決済の${name}は、まだ途中です`;
     case 'budget':
-      return '今日のデータの上限に達しました。明日また選べます';
+      return '今日の上限です。明日また選べます';
     case 'busy':
-      return '続けて選ばれたため、取れませんでした。1 分ほど待つと、また選べます';
+      return '少し待つと、また選べます';
     case 'unavailable':
-      return `${name}を取れませんでした。もう一度選ぶと取り直します`;
+      return `取れませんでした。もう一度選べます`;
   }
 }
 
@@ -128,6 +131,24 @@ export function frameTabs(
     ),
   ];
 }
+
+/** 取れないと確定した理由（取引か取得元が変わらない限り、選んでも同じ） */
+const SETTLED: ReadonlySet<FrameReason> = new Set([
+  'noSymbol',
+  'noBars',
+  'priceMismatch',
+  'noBarAtTime',
+]);
+
+/** 見せられる時間足が今の 1 つだけで、ほかは取れないと確定しているか（切り替えの列を出さず、時間足の名前だけを書く） */
+export const onlyFrame = (states: FrameStates | null, current: Timeframe): boolean =>
+  states !== null &&
+  FRAMES.every((tf) => {
+    const s = states[tf];
+    return (
+      tf === current || (s.state === 'none' && s.reason !== undefined && SETTLED.has(s.reason))
+    );
+  });
 
 const shortName = (tf: Timeframe) => TIMEFRAME_NAME[tf].replace(/ /g, '').replace(/足$/, '');
 

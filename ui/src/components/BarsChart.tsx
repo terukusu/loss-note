@@ -58,8 +58,10 @@ import {
   clampTagX,
   DRAW_MARGIN,
   type DraftFacts,
+  dateMark,
   type FrameSwitcher,
   firstEntryTime,
+  lcActionOf,
   lcPlacement,
   MARK_TAG,
   MARK_TRI_H,
@@ -73,27 +75,32 @@ import {
   plotWidthOf,
   priceScale,
   priceTicks,
+  type ReadoutPart,
   scrollToShow,
   shownPriceTicks,
   shownTimeTicks,
   spanX,
   stackTagYs,
+  startPitch,
   stepSelection,
   TAG_TICK,
+  TRADE_BACK_W,
   tickLabel,
   timeLabelHalf,
+  tradeAway,
   viewWidthOf,
   visibleRange,
   withTopRoom,
   yOf,
 } from '../lib/bars-chart';
 import { type BarsState, createBarsController } from '../lib/bars-controller';
-import { frameNoteText, frameTabs } from '../lib/bars-frames';
+import { frameNoteText, frameTabs, onlyFrame } from '../lib/bars-frames';
 import { attachZoom } from '../lib/bars-gesture';
 import { BARS_REQUEST_TEXT } from '../lib/bars-request';
 import {
   type BarsZoom,
   clampPitch,
+  fitPitch,
   glyphXs,
   markTagsOf,
   scrollForBar,
@@ -102,6 +109,7 @@ import {
   zoomAt,
 } from '../lib/bars-zoom';
 import { formatPlain } from '../lib/format';
+import { TIMEFRAME_NAME } from '../lib/reasons';
 import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
 import { IconButton } from './Button';
@@ -126,6 +134,7 @@ export function barsIds(prefix: BarsPrefix) {
     note: `${base}-note`,
     zoom: `${base}-zoom`,
     zoomPad: `${base}-zoompad`,
+    back: `${base}-back`,
   } as const;
 }
 
@@ -140,14 +149,19 @@ export const BARS_NEXT_ID = ANSWER_IDS.next;
 /** 測る前の入れ物の幅（px。幅 360 の窓の中身の幅に近い値） */
 const DEFAULT_WIDTH = 320;
 
+/** 選んだ足の柱の幅の下限（px。細い足でも、どれを選んだかが分かる） */
+const SEL_MIN_W = 7;
 /** 時間の範囲の操作の名前（#441） */
 export const ZOOM_TEXT = {
   open: '時間の範囲を変える',
+  close: '時間足の切り替えに戻る',
+  title: '時間の範囲',
   out: '時間の範囲を広げる',
   in: '時間の範囲をせばめる',
   reset: '初めの範囲に戻す',
   frames: '時間足',
   read: 'チャートを読み込んでいます',
+  back: '取引の所へ戻る',
 } as const;
 
 export type ZoomOp = 'in' | 'out' | 'reset';
@@ -175,6 +189,8 @@ export interface BarsChartViewProps {
   readonly zoomOpen?: boolean;
   readonly onZoomOpen?: (open: boolean) => void;
   readonly onZoom?: (op: ZoomOp) => void;
+  /** 取引が窓の外にあるときの ［取引 ›］（押すと取引の所へ戻す。byKey = キーで押した） */
+  readonly onBack?: (byKey: boolean) => void;
   /** マウスで指している足（十字線と図の中の読み出し。無ければ null） */
   readonly hover?: number | null;
   /** 物差しの帯（#415 R5。判定のカードが物差しを出していなければ null / 省く） */
@@ -302,7 +318,16 @@ export function BarsChartView(p: BarsChartViewProps) {
           <BarsSurface
             {...p}
             view={v}
-            readout={hoverBar && hover !== null ? barsReadout(hoverBar, label(hover)) : null}
+            readout={
+              hoverBar && hover !== null
+                ? barsReadout(
+                    hoverBar,
+                    label(hover),
+                    lcActionOf(v.data, hover, v.facts)?.which,
+                    p.width > 0 ? p.width : DEFAULT_WIDTH,
+                  )
+                : null
+            }
           />
         )}
         {tabbed && v.kind !== 'message' ? <FrameRow {...p} ids={ids} /> : null}
@@ -350,35 +375,58 @@ export function BarsChartView(p: BarsChartViewProps) {
   );
 }
 
-/** 時間足の切り替えと「時間の範囲」の行（図の下 = 親指の届く所。幅の広い列では見出しの行の右。#441） */
+/**
+ * 時間足の切り替えと「時間の範囲」の行（図の下 = 親指の届く所。幅の広い列では見出しの行の右。#441）。右端のボタンを開いている間は、
+ * 同じ行が − ＋ と初めの範囲に戻すに替わる（図に重ねない・高さは同じ・フォーカスは押したボタンのまま）
+ */
 function FrameRow(p: BarsChartViewProps & { readonly ids: ReturnType<typeof barsIds> }) {
   const s = p.switcher ?? null;
   const tabs = frameTabs(s?.states ?? null, s?.current ?? '4h', s?.base ?? null);
   const chart = p.view.kind === 'chart';
+  const open = p.zoomOpen === true && chart;
+  const op = (icon: 'minus' | 'plus' | 'undo', label: string, zoom: ZoomOp) => (
+    <IconButton icon={icon} label={label} class="bars__zoombtn" onClick={() => p.onZoom?.(zoom)} />
+  );
   return (
     <div class="bars__tools">
-      <fieldset class="bars__frames" id={p.ids.frames}>
-        <legend class="sr-only">{ZOOM_TEXT.frames}</legend>
-        {tabs.map((t) => (
-          <button
-            key={t.tf}
-            type="button"
-            class={`bars__frametab${t.off ? ' bars__frametab--off' : ''}`}
-            data-frame={t.tf}
-            aria-label={t.off ? `${t.name}（選べません。押すと理由）` : t.name}
-            aria-pressed={t.current ? 'true' : 'false'}
-            onClick={() => p.onFrame?.(t.tf)}
-          >
-            <span>{t.label}</span>
-          </button>
-        ))}
-      </fieldset>
+      {open ? (
+        // biome-ignore lint/a11y/useSemanticElements: 欄の束ではなく、時間の範囲の 3 つの操作の名前づけ
+        <div class="bars__zoompad" id={p.ids.zoomPad} role="group" aria-label={ZOOM_TEXT.title}>
+          <span class="bars__toolname" aria-hidden="true">
+            {ZOOM_TEXT.title}
+          </span>
+          {op('minus', ZOOM_TEXT.out, 'out')}
+          {op('plus', ZOOM_TEXT.in, 'in')}
+          {op('undo', ZOOM_TEXT.reset, 'reset')}
+        </div>
+      ) : s !== null && chart && onlyFrame(s.states, s.current) ? (
+        <p class="bars__toolname bars__onlyframe" id={p.ids.frames}>
+          {TIMEFRAME_NAME[s.current].replace(' ', '')}
+        </p>
+      ) : (
+        <fieldset class="bars__frames" id={p.ids.frames}>
+          <legend class="sr-only">{ZOOM_TEXT.frames}</legend>
+          {tabs.map((t) => (
+            <button
+              key={t.tf}
+              type="button"
+              class={`bars__frametab${t.off ? ' bars__frametab--off' : ''}`}
+              data-frame={t.tf}
+              aria-label={t.off ? `${t.name}（取れません。押すと理由）` : t.name}
+              aria-pressed={t.current ? 'true' : 'false'}
+              onClick={() => p.onFrame?.(t.tf)}
+            >
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </fieldset>
+      )}
       <IconButton
         id={p.ids.zoom}
-        icon="timeRange"
-        label={ZOOM_TEXT.open}
-        class="bars__zoombtn"
-        expanded={p.zoomOpen === true && chart}
+        icon={open ? 'close' : 'timeRange'}
+        label={open ? ZOOM_TEXT.close : ZOOM_TEXT.open}
+        class="bars__zoombtn bars__zoomtoggle"
+        expanded={open}
         controls={p.ids.zoomPad}
         onClick={() => {
           if (chart) p.onZoomOpen?.(p.zoomOpen !== true);
@@ -391,8 +439,8 @@ function FrameRow(p: BarsChartViewProps & { readonly ids: ReturnType<typeof bars
 function BarsSurface(
   p: BarsChartViewProps & {
     readonly view: Extract<BarsView, { kind: 'chart' }>;
-    /** 図の中の左上に重ねる読み出し「時刻 O H L C」（無ければ null） */
-    readonly readout: string | null;
+    /** 図の中の左上に重ねる読み出し（無ければ null） */
+    readonly readout: readonly ReadoutPart[] | null;
   },
 ) {
   const { data, model, facts } = p.view;
@@ -530,15 +578,17 @@ function BarsSurface(
   ));
   const bandTags = bandShapes.map(({ b, g }) => (
     <g key={`bandtag-${b.kind}`} class="bars__bandtags">
-      <text
-        class={`bars__bandtag bars__bandtag--${b.kind} num`}
-        data-band-tag={b.kind}
-        x={g.label.x}
-        y={g.label.y}
-        dy="0.35em"
-      >
-        {g.label.text}
-      </text>
+      {g.label ? (
+        <text
+          class={`bars__bandtag bars__bandtag--${b.kind} num`}
+          data-band-tag={b.kind}
+          x={g.label.x}
+          y={g.label.y}
+          dy="0.35em"
+        >
+          {g.label.text}
+        </text>
+      ) : null}
       {g.mark ? (
         <line
           class={bandClass('over', tier).replaceAll('bars__band', 'bars__bandmark')}
@@ -629,6 +679,28 @@ function BarsSurface(
   ));
   const timeLabel = (i: number) =>
     tickLabel((bars[i] as (typeof bars)[number]).time, data.timeframe, pitch, ref);
+  // 取引が窓の外に出たら、出た側の時刻の帯の端に ［取引 ›］。その場所には目盛りを置かない
+  const away = p.onBack ? tradeAway(model, p.scroll, bandX, pitch) : null;
+  const right = p.scroll + viewW;
+  const avoid = [
+    ...markTagBoxes.map((t) => ({ lo: t.x - t.width / 2, hi: t.x + t.width / 2 })),
+    ...(away === 'left' ? [{ lo: p.scroll, hi: p.scroll + TRADE_BACK_W }] : []),
+    ...(away === 'right' ? [{ lo: right - TRADE_BACK_W, hi: right + AXIS_W }] : []),
+  ];
+  const halfOf = (i: number) => timeLabelHalf(timeLabel(i));
+  const timeAt = shownTimeTicks(range, p.scroll, bandX, avoid, pitch, halfOf);
+  // 日付の目盛りが 1 つも無ければ（時刻だけ・広げて札だけになった）、日付を 1 つ足し、重なる時刻を外す
+  const date = timeAt.some((i) => timeLabel(i).includes('/'))
+    ? null
+    : dateMark(p.scroll, bandX, avoid, n, pitch, (i) =>
+        barTimeLabel((bars[i] as (typeof bars)[number]).time, '1d', ref),
+      );
+  const timeTexts = [
+    ...(date ? [{ key: 'date', x: date.x, text: date.text }] : []),
+    ...timeAt
+      .filter((i) => !date || Math.abs(cx(i) - date.x) >= halfOf(i) + timeLabelHalf(date.text) + 4)
+      .map((i) => ({ key: String(i), x: cx(i), text: timeLabel(i) })),
+  ];
   const axisTag = (
     cls: string,
     at: number,
@@ -665,7 +737,16 @@ function BarsSurface(
   const viewOnly = p.mode === 'view';
   return (
     <div class="bars__frame">
-      {p.readout !== null ? <p class="bars__readout num">{p.readout}</p> : null}
+      {p.readout !== null ? (
+        <p class="bars__readout num">
+          {p.readout.map((r, i) => (
+            <span key={i} class={r.lc ? 'bars__readlc' : undefined}>
+              {i > 0 ? ' ' : ''}
+              {r.text}
+            </span>
+          ))}
+        </p>
+      ) : null}
       {/* biome-ignore lint/a11y/useSemanticElements: 欄の束（fieldset）ではなく、足を選ぶ 1 つの押す面の名前づけ */}
       <div
         class={`bars__scroll${p.pinching ? ' bars__scroll--pinch' : ''}`}
@@ -738,9 +819,9 @@ function BarsSurface(
             <rect
               class="bars__sel"
               data-selected={sel}
-              x={sel * pitch}
+              x={cx(sel) - Math.max(pitch, SEL_MIN_W) / 2}
               y={0}
-              width={pitch}
+              width={Math.max(pitch, SEL_MIN_W)}
               height={baseY}
             />
           ) : null}
@@ -758,23 +839,16 @@ function BarsSurface(
           {items}
           {markGlyphs}
           {bandTags}
-          {shownTimeTicks(
-            range,
-            p.scroll,
-            bandX,
-            markTagBoxes.map((t) => ({ lo: t.x - t.width / 2, hi: t.x + t.width / 2 })),
-            pitch,
-            (i) => timeLabelHalf(timeLabel(i)),
-          ).map((i) => (
+          {timeTexts.map((t) => (
             <text
-              key={i}
+              key={t.key}
               class="bars__time num"
-              x={cx(i)}
+              x={t.x}
               y={timeY}
               dy="0.35em"
               text-anchor="middle"
             >
-              {timeLabel(i)}
+              {t.text}
             </text>
           ))}
           {markTags}
@@ -820,20 +894,25 @@ function BarsSurface(
             )
           : null}
       </svg>
-      {/* 選べない・取れなかった時間足の理由（#441）: 図の下の端に重ねる = カードの高さを変えない */}
+      {away ? (
+        <button
+          type="button"
+          id={ids.back}
+          class={`bars__back bars__back--${away}`}
+          aria-label={ZOOM_TEXT.back}
+          onClick={(ev) => p.onBack?.(ev.detail === 0)}
+        >
+          <span class="bars__backpill" aria-hidden="true">
+            {away === 'left' ? '‹ 取引' : '取引 ›'}
+          </span>
+        </button>
+      ) : null}
+      {/* 選べない・取れなかった時間足の理由（#441）: 図の時刻の帯に重ねる = 足を隠さない・カードの高さを変えない */}
       <p class="bars__note" id={ids.note} role="status">
         {p.switcher?.note ? (
           <span>{frameNoteText(p.switcher.note.tf, p.switcher.note.reason)}</span>
         ) : null}
       </p>
-      {p.zoomOpen && p.onZoom ? (
-        // biome-ignore lint/a11y/useSemanticElements: 欄の束ではなく、時間の範囲の 3 つの操作の名前づけ
-        <div class="bars__zoompad" id={ids.zoomPad} role="group" aria-label={ZOOM_TEXT.open}>
-          <IconButton icon="minus" label={ZOOM_TEXT.out} onClick={() => p.onZoom?.('out')} />
-          <IconButton icon="plus" label={ZOOM_TEXT.in} onClick={() => p.onZoom?.('in')} />
-          <IconButton icon="undo" label={ZOOM_TEXT.reset} onClick={() => p.onZoom?.('reset')} />
-        </div>
-      ) : null}
       {/* できたときの現れ方（#431）: 作っている間と同じ所の影を左から右へ拭い、下の本物の足に替える（何も無いコマを作らない）。価格の
           目盛りと札は拭わずに薄く現れる（文字が途中で切れない） */}
       {p.arriving || p.switcher?.fresh ? (
@@ -878,8 +957,14 @@ export function BarsChart(p: BarsChartProps) {
   const exitIndex = chart?.model.exit?.index ?? null;
   // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）から、区間が収まれば決済 + 3 本が右端に入るまで右へ
   // （#415・C123）。見るだけはイン〜決済の区間（#387 のデザインレビュー）
-  const startAt = (viewW: number) =>
-    barsStartScroll(p.mode === 'view' ? 'view' : 'pick', entryIndex, exitIndex, n, viewW);
+  const startAt = (viewW: number): BarsZoom => {
+    const base = startPitch(viewW);
+    const pitch = fitPitch(base, n, viewW);
+    const mode = p.mode === 'view' ? 'view' : 'pick';
+    // 足が少なくて窓に全部入るなら、広げた幅で左の端から
+    const scroll = pitch > base ? 0 : barsStartScroll(mode, entryIndex, exitIndex, n, viewW, pitch);
+    return { pitch, scroll: Math.max(0, Math.min(scroll, plotWidthOf(n, pitch) - viewW)) };
+  };
   // 見え方（足 1 本の幅とスクロールの位置）は 1 つの状態で替える（広げる途中に、幅と位置がずれたコマを描かない）
   const [at, setAt] = useState<BarsZoom | null>(null);
   const [width, setWidth] = useState(0);
@@ -917,9 +1002,9 @@ export function BarsChart(p: BarsChartProps) {
     const before = keep.current?.id === p.tradeId ? keep.current : null;
     const index = before ? barIndexAt(data.bars, data.timeframe, before.time) : null;
     if (before && index !== null) {
-      const pitch = clampPitch(before.pitch, n, viewW);
+      const pitch = fitPitch(clampPitch(before.pitch, n, viewW), n, viewW);
       show({ pitch, scroll: scrollForBar(index, before.x, n, viewW, pitch) });
-    } else show({ pitch: BAR_PITCH, scroll: startAt(viewW) });
+    } else show(startAt(viewW));
     return () => {
       // 替わる前の見え方を覚える（次の時間足の足が届いたら同じ所へ）
       const z = live.current;
@@ -975,23 +1060,41 @@ export function BarsChart(p: BarsChartProps) {
     if (!el || !z) return;
     const viewW = viewWidthOf(el.clientWidth);
     if (op === 'reset') {
-      show({ pitch: BAR_PITCH, scroll: startAt(viewW) });
+      show(startAt(viewW));
       return;
     }
     const x = zoomAnchor(z, viewW, [p.ui.selected, chart ? entryIndex : null]);
     show(zoomAt(z, op === 'in' ? z.pitch * ZOOM_STEP : z.pitch / ZOOM_STEP, x, n, viewW));
   };
 
+  /** 取引の所へ戻す（足の幅はそのまま。イン 〜 決済の真ん中を窓の中央へ） */
+  const back = (byKey: boolean) => {
+    const el = scrollRef.current;
+    const z = live.current;
+    if (!el || !z) return;
+    const viewW = viewWidthOf(el.clientWidth);
+    const mid = (entryIndex + (exitIndex ?? entryIndex)) / 2;
+    const fits = Math.abs((exitIndex ?? entryIndex) - entryIndex) * z.pitch < viewW * 0.8;
+    show({
+      pitch: z.pitch,
+      scroll: scrollForBar(fits ? mid : entryIndex, viewW / 2, n, viewW, z.pitch),
+    });
+    // ボタンは消えるので、キーで押したときは図へ
+    if (byKey) el.focus({ preventScroll: true });
+  };
+
   const w = width > 0 ? width : DEFAULT_WIDTH;
+  const first = startAt(viewWidthOf(w));
   return (
     <BarsChartView
       {...p}
-      scroll={at?.scroll ?? startAt(viewWidthOf(w))}
-      pitch={at?.pitch ?? BAR_PITCH}
+      scroll={at?.scroll ?? first.scroll}
+      pitch={at?.pitch ?? first.pitch}
       pinching={pinching}
       zoomOpen={zoomOpen}
       onZoomOpen={setZoomOpen}
       onZoom={zoom}
+      onBack={back}
       width={width}
       height={height}
       hover={hover}
@@ -1010,7 +1113,7 @@ export function BarsChart(p: BarsChartProps) {
               ? stepSelection(start, input.key, n)
               : null;
         if (next === null) return;
-        const pitch = live.current?.pitch ?? BAR_PITCH;
+        const pitch = live.current?.pitch ?? startPitch(viewWidthOf(el.clientWidth));
         const to = scrollToShow(next, el.scrollLeft, viewWidthOf(el.clientWidth), pitch);
         if (to !== el.scrollLeft) el.scrollLeft = to;
       }}

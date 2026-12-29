@@ -60,6 +60,10 @@ import {
  * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・判定のピクトグラム D68・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326・
  * 当時の足（見るだけ）T-D4・足の依頼 T-D5
  */
+/** 当時の足の 1 本の幅（px） */
+const pitchOf = (p) =>
+  p.evaluate(() => Number(document.getElementById('detail-bars-surface').dataset.pitch));
+
 export const id = 'detail';
 export const title = '取引の詳細';
 
@@ -1632,7 +1636,7 @@ export async function flows(kit) {
             const box = el.getBoundingClientRect();
             const viewW = el.clientWidth - 52;
             const seenAt = (i) => {
-              const x = i * 8 + 4 - el.scrollLeft;
+              const x = (i + 0.5) * Number(el.dataset.pitch) - el.scrollLeft;
               return x >= 0 && x <= viewW;
             };
             const idx = (k) =>
@@ -1687,7 +1691,7 @@ export async function flows(kit) {
           const k = PENDING_BARS_ENTRY_INDEX - 5;
           await p
             .locator('#detail-bars-surface')
-            .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+            .click({ position: { x: (k + 0.5) * (await pitchOf(p)) - left, y: 100 } });
           await expectPollAsync(
             async () => (await p.locator(`#detail-bars [data-selected="${k}"]`).count()) === 1,
             `${tag} 押した足を選ぶ`,
@@ -1695,7 +1699,7 @@ export async function flows(kit) {
           await shotOf(p)('detail-bars-picked', w, h, theme);
           const readout = await p.locator('#detail-bars .bars__readout').textContent();
           expectEq(
-            (readout ?? '').includes(`L ${bars[k].low}`),
+            /(安|L) /.test(readout ?? '') && (readout ?? '').includes(`${bars[k].low}`),
             true,
             `${tag} 図の中の読み出し（${readout}）`,
           );
@@ -1764,11 +1768,24 @@ export async function flows(kit) {
           await lookOf(p, seen)(`${tag} 崩れの帯`, w);
           await shotOf(p)('detail-bars-break', w, h, theme);
           // 札（物差しの言葉）と LC を初めて越えた足の印
-          expectEq(
-            (await p.locator('#detail-bars .bars__bandtag').allTextContents()).join(','),
-            '−1R,1.2R 超え',
-            `${tag} 崩れ: 帯の札`,
-          );
+          // 札は保有の区間が 40px 以上のときだけ（狭いとイン・決済の足に重なる。#441）。狭ければ ＋ で広げると出る
+          const LABELS = '−1R,1.2R 超え';
+          const labels = async () =>
+            (await p.locator('#detail-bars .bars__bandtag').allTextContents()).join(',');
+          const bandW = async () =>
+            Number(await p.locator('#detail-bars .bars__band--plan').getAttribute('width'));
+          const w0 = await bandW();
+          expectEq(await labels(), w0 >= 40 ? LABELS : '', `${tag} 崩れ: 帯の札（幅 ${w0}px）`);
+          await p.locator('#detail-bars-zoom').click();
+          const pad = p.locator('#detail-bars-zoompad button');
+          for (let i = 0; i < 6 && (await bandW()) < 40; i++) {
+            await pad.nth(1).click();
+            await settle(p);
+          }
+          expectEq(await labels(), LABELS, `${tag} 崩れ: 広げた後の帯の札`);
+          await pad.nth(2).click();
+          await p.locator('#detail-bars-zoom').click();
+          await settle(p);
           expectEq(
             await p.locator('#detail-bars .bars__bandmark').count(),
             1,
@@ -1782,7 +1799,7 @@ export async function flows(kit) {
             );
             await p
               .locator('#detail-bars-surface')
-              .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+              .click({ position: { x: (k + 0.5) * (await pitchOf(p)) - left, y: 100 } });
             await expectPollAsync(
               async () =>
                 (await p.locator(`#detail-bars .bars__sel[data-selected="${k}"]`).count()) === 1,

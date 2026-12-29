@@ -6,7 +6,7 @@
 // --shots は <画面>-bars-making / -slow / -made / -after / -unavailable / -mismatch / -cannot / -cannot-row / -now / -polled と、
 // 連続の数枚 -press-1〜4（押す前・直後）・-wave-1〜4・-reveal-0〜480（ミリ秒）、動きを減らす設定の -still-making / -still-made / -still-cannot
 import { join } from 'node:path';
-import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
+import { measure, opts, settle, settleLayers, setupContext, TAP, THEMES } from './base.mjs';
 import { installFakeApi, PENDING_BARS_DOC, REVIEW_S1 } from './fixtures.mjs';
 
 export async function barsMakingStep(kit, { prefix, trade, withBars, url, below }) {
@@ -259,6 +259,8 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
           await p.locator('#answer-fields-sheet[open]').waitFor({ timeout: 5000 });
           await p.keyboard.press('Escape');
           await until(p, () => !document.querySelector('dialog[open]'), null, `${tag} シート`);
+          // シートを閉じると、積んだ履歴の段を history.go で戻す。戻し終わる前に goto を重ねると移動が取り消される
+          await settleLayers(p);
         }
 
         // アプリでは作れない: 開き直すと行だけ → 画面に戻ると読み直してチャートに

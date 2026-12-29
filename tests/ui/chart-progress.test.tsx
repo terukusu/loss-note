@@ -180,7 +180,9 @@ describe('一覧の印と件数', () => {
   it('送れなかった取引の理由の無い印は、カードと同じ作れなかった。理由があればそのまま（R6）', () => {
     const bare = plain('a', { barsRequest: { requestedAt: 1 } });
     expect(listMarkOf(bare, true)).toBe('failed');
-    expect(listMarkOf(bare, false)).toBe('cannot');
+    // 一覧の応答は、作れるか（chartNow）を返さない = 理由の無い印を「作れない」と言わない（#441 のレビュー B1）
+    expect(listMarkOf(bare, false)).toBeNull();
+    expect(chartCounts([listMarkOf(bare, false) ?? undefined], false)).toEqual([]);
     expect(listMarkOf(plain('b', noData), true)).toBe('cannot');
   });
 

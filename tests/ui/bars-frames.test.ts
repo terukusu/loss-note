@@ -6,9 +6,13 @@ import { createBarsController, FRAME_BUSY_TRIES } from '../../ui/src/lib/bars-co
 import {
   FRAME_LABEL,
   FRAMES,
+  type Frame,
   type FrameReason,
+  type FrameState,
+  type FrameStates,
   frameNoteText,
   frameTabs,
+  onlyFrame,
   parseFrames,
   parseTried,
 } from '../../ui/src/lib/bars-frames';
@@ -76,7 +80,7 @@ describe('応答の検査と並び', () => {
     expect(Object.keys(FRAME_LABEL)).toEqual([...FRAMES]);
   });
 
-  it('理由の文は理由ごとに違い、幅 360px で 2 行（44 字）まで', () => {
+  it('理由の文は理由ごとに違い、幅 360px で 1 行（21 字）まで', () => {
     const reasons: FrameReason[] = [
       'noSymbol',
       'noBars',
@@ -87,9 +91,29 @@ describe('応答の検査と並び', () => {
       'busy',
       'budget',
     ];
-    const texts = reasons.map((r) => frameNoteText('5m', r));
-    expect(new Set(texts).size).toBe(reasons.length);
-    for (const t of texts) expect([...t].length, t).toBeLessThanOrEqual(44);
+    for (const tf of FRAMES) {
+      const texts = reasons.map((r) => frameNoteText(tf, r));
+      expect(new Set(texts).size).toBe(reasons.length);
+      for (const t of texts) expect([...t].length, t).toBeLessThanOrEqual(21);
+    }
+    expect(frameNoteText('5m', 'noBars')).toContain('古い取引');
+    expect(frameNoteText('1d', 'noBars')).not.toContain('古い');
+  });
+  it('切り替えの列を出さないのは、今の足のほかが全部「取れない」と確定したときだけ', () => {
+    const states = (over: Partial<Record<Frame, FrameState>> = {}): FrameStates => {
+      const none = { state: 'none', reason: 'noSymbol' } as const;
+      const base = { '5m': { state: 'saved' }, '15m': none, '1h': none, '4h': none, '1d': none };
+      return { ...base, ...over } as FrameStates;
+    };
+    expect(onlyFrame(states(), '5m')).toBe(true);
+    expect(onlyFrame(states({ '4h': { state: 'none', reason: 'noBars' } }), '5m')).toBe(true);
+    expect(onlyFrame(states({ '1h': { state: 'ready' } }), '5m')).toBe(false);
+    expect(onlyFrame(states({ '1h': { state: 'saved' } }), '5m')).toBe(false);
+    // 待てば取れるようになる理由は確定ではない
+    for (const reason of ['forming', 'unavailable', 'busy', 'budget'] as const) {
+      expect(onlyFrame(states({ '1h': { state: 'none', reason } }), '5m')).toBe(false);
+    }
+    expect(onlyFrame(null, '5m')).toBe(false);
   });
 });
 
@@ -234,6 +258,40 @@ describe('選ぶ（AC-2・AC-10）', () => {
     await c.pick('1h');
     expect(at().shown).toBe('1h');
     expect(calls().filter((x) => x.startsWith('PUT'))).toHaveLength(2);
+  });
+
+  it('行き来して同じ時間足を何度選んでも、作る要求は 1 本ずつ（#441 のレビュー N2）', async () => {
+    const { fake, c, calls, at } = setup({ docs: {}, make: (tf) => ({ doc: doc(tf) }) });
+    await c.load('d1');
+    fake.hold();
+    const picks = Array.from({ length: 5 }, () => [c.pick('5m'), c.pick('15m')]).flat();
+    expect(calls().filter((x) => x.startsWith('PUT'))).toEqual([
+      'PUT d1/bars-frames?timeframe=5m',
+      'PUT d1/bars-frames?timeframe=15m',
+    ]);
+    fake.release();
+    await Promise.all(picks);
+    expect(at()).toMatchObject({ shown: '15m', current: '15m', busy: null });
+    await c.pick('5m');
+    expect(calls().filter((x) => x.startsWith('PUT'))).toHaveLength(2);
+  });
+
+  it('混んでいる間にほかの時間足へ移ったら、取り直しをやめる', async () => {
+    const box: { c?: ReturnType<typeof setup>['c'] } = {};
+    const made: string[] = [];
+    const s = setup({
+      docs: {},
+      make: (tf) => {
+        made.push(tf);
+        if (tf === '5m') void box.c?.pick('4h');
+        return { reason: 'busy' };
+      },
+    });
+    box.c = s.c;
+    await s.c.load('d1');
+    await s.c.pick('5m');
+    expect(made).toEqual(['5m']);
+    expect(s.at()).toMatchObject({ shown: '4h', busy: null, note: null });
   });
 
   it('取っている間に保存してある足へ戻れる・別の取引を開いたら前の答えは写さない', async () => {

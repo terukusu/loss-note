@@ -102,6 +102,14 @@ def make(api, now: int, *, ago: int = 2 * DAY, hold: int = HOUR, price: float = 
     return res.get_json()["id"], entry
 
 
+def mid_bar(clock) -> int:
+    """いつ流しても同じになるよう、時計を 4 時間足の区切りの 2 時間後まで戻す（進めるとトークンの期限が切れる）"""
+    clock.advance(-((clock() - 2 * HOUR) % (4 * HOUR)))
+    now = clock()
+    assert 2 * HOUR <= now % (4 * HOUR) < 2 * HOUR + MIN
+    return now
+
+
 def press(api, tid: str) -> dict:
     res = api.put(f"/api/trades/{tid}/bars-request", A)
     assert res.status_code == 200, res.get_json()
@@ -129,8 +137,8 @@ def test_makes_chart_in_the_same_request(chart_api, clock, up):
     assert (got["symbol"], got["source"]) == ("xyz:JP225", "Hyperliquid")
     rows = got["bars"]
     i = max(k for k, r in enumerate(rows) if r["time"] <= entry)
-    # 前 200 本・後は今あるだけ（決済は 2 日前 = 最大 12 本。形成中の足は入れない）
-    assert i == 200 and 200 + 10 < len(rows) <= 200 + 1 + 13
+    # 前 450 本・後は今あるだけ（決済は 2 日前 = 最大 12 本。形成中の足は入れない）
+    assert i == 450 and 450 + 10 < len(rows) <= 450 + 1 + 13
     assert rows[-1]["time"] + 4 * HOUR <= now + MIN
     assert len(up.requests) == 1
 
@@ -165,20 +173,16 @@ def test_four_hours_come_first(chart_api, clock, up, ago):
 
 def test_just_closed_trade_uses_the_short_bars(chart_api, clock, up):
     """E7: 決済の 4 時間足がまだ途中 → 短い足で作る（待たせない）"""
-    now = clock()
-    ago = now % (4 * HOUR) - 10 * MIN if now % (4 * HOUR) > 20 * MIN else 10 * MIN
-    tid, _ = make(chart_api, now, ago=ago)
-    if now % (4 * HOUR) > 20 * MIN:
-        assert press(chart_api, tid)["bars"]["timeframe"] == "5m"
+    now = mid_bar(clock)
+    tid, _ = make(chart_api, now, ago=HOUR)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "5m"
 
 
 def test_listing_gap_steps_to_another_timeframe(chart_api, clock, up):
     """エントリーの時刻の 4 時間足だけ欠けた: 時刻を含む足がある時間足で作る"""
-    now = clock()
-    tid, entry = make(chart_api, now)
+    tid, entry = make(chart_api, mid_bar(clock))
     up.gaps = {entry - entry % (4 * HOUR)}
-    got = press(chart_api, tid)["bars"]["timeframe"]
-    assert got == ("5m" if entry % (4 * HOUR) >= 5 * MIN else "1d")
+    assert press(chart_api, tid)["bars"]["timeframe"] == "5m"
 
 
 def test_exit_date_only_is_not_forming(chart_api, clock, up):
@@ -424,7 +428,7 @@ class Fixed:
     def available_until(self, now):
         return now
 
-    def fetch(self, coin, timeframe, start, end, deadline):
+    def fetch(self, coin, timeframe, start, end, deadline, need=None):
         self.calls += 1
         if self.rows is None:
             raise SourceUnavailable("unreachable")

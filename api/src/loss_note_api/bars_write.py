@@ -52,15 +52,19 @@ def put(store: Store, uid: str, trade_id: str, value: dict, clock: Callable[[], 
         if issues:
             raise InvalidRecord(issues)
         # 足の依頼の印（#404・C120）は同じトランザクションで外す（印の無い文書は今と同じ）
-        new = {**bars_request.without(doc), bars.KEY: summary,
+        # 前の足から作った、ほかの時間足は値が合わないので残さない（文書は保存先が消す。#441）
+        kept = {k: v for k, v in bars_request.without(doc).items() if k != bar_frames.KEY}
+        new = {**kept, bars.KEY: summary,
                "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}  # fmt: skip
-        return bar_frames.with_marks(new, frames or [], failures or {}, (value.get("source") or "",), now)
+        reasons = failures or {}
+        tried = dict.fromkeys(reasons, (value.get("source") or "",))
+        return bar_frames.with_marks(new, frames or [], reasons, tried, now)
 
     return store.put_bars(uid, trade_id, bars_doc, mutate, frame_docs)
 
 
 def put_frames(store: Store, uid: str, trade_id: str, read: dict, values: list[dict], failures: dict[str, str],
-               sources: tuple[str, ...], clock: Callable[[], int]) -> dict | None:  # fmt: skip
+               sources: dict[str, tuple[str, ...]], clock: Callable[[], int]) -> dict | None:  # fmt: skip
     """チャートのある取引に、ほかの時間足を足す（#441・C131）。書くのは時間足の文書と取引の最上位の ``barFrames`` だけ
     （取引の応答に出ないので ``updatedAt`` も進めない）。取っている間に記録・足が変わっていれば何も書かずに今の文書を
     返す。戻り値は今の取引の文書（無ければ None）"""

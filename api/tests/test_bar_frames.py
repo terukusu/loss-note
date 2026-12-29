@@ -6,11 +6,14 @@ import random
 import pytest
 from helpers.bars import bars_body, bars_count, jst, series
 from test_chart_dukascopy import A as DA
-from test_chart_dukascopy import World, env, utc  # noqa: F401
+from test_chart_dukascopy import World, day_file, env, utc  # noqa: F401
 from test_chart_make import DAY, HOUR, MIN, A, chart_api, make, press, up  # noqa: F401
 
-from loss_note_api import bar_frames, bars, chart_make
+from loss_note_api import bar_frames, bars, bars_write, chart_make
+from loss_note_api import chart_dukascopy as d
+from loss_note_api.bars_attach import slicing
 from loss_note_api.bars_attach.plan import targets
+from loss_note_api.chart_source import HyperliquidSource
 
 M5 = 5 * MIN
 
@@ -71,10 +74,10 @@ def test_missing_volume_is_not_a_partial_sum():
 def test_cut_limits():
     entry = utc(2027, 1, 14, 9, 2)
     record = {"entries": [{"time": entry, "price": 100}], "exit": {"time": entry + 60 * DAY, "price": 100}}
-    rows = series(entry - 300 * M5 - 2 * MIN, "5m", 20_000)
+    rows = series(entry - 500 * M5 - 2 * MIN, "5m", 20_000)
     got = bar_frames.cut(rows, record, "5m", 0.05)
     assert len(got) == bar_frames.MAX_FRAME_BARS
-    assert sum(1 for r in got if r["time"] + M5 <= entry) == 200
+    assert sum(1 for r in got if r["time"] + M5 <= entry) == slicing.KEEP_BEFORE >= 300
     short = [r for r in rows if r["time"] >= entry - 20 * M5]
     assert bar_frames.cut(short, record, "5m", 0.05) == "noBars"  # 前が 19 本
     hole = [r for r in rows if not r["time"] <= entry < r["time"] + M5]
@@ -252,3 +255,172 @@ def test_unsupported_trades_stay_with_the_hand_tool(chart_api, clock, up):  # no
 def test_failures_are_forgotten_without_an_empty_mark():
     doc = {"record": {"entries": [{"time": jst(2027, 1, 14, 9)}]}, "barFrames": {"1h": {"reason": "noBars"}}}
     assert "barFrames" not in bar_frames.without_failures(doc)
+
+
+# ── 保存先（記憶とエミュレーターの Firestore の両方）──
+
+
+def test_frames_in_both_stores(api, clock):
+    """時間足の文書: 足す・読む・ほかの利用者から読めない・付け直し・切り戻し・取引の削除で消える（KEEP-1〜3）"""
+    now = clock()
+
+    def fresh():
+        tid, entry = make(api, now, name=f"架空{random.random()}")
+        step = bars.TIMEFRAME_MS["5m"]
+        base = bars_body(series(entry - entry % step - 200 * step, "5m", 263, lo=49_990, hi=50_010), "5m")
+        assert api.put(f"/api/trades/{tid}/bars", A, base).status_code == 200
+        step = bars.TIMEFRAME_MS["4h"]
+        more = bars_body(series(entry - entry % step - 60 * step, "4h", 61, lo=49_990, hi=50_010), "4h")
+        bars_write.put_frames(api.store, A, tid, api.store.get_trade(A, tid), [more], {"1d": "noBars"},
+                              {"1d": ("架空",)}, clock)  # fmt: skip
+        return tid, base, more
+
+    def stored(tid):
+        return api.store.get_bar_frame(A, tid, "4h")
+
+    tid, base, more = fresh()
+    got = frame(api, tid, "4h")
+    assert got["timeframe"] == "4h" and got["bars"] == more["bars"]
+    assert frame(api, tid, "5m")["bars"] == base["bars"]
+    assert api.store.get_trade(A, tid)["barFrames"]["1d"]["sources"] == ["架空"]
+    assert api.store.get_bar_frame("someoneElse", tid, "4h") is None
+    assert api.get(f"/api/trades/{tid}/bars?timeframe=4h", "someoneElse").status_code == 404
+    # 取引の削除
+    assert api.delete(f"/api/trades/{tid}", A).status_code == 204
+    assert stored(tid) is None and api.store.get_bars(A, tid) is None
+    # 付け直し（値の違う足）: 前の足から作った時間足は残らない
+    tid, base, _ = fresh()
+    assert api.put(f"/api/trades/{tid}/bars", A, base).status_code == 200
+    assert stored(tid) is None and "barFrames" not in api.store.get_trade(A, tid)
+    # 付け直しと同時に付けた時間足は残る
+    tid, base, more = fresh()
+    bars_write.put(api.store, A, tid, base, clock, frames=[more])
+    assert stored(tid) is not None and set(api.store.get_trade(A, tid)["barFrames"]) == {"4h"}
+    # 管理用の道具の切り戻し
+    assert bars_write.remove(api.store, A, tid, api.store.get_trade(A, tid)["bars"], clock) == "removed"
+    assert stored(tid) is None and "barFrames" not in api.store.get_trade(A, tid)
+
+
+# ── 取得の数と、取れない理由（#441 のレビュー）──
+
+
+def test_failure_of_a_saved_frame_is_remembered(chart_api, clock, up):  # noqa: F811
+    """N5: 保存した時間足が、取引を直して範囲の外に出た。取り直せなければ理由を覚え、文書は後で消せる"""
+    tid, entry = attached(chart_api, clock())
+    frame(chart_api, tid, "15m", "put")
+    body = chart_api.get(f"/api/trades/{tid}", A).get_json()["record"]
+    body["entries"][0]["time"] = entry - 20 * DAY
+    assert chart_api.put(f"/api/trades/{tid}", A, body).status_code == 200
+    up.price = 40_000.0
+    sent = len(up.requests)
+    for _ in range(3):
+        got = frame(chart_api, tid, "15m", "put")
+        assert got["frames"]["15m"] == {"state": "none", "reason": "priceMismatch"}
+    assert len(up.requests) == sent + 1
+    body["entries"][0]["time"] = entry  # 戻せば、保存したものがそのまま見える
+    assert chart_api.put(f"/api/trades/{tid}", A, body).status_code == 200
+    assert frame(chart_api, tid, "15m")["timeframe"] == "15m"
+    assert chart_api.delete(f"/api/trades/{tid}", A).status_code == 204
+    assert chart_api.store.count(A, "barFrames") == 0
+
+
+def test_same_frame_is_fetched_once(chart_api, clock, up):  # noqa: F811
+    """N2: 取っている間の同じ要求は busy で返り、頼み直すと保存したものが返る"""
+    tid, _ = attached(chart_api, clock())
+    inner = []
+
+    def again():
+        up.on_call = None
+        inner.append(frame(chart_api, tid, "4h", "put"))
+
+    up.on_call = again
+    assert frame(chart_api, tid, "4h", "put")["timeframe"] == "4h"
+    assert inner[0]["tried"] == "busy" and len(up.requests) == 1
+    assert frame(chart_api, tid, "4h", "put")["timeframe"] == "4h" and len(up.requests) == 1
+
+
+def test_saved_while_waiting_is_not_fetched_again(chart_api, clock, up):  # noqa: F811
+    """N2: 古い文書を持って歯止めを通っても、読み直して取らない"""
+    tid, _ = attached(chart_api, clock())
+    old = chart_api.store.get_trade(A, tid)
+    frame(chart_api, tid, "4h", "put")
+    sources = (HyperliquidSource(open_fn=up.open),)
+    doc, tried = chart_make.make_frame(chart_api.store, sources, chart_make.Limiter(), A, tid, old, "4h", clock)
+    assert tried is None and bar_frames.place_of(doc, "4h") == "frame" and len(up.requests) == 1
+
+
+def test_limiter_jobs():
+    lim = chart_make.Limiter()
+    assert lim.enter("u", ("u", "t")) and not lim.enter("u", ("u", "t")) and lim.enter("u", ("u", "x"))
+    lim.leave(("u", "t"))
+    assert lim.enter("u", ("u", "t"))
+
+
+def old_dow(w, entry, hold):
+    """前の形（初めの 1 枚は足なしの銘柄で付けた 1 時間足）の NY ダウの取引"""
+    w.press("架空", entry, hold, 40_000.0)
+    rows = series(entry - entry % HOUR - 200 * HOUR, "1h", 263, lo=39_999, hi=40_001)
+    assert w.api.put(f"/api/trades/{w.tid}/bars", DA, bars_body(rows, "1h")).status_code == 200
+    iid = w.api.get(f"/api/trades/{w.tid}", DA).get_json()["record"]["instrumentId"]
+    w.store.users[DA]["instruments"][iid]["name"] = "NYダウ"
+
+
+def pick(w, tf):
+    return w.api.put(f"/api/trades/{w.tid}/bars-frames?timeframe={tf}", DA).get_json()
+
+
+def test_assembled_frames_are_kept(env):  # noqa: F811
+    """N3: エントリーの 5 分足だけ無い日。組めた 15分・4時間・日足は保存し、選んでも取り直さない"""
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    old_dow(w, entry, HOUR)
+    first = utc(2027, 1, 14)
+    quiet = {i: (i * 60, 40_000_000, 40_000_000, 39_999_980, 40_000_020, 0.0) for i in range(14 * 60, 14 * 60 + 5)}
+    w.s3.cache["/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"] = day_file(first, 40_000_000, over=quiet)
+    got = pick(w, "5m")
+    assert got["frames"]["5m"] == {"state": "none", "reason": "noBarAtTime"}
+    assert {tf: s for tf, s in states(got).items() if tf != "5m"} == dict.fromkeys(("15m", "1h", "4h", "1d"), "saved")
+    w.duka._cache = d.FileCache()
+    sent = len(w.s3.paths)
+    assert pick(w, "15m")["timeframe"] == "15m" and len(w.s3.paths) == sent
+
+
+def test_wrong_prices_keep_nothing(env):  # noqa: F811
+    """値の違う物なら、値幅の広い時間足だけが付くこともない"""
+    w = World(env, 30_000_000)
+    old_dow(w, utc(2027, 1, 14, 14, 2), HOUR)
+    assert pick(w, "1d")["frames"]["1d"] == {"state": "none", "reason": "priceMismatch"}
+    assert w.store.count(DA, "barFrames") == 0
+
+
+@pytest.mark.parametrize("tf,most", [("5m", 10), ("15m", 12)])
+def test_long_hold_fetches_only_what_it_uses(env, tf, most):  # noqa: F811
+    """N4: 保有 84 日。まとめて取っても組めない時間足は、その範囲だけを取る"""
+    w = World(env, 40_000_000)
+    old_dow(w, utc(2026, 10, 14, 14, 2), 84 * DAY)
+    assert pick(w, tf)["timeframe"] == tf
+    assert len(w.s3.paths) <= most
+
+
+def test_sources_are_kept_for_each_timeframe(env):  # noqa: F811
+    """N8: 4 時間足を 2 つの取り出し元で試し、5 分足はまとめて取った側だけが試した"""
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    old_dow(w, entry, HOUR)
+    w.s3.price = 30_000_000
+    w.hyper.symbol_for = lambda *_: d.SYMBOLS["dow"]  # 値の合わない足を返す
+    pick(w, "4h")
+    marks = w.store.get_trade(DA, w.tid)["barFrames"]
+    assert marks["4h"]["sources"] == ["Hyperliquid", "Dukascopy"]
+    assert marks["5m"]["sources"] == ["Dukascopy"]
+
+
+@pytest.mark.parametrize("tf", ["30m", "1m", "1w", "1h"])
+def test_short_bars_are_compared_for_every_recorded_timeframe(env, tf):  # noqa: F811
+    """N10: 記録の時間足が梯子に無くても、短い足で価格を照らす（日の途中だけ値の合う長い足で付けない）"""
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    wide = {i: (i * 60, 40_000_000, 40_000_000, 39_000_000, 41_000_000, 1.0) for i in range(12 * 60, 13 * 60)}
+    w.s3.cache["/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"] = day_file(utc(2027, 1, 14), 40_000_000, over=wide)
+    res = w.press("NYダウ", entry, HOUR, 39_500.0, timeframe=tf)
+    assert res["barsRequest"]["tried"]["reason"] == "priceMismatch"

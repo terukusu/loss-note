@@ -71,13 +71,26 @@ export function createBarsController(deps: {
   let asked = 0;
   let disposed = false;
   let cache = new Map<Timeframe, BarsData>();
+  /** 途中の要求（鍵 = メソッドとパス）。行き来して同じ時間足を選んでも、同じものを 2 本送らない（#441 のレビュー N2） */
+  const going = new Map<string, Promise<Got | null>>();
 
   const set = (next: BarsState) => {
     state = next;
     for (const fn of subs) fn(state);
   };
 
-  const read = async (path: string, init?: RequestInit, ms?: number): Promise<Got | null> => {
+  const share = (key: string, send: () => Promise<Got | null>): Promise<Got | null> => {
+    const now = going.get(key);
+    if (now) return now;
+    const sent = send().finally(() => {
+      if (going.get(key) === sent) going.delete(key);
+    });
+    going.set(key, sent);
+    return sent;
+  };
+  const read = (path: string) => share(`GET ${path}`, () => ask(path));
+
+  const ask = async (path: string, init?: RequestInit, ms?: number): Promise<Got | null> => {
     try {
       const res = await deps.request(path, init, ms === undefined ? undefined : { ms });
       if (res.status !== 200) return null;
@@ -109,13 +122,17 @@ export function createBarsController(deps: {
     const mine = () => !disposed && my === gen;
     const shown = () => mine() && turn === asked;
     patch({ current: tf, busy: 'make', note: null, fresh: false });
-    let got: Got | null = null;
-    for (let i = 0; i < FRAME_BUSY_TRIES; i++) {
-      got = await read(barsFramePath(id, tf), { method: 'PUT' }, FRAME_LIMIT_MS);
-      if (!shown() || got?.tried !== 'busy') break;
-      await wait(FRAME_BUSY_MS);
-      if (!shown()) return;
-    }
+    const path = barsFramePath(id, tf);
+    // 混んでいる間の取り直しも 1 つの列で。ほかの時間足へ移っていたらやめる（戻ってきていれば続ける）
+    const wanted = () => mine() && ready()?.switcher?.current === tf;
+    const got = await share(`PUT ${path}`, async () => {
+      for (let i = 1; ; i++) {
+        const res = await ask(path, { method: 'PUT' }, FRAME_LIMIT_MS);
+        if (res?.tried !== 'busy' || i >= FRAME_BUSY_TRIES || !wanted()) return res;
+        await wait(FRAME_BUSY_MS);
+        if (!wanted()) return res;
+      }
+    });
     if (!mine()) return;
     if (got) {
       cache.set(got.data.timeframe, got.data);
@@ -162,6 +179,7 @@ export function createBarsController(deps: {
       const my = ++gen;
       const turn = ++asked;
       cache = new Map();
+      going.clear();
       set({ phase: 'loading', id });
       const got = await read(barsPath(id));
       if (disposed || my !== gen) return;

@@ -206,7 +206,8 @@ class Store(Protocol):
     # 取引が無ければ None
     def get_bars(self, uid: str, trade_id: str) -> Doc | None: ...
     # frames（時間足 → 文書。#441・ADR-0038）は同じトランザクションで barFrames に置く。bars_doc が None なら初めの
-    # 1 枚はそのまま。取引の削除と remove_bars は、取引の文書の barFrames にある時間足の文書も消す
+    # 1 枚はそのまま。bars_doc があれば（付け直し）、前の足の時間足の文書を消す。
+    # 取引の削除と remove_bars は、取引の文書の barFrames にある時間足の文書も消す
     def put_bars(self, uid: str, trade_id: str, bars_doc: Doc | None, mutate: Mutate,
                  frames: dict[str, Doc] | None = None) -> Doc | None: ...  # fmt: skip
     # ほかの時間足の足の文書（取引の文書が指しているかは呼ぶ側が bar_frames.place_of で見る）
@@ -731,6 +732,9 @@ class FirestoreStore:
             new = mutate(doc)
             if bars_doc is not None:
                 tx.set(bars_ref, bars_doc)
+                # 初めの 1 枚を付け直したら、前の足から作った時間足の文書は残さない
+                for tf in set(bar_frames.saved_timeframes(doc)) - set(frames or {}):
+                    tx.delete(self._frame_ref(uid, trade_id, tf))
             for tf, frame in (frames or {}).items():
                 tx.set(self._frame_ref(uid, trade_id, tf), frame)
             tx.set(ref, new)

@@ -1,13 +1,22 @@
 // 当時の足のチャートの時間の範囲（#441・設計書 C131）の純関数: 中心が動かない・端・下限と上限・ピンチ・印の重なり。値はすべて架空
 import { describe, expect, it } from 'vitest';
-import { BAR_PITCH, MARK_TRI_W, plotWidthOf } from '../../ui/src/lib/bars-chart';
+import {
+  BAR_PITCH,
+  barsStartScroll,
+  bodyWidthOf,
+  MARK_TRI_W,
+  plotWidthOf,
+  startPitch,
+} from '../../ui/src/lib/bars-chart';
 import {
   type BarsZoom,
   clampPitch,
+  fitPitch,
   glyphXs,
   markTagsOf,
   markTagWidth,
   minPitch,
+  PITCH_FIT_MAX,
   PITCH_MAX,
   PITCH_MIN,
   pinchOf,
@@ -41,6 +50,56 @@ describe('幅の下限と上限', () => {
     expect(clampPitch(100, N, W)).toBe(PITCH_MAX);
     expect(clampPitch(0.1, N, W)).toBe(PITCH_MIN);
     expect(clampPitch(Number.NaN, N, W)).toBe(BAR_PITCH);
+  });
+});
+
+describe('初めの範囲（オーナー「チャートの流れがわかる程度には」）', () => {
+  it('狭い図は 90〜100 本・広い図は見える本数も足の幅も増える・途中で跳ばない', () => {
+    for (const w of [252, 282, 285]) {
+      const seen = w / startPitch(w);
+      expect(seen).toBeGreaterThanOrEqual(90);
+      expect(seen).toBeLessThanOrEqual(100);
+    }
+    let [seen, pitch] = [0, 0];
+    for (let w = 200; w <= 1600; w += 20) {
+      const p = startPitch(w);
+      expect(p).toBeGreaterThan(pitch);
+      expect(w / p).toBeGreaterThanOrEqual(seen - 1e-9);
+      expect(p).toBeGreaterThanOrEqual(PITCH_MIN);
+      [seen, pitch] = [w / p, p];
+    }
+    expect(1000 / startPitch(1000)).toBeGreaterThan(150);
+    expect(startPitch(0)).toBe(BAR_PITCH);
+  });
+  it('細い足でも隣と間が空く（縁 1px を含めた幅が足の幅より狭い）', () => {
+    for (let p = 2; p <= 32; p += 0.25) expect(bodyWidthOf(p) + 1, `${p}`).toBeLessThan(p);
+  });
+  it('初めの位置: 取引が見え、答え・編集は前の足を多く・詳細は中央（450 本前 + 後 50 本の足）', () => {
+    for (const w of [252, 282, 600, 1000]) {
+      const pitch = startPitch(w);
+      for (const hold of [0, 5, 20]) {
+        const n = 450 + 1 + hold + 50;
+        const at = (mode: 'pick' | 'view') =>
+          (450.5 * pitch - barsStartScroll(mode, 450, 450 + hold, n, w, pitch)) / w;
+        for (const mode of ['pick', 'view'] as const) {
+          expect(at(mode)).toBeGreaterThan(0);
+          expect(at(mode) + (hold * pitch) / w).toBeLessThan(1);
+        }
+        expect(at('pick')).toBeGreaterThan(0.5);
+      }
+    }
+    const p = startPitch(282);
+    expect((450.5 * p - barsStartScroll('view', 450, 450, 501, 282, p)) / 282).toBeCloseTo(0.5, 1);
+  });
+});
+
+describe('足が少ない（日足が数本しか無い取引。#441 のデザインレビュー）', () => {
+  it('窓が余る間だけ、足が窓を埋める幅まで（20px まで）広げる', () => {
+    expect(fitPitch(8, 250, 252)).toBe(8);
+    expect(fitPitch(8, 19, 252)).toBe(12);
+    expect(fitPitch(8, 5, 252)).toBe(PITCH_FIT_MAX);
+    expect(fitPitch(24, 5, 252)).toBe(24);
+    expect(fitPitch(8, 0, 252)).toBe(8);
   });
 });
 

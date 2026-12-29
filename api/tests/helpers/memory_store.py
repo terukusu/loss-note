@@ -381,6 +381,8 @@ class MemoryStore:
             # ここから下は失敗しない（足と取引を一緒に書く = トランザクションと同じ）
             if bars_doc is not None:
                 self._col(uid, "bars")[trade_id] = copy.deepcopy(bars_doc)
+                for tf in bar_frames.saved_timeframes(trades[trade_id]):
+                    self._col(uid, "barFrames").pop(bar_frames.doc_id(trade_id, tf), None)
             for tf, frame in (frames or {}).items():
                 self._col(uid, "barFrames")[bar_frames.doc_id(trade_id, tf)] = copy.deepcopy(frame)
             trades[trade_id] = copy.deepcopy(new)

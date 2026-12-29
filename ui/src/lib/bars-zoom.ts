@@ -23,6 +23,14 @@ export function minPitch(n: number, viewW: number): number {
 export const clampPitch = (pitch: number, n: number, viewW: number) =>
   Number.isFinite(pitch) ? Math.min(PITCH_MAX, Math.max(minPitch(n, viewW), pitch)) : BAR_PITCH;
 
+/** 足が少なくて窓が余るときの初めの幅の上限（日足が数本しか無い取引など） */
+export const PITCH_FIT_MAX = 20;
+/** 価格の札（「LC 98.05」）が目盛りの帯より広いときに、右の足へかぶさる分（px） */
+const TAG_OVER = 24;
+/** 窓が余るなら、足が窓（右の札がかぶさる分を除く）を埋める幅まで広げる（余らなければそのまま） */
+export const fitPitch = (pitch: number, n: number, viewW: number) =>
+  n > 0 ? Math.max(pitch, Math.min(PITCH_FIT_MAX, (viewW - TAG_OVER) / n)) : pitch;
+
 export const clampScroll = (scroll: number, n: number, viewW: number, pitch: number) =>
   Math.min(Math.max(0, plotWidthOf(n, pitch) - viewW), Math.max(0, scroll));
 

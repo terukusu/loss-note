@@ -8,6 +8,7 @@ import { type ChartQueueState, chartsLeft } from './chart-queue';
 
 export type ChartMark = 'made' | 'cannot' | 'mismatch' | 'failed';
 
+/** 1 件の応答（GET・PUT）の印。その場で作れるか（chartNow）が分かっている */
 export function chartMarkOf(t: StoredTrade): ChartMark | null {
   if (t.bars !== undefined) return 'made';
   const s = barsRequestState(t);
@@ -60,10 +61,14 @@ export function chartMarkWith(
   });
 }
 
-/** 一覧の印。送れないまま終わった取引は、印が無くても、理由の無い印でも、作れなかった（カードの件数と同じ） */
+/**
+ * 一覧の印。一覧の応答は、その場で作れるか（chartNow）を返さない。試した理由の無い印（合わない取引を直した後など）は、作れるか
+ * 分からないので「作れない」と言わず、印を出さない（開くと ［チャートを作る］ か理由が出る。#441 のレビュー B1）。送れないまま終わった取引は、印が無くても、理由の無い印でも、作れなかった（カードの件数と同じ） */
 export function listMarkOf(t: StoredTrade, unsent: boolean): ChartMark | null {
-  const mark = chartMarkOf(t);
-  const open = mark === null || (mark === 'cannot' && t.barsRequest?.tried?.reason === undefined);
+  const req = t.barsRequest;
+  const untried = req !== undefined && !req.tried && !req.failure;
+  const mark = t.bars === undefined && untried ? null : chartMarkOf(t);
+  const open = mark === null || (mark === 'cannot' && req?.tried?.reason === undefined);
   return unsent && open ? 'failed' : mark;
 }
 

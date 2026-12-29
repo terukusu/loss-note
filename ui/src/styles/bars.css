@@ -84,12 +84,17 @@
   font-size: var(--fs-xs);
   line-height: 1.3;
   color: var(--ink-2);
-  /* 地の箱を敷かない（上の端の印・足を薄めない）。図の上の端の空き（bars-chart.ts の TOP_ROOM）に置き、重なっても文字の縁取りで読む */
-  text-shadow:
-    0 0 2px var(--s1),
-    0 0 2px var(--s1),
-    0 0 3px var(--s1);
+  /* 図の地を敷く（選んだ足の帯・縦の点線が数字に重ならない。#441）。図の上の端の空き（bars-chart.ts の TOP_ROOM）に収まる 1 行 */
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-sm);
+  background: var(--s1);
   pointer-events: none;
+}
+
+/* 押すと LC に入る値 */
+.bars__readlc {
+  color: var(--ink);
+  font-weight: var(--fw-bold);
 }
 
 /* 見出しの横の時間足の札 */
@@ -168,10 +173,19 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* フォーカスの枠は、上に重ねた価格の目盛りまで含めて四辺を閉じる（枠は入れ物が描く） */
 .bars__scroll:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none;
+}
+
+.bars__frame:has(> .bars__scroll:focus-visible)::after {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border: 2px solid var(--focus);
   border-radius: var(--radius-md);
+  content: "";
+  pointer-events: none;
 }
 
 .bars__scroll[aria-disabled="true"] {
@@ -189,10 +203,69 @@
   pointer-events: none;
 }
 
+/* 取引が窓の外にある間: 出た側の時刻の帯の端に ［取引 ›］（見た目は帯の中・当たりは上へ 44px） */
+.bars__back {
+  position: absolute;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  align-items: end;
+  min-width: var(--tap);
+  height: var(--tap);
+  padding: 0 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 見た目の面と枠はボタン自身が持つ（小さいボタンと同じ作り。当たりは 44px のまま、見た目は時刻の帯の高さ） */
+.bars__back::before {
+  position: absolute;
+  inset: auto 0 2px;
+  height: calc(var(--bars-time) - 4px);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-pill);
+  background: var(--s2);
+  content: "";
+}
+
+.bars__backpill {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: calc(var(--bars-time) - 4px);
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+}
+
+.bars__back--left {
+  left: 2px;
+}
+
+.bars__back--right {
+  right: calc(var(--bars-axis) + 2px);
+}
+
+.bars__back:focus-visible {
+  outline: none;
+}
+
+.bars__back:focus-visible .bars__backpill {
+  outline: 2px solid var(--focus);
+}
+
 /* 時間足の切り替えと「時間の範囲」（#441・C131）: 図の下の 1 行。当たりは 44px */
 .bars__tools {
   display: flex;
   align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--tap);
   min-width: 0;
 }
 
@@ -247,14 +320,14 @@
   border-radius: var(--radius-sm);
 }
 
-/* 取れない時間足: 薄く、打ち消し線（色だけで分けない）。押すと理由 */
+/* 取れない時間足: 薄い文字だけ（読み上げの名前にも「取れません」）。押すと理由 */
 .bars__frametab--off span {
   color: var(--ink-3);
-  text-decoration: line-through;
+  opacity: 0.7;
 }
 
 .bars__frametab[aria-pressed="true"] span {
-  background: var(--s3);
+  background: color-mix(in srgb, var(--ink) 16%, var(--s2));
   color: var(--ink);
   font-weight: var(--fw-bold);
 }
@@ -265,12 +338,54 @@
   border-radius: var(--radius-sm);
 }
 
+/* アイコンだけ（地なし。当たりは 44px）。指したときの丸は 32px = 幅の広い列の見出しの行で上下が欠けない */
 .bars__zoombtn {
+  position: relative;
   flex: none;
+  color: var(--ink-2);
+  background: none;
 }
 
-.bars__zoombtn[aria-expanded="true"] {
-  color: var(--accent);
+.bars__zoombtn::before {
+  position: absolute;
+  inset: 6px;
+  border-radius: var(--radius-pill);
+  content: "";
+}
+
+.bars__zoombtn .icon {
+  position: relative;
+}
+
+.bars__zoombtn:focus-visible {
+  outline-offset: -4px;
+}
+
+@media (hover: hover) {
+  .bars__zoombtn:hover:not(:disabled) {
+    background: none;
+  }
+
+  .bars__zoombtn:hover::before {
+    background: color-mix(in srgb, var(--ink) 10%, transparent);
+  }
+}
+
+/* 開いている間は、時間足の列が − ＋ 戻す に替わる（同じ行・同じ高さ） */
+.bars__zoompad {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.bars__toolname {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding-inline-end: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
 }
 
 /* 幅の広い列: 見出しの行の右に並べる（図の高さを削らない）。見出しの行は出どころを左へ寄せて場所を空ける */
@@ -300,40 +415,27 @@
   }
 }
 
-/* − ＋ と初めの範囲に戻す: 図の右下（時刻の帯の上・価格の帯の手前）に重ねる。開いている間だけ */
-.bars__zoompad {
-  position: absolute;
-  right: calc(var(--bars-axis) + var(--sp-3));
-  bottom: var(--bars-time);
-  z-index: 2;
-  display: flex;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
-  background: var(--s2);
-  box-shadow: var(--shadow-card);
-}
-
-/* 選べない・取れなかった時間足の理由: 図の下の端に重ねる（高さを変えない） */
+/* 選べない・取れなかった時間足の理由: 図の下の時刻の帯に 1 行で重ねる（足を隠さない・高さを変えない。文字を大きくした画面では上へ伸びる） */
 .bars__note {
   position: absolute;
-  inset-inline: var(--sp-1);
-  bottom: var(--sp-1);
+  inset-inline: 0;
+  bottom: 0;
   z-index: 3;
-  display: flex;
-  justify-content: center;
   margin: 0;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
   color: var(--ink);
+  text-align: center;
   pointer-events: none;
 }
 
 .bars__note > * {
-  padding: var(--sp-1) var(--sp-3);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
+  display: grid;
+  align-content: center;
+  min-height: var(--bars-time);
+  padding-inline: var(--sp-1);
+  border-radius: var(--radius-sm);
   background: var(--s2);
-  word-break: auto-phrase;
-  text-wrap: balance;
 }
 
 /* 重ね（LC の線・価格の目盛り）は押す面の上に置き、押すのは下の入れ物へ通す */

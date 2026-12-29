@@ -23,6 +23,8 @@
   待たせずに ``busy``。
   取り込みの後の自動（#439）は画面が 3 秒以上空けて 1 件ずつ送る（1 分 20 回）ので、残りの 4 回が手で押す分。
   取り出し元の規約の上限（Hyperliquid は IP ごとに 1 分 1200 の重み。約 300 本の足の要求 1 本で約 25）の半分ほど
+- 同じ取引の同じ取得は、同時に 1 本だけ（``Limiter.enter`` の job）。2 本目は待たせずに ``busy`` で返し、画面が少し
+  待って頼み直すと、1 本目の保存したものが見つかる。歯止めを通った後にも、保存済みかを読み直す
 - 取っている間に印・記録が変わった（取り消した・直した）取引には付けず、理由も書かない
 """
 
@@ -52,7 +54,7 @@ TEMPORARY = {
 _TRIED_BEFORE = ("Hyperliquid",)
 TOTAL_SECONDS = 12.0
 # まとめて組む取り出し元で 5 分足から組む期間の上限（これより長ければ 1 時間足から）
-BUNDLE_FINE_MS = 120 * 86_400_000
+BUNDLE_FINE_MS = 160 * 86_400_000
 USER_LIMIT = 24
 USER_WINDOW_SECONDS = 60.0
 MAX_CONCURRENT = 2
@@ -84,8 +86,10 @@ class Limiter:
         self._lock = threading.Lock()
         self._used: dict[str, deque[float]] = {}
         self._running = 0
+        self._jobs: set[tuple] = set()
 
-    def enter(self, uid: str) -> bool:
+    def enter(self, uid: str, job: tuple | None = None) -> bool:
+        """通れば True（終わったら同じ job で leave）。job = 同じものを 2 本走らせない取得の鍵"""
         now = self._now()
         with self._lock:
             for key in list(self._used):
@@ -95,15 +99,20 @@ class Limiter:
                 if not q:
                     del self._used[key]
             q = self._used.get(uid)
+            if job is not None and job in self._jobs:
+                return False
             if self._running >= MAX_CONCURRENT or (q is not None and len(q) >= USER_LIMIT):
                 return False
             self._used.setdefault(uid, deque()).append(now)
             self._running += 1
+            if job is not None:
+                self._jobs.add(job)
             return True
 
-    def leave(self) -> None:
+    def leave(self, job: tuple | None = None) -> None:
         with self._lock:
             self._running -= 1
+            self._jobs.discard(job)
 
 
 def covers(source: ChartSource, doc: dict, now: int, tf: str = bar_frames.DEFAULT,
@@ -143,9 +152,11 @@ def _candidates(record: dict) -> list[str]:
     return out
 
 
-def _fetch(source: ChartSource, coin: str, tf: str, start: int, end: int, deadline: float) -> list[dict] | NotMade:
+def _fetch(source: ChartSource, coin: str, tf: str, start: int, end: int, deadline: float,
+           record: dict) -> list[dict] | NotMade:  # fmt: skip
+    entry = bars.first_entry_time(record) or 0
     try:
-        return source.fetch(coin, tf, start, end, deadline)
+        return source.fetch(coin, tf, start, end, deadline, (entry, max(entry, _exit_time(record, entry))))
     except SourceTooWide:
         return NotMade("noBars")
     except SourceUnavailable as e:
@@ -188,7 +199,7 @@ def collect(source: ChartSource, symbol: Symbol, doc: dict, instrument: dict | N
         step = bars.TIMEFRAME_MS[tf]
         start, end = bar_frames.window(entry, exit_time, tf, bars.MAX_BARS)
         got = _fetch(source, symbol.coin, tf, max(start, now - source.available_bars * step),
-                     min(until - until % step, end), deadline)  # fmt: skip
+                     min(until - until % step, end), deadline, record)  # fmt: skip
         if isinstance(got, NotMade):
             if got.temporary:
                 return got
@@ -214,21 +225,27 @@ def _base(source, symbol: Symbol, rows: list[dict], record: dict, currency: str 
     return Made(_body(symbol, source, tf, slicing.slice_for(rows, entry, _exit_time(record, entry), tf)))
 
 
+def _bundle_plan(source: ChartSource, record: dict, now: int) -> tuple[int, int, tuple[str, ...]]:
+    """まとめて取る期間（4 時間足の範囲）と、そこから組める時間足（先頭が取る足）"""
+    entry = bars.first_entry_time(record) or 0
+    start, end = bar_frames.window(entry, _exit_time(record, entry), bar_frames.DEFAULT, bars.MAX_BARS)
+    end = min(source.available_until(now), end)
+    # 保有が長い取引は 1 時間足から（5 分足の数を抑える。5 分足は選んだときに、イン付近だけを取る）
+    fine = "5m" if end - start <= BUNDLE_FINE_MS else "1h"
+    return start, end, bar_frames.TIMEFRAMES[bar_frames.TIMEFRAMES.index(fine) :]
+
+
 def _download(source: ChartSource, symbol: Symbol, record: dict, now: int,
               deadline: float) -> dict[str, list[dict]] | NotMade:  # fmt: skip
     """1 回の取得で 4 時間足の範囲の短い足を取り、梯子の時間足へ組む（時間足 → 形成中を除いた足）"""
-    entry = bars.first_entry_time(record) or 0
     until = source.available_until(now)
-    start, end = bar_frames.window(entry, _exit_time(record, entry), bar_frames.DEFAULT, bars.MAX_BARS)
-    end = min(until, end)
-    # 保有が長い取引は 1 時間足から（5 分足の数を抑える。5 分足は選んだときに、イン付近だけを取る）
-    fine = "5m" if end - start <= BUNDLE_FINE_MS else "1h"
-    got = _fetch(source, symbol.coin, fine, start, end - bars.TIMEFRAME_MS[fine], deadline)
+    start, end, tfs = _bundle_plan(source, record, now)
+    got = _fetch(source, symbol.coin, tfs[0], start, end - bars.TIMEFRAME_MS[tfs[0]], deadline, record)
     if isinstance(got, NotMade):
         return got
     out: dict[str, list[dict]] = {}
     rows = got
-    for tf in bar_frames.TIMEFRAMES[bar_frames.TIMEFRAMES.index(fine) :]:
+    for tf in tfs:
         rows = bar_frames.aggregate(rows, tf)
         out[tf] = slicing.drop_forming(rows, tf, until)
     return out
@@ -246,6 +263,15 @@ def _cut_all(source, symbol: Symbol, record: dict, by_tf: dict[str, list[dict]])
     return made, failed
 
 
+def _wrong_prices(record: dict, by_tf: dict, failed: dict[str, str]) -> bool:
+    """値の違う物を長い足の値幅で見逃さないよう、保有に合う短い足でも価格を照らす（記録の時間足によらない。その足が
+    組めていなければ、組めた次に長い足で見る）"""
+    tf: str | None = timeframes.choose({**record, "timeframe": None})
+    while tf is not None and (tf not in by_tf or failed.get(tf) in ("noBars", "noBarAtTime")):
+        tf = timeframes.step_up(tf)
+    return tf is not None and failed.get(tf) == "priceMismatch"
+
+
 def _collect_bundle(source, symbol: Symbol, record: dict, currency, now: int, deadline: float) -> Made | NotMade:
     if _is_forming(source, record, bar_frames.DEFAULT, now):
         return _later("forming")
@@ -253,8 +279,7 @@ def _collect_bundle(source, symbol: Symbol, record: dict, currency, now: int, de
     if isinstance(by_tf, NotMade):
         return by_tf
     frames, failed = _cut_all(source, symbol, record, by_tf)
-    # 値の違う物を長い足の値幅で見逃さないよう、取引に合う短い足でも価格を照らす
-    if failed.get(timeframes.choose(record)) == "priceMismatch":
+    if _wrong_prices(record, by_tf, failed):
         return NotMade("priceMismatch")
     first: NotMade | None = None
     for tf in _candidates(record):
@@ -306,17 +331,21 @@ def _frame_from(source: ChartSource, symbol: Symbol, record: dict, tf: str, now:
     """1 つの取り出し元から: 付けられる時間足（まとめて組める取り出し元なら、ほかの時間足も）と作らない理由"""
     source = source.session()
     entry = bars.first_entry_time(record) or 0
-    if source.bundles:
+    # まとめて取っても組めない時間足（保有の長い取引の 5分・15分）は、その時間足の範囲だけを取る
+    if source.bundles and tf in _bundle_plan(source, record, now)[2]:
         by_tf = _download(source, symbol, record, now, deadline)
-        if isinstance(by_tf, dict) and tf in by_tf:
-            return _cut_all(source, symbol, record, by_tf)
-        if isinstance(by_tf, NotMade) and by_tf.temporary:
+        if isinstance(by_tf, dict):
+            made, failed = _cut_all(source, symbol, record, by_tf)
+            if _wrong_prices(record, by_tf, failed):
+                return {}, dict.fromkeys(by_tf, "priceMismatch")
+            return made, failed
+        if by_tf.temporary:
             return by_tf
     step = bars.TIMEFRAME_MS[tf]
     until = source.available_until(now)
     start, end = bar_frames.window(entry, _exit_time(record, entry), tf)
     got = _fetch(source, symbol.coin, tf, max(start, now - source.available_bars * step),
-                 min(until - until % step, end), deadline)  # fmt: skip
+                 min(until - until % step, end), deadline, record)  # fmt: skip
     if isinstance(got, NotMade):
         return got if got.temporary else ({}, {tf: got.reason})
     return _cut_all(source, symbol, record, {tf: slicing.drop_forming(got, tf, until)})
@@ -333,44 +362,56 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
     instrument = store.get_instrument(uid, record.get("instrumentId") or "")
     if frame_states(sources, doc, instrument, now)[tf]["state"] != "ready":
         return doc, None
-    if not limiter.enter(uid):
+    capable = _capable(sources, doc, instrument)
+    # まとめて組む取り出し元は、どの時間足を選んでも同じファイルを取る
+    job = (uid, trade_id, None if any(s.bundles for s, _ in capable) else tf)
+    if not limiter.enter(uid, job):
         return doc, "busy"
-    tried = (bar_frames.marks_of(doc).get(tf) or {}).get("sources") or ()
-    base_source = None
-    if stored := store.get_bars(uid, trade_id):
-        base_source = stored.get("source")
-    found = [(s, y) for s, y in _capable(sources, doc, instrument)
-             if s.name not in tried and covers(s, doc, now, tf, bar_frames.MIN_FRAME_BEFORE)
-             and not _is_forming(s, record, tf, now)]  # fmt: skip
-    found.sort(key=lambda x: x[0].name != base_source)
-    values: list[dict] = []
+    values: dict[str, dict] = {}
     failures: dict[str, str] = {}
+    names: dict[str, tuple[str, ...]] = {}  # 時間足 → 実際に試した取り出し元
     later: str | None = None
-    names = list(tried)
     try:
+        # 待っている間に、別の要求が保存した・取引が変わったかもしれない
+        fresh = store.get_trade(uid, trade_id)
+        if fresh is None or fresh.get("record") != record or fresh.get(bars.KEY) != doc.get(bars.KEY):
+            return fresh, None
+        doc = fresh
+        if frame_states(sources, doc, instrument, now)[tf]["state"] != "ready":
+            return doc, None
+        tried = (bar_frames.marks_of(doc).get(tf) or {}).get("sources") or ()
+        base_source = (store.get_bars(uid, trade_id) or {}).get("source")
+        found = [(s, y) for s, y in capable
+                 if s.name not in tried and covers(s, doc, now, tf, bar_frames.MIN_FRAME_BEFORE)
+                 and not _is_forming(s, record, tf, now)]  # fmt: skip
+        found.sort(key=lambda x: x[0].name != base_source)
         for source, symbol in found:
             got = _frame_from(source, symbol, record, tf, now, started + TOTAL_SECONDS)
             if isinstance(got, NotMade):
                 later = later or got.reason
                 continue
-            names.append(source.name)
             made, failed = got
-            have = [k for k in made if bar_frames.place_of(doc, k) is None]
-            values = [v for k in have if (v := schema.validate_bars(made[k])[0]) is not None]
+            for k in (*made, *failed):
+                names[k] = (*names.get(k, ()), source.name)
+            # 選んだ時間足が組めなくても、組めたほかの時間足は保存する（同じ足を取り直さない）
+            for k, body in made.items():
+                if k not in values and bar_frames.place_of(doc, k) is None:
+                    value = schema.validate_bars(body)[0]
+                    if value is not None:
+                        values[k] = value
             failures = {**failed, **failures}
-            if tf in have:
-                failures.pop(tf, None)
+            if tf in values:
                 later = None
                 break
-            values = []
     finally:
-        limiter.leave()
+        limiter.leave(job)
+    failures = {k: r for k, r in failures.items() if k not in values}
     if later is not None:
         failures.pop(tf, None)  # 後で取れるかもしれないので、取れないと決めない
     log_event(event="chart_frame", reason=later or failures.get(tf) or "made", ms=_ms(started, monotonic))
     if not values and not failures:
         return doc, later
-    saved = bars_write.put_frames(store, uid, trade_id, doc, values, failures, tuple(names), clock)
+    saved = bars_write.put_frames(store, uid, trade_id, doc, list(values.values()), failures, names, clock)
     return saved, later
 
 

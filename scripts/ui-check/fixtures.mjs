@@ -568,7 +568,7 @@ const FRAME_MS = { '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000, '
  * PENDING_WITH_BARS のイン・決済に合う時間足の足（#441。前 200 本 + 後ろ 50 本。1 本の線の値を時間足ごとに区切る = どの時間足でも同じ
  * 動き。架空の値で、実際の相場を写さない）
  */
-export function frameDocOf(tf, { source = 'Hyperliquid' } = {}) {
+export function frameDocOf(tf, { source = 'Hyperliquid', before = 450, after = 50 } = {}) {
   const { entries, exit } = PENDING_WITH_BARS.record;
   const ms = FRAME_MS[tf];
   const wave = (t) => {
@@ -581,8 +581,8 @@ export function frameDocOf(tf, { source = 'Hyperliquid' } = {}) {
     return entries[0].price + at(h) - at(0);
   };
   const r2 = (x) => Math.round(x * 100) / 100;
-  const from = Math.floor(entries[0].time / ms) * ms - 200 * ms;
-  const to = Math.floor(exit.time / ms) * ms + 50 * ms;
+  const from = Math.floor(entries[0].time / ms) * ms - before * ms;
+  const to = Math.floor(exit.time / ms) * ms + after * ms;
   const bars = [];
   for (let t = from; t <= to; t += ms) {
     const pts = Array.from({ length: 13 }, (_, k) => wave(t + (k * ms) / 12));

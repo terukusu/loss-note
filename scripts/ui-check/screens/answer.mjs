@@ -991,12 +991,8 @@ export async function flows(kit) {
             true,
             `${tag} 押せることの 1 行`,
           );
-          // 初めの 1 枚が 5 分足だけの前からの取引（ほかの時間足のデータなし）: 5 分が押されている（#441）
-          expectEq(
-            await text(p, '#answer-bars .bars__frametab[aria-pressed="true"]'),
-            '5分',
-            `${tag} 今の時間足`,
-          );
+          // 初めの 1 枚が 5 分足だけの前からの取引（ほかの時間足のデータなし）: 列の代わりに名前（#441）
+          expectEq(await text(p, '#answer-bars-frames'), '5分足', `${tag} 今の時間足`);
           const frameH = await p.evaluate(
             () =>
               document.querySelector('#answer-bars .bars__frame').getBoundingClientRect().height,
@@ -1024,7 +1020,7 @@ export async function flows(kit) {
               const vis = [...el.querySelectorAll('g[data-bar]')]
                 .map((g) => Number(g.getAttribute('data-bar')))
                 .filter((i) => {
-                  const x = i * 8 + 4 - el.scrollLeft;
+                  const x = (i + 0.5) * Number(el.dataset.pitch) - el.scrollLeft;
                   return x >= 0 && x <= viewW;
                 });
               const entry = Number(
@@ -1040,6 +1036,7 @@ export async function flows(kit) {
                 left: el.scrollLeft,
                 max: el.scrollWidth - el.clientWidth,
                 viewW,
+                pitch: Number(el.dataset.pitch),
               };
             });
           const g0 = await geo();
@@ -1047,7 +1044,7 @@ export async function flows(kit) {
           expectEq(g0.exit, PENDING_BARS_ENTRY_INDEX + 12, `${tag} 決済の印の足`);
           expectEq(g0.vis.includes(g0.entry), true, `${tag} 最初のエントリーの足が見える`);
           // イン〜決済（左右 3 本の余白）が窓に収まる窓では、決済の印も初めから見える（#415 の AC-6。360×800 は必ず収まる）
-          const fits = (g0.exit + 4 - (g0.entry - 3)) * 8 <= g0.viewW;
+          const fits = (g0.exit + 4 - (g0.entry - 3)) * g0.pitch <= g0.viewW;
           if (w === 360 && !fits)
             throw new Error(`${tag}: 区間が窓に収まらない（見える幅 ${g0.viewW}）`);
           if (fits) expectEq(g0.vis.includes(g0.exit), true, `${tag} 決済の足が見える`);
@@ -1104,7 +1101,7 @@ export async function flows(kit) {
             .reduce((a, i) => (a === undefined || bars[i].low < bars[a].low ? i : a), undefined);
           if (k === undefined) throw new Error(`${tag}: 押す足が見つからない`);
           await p.locator('#answer-bars-surface').click({
-            position: { x: k * 8 + 4 - g0.left, y: 100 },
+            position: { x: (k + 0.5) * g0.pitch - g0.left, y: 100 },
           });
           await expectPollAsync(
             async () => (await p.locator('#record-lc').inputValue()) === String(bars[k].low),

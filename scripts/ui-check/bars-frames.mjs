@@ -6,7 +6,11 @@
 // - 時間の範囲: − ＋ 戻すのボタン・キー・Ctrl + ホイール・本物の 2 本指（CDP の Input.dispatchTouchEvent）。指の間の時刻が指の間に
 //   残る・ページは拡大しない・LC は変わらない。1 本の指の横は図だけ・縦はページだけが動く。軽く押すと LC（詳細は読み出し）
 // - 入れた LC は時間足を替えても変わらない（答え・編集）
-// --shots は <画面>-frames-4h / -making / -15m / -1h / -1d / -none / -wide / -narrow / -lc と、ピンチの途中の連番 -pinch-0〜5
+// - 時間の範囲のボタンは図に重ねず、時間足の行と入れ替わる（高さは同じ・右端で閉じる）。広げた端でも日付が 1 つ以上・取引が窓の外に
+//   出たら ［取引 ›］ で戻る・狭い所に「−1R」を出さない・知らせは時刻の帯の 1 行・読み出しは図の中（デザインレビューの直し）
+// - 日足が数本しか無い取引は足を広げて窓を埋める。取れる時間足が 1 つだけの取引は列の代わりに「5分足」
+// --shots は <画面>-frames-4h / -making / -15m / -1h / -1d / -none / -zoom / -wide / -narrow / -away / -lc / -few / -few5 / -one と、
+// ピンチの途中の連番 -pinch-0〜5
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
@@ -45,6 +49,17 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         createdAt: trade.createdAt + 1,
         bars: frameSummaryOf(old),
       };
+      const [few, few5] = [
+        frameDocOf('1d', { before: 20, after: 1 }),
+        frameDocOf('1d', { before: 3, after: 1 }),
+      ];
+      const plain = (id, doc, k) => ({
+        ...trade,
+        id,
+        createdAt: trade.createdAt + k,
+        bars: frameSummaryOf(doc),
+      });
+      const gone = { '15m': 'noSymbol', '1h': 'noSymbol', '4h': 'noSymbol', '1d': 'noSymbol' };
       let release = () => {};
       let wait = null;
       const make = async (tf) => {
@@ -52,11 +67,21 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         return { doc: frameDocOf(tf) };
       };
       const fake = await installFakeApi(c, {
-        trades: [...REVIEW_S1, now, before],
-        bars: { 'fr-now': d4, 'fr-old': old },
+        trades: [
+          ...REVIEW_S1,
+          now,
+          before,
+          plain('fr-few', d4, 2),
+          plain('fr-few5', d4, 3),
+          plain('fr-one', old, 4),
+        ],
+        bars: { 'fr-now': d4, 'fr-old': old, 'fr-few': d4, 'fr-few5': d4, 'fr-one': old },
         frames: {
           'fr-now': { docs: { '1h': d1h }, none: { '5m': 'noBars' }, make },
           'fr-old': { docs: {}, none: {}, make },
+          'fr-few': { docs: { '1d': few }, none: {}, make },
+          'fr-few5': { docs: { '1d': few5 }, none: {}, make },
+          'fr-one': { docs: {}, none: gone, make },
         },
       });
       const p = await c.newPage();
@@ -96,7 +121,7 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           const el = document.querySelector(q);
           const r = el.getBoundingClientRect();
           const plot = el.querySelector('.bars__plot');
-          const n = Number(el.getAttribute('data-n'));
+          const n = Number(el.getAttribute('data-count'));
           const pitch = Number(el.getAttribute('data-pitch'));
           const e = el.querySelector('[data-mark="entry"]');
           const i = e ? Number(e.getAttribute('data-index')) : null;
@@ -111,6 +136,18 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
             entry: i,
             entryX: i === null ? null : (i + 0.5) * pitch - el.scrollLeft,
             drawn: plot ? plot.querySelectorAll('.bars__bar').length : 0,
+            times: [...el.querySelectorAll('.bars__time')].map((t) => t.textContent),
+            // 図の外へ出た・互いに重なった文字（時刻の目盛りとイン / 決済の札・［取引 ›］）
+            crowd: (() => {
+              const box = [
+                ...el.parentElement.querySelectorAll(
+                  '.bars__time, .bars__mtag rect, .bars__backpill',
+                ),
+              ].map((t) => t.getBoundingClientRect());
+              return box.filter((a, i) =>
+                box.some((b, j) => i < j && a.left < b.right - 1 && b.left < a.right - 1),
+              ).length;
+            })(),
             tags: [...el.querySelectorAll('.bars__mtag')].map((t) => t.textContent),
           };
         }, SURF);
@@ -132,6 +169,26 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           [SEC, tf],
           `${tf} を表示`,
         );
+      /** 時刻の帯: 日付が 1 つ以上・文字どうしが重ならない */
+      const dated = (g, what) => {
+        if (!g.times.some((t) => t.includes('/')))
+          throw new Error(`${tag} ${what}: 日付の目盛りが無い（${g.times.join(' ')}）`);
+        expectEq(g.crowd, 0, `${tag} ${what}: 時刻の帯の重なり（${JSON.stringify(g)}）`);
+      };
+      /** 図の中の読み出しが枠に収まり、LC に入る値が 1 つ太い。フォーカスの枠は四辺が見える */
+      const readoutIn = async () => {
+        const r = await p.evaluate((q) => {
+          const e = document.querySelector(`${q} .bars__readout`);
+          if (!e) return null;
+          const a = e.getBoundingClientRect();
+          const f = document.querySelector(`${q} .bars__frame`).getBoundingClientRect();
+          return {
+            ok: a.left >= f.left && a.right <= f.right && e.scrollWidth <= e.clientWidth + 1,
+            lc: e.querySelectorAll('.bars__readlc').length,
+          };
+        }, SEC);
+        if (r) expectEq(`${r.ok} ${r.lc}`, 'true 1', `${tag} 読み出しが図の中・LC の値`);
+      };
       const lc = () => (pick ? p.locator('#record-lc').inputValue() : null);
 
       try {
@@ -167,9 +224,24 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         );
         const g0 = await geo();
         expectEq(g0.tags.join(), 'イン・決済', `${tag} 同じ足の札`);
+        // 初めの範囲: 流れが分かる本数（狭い図は 90〜100 本・広い図はもっと）・取引が窓の中・前に指標の助走の足
+        const count = g0.viewW / g0.pitch;
+        if (!(count >= 90 && (g0.viewW > 285 || count <= 100)))
+          throw new Error(`${tag} 初めに見える本数 ${count}`);
+        if (!(g0.entryX > g0.viewW * 0.3 && g0.entryX < g0.viewW && g0.entry >= 300))
+          throw new Error(`${tag} 初めの位置: ${JSON.stringify(g0)}`);
+        if (theme === THEMES[0]) notes.push(`${w}×${h} は初めに ${Math.round(count)} 本`);
         const top = await topOf();
         await look('4 時間足');
         await shot('4h');
+
+        // 保有の区間が狭い所に「−1R」を出さない（LC の札が言う）・選んだ時間足の列と拡大のボタンは離れている
+        expectEq(await p.locator(`${SEC} .bars__bandtag`).count(), 0, `${tag} 狭い帯の札`);
+        const apart = await p.evaluate((q) => {
+          const r = (s) => document.querySelector(s).getBoundingClientRect();
+          return r(`${q}-zoom`).left - r(`${q}-frames`).right;
+        }, SEC);
+        if (!(apart >= 8)) throw new Error(`${tag} 時間足の列とボタンの間 ${apart}px`);
 
         // 初めての時間足: 動く影 → 図。下の欄は動かず、イン の横の位置が残る
         wait = new Promise((ok) => {
@@ -187,6 +259,7 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         const g15 = await geo();
         near(g15.entryX, g0.entryX, 1, `${tag} 15 分足に替えた後のイン の横の位置`);
         expectEq(await topOf(), top, `${tag} 15 分足の下の欄`);
+        dated(g15, '15 分足');
         await look('15 分足');
         await shot('15m');
         for (const tf of ['1h', '1d']) {
@@ -194,6 +267,7 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           await shown(tf);
           await settle(p);
           near((await geo()).entryX, g0.entryX, 1, `${tag} ${tf} のイン の横の位置`);
+          dated(await geo(), tf);
           await look(tf);
           await shot(tf);
         }
@@ -207,6 +281,14 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         await until((q) => document.querySelector(`${q} .bars__note`), SEC, '理由');
         expectEq(await tab('1d').getAttribute('aria-pressed'), 'true', `${tag} 図は今のまま`);
         expectEq(await topOf(), top, `${tag} 理由を出した下の欄`);
+        // 知らせは時刻の帯の 1 行（足を隠さない）
+        const note = await p.evaluate((q) => {
+          const n = document.querySelector(`${q} .bars__note span`).getBoundingClientRect();
+          const s = document.querySelector(`${q}-surface`).getBoundingClientRect();
+          return { h: n.height, up: s.bottom - n.top, over: n.right - s.right };
+        }, SEC);
+        if (!(note.h <= 28 && note.up <= 30 && note.over <= 0))
+          throw new Error(`${tag} 知らせの位置: ${JSON.stringify(note)}`);
         await look('取れない時間足');
         await shot('none');
         await tab('4h').click();
@@ -216,41 +298,71 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         // 時間の範囲のボタン
         await p.locator(`${SEC}-zoom`).click();
         await p.locator(`${SEC}-zoompad`).waitFor();
+        expectEq(await p.locator(`${SEC} .bars__frametab`).count(), 0, `${tag} 行の入れ替わり`);
+        expectEq(await topOf(), top, `${tag} 時間の範囲を開いた下の欄`);
+        const over = await p.evaluate((q) => {
+          // 見えるもの（アイコン）で比べる。広い形の当たりの 44px は、図の上の余白に数 px かかる
+          const a = document.querySelector(`${q}-zoompad svg`).getBoundingClientRect();
+          const b = document.querySelector(`${q}-surface`).getBoundingClientRect();
+          return a.top < b.bottom - 1 && b.top < a.bottom - 1;
+        }, SEC);
+        expectEq(over, false, `${tag} ボタンが図に重ならない`);
+        await shot('zoom');
         const pad = p.locator(`${SEC}-zoompad button`);
         await look('時間の範囲のボタン');
         await pad.nth(0).click();
         await pad.nth(0).click();
         await settle(p);
         const wide = await geo();
-        if (!(wide.pitch < 8 && wide.drawn > g0.drawn))
+        if (!(wide.pitch < g0.pitch && wide.drawn > g0.drawn))
           throw new Error(`${tag} 広げた: ${JSON.stringify(wide)}`);
+        dated(wide, '広げた');
         await look('広げた');
         await shot('wide');
         await pad.nth(2).click();
         for (let i = 0; i < 2; i++) await pad.nth(1).click();
         await settle(p);
         const zoomed = await geo();
-        near(zoomed.pitch, 18, 0.01, `${tag} ＋ 2 回の幅`);
+        near(zoomed.pitch, g0.pitch * 2.25, 0.01, `${tag} ＋ 2 回の幅`);
         await look('せばめた');
         await shot('narrow');
         await pad.nth(2).click();
         await settle(p);
         const reset = await geo();
-        near(reset.pitch, 8, 0.001, `${tag} 初めの範囲の幅`);
+        near(reset.pitch, g0.pitch, 0.001, `${tag} 初めの範囲の幅`);
         near(reset.scroll, g0.scroll, 1, `${tag} 初めの範囲の位置`);
         await p.locator(`${SEC}-zoom`).click();
+        await tab('4h').waitFor();
+        // 取引が窓の外へ出たら ［取引 ›］。押すと戻る
+        expectEq(await p.locator(`${SEC}-back`).count(), 0, `${tag} 見えている間は出さない`);
+        await p.evaluate((q) => {
+          document.querySelector(q).scrollLeft = 0;
+        }, SURF);
+        await p.locator(`${SEC}-back`).waitFor();
+        await settle(p);
+        const off = await geo();
+        dated(off, '取引が窓の外');
+        await look('取引が窓の外');
+        await shot('away');
+        await p.locator(`${SEC}-back`).click();
+        await settle(p);
+        const home = await geo();
+        if (!(home.entryX > 0 && home.entryX < home.viewW))
+          throw new Error(`${tag} 取引の所へ戻る: ${JSON.stringify(home)}`);
+        expectEq(await p.locator(`${SEC}-back`).count(), 0, `${tag} 戻った後`);
         // キー
         await p.locator(SURF).focus();
         await p.keyboard.press('+');
         await until(
-          (q) => Number(document.querySelector(q).getAttribute('data-pitch')) > 8,
-          SURF,
+          ([q, v]) => Number(document.querySelector(q).getAttribute('data-pitch')) > v + 0.1,
+          [SURF, g0.pitch],
           '＋ のキー',
         );
         await p.keyboard.press('0');
         await until(
-          (q) => Number(document.querySelector(q).getAttribute('data-pitch')) === 8,
-          SURF,
+          ([q, v]) =>
+            Math.abs(Number(document.querySelector(q).getAttribute('data-pitch')) - v) < 0.01,
+          [SURF, g0.pitch],
           '0 のキー',
         );
 
@@ -267,8 +379,8 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           await p.keyboard.up('Control');
           await settle(p);
           const z = await geo();
-          if (!(z.pitch > 12)) throw new Error(`${tag} ホイール: 幅 ${z.pitch}`);
-          near(at(z), at(g), 0.3, `${tag} ホイールの中心の足`);
+          if (!(z.pitch > g.pitch * 1.5)) throw new Error(`${tag} ホイール: 幅 ${z.pitch}`);
+          near(at(z), at(g), 0.5, `${tag} ホイールの中心の足`);
           await p.mouse.wheel(0, 60);
           await settle(p);
           near((await geo()).pitch, z.pitch, 0.001, `${tag} Ctrl なしのホイール`);
@@ -314,7 +426,7 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           await send('touchEnd', []);
           await settle(p);
           const z = await geo();
-          near(z.pitch, 24, 0.5, `${tag} 指の間隔 3 倍の幅`);
+          near(z.pitch, g.pitch * 3, 0.2, `${tag} 指の間隔 3 倍の幅`);
           if (!(slip <= 2)) throw new Error(`${tag} 途中で指の間の足が ${slip}px ずれる`);
           expectEq(await p.evaluate(() => visualViewport.scale), 1, `${tag} ページは拡大しない`);
           expectEq(await p.evaluate(() => scrollY), page0, `${tag} ピンチでページは動かない`);
@@ -438,6 +550,7 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           const bar = d4.bars[k];
           const want = String(bar.low);
           await until((v) => document.querySelector('#record-lc').value === v, want, '押して LC');
+          await readoutIn();
           await look('押して LC');
           await shot('lc');
           await tab('1h').click();
@@ -447,6 +560,7 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           expectEq(await p.locator(`${SEC} [data-selected]`).count(), 0, `${tag} 選んだ足は外れる`);
         } else {
           await until((q) => document.querySelector(`${q} .bars__readout`), SEC, '読み出し');
+          await readoutIn();
           await look('押した足の読み出し');
           await shot('lc');
         }
@@ -460,11 +574,37 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         await tab('5m').click();
         await shown('5m');
         await look('前からの 5 分足');
+        // 日足が数本しか無い取引: 足を広げて窓を埋める・イン・決済が見える・日付がある
+        for (const [id, slug, doc] of [
+          ['fr-few', 'few', few],
+          ['fr-few5', 'few5', few5],
+        ]) {
+          await p.goto(`${base}${url(id)}`);
+          await shown('4h');
+          await tab('1d').click();
+          await shown('1d');
+          await settle(p);
+          const f = await geo();
+          expectEq(f.drawn, doc.bars.length, `${tag} ${slug} 足がすべて見える`);
+          if (!(f.pitch >= 8 && f.pitch <= 20 && f.entryX > 0 && f.entryX < f.viewW))
+            throw new Error(`${tag} ${slug}: ${JSON.stringify(f)}`);
+          dated(f, slug);
+          await look(`日足 ${doc.bars.length} 本`);
+          await shot(slug);
+        }
+        // 取れる時間足が 1 つだけ: 列の代わりに名前
+        await p.goto(`${base}${url('fr-one')}`);
+        await p.locator(SURF).waitFor();
+        await settle(p);
+        expectEq(await p.locator(`${SEC} .bars__frametab`).count(), 0, `${tag} 1 つだけの列`);
+        expectEq(await p.locator(`${SEC}-frames`).textContent(), '5分足', `${tag} 1 つだけの名前`);
+        await look('時間足が 1 つだけ');
+        await shot('one');
         expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);
         expectEq(errors.join(), '', `${tag} ページのエラー`);
       } finally {
         await c.close();
       }
     }
-  return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。開くと 4 時間足・5 つが 1 行・同じ足は「イン・決済」・替えてもインの横の位置と下の欄が動かない・取れない理由・ボタンとキーとホイール・本物の 2 本指（指の間の足のずれ 2px 以内・ページの拡大 0・LC は不変）・1 本指の横は図だけ、縦はページだけ・前からの取引は 4 時間足を作る。${notes.join(' / ')}`;
+  return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。開くと 4 時間足・5 つが 1 行・同じ足は「イン・決済」・替えてもインの横の位置と下の欄が動かない・取れない理由・ボタンとキーとホイール・本物の 2 本指（指の間の足のずれ 2px 以内・ページの拡大 0・LC は不変）・1 本指の横は図だけ、縦はページだけ・前からの取引は 4 時間足を作る・範囲のボタンは図に重ならず行の高さも同じ・日付が 1 つ以上・取引へ戻る・初めの範囲は狭い図で 90〜100 本・日足 5 本 / 22 本・時間足が 1 つだけ。${notes.join(' / ')}`;
 }

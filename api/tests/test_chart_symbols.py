@@ -118,7 +118,7 @@ def test_name_and_underlying(name, underlying, want):
 ])  # fmt: skip
 def test_other_futures_and_options_are_not_replaced(record, inst):
     """日経 225 のほかの先物・オプションは、指数の足があっても代用しない（限月とのずれを測っていない）"""
-    for name in ("S&P500", "ナスダック100", "金", "WTI原油", "ビットコイン", "ドル円", "NVDA", "TOPIX", "日経VI",
+    for name in ("S&P500", "ナスダック100", "金", "WTI原油", "ビットコイン", "ドル円", "NVDA", "TOPIX", "VIX",
                  "NYダウ"):  # fmt: skip
         assert symbol_for(trade(**record), {"name": name, **inst}) is None, name
         assert symbol_for(trade(**record), {"name": name, **inst}, chart_dukascopy.SYMBOLS) is None, name
@@ -133,14 +133,16 @@ def test_kind_other_than_the_table_is_not_used():
 @pytest.mark.parametrize("case", FX["derivatives"], ids=lambda c: c["name"])
 def test_derivative_names_match_core(case):
     """core が日経 225 と読む名前だけが当たる"""
-    ours = derivative_thing_of(case["name"]) == "nikkei225"
-    assert ours == (case["id"] == "alias:nikkei225")
+    thing = derivative_thing_of(case["name"])
+    assert thing == {"alias:nikkei225": "nikkei225", "alias:nikkeivi": "nikkeivi"}.get(case["id"])
+    ours = thing is not None
     form = "option" if case["option"] else "future"
     for table, coin in ((chart_symbols.HYPERLIQUID, "xyz:JP225"), (chart_dukascopy.SYMBOLS, "JPNIDXJPY")):
         got = symbol_for(trade(), {"name": case["name"], "productForm": form}, table)
         assert (got.coin if got else None) == (coin if ours else None)
         if got:
-            assert got.currency == "JPY" and got.tolerance == (None if case["option"] else 0.015)
+            assert got.currency == "JPY" and got.tolerance == (
+                None if case["option"] or thing == "nikkeivi" else 0.015)
 
 
 @pytest.mark.parametrize("name,underlying,want", [
@@ -214,3 +216,50 @@ def test_kind_of_stock_and_commodity_with_same_word():
 
 def test_missing_instrument():
     assert symbol_for(trade(), None) is None
+
+
+# ── 日経平均VI の先物（#469・C143）──
+
+
+@pytest.mark.parametrize("name,underlying,want", [
+    ("日経平均VI先物", "日経平均VI", True),
+    ("VI先物27年01月限", "日経平均VI", True),
+    ("VI先物", None, True),
+    ("ＶＩ先物 2701", None, True),
+    ("VI先物", "VI", True),
+    ("日経平均ボラティリティー・インデックス先物", None, True),
+    ("架空の口座の取引", "日経平均VI", True),
+    # 米国の VIX・2 つの物に読める・取引所に無い商品・別の物を思わせる
+    ("VIX先物", "VIX", False),
+    ("VIX先物", None, False),
+    ("米国VI先物", None, False),
+    ("VI先物", "VIX", False),
+    ("VI先物", "S&P500", False),
+    ("日経平均VI先物", "日経225", False),
+    ("日経225先物", "VI", False),
+    ("VIミニ先物", None, False),
+    ("日経平均VI先物", "VIミニ", False),
+    ("日経平均VIオプション", "日経平均VI", False),
+    ("架空VI先物", None, False),
+    ("架空のボラ先物", "日経平均VI", False),
+])  # fmt: skip
+def test_nikkei_vi_futures(name, underlying, want):
+    inst = {"name": name, "underlying": underlying, "productForm": "future"}
+    for table, coin in ((chart_symbols.HYPERLIQUID, "xyz:JP225"), (chart_dukascopy.SYMBOLS, "JPNIDXJPY")):
+        sym = symbol_for(trade(), inst, table)
+        assert (sym and (sym.coin, sym.tolerance)) == ((coin, None) if want else None)
+    assert chart_symbols.chart_proxy(trade(), inst) == ("nikkeivi" if want else None)
+
+
+@pytest.mark.parametrize("record,form", [
+    ({}, "spotCfd"), ({}, "option"), ({"legs": [{"contractMonth": "2027-03"}]}, "future"),
+])  # fmt: skip
+def test_nikkei_vi_other_forms_are_not_replaced(record, form):
+    inst = {"name": "日経平均VI", "underlying": "日経平均VI", "productForm": form}
+    assert symbol_for(trade(**record), inst) is None and chart_symbols.chart_proxy(trade(**record), inst) is None
+
+
+def test_chart_proxy_is_only_for_another_thing():
+    assert chart_symbols.chart_proxy(trade(), {"name": "日経225先物", "productForm": "future"}) is None
+    assert chart_symbols.chart_proxy(trade(contractMonth="2027-01"), {"name": "日経平均VI"}) == "nikkeivi"
+    assert chart_symbols.chart_proxy(trade(), None) is None

@@ -2,7 +2,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { barsSourceBody, indexNameOf } from '../../ui/src/lib/bars-chart';
-import { CHART_NO_SOURCE_TEXT, OPTION_PRICES_TEXT } from '../../ui/src/lib/price-data';
+import {
+  CHART_NO_SOURCE_TEXT,
+  OPTION_PRICES_TEXT,
+  VI_PRICES_TEXT,
+} from '../../ui/src/lib/price-data';
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const { charts } = JSON.parse(read('tests/fixtures/records/price-sources.json')) as {
@@ -30,6 +34,7 @@ describe('文書（docs/data-sources.md）', () => {
     for (const t of [
       ...Object.values(OPTION_PRICES_TEXT),
       ...Object.values(CHART_NO_SOURCE_TEXT),
+      VI_PRICES_TEXT,
     ]) {
       expect(doc).toContain(t);
     }

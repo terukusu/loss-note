@@ -225,6 +225,15 @@ def test_unsupported_symbol_keeps_its_bars(chart_api, clock, up):  # noqa: F811
     assert states(got)["5m"] == "saved" and up.requests == []
 
 
+def test_own_vi_bars_are_not_mixed_with_the_nikkei(chart_api, clock, up):  # noqa: F811
+    """#469 の R5: 手元の道具で日経平均VI そのものの足が付いた取引。印は無く、日経 225 の時間足を足さない"""
+    tid, _ = attached(chart_api, clock(), name="日経平均VI先物", inst={"productForm": "future"})
+    assert "chartProxy" not in chart_api.get(f"/api/trades/{tid}", A).get_json()
+    got = frame(chart_api, tid, "4h", "put")
+    assert got["timeframe"] == "5m" and got["frames"]["4h"] == {"state": "none", "reason": "noSymbol"}
+    assert frame(chart_api, tid, "4h")["frames"] == got["frames"] and up.requests == []
+
+
 # ── 1 回の取得から組む取り出し元 ──
 
 

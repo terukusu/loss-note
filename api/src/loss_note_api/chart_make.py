@@ -42,7 +42,7 @@ from loss_note_api import bar_frames, bars, bars_request, bars_write, schema, un
 from loss_note_api.bars_attach import checks, slicing, timeframes
 from loss_note_api.bars_attach.symbols import price_currency_of
 from loss_note_api.chart_source import ChartSource, SourceOverBudget, SourceTooWide, SourceUnavailable
-from loss_note_api.chart_symbols import Symbol
+from loss_note_api.chart_symbols import Symbol, chart_proxy
 from loss_note_api.logs import log_event
 from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
 
@@ -245,7 +245,8 @@ def _base(source, symbol: Symbol, rows: list[dict], record: dict, currency: str 
     if slicing.containing(rows, entry, tf) is None:  # 価格の無いエントリー（C108）は下の検査が見ない
         return NotMade("noBarAtTime")
     if symbol.tolerance is None:
-        # オプション（#443・C137）: 見るのはエントリーの足だけ（決済は満期など取引時間の外が普通にある）
+        # オプション（#443・C137）と日経平均VI の先物（#469・C143）: 見るのはエントリーの足だけ
+        # （決済は満期など取引時間の外が普通にある）
         issue = checks.currency_issue(symbol.currency, currency)
     else:
         issue = checks.trade_issue(rows, record, tf, symbol.currency, currency, tolerance=symbol.tolerance)
@@ -327,6 +328,23 @@ def _collect_bundle(source, symbol: Symbol, record: dict, currency, now: int, de
 # ── ほかの時間足を足す（#441・C131）──
 
 
+def proxy_shown(store: Store, uid: str, trade_id: str, doc: dict, instrument: dict | None) -> str | None:
+    """別の物の足でチャートを描く取引か（日経平均VI の先物 = ``nikkeivi``。#469・C143）。日経平均VI そのものの足（手元の
+    道具）が付いていれば None。足の文書を読むのは、日経平均VI の先物で足のある取引だけ"""
+    thing = chart_proxy(doc, instrument)
+    if thing is None or not doc.get(bars.KEY):
+        return thing
+    base = store.get_bars(uid, trade_id)
+    return thing if base is None or underlying_prices.is_index_symbol(base.get("symbol")) else None
+
+
+def frame_sources(store: Store, sources: tuple[ChartSource, ...], uid: str, trade_id: str, doc: dict,
+                  instrument: dict | None) -> tuple[ChartSource, ...]:  # fmt: skip
+    """時間足を足してよい取り出し元: 日経平均VI そのものの足に、日経 225 の時間足を混ぜない"""
+    own = chart_proxy(doc, instrument) and not proxy_shown(store, uid, trade_id, doc, instrument)
+    return () if own else sources
+
+
 def _capable(sources, doc: dict, instrument: dict | None) -> list[tuple[ChartSource, Symbol]]:
     """記号と通貨の合う取り出し元"""
     currency = price_currency_of(doc, instrument)
@@ -392,6 +410,7 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
     now = clock()
     record = doc.get("record") or {}
     instrument = store.get_instrument(uid, record.get("instrumentId") or "")
+    sources = frame_sources(store, sources, uid, trade_id, doc, instrument)
     if frame_states(sources, doc, instrument, now)[tf]["state"] != "ready":
         return doc, None
     capable = _capable(sources, doc, instrument)

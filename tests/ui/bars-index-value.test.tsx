@@ -60,6 +60,61 @@ describe('取引の種類（derivativeOf）', () => {
   });
 });
 
+/** 日経平均VI の先物（API の印つき。#469・C143）。L・イン 24.5・決済 26・LC 23 */
+function viTrade(id: string, exitTime = at(9, 22)): StoredTrade {
+  const t = answeredPlain(id, {
+    lc: 23,
+    entries: [{ price: 24.5, quantity: 1, time: at(9, 12) }],
+  });
+  const record = { ...t.record, exit: { ...t.record.exit, price: 26, time: exitTime } };
+  return {
+    ...formOf({ ...t, record } as StoredTrade, 'future'),
+    chartProxy: 'nikkeivi',
+  };
+}
+
+describe('日経平均VI の先物（#469・C143）', () => {
+  it('印のある先物だけ vi。印の無い先物・オプションは今までどおり', () => {
+    expect(derivativeOf(viTrade('v'))).toBe('vi');
+    const { chartProxy: _p, ...own } = viTrade('v');
+    expect(derivativeOf(own)).toBe('future');
+  });
+
+  it('E1 時刻の縦線だけ: 価格・LC を落とし、値幅も変えない', () => {
+    for (const src of [HL, DUKA]) {
+      const v = chart(viTrade('v'), { ...BARS_DOC, ...src });
+      expect(v.timesOnly).toBe(true);
+      expect(v.model.entries).toHaveLength(1);
+      expect(v.model.entries[0]?.price).toBeUndefined();
+      expect(v.model.exit).not.toBeNull();
+      expect(v.model.exit?.price).toBeUndefined();
+      expect(v.model.lc).toBeNull();
+      expect(v.farPrice).toBeUndefined();
+      expect(markPricesIn(v.model, { from: 0, to: v.data.bars.length - 1 })).toEqual([]);
+    }
+  });
+
+  it('答え・編集の画面でも見るだけ・帯なし（読み込み中も）。足を押しても LC に入れない', () => {
+    const v = chart(viTrade('v'));
+    const bands: BarsBands = { items: [], tier: 'good' as BarsBands['tier'] };
+    for (const x of [v, { kind: 'loading', frame: '4 時間足' } as const])
+      expect(barsLook(x, 'vi', true, bands)).toEqual({ mode: 'view', bands: null });
+    const r = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, v, { pick: false });
+    expect(r.action).toBeNull();
+    expect(r.ui.announce).not.toContain('LC');
+  });
+
+  it('「i」は日経225 の値動きで、日経平均VI の値ではないことから始める', () => {
+    expect(barsSourceBody(HL, 'vi')).toMatch(
+      /^日経225 の値動きで、日経平均VI の値ではありません。日経平均VI は、日経平均が下がると上がりやすい指数です。/,
+    );
+  });
+
+  it('決済の時刻に足が無ければ、直前の足に線を引く', () => {
+    expect(chart(viTrade('v', at(18, 0))).model.exit).toEqual({ index: BARS_DOC.bars.length - 1 });
+  });
+});
+
 describe('値の出どころの「i」', () => {
   it('「i」は取引そのものの値ではないことを先に言い、出どころと記号も言う', () => {
     const body = (d: Derivative | null) => barsSourceBody(DUKA, d);

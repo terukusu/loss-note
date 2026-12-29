@@ -10,8 +10,10 @@
   決めない。原資産の種類の設定が表の種類と違うときも決めない（「GOLD」という株など）
 - 先物・オプション（商品の形が先物・オプション、足（legs）を持つ、限月がある）は、日経 225 だけ指数の足で代用する
   （``_derivative_symbol_for``。#443・C137・ADR-0040）。限月・大きさ・先物 / オプション・取引所の言葉を外した残りが
-  日経 225 の書き方に **ちょうど** 当たるときだけで、日経 VI・日経 300・配当指数・ドル建てなどは文字が残って当たらない。
+  日経 225 の書き方に **ちょうど** 当たるときだけで、日経 300・配当指数・ドル建てなどは文字が残って当たらない。
   価格の検査は先物が ``PROXY_TOLERANCE``、オプションは無し（許容 None。値がプレミアムか原資産の価格か決まらない）
+- 日経平均VI の先物にも日経 225 の足を付ける（``OTHER_THING_PROXY``。#469・C143）。別の物の値動きなので価格は
+  照らさない。画面が価格・損益をこの足から出さないよう、取引の応答に印 ``chart_proxy`` を付ける
 - 商品の形が現物・CFD なのに、名前か原資産に先物・オプション・大きさ・限月・取引所の記号の印がある銘柄は決めない
 - 元の物に連動する別の商品（ETF・レバレッジ・ベア / ブル・VIXY などの商品名・銘柄コード）の印があれば、もう片方が何でも
   決めない（``_PRODUCT_MARK``）
@@ -264,6 +266,8 @@ def symbol_of_text(text: str | None, table: Mapping[str, Symbol] = HYPERLIQUID) 
 # 1,082 本）は 95% 点 0.32%・最大 0.85%。先の限月は配当の分だけさらにずれるので余裕を持たせる。ほかの物を足すときは、
 # 差を測ってから足す
 PROXY_TOLERANCE = {"nikkei225": 0.015}
+# 別の物の足で値動きだけを見せる先物（物の ID → 足の物。#469・C143）。値の水準が違うので価格は照らさない
+OTHER_THING_PROXY = {"nikkeivi": "nikkei225"}
 
 _MONTH_NAME = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
 # 外す言葉。行使価格 → 日付・限月 → 商品の形・大きさ・取引所の順に、空白に替える（つながった数字は外さない）
@@ -287,6 +291,8 @@ _DERIVATIVE_WORDS = tuple(re.compile(p, re.IGNORECASE) for p in (
 ))  # fmt: skip
 # 取引所の銘柄の記号（NK225・NK225M・NK225MC + 限月の符号）。別名の表の書き方に直す
 _NK_CODE = re.compile(r"(?<![a-z0-9])nk225(?:mc|m)?(?:[fghjkmnquvxz](?:20)?[2-4]?[0-9])?(?![a-z0-9])", re.IGNORECASE)
+# 日経平均VI の先物は大きさが 1 つだけ（core の listedFutureOf と同じく、印のある名前は当てない）
+_SIZE_WORD = re.compile(r"mini|ミニ|micro|マイクロ|large|ラージ", re.IGNORECASE)
 _OPTION_WORD = re.compile(r"オプション|オプ|コール|プット|(?<![a-z])(?:options?|op|call|put)(?![a-z])", re.IGNORECASE)
 # 「日経 2510」: 限月か、名前に付けた銘柄コードか分からない（先物・大きさの言葉も 225 も無い）
 _AMBIGUOUS_CODE = re.compile(r"\s*(?:日経|nikkei)\s*\(?[0-9]{4}\)?\s*", re.IGNORECASE)
@@ -306,8 +312,13 @@ def _strip_derivative(text: str) -> str:
 
 
 def derivative_thing_of(text: str) -> str | None:
-    """先物・オプションの名前 → 代用してよい物の ID。言葉を外した残りがちょうど当たるときだけ"""
-    thing = _read(_strip_derivative(unicodedata.normalize("NFKC", text)))
+    """先物・オプションの名前 → 足を当ててよい物の ID。言葉を外した残りがちょうど当たるときだけ。「VI」だけの名前は、
+    先物の名前では日経平均VI とみなす（core の listedFutureOf と同じ。米国の VIX は「VIX」「米国VI」と書く）"""
+    text = unicodedata.normalize("NFKC", text)
+    rest = _strip_derivative(text)
+    thing = "nikkeivi" if id_key(rest) == "vi" else _read(rest)
+    if thing in OTHER_THING_PROXY:
+        return None if _SIZE_WORD.search(text) else thing
     return thing if thing in PROXY_TOLERANCE else None
 
 
@@ -317,11 +328,19 @@ def is_derivative(trade: dict, instrument: dict | None) -> bool:
                 or product_form(trade, instrument) in ("future", "option"))  # fmt: skip
 
 
-def _derivative_symbol_for(trade: dict, instrument: dict | None, texts: list[str],
-                           table: Mapping[str, Symbol]) -> Symbol | None:  # fmt: skip
-    """先物・オプションの取引 → 指数の足の記号。名前と原資産の少なくとも片方が読めて、もう片方が空・同じ物・ほかの物を
-    思わせない文字のときだけ"""
-    option = bool((trade.get("record") or {}).get("legs")) or product_form(trade, instrument) == "option"
+def may_be_derivative(trade: dict) -> bool:
+    """銘柄の文書を読まずに言えること: 先物・オプションでないと決まった取引だけ False"""
+    return product_form(trade, None) is None or is_derivative(trade, None)
+
+
+def _is_option(trade: dict, instrument: dict | None) -> bool:
+    return bool((trade.get("record") or {}).get("legs")) or product_form(trade, instrument) == "option"
+
+
+def _derivative_thing(trade: dict, instrument: dict | None, texts: list[str]) -> str | None:
+    """先物・オプションの取引 → 足を当ててよい物の ID。名前と原資産の少なくとも片方が読めて、もう片方が空・同じ物・
+    ほかの物を思わせない文字のときだけ"""
+    option = _is_option(trade, instrument)
     things = [derivative_thing_of(t) for t in texts]
     found = {t for t in things if t is not None}
     if len(found) != 1:
@@ -338,17 +357,40 @@ def _derivative_symbol_for(trade: dict, instrument: dict | None, texts: list[str
         if read is None and (_things_in(text) or _DERIVATIVE_MARK.search(rest) or _PRODUCT_MARK.search(rest)
                              or _OTHER_PRODUCT.search(rest)):  # fmt: skip
             return None
-    sym = table.get(thing)
+    # 日経平均VI のオプションは無い
+    return None if option and thing in OTHER_THING_PROXY else thing
+
+
+def _derivative_symbol_for(trade: dict, instrument: dict | None, texts: list[str],
+                           table: Mapping[str, Symbol]) -> Symbol | None:  # fmt: skip
+    """先物・オプションの取引 → 指数の足の記号"""
+    thing = _derivative_thing(trade, instrument, texts)
+    if thing is None:
+        return None
+    sym = table.get(OTHER_THING_PROXY.get(thing, thing))
     if sym is None or underlying_kind_of(trade, instrument) not in (None, "other", sym.kind):
         return None
-    return replace(sym, tolerance=None if option else PROXY_TOLERANCE[thing])
+    compared = thing in PROXY_TOLERANCE and not _is_option(trade, instrument)
+    return replace(sym, tolerance=PROXY_TOLERANCE[thing] if compared else None)
+
+
+def _texts(instrument: dict | None) -> list[str]:
+    inst = instrument or {}
+    return [unicodedata.normalize("NFKC", t) for t in (inst.get("name"), inst.get("underlying"))
+            if isinstance(t, str) and t.strip()]  # fmt: skip
+
+
+def chart_proxy(trade: dict, instrument: dict | None) -> str | None:
+    """別の物の足で値動きだけを見せる取引なら、取引した物の ID（``nikkeivi``。#469・C143）"""
+    if not is_derivative(trade, instrument):
+        return None
+    thing = _derivative_thing(trade, instrument, _texts(instrument))
+    return thing if thing in OTHER_THING_PROXY else None
 
 
 def symbol_for(trade: dict, instrument: dict | None, table: Mapping[str, Symbol] = HYPERLIQUID) -> Symbol | None:
     """取引の文書（record・snapshot）と銘柄の文書 → 取り出し元の表 table の記号（決まらなければ None）"""
-    inst = instrument or {}
-    texts = [unicodedata.normalize("NFKC", t) for t in (inst.get("name"), inst.get("underlying"))
-             if isinstance(t, str) and t.strip()]  # fmt: skip
+    texts = _texts(instrument)
     if is_derivative(trade, instrument):
         return _derivative_symbol_for(trade, instrument, texts, table)
     if any(_DERIVATIVE_MARK.search(t) or _PRODUCT_MARK.search(t) for t in texts):

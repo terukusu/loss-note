@@ -179,6 +179,10 @@ export async function barsOptionPnlStep(kit, { trade }) {
       if (!full.t?.includes('約')) throw new Error(`${tag}: 全画面の 1 行（${full.t}）`);
       await shot('full');
       await p.keyboard.press('Escape');
+      await p.locator('#detail-bars-fullsheet[open]').waitFor({ state: 'hidden', timeout: 5000 });
+      // 閉じるときの「戻る」が終わってから次を開く（途中だと移動が取り消される）
+      await p.waitForFunction(() => !history.state?.back, null, { timeout: 5000 });
+      await p.waitForTimeout(300);
       // 印の無い取引（設定の無い環境）: 何も出ない・頼まない
       await open('opt-plain');
       await p.waitForTimeout(700);

@@ -156,7 +156,7 @@ def test_cli_end_to_end(tmp_path):
     assert "付ける 1 件" in out.text and "和の検算 合う" in out.text
     manifest = json.loads((w / "manifest.json").read_text())
     assert [m["tradeId"] for m in manifest] == [tid]
-    assert store.users[A]["trades"][tid]["bars"]["count"] == 266
+    assert store.users[A]["trades"][tid]["bars"]["count"] == 366  # 取れていた前の 300 本を残す
     assert main(["readback", *base], EMU_ENV, deps) == 0
     assert "合う 1 件・合わない 0 件" in out.text
     assert main(["attach", *base, "--dry-run"], EMU_ENV, deps) == 0

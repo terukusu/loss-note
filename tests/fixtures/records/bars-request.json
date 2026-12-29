@@ -15,7 +15,8 @@
     "noBarAtTime",
     "forming",
     "unavailable",
-    "busy"
+    "busy",
+    "budget"
   ],
   "freeTries": ["noSymbol"],
   "responses": {

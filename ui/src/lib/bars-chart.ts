@@ -8,6 +8,7 @@ import { jstTimeOf } from '../../../core/date-only';
 import { type BarsSummary, isPendingReview, type StoredTrade } from '../../../core/record';
 import { type Side, TIMEFRAMES, type Timeframe } from '../../../core/trade';
 import { badgeModel, type Tier } from './badge';
+import type { FrameReason, FrameStates } from './bars-frames';
 import { fromLocalInput } from './datetime';
 import { formatPlain } from './format';
 import { TIMEFRAME_NAME } from './reasons';
@@ -82,10 +83,10 @@ export function barsSourceBody(data: Pick<BarsData, 'symbol' | 'source'>): strin
 
 /** 押す面の読み上げの名前 */
 export const BARS_SURFACE_LABEL =
-  '当時のチャート。← → で足を選び、Enter で安値か高値を LC に入れます';
+  '当時のチャート。← → で足を選び、Enter で安値か高値を LC に入れます。＋ と − で時間の範囲を変えます';
 /** 見るだけの押す面の読み上げの名前（取引の詳細。LC に入れることを言わない。#387・C113） */
 export const BARS_VIEW_SURFACE_LABEL =
-  '当時のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます';
+  '当時のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます。＋ と − で時間の範囲を変えます';
 /** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
 export const BARS_PREV_LABEL = '前の足を LC に入れる';
 export const BARS_NEXT_LABEL = '次の足を LC に入れる';
@@ -362,8 +363,12 @@ export function bandClass(kind: RulerBand['kind'], tier: Tier): string {
  * 保有した区間の横の範囲（px。スクロールの svg の中）: 足の番号 from〜to の足の外の辺（from の左〜to の右）。保有の面と物差しの帯が
  * 同じ座標から出す（#415 のデザインレビュー 6。辺が 1 本にそろう）
  */
-export function spanX(from: number, to: number): { readonly x: number; readonly width: number } {
-  return { x: from * BAR_PITCH, width: (Math.max(from, to) - from + 1) * BAR_PITCH };
+export function spanX(
+  from: number,
+  to: number,
+  pitch: number = BAR_PITCH,
+): { readonly x: number; readonly width: number } {
+  return { x: from * pitch, width: (Math.max(from, to) - from + 1) * pitch };
 }
 
 /**
@@ -388,6 +393,8 @@ export function firstCrossIndex(
 export const BAND_LABEL_ROOM = 14;
 /** 札の左の余白（px） */
 const BAND_LABEL_INSET = 4;
+/** 保有の区間がこれより狭い（px）か、足 2 本までなら札を出さない（イン・決済の足に重なって読めない） */
+const BAND_LABEL_NARROW = 40;
 
 export interface BandGeometry {
   /** 面（図の中で切った矩形。最低 1px の高さ） */
@@ -397,8 +404,8 @@ export interface BandGeometry {
   readonly height: number;
   /** 辺の線（計画 = 上下の辺・越えた = 外側 = 決済の辺。図の外で切られた辺は描かない） */
   readonly edges: readonly number[];
-  /** 札「−1R」/「1.2R 超え」の位置（文字の縦の中心） */
-  readonly label: { readonly x: number; readonly y: number; readonly text: string };
+  /** 札「−1R」/「1.2R 超え」の位置（文字の縦の中心）。保有の区間が狭ければ無し（足に重なる。LC の札と判定のカードが言う。#441） */
+  readonly label?: { readonly x: number; readonly y: number; readonly text: string };
   /** 越えた帯の LC を初めて越えた足の印（LC の線の上。図の外なら無し） */
   readonly mark?: { readonly x: number; readonly y: number };
 }
@@ -415,6 +422,7 @@ export function bandGeometry(
   yOfPrice: (price: number) => number,
   top: number,
   bottom: number,
+  pitch: number = BAR_PITCH,
 ): BandGeometry | null {
   const n = bars.length;
   const from = model.entryIndex;
@@ -426,7 +434,7 @@ export function bandGeometry(
       ? (firstCrossIndex(bars, from, to, band.lc, band.far < band.lc ? 'below' : 'above') ?? to)
       : from;
   const start = band.kind === 'over' ? cross : from;
-  const { x, width } = spanX(start, to);
+  const { x, width } = spanX(start, to, pitch);
   const rawTop = yOfPrice(band.hi);
   const rawBottom = yOfPrice(band.lo);
   if (!(rawBottom >= top && rawTop <= bottom)) return null;
@@ -453,14 +461,15 @@ export function bandGeometry(
     y: Math.min(bottom - half, Math.max(top + half, ly)),
     text: band.label,
   };
-  const markX = cross * BAR_PITCH + BAR_PITCH / 2;
+  const roomy = to - from >= 2 && spanX(from, to, pitch).width >= BAND_LABEL_NARROW;
+  const markX = (cross + 0.5) * pitch;
   return {
     x,
     y: y1,
     width,
     height,
     edges,
-    label,
+    ...(roomy ? { label } : {}),
     ...(band.kind === 'over' && inPlot(lcY) ? { mark: { x: markX, y: lcY } } : {}),
   };
 }
@@ -547,9 +556,15 @@ export function lcActionOf(
 
 // ── 見え方（1 本 8px。横に動くのはチャートの入れ物の中だけ） ──
 
-/** 足 1 本の幅（px。体は 5px） */
+/** 足 1 本の幅の初めの値（px。体は 5px）。広げる・縮めると 2〜32px（bars-zoom.ts。#441） */
 export const BAR_PITCH = 8;
 export const BAR_BODY = 5;
+/** 足 1 本の幅 → 体の幅（1〜20px） */
+export const bodyWidthOf = (pitch: number) =>
+  // 細い足は縁（1px）を含めて間が空くように、縁の分を引く
+  pitch < 5
+    ? Math.max(0.5, Math.round((pitch * 0.75 - 1) * 4) / 4)
+    : Math.min(20, Math.round(pitch * 0.62));
 /** 図の高さ（px。既定 = 縦・横の形。広い形は CSS の --bars-h = 280px を部品が測る）・足を描く上の余白・足を描く高さ・下の時刻の帯 */
 export const CHART_H = 200;
 export const PLOT_TOP = 8;
@@ -564,7 +579,13 @@ export const AXIS_W = 52;
 export const DRAW_MARGIN = 20;
 
 /** 足の並びの横の長さ（px） */
-export const plotWidthOf = (n: number) => n * BAR_PITCH;
+export const plotWidthOf = (n: number, pitch: number = BAR_PITCH) => n * pitch;
+/**
+ * 初めの足 1 本の幅（オーナー「チャートの流れがわかる程度には」広く。#441）: 狭い図（見える幅 285px まで）は 95 本 = 4 時間足で
+ * 2 週間強。広い図は幅 1px ごとに 0.12 本ずつ増やし、足も少しずつ太くする（560px で約 128 本・900px で約 169 本）
+ */
+export const startPitch = (viewW: number) =>
+  viewW > 0 ? viewW / (95 + Math.max(0, viewW - 285) * 0.12) : BAR_PITCH;
 /** 足の見える幅（入れ物の幅 − 価格の目盛りの帯） */
 export const viewWidthOf = (width: number) => Math.max(0, width - AXIS_W);
 
@@ -572,9 +593,14 @@ export const viewWidthOf = (width: number) => Math.max(0, width - AXIS_W);
  * 初めのスクロールの位置: 最初のエントリーの足を窓の左から 70% の所に置き（前の足を後ろの足より多く見せる）、端で切る。
  * width は足の見える幅
  */
-export function initialScroll(entryIndex: number, n: number, width: number): number {
-  const max = Math.max(0, plotWidthOf(n) - width);
-  const s = Math.round(entryIndex * BAR_PITCH + BAR_PITCH / 2 - width * 0.7);
+export function initialScroll(
+  entryIndex: number,
+  n: number,
+  width: number,
+  pitch: number = BAR_PITCH,
+): number {
+  const max = Math.max(0, plotWidthOf(n, pitch) - width);
+  const s = Math.round(entryIndex * pitch + pitch / 2 - width * 0.7);
   return Math.min(max, Math.max(0, s));
 }
 
@@ -589,15 +615,17 @@ export function initialScrollSpan(
   exitIndex: number | null,
   n: number,
   width: number,
+  pitch: number = BAR_PITCH,
 ): number {
-  if (exitIndex === null || exitIndex < entryIndex) return initialScroll(entryIndex, n, width);
+  if (exitIndex === null || exitIndex < entryIndex)
+    return initialScroll(entryIndex, n, width, pitch);
   const from = entryIndex - SPAN_MARGIN_BARS;
   const to = exitIndex + SPAN_MARGIN_BARS + 1;
-  const max = Math.max(0, plotWidthOf(n) - width);
+  const max = Math.max(0, plotWidthOf(n, pitch) - width);
   const s =
-    (to - from) * BAR_PITCH > width
-      ? to * BAR_PITCH - width
-      : Math.round(((from + to) / 2) * BAR_PITCH - width / 2);
+    (to - from) * pitch > width
+      ? to * pitch - width
+      : Math.round(((from + to) / 2) * pitch - width / 2);
   return Math.min(max, Math.max(0, s));
 }
 
@@ -612,14 +640,15 @@ export function initialScrollPick(
   exitIndex: number | null,
   n: number,
   width: number,
+  pitch: number = BAR_PITCH,
 ): number {
-  const base = initialScroll(entryIndex, n, width);
+  const base = initialScroll(entryIndex, n, width, pitch);
   if (exitIndex === null || exitIndex < entryIndex) return base;
   const from = entryIndex - SPAN_MARGIN_BARS;
   const to = exitIndex + SPAN_MARGIN_BARS + 1;
-  if ((to - from) * BAR_PITCH > width) return base;
-  const max = Math.max(0, plotWidthOf(n) - width);
-  return Math.min(max, Math.max(0, base, to * BAR_PITCH - width));
+  if ((to - from) * pitch > width) return base;
+  const max = Math.max(0, plotWidthOf(n, pitch) - width);
+  return Math.min(max, Math.max(0, base, to * pitch - width));
 }
 
 /** 部品の初めのスクロールの位置: 押して LC（答え・編集）は initialScrollPick、見るだけ（取引の詳細）は initialScrollSpan（#415） */
@@ -629,10 +658,11 @@ export function barsStartScroll(
   exitIndex: number | null,
   n: number,
   width: number,
+  pitch: number = BAR_PITCH,
 ): number {
   return mode === 'view'
-    ? initialScrollSpan(entryIndex, exitIndex, n, width)
-    : initialScrollPick(entryIndex, exitIndex, n, width);
+    ? initialScrollSpan(entryIndex, exitIndex, n, width, pitch)
+    : initialScrollPick(entryIndex, exitIndex, n, width, pitch);
 }
 
 /**
@@ -697,10 +727,11 @@ export function visibleRange(
   scrollLeft: number,
   width: number,
   n: number,
+  pitch: number = BAR_PITCH,
 ): { readonly from: number; readonly to: number } {
   if (n <= 0) return { from: 0, to: -1 };
-  const from = Math.min(n - 1, Math.max(0, Math.floor(scrollLeft / BAR_PITCH)));
-  const to = Math.min(n - 1, Math.max(from, Math.ceil((scrollLeft + width) / BAR_PITCH) - 1));
+  const from = Math.min(n - 1, Math.max(0, Math.floor(scrollLeft / pitch)));
+  const to = Math.min(n - 1, Math.max(from, Math.ceil((scrollLeft + width) / pitch) - 1));
   return { from, to };
 }
 
@@ -826,9 +857,37 @@ export function markGlyphDir(kind: 'entry' | 'exit', side: 'L' | 'S' | null): 'u
 export const MARK_TRI_W = 12;
 export const MARK_TRI_H = 10;
 
-/** 読み出し（マウスで指した足。「05:45 O 99.92 H 99.95 L 99.78 C 99.8」） */
-export function barsReadout(bar: Bar, label: string): string {
-  return `${label} O ${formatPlain(bar.open)} H ${formatPlain(bar.high)} L ${formatPlain(bar.low)} C ${formatPlain(bar.close)}`;
+/** 読み出しの 1 つ（lc = 押すと LC に入る値。太く見せる） */
+export interface ReadoutPart {
+  readonly text: string;
+  readonly lc: boolean;
+}
+/** これより狭い図の読み出しは、LC に使う高値と安値だけにする（px） */
+export const READOUT_FULL_W = 480;
+
+/**
+ * 図の中の左上の読み出し（指した足・見るだけで選んだ足）: 広い図は「05:45 O 99.92 H 99.95 L 99.78 C 99.8」、狭い図は
+ * 「05:45 高 99.95 安 99.78」（4 つの値は枠に収まらない）。which = 押すと LC に入る側（太く見せる）
+ */
+export function barsReadout(
+  bar: Bar,
+  label: string,
+  which: 'low' | 'high' = 'low',
+  width: number = READOUT_FULL_W,
+): readonly ReadoutPart[] {
+  if (width < READOUT_FULL_W) {
+    return [
+      { text: label, lc: false },
+      { text: `高 ${formatPlain(bar.high)}`, lc: which === 'high' },
+      { text: `安 ${formatPlain(bar.low)}`, lc: which === 'low' },
+    ];
+  }
+  return [
+    { text: `${label} O ${formatPlain(bar.open)}`, lc: false },
+    { text: `H ${formatPlain(bar.high)}`, lc: which === 'high' },
+    { text: `L ${formatPlain(bar.low)}`, lc: which === 'low' },
+    { text: `C ${formatPlain(bar.close)}`, lc: false },
+  ];
 }
 
 const decimalsOf = (step: number) => Math.max(0, -Math.floor(Math.log10(step) + 1e-9) + 1);
@@ -855,22 +914,34 @@ export function priceTicks(min: number, max: number): readonly number[] {
   return [];
 }
 
-/** 時刻の目盛りの間隔（本。約 80px ごと） */
+/** 時刻の目盛りの間隔（本。80px 以上になる最も細かい 1・2・5・10… 本ごと） */
 export const TIME_TICK_EVERY = 10;
+const TICK_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+export const tickEveryOf = (pitch: number) =>
+  TICK_STEPS.find((k) => k * pitch >= TIME_TICK_EVERY * BAR_PITCH) ?? 500;
 
-/** 時刻の目盛りを置く足（位置が 10 の倍数の足。払っても目盛りが揺れない） */
-export function timeTicks(range: {
-  readonly from: number;
-  readonly to: number;
-}): readonly number[] {
+/** 時刻の目盛りを置く足（位置が間隔の倍数の足。払っても目盛りが揺れない） */
+export function timeTicks(
+  range: { readonly from: number; readonly to: number },
+  pitch: number = BAR_PITCH,
+): readonly number[] {
+  const every = tickEveryOf(pitch);
   const out: number[] = [];
-  const start = Math.ceil(range.from / TIME_TICK_EVERY) * TIME_TICK_EVERY;
-  for (let i = start; i <= range.to; i += TIME_TICK_EVERY) out.push(i);
+  const start = Math.ceil(range.from / every) * every;
+  for (let i = start; i <= range.to; i += every) out.push(i);
   return out;
 }
 
-/** 時刻の目盛りの文字の半分の幅（px。「12/31 23:00」より狭い「07:00」の幅の半分 + 余白。端で切れる目盛りを描かない） */
+/** 時刻の目盛りの文字の半分の幅の下限（px。「07:00」の幅の半分 + 余白。端で切れる目盛りを描かない） */
 export const TIME_LABEL_HALF = 18;
+/** 文字から見た半分の幅（「11/14 23:00」は「07:00」の 2 倍ある） */
+export const timeLabelHalf = (text: string) => Math.max(TIME_LABEL_HALF, text.length * 3.3 + 1);
+
+/** 時刻の目盛りの文字: 目盛りどうしが 1 日以上離れていれば日付だけ（4 時間足など。時刻を添えても読む助けにならない） */
+export function tickLabel(time: number, timeframe: Timeframe, pitch: number, ref?: number): string {
+  const apart = tickEveryOf(pitch) * BAR_MS[timeframe];
+  return barTimeLabel(time, apart >= DAY_MS ? '1d' : timeframe, ref);
+}
 
 /**
  * 描く時刻の目盛り: timeTicks のうち、文字が見える幅（左端 0 〜 価格の目盛りの帯の手前 width）に収まるものだけ
@@ -880,14 +951,69 @@ export function shownTimeTicks(
   range: { readonly from: number; readonly to: number },
   scrollLeft: number,
   width: number,
-  /** 印の札を置く足（札と重なる目盛りは描かない） */
-  avoid: readonly number[] = [],
+  /** 印の札（入れ物の中身の x の範囲）。重なる目盛りは描かない */
+  avoid: readonly { readonly lo: number; readonly hi: number }[] = [],
+  pitch: number = BAR_PITCH,
+  /** 足の位置 → 文字の半分の幅 */
+  halfOf: (i: number) => number = () => TIME_LABEL_HALF,
 ): readonly number[] {
-  return timeTicks(range).filter((i) => {
-    const x = i * BAR_PITCH + BAR_PITCH / 2 - scrollLeft;
-    if (avoid.some((a) => Math.abs(a - i) * BAR_PITCH < TIME_LABEL_HALF * 2 + 4)) return false;
-    return x - TIME_LABEL_HALF >= 0 && x + TIME_LABEL_HALF <= width;
+  return timeTicks(range, pitch).filter((i) => {
+    const at = (i + 0.5) * pitch;
+    const half = halfOf(i);
+    if (avoid.some((a) => at + half + 2 > a.lo && at - half - 2 < a.hi)) return false;
+    return at - scrollLeft - half >= 0 && at - scrollLeft + half <= width;
   });
+}
+
+/** 時刻の帯に置く日付（取引の外へ動かしても、いつの足かが読める） */
+export interface DateMark {
+  /** 文字の中心（入れ物の中身の x）と、その所の足 */
+  readonly x: number;
+  readonly index: number;
+  readonly text: string;
+}
+
+/**
+ * 日付の目盛りが 1 つも無いときに足す日付: 左の端 → 印の札・ボタン（avoid）のすぐ右の順に、入る所へ 1 つ。入らなければ null。
+ * textOf は足の位置 → 日付の文字
+ */
+export function dateMark(
+  scrollLeft: number,
+  width: number,
+  avoid: readonly { readonly lo: number; readonly hi: number }[],
+  n: number,
+  pitch: number,
+  textOf: (i: number) => string,
+): DateMark | null {
+  if (n <= 0) return null;
+  const starts = [scrollLeft, ...avoid.map((a) => a.hi).sort((a, b) => a - b)];
+  for (const at of starts) {
+    if (at < scrollLeft) continue;
+    const index = barAtX(at + 2, n, pitch);
+    const text = textOf(index);
+    const half = timeLabelHalf(text);
+    const x = at + half + 2;
+    if (x + half > scrollLeft + width) continue;
+    if (avoid.some((a) => x + half + 2 > a.lo && x - half - 2 < a.hi)) continue;
+    return { x, index, text };
+  }
+  return null;
+}
+
+/** 取引へ戻るボタンの場所（px。時刻の帯の端。印の札・目盛りを置かない幅） */
+export const TRADE_BACK_W = 60;
+
+/** 取引（最初のエントリー 〜 決済）が窓の外にあるなら、その側（見えていれば null） */
+export function tradeAway(
+  model: Pick<BarsChartModel, 'entryIndex' | 'exit'>,
+  scrollLeft: number,
+  width: number,
+  pitch: number,
+): 'left' | 'right' | null {
+  if (model.entryIndex === null) return null;
+  const to = Math.max(model.entryIndex, model.exit?.index ?? model.entryIndex);
+  if ((to + 0.5) * pitch < scrollLeft) return 'left';
+  return (model.entryIndex + 0.5) * pitch > scrollLeft + width ? 'right' : null;
 }
 
 /** 押せる高さ（図の下の端 = 時刻の目盛りの帯の上まで。帯を押しても足を選ばない） */
@@ -895,9 +1021,9 @@ export const PICK_BOTTOM = PLOT_TOP + PLOT_H;
 export const pickBottomOf = (plotH: number) => PLOT_TOP + plotH;
 
 /** 押した x（入れ物の中身の左端からの px）→ 足の位置 */
-export function barAtX(x: number, n: number): number {
+export function barAtX(x: number, n: number, pitch: number = BAR_PITCH): number {
   if (n <= 0) return 0;
-  return Math.min(n - 1, Math.max(0, Math.floor(x / BAR_PITCH)));
+  return Math.min(n - 1, Math.max(0, Math.floor(x / pitch)));
 }
 
 /** ← / → で選ぶ足を 1 本ずつ（端で止まる）。ほかのキーはそのまま */
@@ -908,9 +1034,14 @@ export function stepSelection(i: number, key: string, n: number): number {
 }
 
 /** 選んだ足が見えるスクロールの位置（見えていれば今のまま。width は足の見える幅） */
-export function scrollToShow(i: number, scrollLeft: number, width: number): number {
-  const left = i * BAR_PITCH;
-  const right = left + BAR_PITCH;
+export function scrollToShow(
+  i: number,
+  scrollLeft: number,
+  width: number,
+  pitch: number = BAR_PITCH,
+): number {
+  const left = i * pitch;
+  const right = left + pitch;
   if (left < scrollLeft) return left;
   if (right > scrollLeft + width) return Math.max(0, right - width);
   return scrollLeft;
@@ -956,11 +1087,32 @@ export function barsSubLine(
 
 // ── 描き分け ──
 
+/** 時間足の切り替えの状態（bars-controller.ts。#441・C131） */
+export interface FrameSwitcher {
+  readonly states: FrameStates;
+  /** 選んでいる時間足（取っている間はその時間足） */
+  readonly current: Timeframe;
+  /** 初めの 1 枚の時間足（5 つの外なら切り替えの先頭に足す） */
+  readonly base: Timeframe;
+  /** 取っている間: make = 相場データから作る / read = 保存したものを読む */
+  readonly busy: 'make' | 'read' | null;
+  /** 選べない・取れなかった時間足と理由（1 行で知らせる） */
+  readonly note: { readonly tf: Timeframe; readonly reason: FrameReason } | null;
+  /** 今見せている足を、この画面で作った（左から右へ現れる） */
+  readonly fresh?: boolean;
+}
+
 /** 足の controller の状態（bars-controller.ts と同じ形） */
 export type BarsLoad =
   | { readonly phase: 'idle' }
   | { readonly phase: 'loading'; readonly id: string }
-  | { readonly phase: 'ready'; readonly id: string; readonly data: BarsData }
+  | {
+      readonly phase: 'ready';
+      readonly id: string;
+      readonly data: BarsData;
+      /** 時間足の切り替え（#441。API が frames を返したときだけ） */
+      readonly switcher?: FrameSwitcher;
+    }
   | { readonly phase: 'failed'; readonly id: string };
 
 /** 描くもの: 読み込み中 / 1 行（範囲外・読めなかった）/ チャート */
@@ -990,6 +1142,7 @@ export function barsViewOf(
   }
   if (load.phase !== 'ready') return { kind: 'loading', sub: barsSubLine(summary.timeframe) };
   const { data } = load;
+  if (load.switcher?.busy) return { kind: 'loading', sub: barsSubLine(load.switcher.current) };
   const sub = barsSubLine(data.timeframe, data);
   if (barsAvailability(data.bars, data.timeframe, facts) === 'outOfRange') {
     return { kind: 'message', text: BARS_OUT_OF_RANGE, sub };

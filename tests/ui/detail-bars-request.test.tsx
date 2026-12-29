@@ -7,12 +7,13 @@ import type { StoredTrade } from '../../core/record';
 import { barsIds } from '../../ui/src/components/BarsChart';
 import { BarsRequestView, type BarsRequestViewProps } from '../../ui/src/components/BarsRequest';
 import {
-  BARS_REQUEST_SEP,
   BARS_REQUEST_TEXT,
   barsRequestIds,
   barsRequestState,
+  cannotText,
   failureFixHrefs,
   failureFixOf,
+  shotHref,
 } from '../../ui/src/lib/bars-request';
 import {
   type BarsRequestController,
@@ -87,6 +88,7 @@ function requestProps(
     state,
     busy: ctl.busy,
     error: mine ? ctl.error : null,
+    shot: shotHref(s.trade, editBlock(s.trade) === null),
     // 画面の hook の層と同じ: 付けられなかったの直す場所（#417 のデザインレビュー 2）
     fix: failureFixOf(state, {
       hrefs: failureFixHrefs(s.trade, editBlock(s.trade) === null),
@@ -118,15 +120,15 @@ const reqCalls = (fake: { calls: readonly { path: string; method: string }[] }) 
   fake.calls.filter((x) => x.path.endsWith('/bars-request')).map((x) => x.method);
 const action = (tree: Node[]) => byId(tree, IDS.action) as El | undefined;
 const line = (tree: Node[]) => text(byId(tree, IDS.line) as El);
-/** 依頼中の状態の行（頭の札 + 文。#417 R2） */
-const REQUESTED_LINE = `${BARS_REQUEST_TEXT.requestedBadge}${BARS_REQUEST_SEP}${BARS_REQUEST_TEXT.requested}`;
+/** 出どころの設定の無い API で押した後（アプリでは作れない。#441） */
+const CANNOT_LINE = `${BARS_REQUEST_TEXT.cannot}${cannotText('noSource', 'other')}`;
 const press = (tree: Node[]) => ((action(tree) as El).props.onClick as () => void)();
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 const PLAIN = answeredPlain('d1', { summary: null });
 
-describe('E1・E2 出せる → 依頼中 → 取り消す', () => {
-  it('E1: ［チャートを作る］ を押すと PUT 1 本・「チャートを依頼中」と ［取り消す］。開き直しても依頼中', async () => {
+describe('E1・E2 作れる → アプリでは作れない', () => {
+  it('E1: ［チャートを作る］ を押すと PUT 1 本・言い切る文と理由。待たせる文も取り消しも無い。開き直しても同じ', async () => {
     const { c, rc, fake, make } = await open(PLAIN);
     let tree = view(c, rc);
     expect(byId(tree, IDS.section)).toBeDefined();
@@ -138,24 +140,20 @@ describe('E1・E2 出せる → 依頼中 → 取り消す', () => {
     await settle();
     expect(reqCalls(fake)).toEqual(['PUT']);
     tree = view(c, rc);
-    expect(line(tree)).toBe(REQUESTED_LINE);
-    expect(text(action(tree) as El)).toBe(BARS_REQUEST_TEXT.cancel);
-    expect(action(tree)?.props['aria-label']).toBe('チャートの作成を取り消す');
+    expect(line(tree)).toBe(CANNOT_LINE);
+    expect(action(tree)).toBeUndefined();
     // 作り直して読み直しても同じ（偽の API の GET は書いた印を返す）
     const c2 = make();
     await c2.load();
     const tree2 = view(c2, rc);
-    expect(line(tree2)).toBe(REQUESTED_LINE);
+    expect(line(tree2)).toBe(CANNOT_LINE);
   });
 
-  it('E2: ［取り消す］ → DELETE 1 本・［チャートを作る］ に戻る', async () => {
-    const { c, rc, fake } = await open({ ...PLAIN, barsRequest: { requestedAt: at(10, 0) } });
-    press(view(c, rc));
-    await settle();
-    expect(reqCalls(fake)).toEqual(['DELETE']);
-    const tree = view(c, rc);
-    expect(text(action(tree) as El)).toBe('チャートを作る');
-    expect(line(tree)).toBe('');
+  it('E2: アプリでは作れない取引から ［スクショを入れる］ で編集のチャートへ', async () => {
+    const { c, rc } = await open({ ...PLAIN, barsRequest: { requestedAt: at(10, 0) } });
+    const shot = byId(view(c, rc), IDS.shot) as El;
+    expect(text(shot)).toBe('スクショを入れる');
+    expect(shot.props.href).toBe('/trades/d1/edit?part=charts');
   });
 
   it('applyBarsRequest は最上位の印と updatedAt だけを替える（判定・記録は同じ）', async () => {
@@ -188,7 +186,7 @@ describe('E5・E7 ほかの状態', () => {
     expect(barsIds('detail').section).toBe('detail-bars');
   });
 
-  it('E7: 作れなかった（priceMismatch）→ 理由の文と ［もう一度作る］。押すと PUT 1 本 → 作成待ち', async () => {
+  it('E7: 作れなかった（priceMismatch）→ 理由の文と ［もう一度作る］。押すと PUT 1 本', async () => {
     const t = {
       ...PLAIN,
       barsRequest: {
@@ -205,7 +203,7 @@ describe('E5・E7 ほかの状態', () => {
     await settle();
     expect(reqCalls(fake)).toEqual(['PUT']);
     tree = view(c, rc);
-    expect(line(tree)).toBe(REQUESTED_LINE);
+    expect(line(tree)).toBe(CANNOT_LINE);
   });
 
   it('日付だけの取引: 文だけ・段の中にボタン 0 個', async () => {
@@ -254,12 +252,12 @@ describe('依頼の段の形（#417 AC-2・詳細）', () => {
   it.each([
     ['2-1 出せる', { kind: 'ready' }, undefined, 'チャートを作る', undefined, ''],
     [
-      '2-2 依頼中',
-      { kind: 'requested' },
+      '2-2 アプリでは作れない',
+      { kind: 'cannot', reason: 'noSymbol', product: 'future' },
       undefined,
-      '取り消す',
-      'チャートの作成を取り消す',
-      '作成待ち、チャートができたら、ここに表示します',
+      null,
+      undefined,
+      'この取引のチャートは、アプリでは作れません限月つきの先物に対応する相場データがありません',
     ],
     [
       '2-3 付けられなかった',
@@ -328,35 +326,27 @@ describe('デザインレビューの直し', () => {
     expect(all([a], hasClass('draftdot'))).toHaveLength(1);
   });
 
-  it('依頼中: 破線の札「依頼中」は題の横（#431。読み上げは状態の行の頭）・取り消しは 1 段軽い重さ', async () => {
+  it('アプリでは作れない: 札・動く印・［取り消す］ が無く、文は role="status"・誤りの形ではない（#441）', async () => {
     const { c, rc } = await open({ ...PLAIN, barsRequest: { requestedAt: at(10, 0) } });
     const tree = view(c, rc);
     const sec = byId(tree, IDS.section) as El;
-    const badges = all([sec], hasClass('badge--pending'));
-    expect(badges).toHaveLength(1);
-    expect(text(badges[0] as El)).toBe('作成待ち');
-    const lineEl = byId(tree, IDS.line) as El;
-    expect(all([lineEl], hasClass('badge--pending'))).toEqual([]);
-    expect(text(lineEl)).toContain('作成待ち、');
-    expect(lineEl.props.role).toBe('status');
-    const head = all([sec], hasClass('bars__reqhead'))[0] as El;
-    expect(all([head], hasClass('badge--pending')).map((e) => e.props['aria-hidden'])).toEqual([
-      'true',
-    ]);
-    expect(String(action(tree)?.props.class)).toContain('bars__reqact--quiet');
+    for (const cls of ['badge--pending', 'wait__spin', 'wait__dot', 'field__error'])
+      expect(all([sec], hasClass(cls)), cls).toEqual([]);
+    expect((byId(tree, IDS.line) as El).props.role).toBe('status');
+    expect(text(sec)).not.toMatch(/待ち|できたら|取り消す/);
   });
 
-  it('付けられなかった（noBars）: 理由は誤りの 1 行の形・次にすることなし（1 行）', async () => {
+  it('付けられなかった（writeRejected）: 理由は誤りの 1 行の形・次にすることなし（1 行）', async () => {
     const t = {
       ...PLAIN,
-      barsRequest: { requestedAt: 1, failure: { reason: 'noBars' as const, at: 2 } },
+      barsRequest: { requestedAt: 1, failure: { reason: 'writeRejected' as const, at: 2 } },
     };
     const { c, rc } = await open(t);
     const lineEl = byId(view(c, rc), IDS.line) as El;
     const reason = all([lineEl], hasClass('bars__reqreason'));
     expect(reason).toHaveLength(1);
     expect(String((reason[0] as El).props.class)).toContain('field__error');
-    expect(text(reason[0] as El)).toBe('保有した期間の足が見つかりませんでした');
+    expect(text(reason[0] as El)).toBe('チャートを保存できませんでした');
     expect(all([lineEl], hasClass('bars__reqnext'))).toEqual([]);
   });
 

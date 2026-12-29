@@ -30,23 +30,6 @@
   opacity: 0.3;
 }
 
-/* 順番待ち: 塗らない破線の輪郭（まだ描いていない場所） */
-.wait__candles--outline .wait__candle {
-  fill: none;
-  stroke: var(--ink-3);
-  stroke-width: 1;
-  stroke-dasharray: 2 2;
-  opacity: 0.55;
-}
-
-.wait__candles--outline .wait__wick {
-  display: none;
-}
-
-.wait__candles--outline rect {
-  vector-effect: non-scaling-stroke;
-}
-
 /* 波: 12 本で 1 周（1.8 秒）。負の遅れで始まるので、押した瞬間から波の形になっている */
 .wait__candles--moving .wait__candle {
   --wait-delay: 0ms;
@@ -166,27 +149,10 @@
   }
 }
 
-/* 順番待ち: 今まさに処理しているわけではないので、ゆっくりした明滅の点 1 つだけ（波・回る印を出さない） */
-.wait__queue {
-  flex: none;
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--ink-3);
-  animation: wait-queue 3200ms ease-in-out infinite;
-}
-
-@keyframes wait-queue {
-  50% {
-    opacity: 0.3;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .wait__candles--moving .wait__candle,
   .wait__dot,
-  .wait__spin,
-  .wait__queue {
+  .wait__spin {
     animation: none;
   }
 }

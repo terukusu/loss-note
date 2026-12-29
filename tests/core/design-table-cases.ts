@@ -151,7 +151,7 @@ export const DESIGN_TABLE_CASES: Readonly<Record<string, readonly Scene[]>> = {
   ],
   '18b': [
     {
-      // 99.40（LC を 0.10 越えた = 幅 0.50 の 20%。0.1R までの滑りの外。C71）
+      // 99.40（LC を 0.10 越えた = 幅 0.50 の 20%・価格の 0.1005%。許す滑りの外。C71・C132）
       input: closedAtR(-1.2, { gapSlipAnswer: true }, { reason: 'lc' }),
       grade: 'A',
       reasons: ['asPlannedLc'],
@@ -217,16 +217,16 @@ export const DESIGN_TABLE_CASES: Readonly<Record<string, readonly Scene[]>> = {
   ],
   '27': [
     {
-      // 99.425（LC を 0.075 越えた = 幅 0.50 の 15%。0.1R までの滑りの外。C71）
-      label: '成行で −1.15R・窓・滑り = はい',
-      input: closedAtR(-1.15, { gapSlipAnswer: true }, { orderType: 'market', reason: 'lc' }),
+      // 99.375（LC を 0.125 越えた = 幅 0.50 の 25%・価格の 0.13%。許す滑りの外。C71・C132）
+      label: '成行で −1.25R・窓・滑り = はい',
+      input: closedAtR(-1.25, { gapSlipAnswer: true }, { orderType: 'market', reason: 'lc' }),
       grade: 'A',
       reasons: [],
       absent: ['heldPastLc'],
     },
     {
-      label: '注文の種類が不明で −1.15R・窓・滑り = いいえ',
-      input: closedAtR(-1.15, { gapSlipAnswer: false }, { reason: 'lc' }),
+      label: '注文の種類が不明で −1.25R・窓・滑り = いいえ',
+      input: closedAtR(-1.25, { gapSlipAnswer: false }, { reason: 'lc' }),
       grade: 'B',
       reasons: ['heldPastLc'],
     },
@@ -333,6 +333,36 @@ export const DESIGN_TABLE_CASES: Readonly<Record<string, readonly Scene[]>> = {
       grade: 'B',
       reasons: ['lcWidened'],
       absent: ['heldPastLc'],
+    },
+  ],
+  '40': [
+    {
+      // LC 99.80（幅 0.20）を 0.06 越えた 99.74 = 幅の 30%・LC の価格の 0.06%。1R 2,000 円、損失 0.26%（C132）
+      input: closedAt(trade({ lc: 99.8 }), 99.74, { orderType: 'market', reason: 'lc' }),
+      grade: 'A',
+      reasons: ['asPlannedLc', 'gapSlip'],
+      absent: ['heldPastLc'],
+    },
+  ],
+  '41': [
+    {
+      // LC 99.99（幅 0.01）を 0.04 越えた 99.95 = 幅の 400%・価格の 0.04%。数量 10,000 → 損失 500 円 = 0.05%
+      label: '損失が資金の 0.05%',
+      input: closedAt(trade({ lc: 99.99 }), 99.95, { orderType: 'market', reason: 'lc' }),
+      grade: 'A',
+      reasons: ['asPlannedLc', 'gapSlip'],
+      absent: ['heldPastLc'],
+    },
+    {
+      // 数量 410,000 → 1R 4,100 円（0.41%）、損失 20,500 円 = 2.05%（2% を超えたので価格の 0.1% は使わない）
+      label: '損失が資金の 2.05%',
+      input: closedAt(trade({ lc: 99.99, entries: [{ price: 100, quantity: 410_000 }] }), 99.95, {
+        orderType: 'market',
+        reason: 'lc',
+      }),
+      grade: 'B',
+      reasons: ['heldPastLc'],
+      absent: ['overRisk'],
     },
   ],
 };

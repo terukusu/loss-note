@@ -1333,7 +1333,7 @@ export async function flows(kit) {
               /^.*できました/,
               '',
             ),
-            '18 件はいま作れるデータがありません1 件は取引を開くと作り直せます',
+            '18 件はアプリでは作れません1 件は取引を開くと作り直せます',
             `${tag} 内訳`,
           );
           await look(p, `${tag} チャートの結果`, w, seen);
@@ -1377,7 +1377,7 @@ export async function flows(kit) {
             await shot(p, 'trades-charts-making', w, h, theme);
             release();
             await p
-              .locator('.chartline', { hasText: '作成待ち 18 件' })
+              .locator('.chartline', { hasText: 'アプリで作れない 18 件' })
               .waitFor({ timeout: 20000 });
             expectEq((await marks()) > before, true, `${tag} できた行から印が付く`);
             await look(p, `${tag} 終わった後の一覧`, w, seen);

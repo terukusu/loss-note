@@ -259,9 +259,10 @@ class Store(Protocol):
     def put_emotion_settings(self, uid: str, doc: Doc) -> None: ...
 
     # 当時のチャートの指標の設定（#446・ADR-0039）。users/{uid}/settings/chart を丸ごと置き換える。保存済みの設定が base
-    # （画面が読んだ値。未保存は None）と違えば書かずに、今の文書を返す（ほかの端末の変更を消さない）。書いたら None
+    # （画面が読んだ値。未保存は None）と違えば書かない（ほかの端末の変更を消さない）。
+    # 戻りは（書いたか, 保存済みの文書。無ければ None）
     def get_chart_settings(self, uid: str) -> Doc | None: ...
-    def put_chart_settings(self, uid: str, doc: Doc, base: object) -> Doc | None: ...
+    def put_chart_settings(self, uid: str, doc: Doc, base: object) -> tuple[bool, Doc | None]: ...
 
     # 明細の特徴の覚え（#66・ADR-0017）。users/{uid}/statement_profiles/{鍵} = {accountId, updatedAt}。
     # 読むだけ（明細の読み取り）と、口座の存在の確かめと上書きを 1 つのトランザクションで（覚える入口）。
@@ -1108,9 +1109,9 @@ class FirestoreStore:
             snap = ref.get(transaction=tx)
             now = snap.to_dict() if snap.exists else None
             if chart_settings.settings_of(now) not in (base, doc["settings"]):
-                return now
+                return False, now
             tx.set(ref, doc)
-            return None
+            return True, doc
 
         return self._transaction(body)
 

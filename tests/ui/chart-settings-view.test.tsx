@@ -76,6 +76,29 @@ const tree = (s = state()) =>
 const sheet = (picking: (typeof COLOR_KEYS)[number]) =>
   expand(ChartColorSheet({ settings: D, picking, onPick: log('pick'), onColor: log('color') }));
 
+describe('全画面から開く「指標の設定」の置き場', () => {
+  it('取引の form の外 = 殻だけに置く（期間の欄の Enter で取引を保存しない）', () => {
+    const src = import.meta.glob('../../ui/src/**/*.tsx', {
+      eager: true,
+      query: '?raw',
+      import: 'default',
+    }) as Record<string, string>;
+    const users = (word: RegExp) =>
+      Object.entries(src)
+        .filter(([, s]) => word.test(s))
+        .map(([path]) => path.replace(/^.*\/src\//, ''));
+    expect(users(/<ChartTuneHost\b/)).toEqual(['App.tsx']);
+    expect(users(/<ChartTuneSheet\b/)).toEqual(['components/ChartSettings.tsx']);
+    expect(users(/<ChartSettingsPanel\b/)).toEqual(['pages/Settings.tsx']);
+    expect(src['../../ui/src/App.tsx']).not.toMatch(/<form\b/);
+    // 中のボタンも送信しない
+    const raw = src['../../ui/src/components/ChartSettings.tsx'] ?? '';
+    expect(raw.match(/<button\b/g)?.length).toBe(
+      raw.match(/<button\s+(key=\S+\s+)?type="button"/g)?.length,
+    );
+  });
+});
+
 describe('設定の画面「チャート」', () => {
   it('すべての期間の欄と色のボタンがある。色のボタンは何の色かを読み上げる', () => {
     const t = tree();

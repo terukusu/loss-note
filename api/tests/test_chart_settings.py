@@ -74,6 +74,15 @@ def test_other_device_change_is_kept(api):
     assert api.put(PATH, A, {"settings": mine, "base": other}).get_json() == {"settings": mine}
 
 
+def test_base_without_saved_document_is_a_conflict(api):
+    """保存した文書が無いのに base がある（文書だけが消えた）: 書けたことにせず 409 と null"""
+    mine = F["valid"][0]
+    res = api.put(PATH, A, {"settings": mine, "base": F["valid"][1]})
+    assert (res.status_code, res.get_json()) == (409, {"error": "conflict", "settings": None})
+    assert api.get(PATH, A).get_json() == {"settings": None}
+    assert api.put(PATH, A, {"settings": mine, "base": None}).status_code == 200
+
+
 def test_needs_login(api):
     assert api.get(PATH).status_code == 401
     assert api.put(PATH, None, {"settings": F["valid"][0]}).status_code == 401

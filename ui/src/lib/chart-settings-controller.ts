@@ -7,7 +7,7 @@
 //   保存済みと違って断られたら（409）、こちらで変えた項目だけを今の設定に載せて送り直す
 // - 画面を離れる・閉じる・ログアウトの前（flush）は、待っている保存をすぐ送る（keepalive）
 // - 期間の文字に誤りがある間は、見せる設定も保存もその前のまま（誤りは欄ごと）
-// - 保存できなければ最後に保存できた値へ戻して知らせる
+// - 保存できなければ読み直して、実は保存できていれば（応答だけが届かなかった）そのまま、違えば保存済みの値へ戻して知らせる
 import {
   type ChartSettings,
   type ColorKey,
@@ -111,12 +111,26 @@ export function createChartSettingsController(deps: {
   let loading: Promise<void> | null = null;
   let timer: unknown = null;
   let sending: Promise<void> | null = null;
+  /** 変更・保存のたびに進む（読み直しの間に進んでいたら、その応答は古いので捨てる） */
+  let rev = 0;
+  /** 最後に送った設定 */
+  let lastSent: ChartSettings | null = null;
   /** ログアウトのたびに進む（前の利用者の応答を捨てる） */
   let epoch = 0;
 
   const set = (patch: Partial<ChartSettingsState>) => {
     state = { ...state, ...patch };
     for (const fn of listeners) fn(state);
+  };
+  /** 期間の文字 → 誤りと、誤りが無いときの期間 */
+  const check = (texts: Texts) => {
+    const values = Object.fromEntries(PERIOD_KEYS.map((k) => [k, readPeriod(texts[k])])) as Record<
+      PeriodKey,
+      number | null
+    >;
+    const errors = periodErrors(values);
+    const ok = Object.keys(errors).length === 0;
+    return { errors, periods: ok ? (values as Record<PeriodKey, number>) : null };
   };
   /** 応答 { settings } → 保存済みの値（そのまま）と、描く設定（未保存・知らない形は既定） */
   const read = async (res: Response, ok = 200) => {
@@ -127,12 +141,13 @@ export function createChartSettingsController(deps: {
       settings: parseChartSettings(body.settings) ?? DEFAULT_CHART_SETTINGS,
     };
   };
-  /** 設定だけを替える（打っている途中の期間の文字は残す） */
+  /** 設定だけを替える（打っている途中の期間の文字は残し、誤りは新しい組み合わせで見直す） */
   const adopt = (settings: ChartSettings): Partial<ChartSettingsState> => {
     const before = textsOf(state.settings);
     const texts = { ...textsOf(settings) };
     for (const k of PERIOD_KEYS) if (state.texts[k] !== before[k]) texts[k] = state.texts[k];
-    return { settings, texts };
+    const { errors, periods } = check(texts);
+    return { settings: periods ? { ...settings, periods } : settings, texts, errors };
   };
 
   const run = async () => {
@@ -166,6 +181,7 @@ export function createChartSettingsController(deps: {
     for (let left = MAX_REBASE; at === epoch; left--) {
       const sent = state.settings;
       if (sameChartSettings(sent, saved)) return;
+      lastSent = sent;
       const res = await deps.request(CHART_SETTINGS_PATH, {
         method: 'PUT',
         headers: JSON_HEADERS,
@@ -183,6 +199,7 @@ export function createChartSettingsController(deps: {
         continue;
       }
       saved = sent;
+      rev += 1;
       // 送っている間に変えた分は、待ちのタイマーが送る（無ければここで続ける）
       if (timer !== null) return;
       left = MAX_REBASE + 1;
@@ -192,10 +209,27 @@ export function createChartSettingsController(deps: {
     if (sending) return sending;
     const at = epoch;
     const mine = send(at)
-      .catch((e: unknown) => {
+      .catch(async (e: unknown) => {
         if (at !== epoch) return;
-        stop();
         const kind = kindOf(e);
+        if (kind !== 'auth') {
+          // 書けて応答だけが届かなかったかもしれない: 1 回読み直してから決める
+          const now = await deps
+            .request(CHART_SETTINGS_PATH)
+            .then((res) => read(res))
+            .catch(() => null);
+          if (at !== epoch) return;
+          if (now) {
+            base = now.raw;
+            saved = now.settings;
+            rev += 1;
+            if (lastSent && sameChartSettings(saved, lastSent)) {
+              if (timer === null && !sameChartSettings(state.settings, saved)) save();
+              return;
+            }
+          }
+        }
+        stop();
         set({
           settings: saved,
           texts: textsOf(saved),
@@ -224,6 +258,7 @@ export function createChartSettingsController(deps: {
     }, CHART_SETTINGS_SAVE_MS);
   };
   const change = (settings: ChartSettings, patch: Partial<ChartSettingsState> = {}) => {
+    rev += 1;
     set({ settings, error: null, ...patch });
     save();
   };
@@ -257,15 +292,9 @@ export function createChartSettingsController(deps: {
     period(key, text) {
       if (state.phase !== 'ready') return;
       const texts = { ...state.texts, [key]: text };
-      const values = Object.fromEntries(
-        PERIOD_KEYS.map((k) => [k, readPeriod(texts[k])]),
-      ) as Record<PeriodKey, number | null>;
-      const errors = periodErrors(values);
-      if (Object.keys(errors).length > 0) set({ texts, errors });
-      else {
-        const periods = values as Record<PeriodKey, number>;
-        change({ ...state.settings, periods }, { texts, errors });
-      }
+      const { errors, periods } = check(texts);
+      if (periods) change({ ...state.settings, periods }, { texts, errors });
+      else set({ texts, errors });
     },
     restoreDefaults() {
       if (state.phase !== 'ready') return;
@@ -277,13 +306,16 @@ export function createChartSettingsController(deps: {
         state.phase === 'ready' && !timer && !sending && sameChartSettings(state.settings, saved);
       if (!still()) return;
       const at = epoch;
+      const from = rev;
       try {
         const got = await read(await deps.request(CHART_SETTINGS_PATH));
-        if (at !== epoch || !still()) return;
+        if (at !== epoch || from !== rev || !still()) return;
         base = got.raw;
         if (sameChartSettings(got.settings, saved)) return;
         saved = got.settings;
-        set(adopt(got.settings));
+        set({ ...adopt(got.settings), error: null });
+        // 相手の値で、打ってあった期間が正しい組み合わせになった: それも保存する
+        if (!sameChartSettings(state.settings, saved)) save();
       } catch {
         // 読み直せなければ今のまま（保存のときに base で確かめる）
       }

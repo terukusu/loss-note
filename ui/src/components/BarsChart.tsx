@@ -126,7 +126,7 @@ import {
   zoomAnchor,
   zoomAt,
 } from '../lib/bars-zoom';
-import { useChartSettings } from '../lib/chart-settings-context';
+import { ChartTuneContext, useChartSettings } from '../lib/chart-settings-context';
 import { CHART_NOT_SAVED, CHART_TUNE_TITLE } from '../lib/chart-settings-view';
 import { ChartFullContext } from '../lib/form-context';
 import { formatPlain } from '../lib/format';
@@ -135,7 +135,6 @@ import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
 import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { IconButton } from './Button';
-import { ChartTuneSheet } from './ChartSettings';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { Sheet } from './Sheet';
@@ -1128,8 +1127,8 @@ export function BarsChart(p: BarsChartProps) {
   const [hover, setHover] = useState<number | null>(null);
   const [pinching, setPinching] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
-  /** 全画面から指標の設定のシートを開いている */
-  const [tuning, setTuning] = useState(false);
+  /** 指標の設定のシート（殻に 1 つ。全画面を閉じる・画面を離れたら一緒に閉じる） */
+  const tune = useContext(ChartTuneContext);
   const scrollRef = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
   const pinchRef = useRef(false);
@@ -1141,6 +1140,9 @@ export function BarsChart(p: BarsChartProps) {
   const keep = useRef<{ id?: string; view: KeptView; viewW: number } | null>(null);
   const ids = barsIds(p.prefix ?? 'answer');
   const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (full) return () => tune?.close();
+  }, [full, tune]);
   /** 全画面との行き来のときに見せていた図（できた動きをもう一度見せない） */
   const settled = useRef<BarsData | null>(null);
 
@@ -1291,7 +1293,6 @@ export function BarsChart(p: BarsChartProps) {
   const w = width > 0 ? width : DEFAULT_WIDTH;
   const first = startAt(viewWidthOf(w));
   const toggle = (on: boolean) => {
-    setTuning(false);
     settled.current = data;
     setHover(null);
     setFull(on);
@@ -1368,20 +1369,17 @@ export function BarsChart(p: BarsChartProps) {
         {full ? (
           <BarsFullView
             {...view}
-            {...(settings
+            {...(settings && tune
               ? {
                   onTune: () => {
                     document.getElementById(ids.tune)?.focus();
-                    setTuning(true);
+                    tune.open(ids.tuneSheet);
                   },
                 }
               : {})}
           />
         ) : null}
       </Sheet>
-      {full && tuning ? (
-        <ChartTuneSheet id={ids.tuneSheet} onDismiss={() => setTuning(false)} />
-      ) : null}
     </>
   );
 }

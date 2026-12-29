@@ -636,9 +636,9 @@ class MemoryStore:
             col = self._col(uid, "settings")
             now = col.get(CHART_SETTINGS_DOC)
             if chart_settings.settings_of(now) not in (base, doc["settings"]):
-                return copy.deepcopy(now)
+                return False, copy.deepcopy(now)
             col[CHART_SETTINGS_DOC] = copy.deepcopy(doc)
-            return None
+            return True, copy.deepcopy(doc)
 
     # ── 会話の同意（#302）──
     def get_chat_settings(self, uid):

@@ -5,6 +5,7 @@ import { errorCode, loginErrorMessage, SIGN_OUT_FAILED } from './auth/errors';
 import { onAuthKind } from './auth/forbidden';
 import { type AuthState, gate } from './auth/gate';
 import { type AuthSession, api, forbiddenFlag } from './auth/session';
+import { ChartTuneHost } from './components/ChartSettings';
 import { ChatButton, ChatHost } from './components/Chat';
 import { InfoHost } from './components/InfoSheet';
 import { ShortcutsHost, ShortcutsRow } from './components/Shortcuts';
@@ -732,7 +733,8 @@ export function App(props: AppProps) {
                                 <ChartQueueContext.Provider value={chartQueue}>
                                   <ChartSettingsContext.Provider value={chartSettings}>
                                     <ChartFullContext.Provider value={chartFull}>
-                                      {body}
+                                      {/* 全画面のチャートから開く「指標の設定」（取引の form の外に置く。#446） */}
+                                      <ChartTuneHost pathKey={hrefOf(route)}>{body}</ChartTuneHost>
                                     </ChartFullContext.Provider>
                                   </ChartSettingsContext.Provider>
                                 </ChartQueueContext.Provider>

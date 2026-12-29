@@ -244,6 +244,72 @@ describe('chart-settings-controller', () => {
       macd: false,
     });
   });
+  it('読み直しの間に変えて保存したら、遅れて届いた古い応答は捨てる', async () => {
+    const { c, fake, save } = make();
+    await c.load();
+    let free = () => {};
+    const held = new Promise<void>((ok) => {
+      free = ok;
+    });
+    // 読み出しは今の値を取った後、応答だけが遅れる
+    const slow = createChartSettingsController({
+      request: async (path, init) => {
+        const res = await createRequest(fake.api)(path, init);
+        if ((init?.method ?? 'GET') === 'GET' && started) await held;
+        return res;
+      },
+    });
+    let started = false;
+    await slow.load();
+    started = true;
+    const again = slow.refresh();
+    slow.period('rsi', '20');
+    await slow.flush();
+    free();
+    await again;
+    expect(slow.getState().settings.periods.rsi).toBe(20);
+    await save();
+  });
+  it('応答だけが届かなかった保存は、読み直して保存済みと分かれば戻さない', async () => {
+    const fake = createFakeApi({});
+    const real = createRequest(fake.api);
+    let drop = true;
+    const c = createChartSettingsController({
+      request: async (path, init) => {
+        const res = await real(path, init);
+        if (init?.method === 'PUT' && drop) {
+          drop = false;
+          throw new TypeError('fetch');
+        }
+        return res;
+      },
+    });
+    await c.load();
+    c.period('rsi', '20');
+    await c.flush();
+    expect(c.getState()).toMatchObject({ error: null, settings: { periods: { rsi: 20 } } });
+    // 次の保存は、読み直した値を base にしてそのまま通る
+    c.color('rsi', 'gray');
+    await c.flush();
+    expect(fake.calls.filter((x) => x.method === 'PUT')).toHaveLength(2);
+    expect(c.getState().error).toBeNull();
+  });
+  it('相手の期間を取り込んだら誤りを見直し、正しくなった組み合わせは保存する', async () => {
+    const { c, fake, puts, save } = make();
+    await c.load();
+    c.period('macdFast', '28');
+    expect(c.getState().errors).toMatchObject({ macdFast: 'order' });
+    const other = createChartSettingsController({ request: createRequest(fake.api) });
+    await other.load();
+    other.period('macdSlow', '40');
+    await other.flush();
+    await c.refresh();
+    expect(c.getState().errors).toEqual({});
+    await save();
+    expect(puts().at(-1)?.body).toMatchObject({
+      settings: { periods: { macdFast: 28, macdSlow: 40 } },
+    });
+  });
   it('ログアウト: 待っている保存・前の利用者の応答を捨てる', async () => {
     const { c, puts, save } = make({ chartSettings: MINE });
     const p = c.load();

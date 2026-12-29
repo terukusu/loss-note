@@ -1362,8 +1362,8 @@ def make_blueprint(
         value, issues = schema.validate_chart_settings(body)
         if value is None:
             return invalid(issues)
-        now = store.put_chart_settings(g.uid, {"settings": value, "updatedAt": clock()}, body["base"])
-        if now is not None:
+        written, now = store.put_chart_settings(g.uid, {"settings": value, "updatedAt": clock()}, body["base"])
+        if not written:
             return error(409, "conflict", settings=chart_settings.settings_of(now))
         return {"settings": value}
 

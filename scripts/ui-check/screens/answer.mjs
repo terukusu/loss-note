@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
+import { barsTuneStep } from '../bars-indicators.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
   expectPollAsync,
@@ -1481,6 +1482,15 @@ export async function flows(kit) {
       trade: PENDING_WITH_BARS,
       url: (id) => `/trades/${id}/answer`,
       pick: true,
+    }),
+  );
+
+  // T-A18（#446・C136）: 全画面から開く「指標の設定」で Enter を押しても取引を保存しない（中身は bars-indicators.mjs）
+  await check('T-A18', () =>
+    barsTuneStep(kit, {
+      prefix: 'answer',
+      trade: PENDING_WITH_BARS,
+      url: (id) => `/trades/${id}/answer`,
     }),
   );
 

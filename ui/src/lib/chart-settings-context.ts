@@ -6,6 +6,13 @@ import type { ChartSettingsController, ChartSettingsState } from './chart-settin
 
 export const ChartSettingsContext = createContext<ChartSettingsController | null>(null);
 
+/** 当時のチャートの全画面から「指標の設定」のシートを開く・閉じる口（置き場は殻の ChartTuneHost） */
+export interface ChartTune {
+  readonly open: (sheetId: string) => void;
+  readonly close: () => void;
+}
+export const ChartTuneContext = createContext<ChartTune | null>(null);
+
 /** 設定を購読し、まだ読んでいなければ読む（on = false の間は読まない = チャートの無い取引）。前に読めなかったら、画面を開いたときに読み直す */
 export function useChartSettings(on = true): {
   readonly controller: ChartSettingsController | null;

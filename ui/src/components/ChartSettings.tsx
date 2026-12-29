@@ -6,6 +6,7 @@
 // ChartSettingsView は hook を持たない
 import '../styles/bars.css';
 import '../styles/chart-settings.css';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   type ChartSettings,
@@ -26,7 +27,7 @@ import {
   yOf,
 } from '../lib/bars-chart';
 import { type Indicators, indicatorsOf, shapeOf } from '../lib/bars-indicators';
-import { useChartSettings } from '../lib/chart-settings-context';
+import { type ChartTune, ChartTuneContext, useChartSettings } from '../lib/chart-settings-context';
 import type { ChartSettingsState } from '../lib/chart-settings-controller';
 import {
   CHART_DEFAULTS_LABEL,
@@ -367,7 +368,7 @@ export function ChartSettingsPanel() {
 }
 
 /** 当時のチャートの全画面から開く設定のシート。色のシートは並べて置く（入れ子にすると Esc で両方が閉じる） */
-export function ChartTuneSheet(p: { readonly id: string; readonly onDismiss: () => void }) {
+function ChartTuneSheet(p: { readonly id: string; readonly onDismiss: () => void }) {
   const parts = useChartSettingsParts();
   return (
     <>
@@ -376,5 +377,24 @@ export function ChartTuneSheet(p: { readonly id: string; readonly onDismiss: () 
       </Sheet>
       {parts?.colors}
     </>
+  );
+}
+
+/**
+ * 「指標の設定」のシートの置き場（アプリに 1 つ。App.tsx の殻）。答え・編集の画面のチャートは取引の <form> の中にあるので、そこに
+ * 描くと、期間の欄の Enter や type の無いボタンが取引を保存してしまう。画面が替わったら閉じる
+ */
+export function ChartTuneHost(p: {
+  readonly pathKey: string;
+  readonly children: ComponentChildren;
+}) {
+  const [id, setId] = useState<string | null>(null);
+  const tune = useMemo<ChartTune>(() => ({ open: setId, close: () => setId(null) }), []);
+  useEffect(() => tune.close(), [tune, p.pathKey]);
+  return (
+    <ChartTuneContext.Provider value={tune}>
+      {p.children}
+      {id === null ? null : <ChartTuneSheet id={id} onDismiss={tune.close} />}
+    </ChartTuneContext.Provider>
   );
 }

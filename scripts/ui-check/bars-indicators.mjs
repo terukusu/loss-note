@@ -258,3 +258,90 @@ export async function barsIndicatorsStep(kit, { trade }) {
     }
   return `${states} 状態で横 0・当たり 0・はみ出し 0・文字の重なり 0。段の高さ（ページの中 → 全画面）${heights.join('・')}。段を押して選ぶ・縦線・値・時間足・足不足・保存した設定`;
 }
+
+/**
+ * 答え（T-A18）・編集（T-E14）の全画面から開く「指標の設定」: 期間を打って Enter を押しても取引を保存しない（取引への要求 0・画面と
+ * シートはそのまま・奥の欄を「足りない」にしない）。設定は保存され、奥の図も変わる。ブラウザの戻るは設定のシートだけを閉じる。
+ * キーボードの印の無い PC の幅も見る。--shots は <画面>-tune
+ */
+export async function barsTuneStep(kit, { prefix, trade, url }) {
+  const { browser, base, signedIn, expectEq } = kit;
+  const FULL = `#${prefix}-bars-fullsheet`;
+  const TUNE = `#${prefix}-bars-tunesheet`;
+  let n = 0;
+  for (const [w, h] of [
+    [360, 780],
+    [740, 360],
+    [844, 390],
+    [1440, 900],
+  ]) {
+    const tag = `${prefix} 指標の設定 ${w}×${h}`;
+    const c = await browser.newContext({
+      viewport: { width: w, height: h },
+      storageState: signedIn,
+    });
+    await setupContext(c, 'dark');
+    const now = { ...trade, id: 'tune-now', bars: frameSummaryOf(frameDocOf('4h')) };
+    const fake = await installFakeApi(c, {
+      trades: [...REVIEW_S1, now],
+      bars: { 'tune-now': frameDocOf('4h') },
+    });
+    const p = await c.newPage();
+    const errors = [];
+    p.on('pageerror', (e) => errors.push(e.message));
+    const open = (q) => p.locator(`${q}[open]`).waitFor({ timeout: 8000 });
+    try {
+      await p.goto(`${base}${url('tune-now')}`);
+      await p.locator(`#${prefix}-bars-surface`).waitFor({ timeout: 15000 });
+      await p.locator(`#${prefix}-bars-full`).click();
+      await open(FULL);
+      await settle(p);
+      if (opts.shots)
+        await p.screenshot({ path: join(opts.shots, `${w}x${h}-dark-${prefix}-tune-under.png`) });
+      await p.locator(`#${prefix}-bars-tune`).click();
+      await open(TUNE);
+      const at = p.url();
+      const invalid = await p.locator('form [aria-invalid="true"]').count();
+      const field = p.locator('#settings-chart-rsi');
+      await field.fill('9');
+      await field.press('Enter');
+      await p.waitForFunction(
+        (q) => /RSI 9/.test(document.querySelector(`${q} [data-ind-row="rsi"]`)?.textContent ?? ''),
+        FULL,
+        { timeout: 5000 },
+      );
+      for (let i = 0; i < 50 && fake.chartSettings?.periods.rsi !== 9; i++)
+        await p.waitForTimeout(100);
+      expectEq(fake.chartSettings?.periods.rsi, 9, `${tag} 設定の保存`);
+      expectEq(
+        fake.writes.map((x) => x.key).filter((k) => k !== 'PUT /api/settings/chart').length,
+        0,
+        `${tag} Enter で取引を保存しない`,
+      );
+      expectEq(p.url(), at, `${tag} 画面はそのまま`);
+      expectEq(
+        await p.locator('form [aria-invalid="true"]').count(),
+        invalid,
+        `${tag} 奥の欄を足りないにしない`,
+      );
+      await settle(p);
+      const m = await measure(p, w <= 390, TAP);
+      const bad = [
+        ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+        ...m.small.map((x) => `当たり<44 ${x}`),
+        ...m.clipped.map((x) => `はみ出し ${x}`),
+      ];
+      if (bad.length > 0) throw new Error(`${tag}: ${bad.join(' / ')}`);
+      if (opts.shots)
+        await p.screenshot({ path: join(opts.shots, `${w}x${h}-dark-${prefix}-tune.png`) });
+      await p.goBack();
+      await p.locator(`${TUNE}[open]`).waitFor({ state: 'hidden', timeout: 5000 });
+      expectEq(await p.locator(`${FULL}[open]`).count(), 1, `${tag} 戻るは設定だけを閉じる`);
+      expectEq(errors.join(), '', `${tag} ページのエラー`);
+      n++;
+    } finally {
+      await c.close();
+    }
+  }
+  return `${n} 幅で、期間を打って Enter → 取引への要求 0・設定は保存・戻るで設定のシートだけ閉じる`;
+}

@@ -740,6 +740,18 @@ describe('画面の CSS のトークン（AC-1・2・3・4・5）', () => {
     expect(bad).toEqual([]);
   });
 
+  it('プレミアムの推移の CSS は文字・線・面のトークンだけ。売りだけが破線（Issue #464 AC-4・C142）', () => {
+    const css = blocks(stripComments(files['../../ui/src/styles/premium.css'] ?? ''));
+    const allowed = /^(var\(--(ink|ink-2|ink-3|line|line-2|s1)\)|none)$/;
+    const colors = css.flatMap((b) =>
+      [...decls(b.body)].filter(([k]) => ['color', 'fill', 'stroke', 'background'].includes(k)),
+    );
+    expect(colors.length).toBeGreaterThan(5);
+    expect(colors.filter(([, v]) => !allowed.test(v))).toEqual([]);
+    const dashed = css.filter((b) => decls(b.body).has('stroke-dasharray'));
+    expect(dashed.map((b) => b.selector.trim())).toEqual(['.prem__line--sell']);
+  });
+
   it('物差しの CSS は文字・線のトークンと、崩れ・極悪の段の塗りだけ（新しい色を足さない。Issue #34 AC-5・#231 C66）', () => {
     const allowed = /^(var\(--(ink|ink-2|ink-3|line|line-2)\)|currentColor|none|transparent)$/;
     let seen = 0;

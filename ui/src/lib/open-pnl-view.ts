@@ -40,6 +40,7 @@ import {
 import { textW } from './bars-indicators';
 import { formatMoney, formatR } from './format';
 import type { Finest } from './open-pnl-frame';
+import { PREMIUM_TITLE, type PremiumView, premiumDone, premiumStart } from './premium-view';
 import { NO_SOURCE_INFO, NOT_TARGET_INFO, OPTION_PRICES_TEXT } from './price-data';
 import { TIMEFRAME_NAME } from './reasons';
 
@@ -47,6 +48,8 @@ import { TIMEFRAME_NAME } from './reasons';
 export const openPnlId = (prefix: string) => `${prefix}-bars-pnl`;
 
 export const OPEN_PNL_TITLE = '保有中の含み損益';
+/** 含み損益もプレミアムの推移も出せないときの見出し（同じ理由を 2 回並べない。C142） */
+export const OPTION_NONE_TITLE = `${OPEN_PNL_TITLE}・${PREMIUM_TITLE}`;
 /** 段の名前 */
 export const OPEN_PNL_PANE = '含み損益';
 export const OPEN_PNL_WAIT = '計算しています';
@@ -99,6 +102,8 @@ interface QuotesSource {
   };
   readonly currency: string;
   readonly position: OptionPosition;
+  /** 足ごとのプレミアムの推移（#464・C142）。気配を読む前は図なし（場所だけ） */
+  readonly premium: PremiumView;
 }
 type Source = BarsSource | QuotesSource;
 type Peaks = Pick<Extract<OpenPnl, { readonly ok: true }>, 'loss' | 'profit' | 'exit'>;
@@ -158,6 +163,7 @@ function optionStart(trade: StoredTrade): OpenPnlView | null {
   return {
     phase: 'wait',
     position: got.position,
+    premium: premiumStart(got.position, trade.record.legs ?? []),
     trade: { exit: { time: exit }, unit: 1, ...(risk === undefined ? {} : { risk }) },
     currency: accountCurrencyOf(trade.snapshot),
   };
@@ -168,9 +174,11 @@ export function openPnlFromQuotes(
   start: Extract<OpenPnlView, QuotesSource>,
   got: OptionQuotes | PricesFailure,
 ): OpenPnlView {
-  const { position, trade, currency } = start;
-  const source = { position, trade, currency };
-  if (typeof got === 'string') return { phase: 'none', reason: got, ...source };
+  const { position, premium, trade, currency } = start;
+  if (typeof got === 'string')
+    return { phase: 'none', reason: got, position, premium, trade, currency };
+  // 合計は計算できなくても（気配の無い時間が多いなど）、足ごとの線は切れ目がそのまま見えるので出す（C142）
+  const source = { position, premium: premiumDone(position, premium, got), trade, currency };
   const r = optionOpenPnl(position, got);
   return r.ok
     ? { phase: 'ready', result: r, ...source }
@@ -209,6 +217,19 @@ export function openPnlDone(
     symbol: data.symbol,
     index,
   };
+}
+
+/** 含み損益の行の下に出すプレミアムの推移（読む前は場所だけ。出せないとき・オプションでない取引は null） */
+export function premiumOf(v: OpenPnlView): PremiumView | null {
+  if (v.phase === 'blocked' || v.position === undefined) return null;
+  return v.phase === 'wait' || v.premium.chart !== null ? v.premium : null;
+}
+
+/** 行の見出し */
+export function openPnlTitle(v: OpenPnlView): string {
+  const isOption = v.phase === 'blocked' ? v.option === true : v.position !== undefined;
+  const isNone = v.phase === 'blocked' || v.phase === 'none';
+  return isOption && isNone && premiumOf(v) === null ? OPTION_NONE_TITLE : OPEN_PNL_TITLE;
 }
 
 export const hasPnlPane = (v: OpenPnlView | null): boolean => v !== null && v.phase !== 'blocked';

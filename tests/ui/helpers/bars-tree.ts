@@ -6,6 +6,11 @@ import {
   type BarsChartProps,
   BarsChartView,
 } from '../../../ui/src/components/BarsChart';
+import {
+  PremiumChart,
+  type PremiumChartProps,
+  PremiumChartView,
+} from '../../../ui/src/components/PremiumChart';
 import { Link } from '../../../ui/src/lib/router';
 import { closedInfoTip } from './info-tip';
 
@@ -27,6 +32,10 @@ export function expand(v: unknown): Node[] {
     return expand(
       BarsChartView({ ...(vn.props as unknown as BarsChartProps), scroll: 0, width: 360 }),
     );
+  }
+  if (vn.type === (PremiumChart as unknown)) {
+    const props = vn.props as unknown as PremiumChartProps;
+    return expand(PremiumChartView({ ...props, picked: null, hover: null }));
   }
   if (vn.type === (Link as unknown)) {
     const { children, ...props } = vn.props ?? {};

@@ -13,6 +13,7 @@ import {
   type AccountRecord,
   type AnsweredTrade,
   accountCurrencyOf,
+  type ChartPriceField,
   type InstrumentRecord,
   isAnswered,
   isPendingReview,
@@ -23,6 +24,7 @@ import { isLongerTimeframe } from '../../../core/trade';
 import { hasManyAccounts, tradeAccountName } from './accounts';
 import { type BadgeModel, badgeModel, PENDING_LABEL, pendingBadge } from './badge';
 import { CHART_MARK_NAME, type ChartMark, listMarkOf } from './chart-mark';
+import { isChartPrice, priceText } from './chart-price';
 import {
   type AnySlot,
   CHART_SLOT_TEXT,
@@ -597,6 +599,11 @@ export function recordFields(
   // オプションのポジション（#117）: イン / 決済は原資産の価格。数量（本文は 1）は使わないので、代わりに足の本数
   const legs = r.legs;
   const maxLoss = isMaxLossTrade(t);
+  // チャートの値で入れた原資産の価格（#459・C139）
+  const chartText = (f: ChartPriceField): string | null => {
+    const v = f === 'entry' ? e.price : x.price;
+    return v !== undefined && isChartPrice(t, f) ? `${priceText(t, f, v)}（チャートの値）` : null;
+  };
   rows.push(
     // 足を持つ取引は「向き」= 建てたときの Δ・ベガの向き（出なければ目線。C86）
     legs
@@ -607,9 +614,12 @@ export function recordFields(
     // 振り返り待ちのカードの事実の段と同じ書き方）
     {
       label: legs ? OPTION_LABEL.entryPrice : 'イン',
-      value: r.entries.map((en) => priceOrUnfilled(en.price)).join(' / '),
+      value: chartText('entry') ?? r.entries.map((en) => priceOrUnfilled(en.price)).join(' / '),
     },
-    { label: legs ? OPTION_LABEL.exitPrice : '決済', value: priceOrUnfilled(x.price) },
+    {
+      label: legs ? OPTION_LABEL.exitPrice : '決済',
+      value: chartText('exit') ?? priceOrUnfilled(x.price),
+    },
     legs
       ? { label: '足', value: `${legs.length} 本` }
       : // 数量はエントリーの合計（#378）

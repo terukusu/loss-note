@@ -9,10 +9,12 @@ import type {
   AccountRecord,
   BarsRequest,
   BarsSummary,
+  ChartPrices,
   InstrumentRecord,
   StoredTrade,
 } from '../../../core/record';
 import { isEmptyReflection, type Reflection } from '../../../core/reflection';
+import { withChartPrices } from './chart-price';
 import { ALL_SLOTS, type AnySlot, type ChartSlot, type ExtraSlot } from './charts';
 import { loadGroupOf } from './group-controller';
 import { type ImageType, imageInfo } from './image-limits';
@@ -100,6 +102,7 @@ export interface DetailController {
     updatedAt?: number,
     bars?: BarsSummary | null,
     chartNow?: boolean,
+    prices?: ChartPrices | null,
   ): void;
   /** 両建てのまとまりを読み直す（読めなかったとき） */
   reloadGroup(): Promise<void>;
@@ -284,9 +287,14 @@ export function createTradeDetailController(deps: {
       const { reflection: _old, ...rest } = state.trade;
       set({ ...state, trade: isEmptyReflection(r) ? rest : { ...rest, reflection: r } });
     },
-    applyBarsRequest(req, updatedAt, bars, chartNow) {
+    applyBarsRequest(req, updatedAt, bars, chartNow, prices) {
       if (disposed || state.phase !== 'ready') return;
-      const { barsRequest: _old, chartNow: _now, chartAuto: _auto, ...kept } = state.trade;
+      const {
+        barsRequest: _old,
+        chartNow: _now,
+        chartAuto: _auto,
+        ...kept
+      } = withChartPrices(state.trade, prices);
       // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
       const rest = bars ? { ...kept, bars } : kept;
       // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）

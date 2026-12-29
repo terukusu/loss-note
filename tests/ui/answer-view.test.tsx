@@ -14,6 +14,7 @@ import {
   FIXED_ENTRIES_NOTE,
   LC_LATE_ID,
 } from '../../ui/src/components/TradeFields';
+import { CHART_PRICE_NOTE, CHART_PRICE_NOTE_ID } from '../../ui/src/lib/chart-price';
 import {
   ANSWER_DELETED,
   ANSWER_TAKEN,
@@ -775,5 +776,59 @@ describe('#416 判定が出る前の R は静かな形（設計書 C124）', () 
     const v = verdictOf(view(s));
     expect(all(v, hasCls('numu--hero')).map(text)).toEqual(['+7.4R']);
     expect(all(v, hasCls('num--quiet'))).toEqual([]);
+  });
+});
+
+// ── チャートの値で入れた原資産の価格（#459・設計書 C139・AC-5） ──
+describe('#459 チャートの値が入った振り返り待ちの答えの画面', () => {
+  const T: StoredTrade = {
+    ...nuTrade({
+      ...NU_FIXTURE.body,
+      entries: [{ ...NU_FIXTURE.body.entries[0], price: 37_020 }],
+      exit: { ...NU_FIXTURE.body.exit, price: 36_880 },
+    }),
+    chartPrices: {
+      entry: { price: 37_020, timeframe: '5m' },
+      exit: { price: 36_880, timeframe: '4h' },
+    },
+  };
+  const marks = (tree: Node[]) =>
+    ['record-entry', 'record-exit'].map((id) => {
+      const m = byId(tree, `${id}-mark`);
+      return m ? text(m) : null;
+    });
+  const note = (tree: Node[]) => all(tree, (e) => cls(e).includes('record__chartnote'))[0] as El;
+
+  it('値の入った 2 欄が LC の上に出て、「約」と「チャートの値（おおよそ）」が付く', async () => {
+    const c = await openNu(T);
+    const tree = view(c.getState());
+    const path = pathTo(tree, 'record-entry') ?? [];
+    expect(path.some((e) => cls(e).includes('record__lc'))).toBe(true);
+    expect((byId(tree, 'record-entry') as El).props.value).toBe('37020');
+    expect(marks(tree)).toEqual(['約', '約']);
+    expect(text(note(tree))).toContain(CHART_PRICE_NOTE);
+    expect((byId(tree, 'record-entry') as El).props['aria-describedby']).toBe(
+      `record-entry-mark ${CHART_PRICE_NOTE_ID}`,
+    );
+  });
+
+  it('直した欄だけ印が消え、両方直しても 1 行の高さは残る', async () => {
+    const c = await openNu(T);
+    c.update({ type: 'set', field: 'entryPrice', value: '37000' });
+    let tree = view(c.getState());
+    expect(marks(tree)).toEqual([null, '約']);
+    expect(cls(note(tree))).not.toContain('record__chartnote--off');
+    c.update({ type: 'set', field: 'exitPrice', value: '' });
+    tree = view(c.getState());
+    expect(marks(tree)).toEqual([null, null]);
+    expect(cls(note(tree))).toContain('record__chartnote--off');
+    expect(byId(tree, 'record-exit')).toBeDefined();
+  });
+
+  it('印の無い振り返り待ちには出ない（今のまま）', async () => {
+    const c = await openNu(nuTrade(NU_FIXTURE.body));
+    const tree = view(c.getState());
+    expect(note(tree)).toBeUndefined();
+    expect(marks(tree)).toEqual([null, null]);
   });
 });

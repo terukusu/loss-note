@@ -1226,6 +1226,17 @@ a.chip.chip--selected:active,
   overflow-wrap: anywhere;
 }
 
+/* 原資産の 2 欄の下の「チャートの値（おおよそ）」と「i」（#459）。両方を直した後は見えなくし、行の高さは残す */
+.record__chartnote {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.record__chartnote--off {
+  visibility: hidden;
+}
+
 /* 銘柄の下の建ての通貨の 1 行（#47 PR-2・U22）。欄に寄せて詰め、記録する画面の全長（R12）を増やしすぎない */
 #record-instrument-hint {
   margin-top: calc(-1 * var(--sp-1));

@@ -32,14 +32,10 @@ import type {
   TradeRecord,
   TradeSnapshot,
 } from '../../../core/record';
-import {
-  accountIdOf,
-  feesTotalYen,
-  isPendingReview,
-  lacksUnderlyingPrice,
-} from '../../../core/record';
+import { accountIdOf, feesTotalYen, isPendingReview } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { badgeModel } from './badge';
+import { asksUnderlyingPrice } from './chart-price';
 import { CHART_SLOTS, CHART_TIMEFRAME_FIELD, type ChartSlot } from './charts';
 import { type DayFields, dayFieldsOf } from './date-only-view';
 import { toLocalInput } from './datetime';
@@ -193,7 +189,7 @@ export function editContext(
       ...(t.record.legs === undefined ? {} : { legs: t.record.legs }),
     },
     // 原資産の価格の無い振り返り待ち（#377・C108）: 答えの画面の欄の名前を詳細と同じ「イン（原資産）」「決済（原資産）」に
-    ...(lacksUnderlyingPrice(t.record) ? { underlyingAsk: true } : {}),
+    ...(asksUnderlyingPrice(t) ? { underlyingAsk: true } : {}),
     // エントリーが 2 つ以上（足なし）の取引（#378・C106）: 保存済みのエントリーで読む（イン・数量・時刻を下書きの欄から読まない）
     ...(fixed === undefined ? {} : { entries: fixed }),
     ...(days === undefined ? {} : { dayFields: days }),

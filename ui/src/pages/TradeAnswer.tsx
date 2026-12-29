@@ -9,6 +9,7 @@
 // 足のデータの要約のある取引は LC の枠の前に当時の足のチャート（#386・C112。components/BarsChart.tsx。押すと LC の欄へ）。
 // 要約の無い取引は同じ所（チャートの 2 枠の後ろ・LC の枠の前）に足の依頼の段（#404・C121・#417 の C125。components/BarsRequest.tsx）。
 // TradeAnswer・TradeAnswerView・AnswerSaved・AnswerCharts は hook を持たない（開いているシートと列は TradeAnswerScreen が持つ）
+import { asksUnderlyingPrice, chartPriceMarks, type PriceDraftField } from '../lib/chart-price';
 import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import '../styles/record.css';
 import '../styles/detail.css';
@@ -16,12 +17,7 @@ import type { JSX } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { EmotionTagId } from '../../../core/emotion-tags';
 import { factPnlYen } from '../../../core/pending-facts';
-import {
-  accountIdOf,
-  DEFAULT_ACCOUNT_ID,
-  isAnswered,
-  lacksUnderlyingPrice,
-} from '../../../core/record';
+import { accountIdOf, DEFAULT_ACCOUNT_ID, isAnswered } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import { api, signOutActive } from '../auth/session';
 import { ACCOUNT_FIELD_ID, AccountField } from '../components/AccountField';
@@ -262,7 +258,7 @@ export function answerFactPnl(
   // 保存済みの事実の値（足の合計。損益の式は原資産の価格を使わない = 4.7）
   const t = s.trade;
   const o = s.read.option;
-  if (t && lacksUnderlyingPrice(t.record) && o && !o.legsEdited && s.read.errors.legs === undefined)
+  if (t && asksUnderlyingPrice(t) && o && !o.legsEdited && s.read.errors.legs === undefined)
     return factPnlYen(t);
   return undefined;
 }
@@ -444,7 +440,8 @@ function TradeAnswerScreen({
   const barsRequest = useBarsRequest(state.trade, {
     api,
     prefix: 'answer',
-    onSaved: (req, updatedAt, bars, now) => controller.applyBarsRequest(req, updatedAt, bars, now),
+    onSaved: (req, updatedAt, bars, now, prices) =>
+      controller.applyBarsRequest(req, updatedAt, bars, now, prices, typingPrice()),
     ...(dayEntry === null ? {} : { onEnterTime: () => focusFixField(ENTRY_CLOCK_ID(dayEntry)) }),
     // 取ったデータと合わなかったときの直す場所（取引の欄のシート。#431 の再レビュー A）
     onFixRecord: () => onSheet({ kind: 'fields', step: 'main' }),
@@ -541,7 +538,7 @@ function TradeAnswerScreen({
         const press = pressOf(s.read, {
           editing: s.phase === 'editing',
           // 原資産の価格の無い振り返り待ちは L / S・原資産の 2 欄が画面の LC の枠（#377）
-          pricesOnPage: s.trade !== null && lacksUnderlyingPrice(s.trade.record),
+          pricesOnPage: s.trade !== null && asksUnderlyingPrice(s.trade),
           // 日付だけだった時刻の時・分は画面の「時刻」の段（#393・C116）
           ...(s.dayFields
             ? {
@@ -807,6 +804,16 @@ export function AnswerCharts(p: {
   );
 }
 
+/** いま入力中の原資産の欄（開いている間に足が付いても、打とうとしている欄には入れない。#459） */
+function typingPrice(): PriceDraftField | null {
+  const id = document.activeElement?.id;
+  return id === FIELD_INPUT_ID.entryPrice
+    ? 'entryPrice'
+    : id === FIELD_INPUT_ID.exitPrice
+      ? 'exitPrice'
+      : null;
+}
+
 /** 画面に置いた原資産の 2 欄・L / S（要約の名指しから押したときシートを開かない欄。#377） */
 const PRICE_FOCUS: ReadonlySet<string> = new Set(['side', 'entryPrice', 'exitPrice']);
 /** 要約の 2 行目と名指しから外す欄（画面の LC の枠に置いた L / S・原資産の 2 欄。#377 のデザインレビュー 2） */
@@ -841,7 +848,7 @@ function AnswerForm(p: TradeAnswerViewProps) {
       p.onUpdate({ type: 'set', field, value } as DraftAction);
   // 原資産の価格の無い振り返り待ち（#377・C108）: 開いた元の記録で決め、入力中は動かさない。L / S（自動の向きが出ないとき）と
   // 原資産の 2 欄を LC の枠の LC の上に置き、取引の欄のシートからは外す
-  const pricesOnPage = state.trade !== null && lacksUnderlyingPrice(state.trade.record);
+  const pricesOnPage = state.trade !== null && asksUnderlyingPrice(state.trade);
   const days = state.dayFields;
   const timesBusy = state.timesSaving === true;
   const timesDirty =
@@ -865,7 +872,8 @@ function AnswerForm(p: TradeAnswerViewProps) {
     ...(days ? { dayFields: days, timesOnPage: true } : {}),
     ...(read.dayFields?.errorAt === undefined ? {} : { errorAt: read.dayFields.errorAt }),
     instruments: state.instruments,
-    marks: p.aiMarks ?? {},
+    marks: { ...chartPriceMarks(state.trade, d), ...(p.aiMarks ?? {}) },
+    ...(state.trade?.chartPrices ? { chartNote: true } : {}),
     onUpdate: p.onUpdate,
     // LC での損失の見込みは記録する画面と同じ置き場（売りの裸だけ LC の後・ほかは取引の欄のシートの損益・手数料の後。1 画面に収める）
     ...(currency ? { currency } : {}),
@@ -1232,7 +1240,7 @@ export function AnswerSaved(p: TradeAnswerViewProps) {
         side={r.side}
         titleId={ANSWER_SAVED_TITLE_ID}
         status={p.flow.cleared ? clearedStatus(p.flow.cleared) : ANSWER_SAVED_TEXT}
-        caption={`${name} · ${sideTextOf(t, 'full')} · ${entriesText(r)}`}
+        caption={`${name} · ${sideTextOf(t, 'full')} · ${entriesText(r, t.chartPrices)}`}
       />
       {p.emotion?.error && p.sheet?.kind !== 'emotion' ? (
         <p class="notice notice--error" role="alert">

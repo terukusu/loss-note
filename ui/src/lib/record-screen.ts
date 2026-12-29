@@ -11,6 +11,7 @@ import type { Grade } from '../../../core/judge';
 import type { RecordEntry } from '../../../core/record';
 import type { Entry } from '../../../core/trade';
 import { type BatchSummary, batchDoneText } from './batch-read';
+import { APPROX } from './chart-price';
 import type { AnySlot } from './charts';
 import { shortDay } from './date-only-view';
 import { toLocalInput } from './datetime';
@@ -217,8 +218,10 @@ export function tradeSummary(
     : numText(draft.quantity, formatQuantity);
   const entry = fixed
     ? fixed.map((e) => formatPrice(e.price)).join(' / ')
-    : numText(draft.entryPrice, formatPrice);
-  const exit = numText(draft.exitPrice, formatPrice);
+    : (marks.entryPrice === 'chart' ? `${APPROX} ` : '') + numText(draft.entryPrice, formatPrice);
+  // チャートの値で入れた原資産の価格は「約」（#459）
+  const exit =
+    (marks.exitPrice === 'chart' ? `${APPROX} ` : '') + numText(draft.exitPrice, formatPrice);
   // 見出しを付ける（「100 → 99.2」だけでは何の数か分からない。#164）。画面は塊ごとに次の行へ回す（区切りは塊の末尾）
   const size = option ? `足 ${draft.legs.length}` : `数量 ${qty}`;
   const inLabel = option ? '原資産 イン' : 'イン';

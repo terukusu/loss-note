@@ -303,7 +303,7 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
           await p.locator(SURF).focus();
           await p.keyboard.press('0');
           await settle(p);
-          // この後の「広げる」が足の並びの端に当たらないよう、1 回せばめておく（ほかの窓と同じ始まり）
+          // 1 回せばめておく（ほかの窓と同じ始まり）
           await p.keyboard.press('+');
           await settle(p);
         }
@@ -353,6 +353,17 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         await p.locator(`${SEC}-zoom`).click();
         await tab(FULL, '1h').waitFor();
         // 2 本の指 / Ctrl + ホイール: 指（ポインタ）の間の足が残る
+        // PC の幅では右の端（決済の後の足は 50 本だけ）に当たって寄るので、窓 1 つ分だけ前へ払ってから広げる
+        const slide = async (by) => {
+          await p.evaluate(
+            ([q, d]) => {
+              document.querySelector(q).scrollLeft += d;
+            },
+            [SURF, by],
+          );
+          await settle(p);
+        };
+        if (!touch) await slide(-1300);
         const g = await geo();
         const mid = g.left + g.viewW * 0.4;
         const y = g.top + g.h / 2;
@@ -384,6 +395,7 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         if (!(wide.pitch < g.pitch * 0.8)) throw new Error(`${tag} 広げた幅 ${wide.pitch}`);
         if (Math.abs(at(wide) - at(g)) > 1)
           throw new Error(`${tag} 指の間の足 ${at(g)} → ${at(wide)}`);
+        if (!touch) await slide(1300);
         await p.waitForTimeout(450);
 
         // 足を押す

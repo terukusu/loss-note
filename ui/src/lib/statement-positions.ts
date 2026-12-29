@@ -8,6 +8,11 @@
 // - C54 の既定（syncExpiry）: 決済の時点が SQ（注文の種類 expiry）なら、明細の逆指値から入れた既定（決済の理由 = LC・逆指値を
 //   入れた）を触っていなければ外し、決済の時刻を SQ の日に。SQ でなくなれば明細の値に戻す
 // - 手で追加した決済の足の損益を明細の損益に加える（statementPnlWithLegs。4.7）
+import {
+  fitsListed,
+  listedOptionInstrumentOf,
+  listedOptionOf,
+} from '../../../core/instrument-guess';
 import { legPnlPrice, positionExitOrderType, positionExitPoint } from '../../../core/option';
 import type { InstrumentRecord } from '../../../core/record';
 import type { Leg } from '../../../core/trade';
@@ -504,6 +509,9 @@ export function optionBaseOf(underlying: string): string | null {
  * 名前 = 原資産の名前 か 名前 = 原資産の名前 +「オプション」（名前の同一視 4.1）で探す。原資産の名前の末尾がオプションの印
  * （「OP」「オプ」「オプション」）なら、基の名前・基 +「オプション」・基 +「OP」でも探す（「日経225OP」→「日経225オプション」）。
  * 先物・CFD などには当てない。1 つならそれ、複数なら最後に記録した取引の銘柄（lastName）、それも無ければ一覧の先の銘柄。
+ * 原資産が日経 225 のオプションなら、名前そのものと「<原資産>オプション」のほかの書き方では、乗数が取引所の値と同じ銘柄だけに当てる
+ * （「日経225OP」を乗数 100 の「日経225オプション」に当てない）。名前で当たらず、原資産が日経 225 のオプション（「225OP」など）なら、同じ物・同じ大きさ（通常 / ミニ）で乗数も取引所の値と同じ
+ * オプションの銘柄に当てる（C133。最後に記録した取引の銘柄 → 名前がオプションの印 1 つだけの銘柄 → 一覧の先）。
  * 当たらなければ「<原資産>オプション」（末尾がすでにオプションの印ならそのまま。readDraft が取引の形態 オプションで足す案に
  * する。乗数は本人が入れる）
  */
@@ -519,11 +527,44 @@ export function optionInstrumentName(
     ...(base === null ? [] : [base, `${base}${OPTION_SUFFIX}`, `${base}OP`]),
   ];
   const keys = new Set(names.map(nameKey));
-  const hits = instruments.filter((i) => i.productForm === 'option' && keys.has(nameKey(i.name)));
+  // 同じ名前 = 明細の名前そのものと、当たらないときに足す名前。乗数は本人が決めた値なので比べない（C133）
+  const fallback = base === null ? `${underlying}${OPTION_SUFFIX}` : underlying;
+  const same = new Set([underlying, fallback].map(nameKey));
+  const want = listedOptionOf(underlying);
+  const hits = instruments.filter(
+    (i) =>
+      i.productForm === 'option' &&
+      keys.has(nameKey(i.name)) &&
+      (want === null || same.has(nameKey(i.name)) || fitsListed(i, want)),
+  );
   const last = lastName === undefined ? undefined : nameKey(lastName);
-  const pick = hits.find((i) => nameKey(i.name) === last) ?? hits[0];
+  const pick =
+    hits.find((i) => nameKey(i.name) === last) ??
+    hits[0] ??
+    listedOptionHit(underlying, instruments, last);
   if (pick) return { name: pick.name, matched: true };
-  return { name: base === null ? `${underlying}${OPTION_SUFFIX}` : underlying, matched: false };
+  return { name: fallback, matched: false };
+}
+
+/** 名前で当たらない日経 225 のオプションの当て方（C133）。大きさ・乗数・価格の通貨が違う銘柄には当てない */
+function listedOptionHit(
+  underlying: string,
+  instruments: readonly InstrumentRecord[],
+  last: string | undefined,
+): InstrumentRecord | undefined {
+  const want = listedOptionOf(underlying);
+  if (want === null) return undefined;
+  const hits = instruments.filter(
+    (i) => listedOptionInstrumentOf(i)?.size === want.size && fitsListed(i, want),
+  );
+  // 「日経225オプション」を「日経225OPオプション」より先に（印を 1 つ外した名前に、まだオプションの印が残らない）
+  const plain = (i: InstrumentRecord) => {
+    const base = optionBaseOf(i.name);
+    return base !== null && optionBaseOf(base) === null;
+  };
+  // 名前だけで日経 225 と読める銘柄を先に（原資産だけが日経 225 の「…ウィークリーオプション」より）
+  const named = hits.filter((i) => listedOptionOf(i.name) !== null);
+  return hits.find((i) => nameKey(i.name) === last) ?? named.find(plain) ?? named[0] ?? hits[0];
 }
 
 /** 明細の次のポジションの見出しの中身（LegList の NextPosition と同じ形） */

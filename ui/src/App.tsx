@@ -1,6 +1,6 @@
 // アプリの殻: ログインの門を通し、今の画面を枠（Shell）に入れて描く。URL・テーマ・ログインは main.tsx が実物を渡す
 import type { ComponentType, JSX } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { errorCode, loginErrorMessage, SIGN_OUT_FAILED } from './auth/errors';
 import { onAuthKind } from './auth/forbidden';
 import { type AuthState, gate } from './auth/gate';
@@ -21,7 +21,7 @@ import { createDeletions, type DeletionsState } from './lib/deletions';
 import { DeletionsContext } from './lib/deletions-context';
 import { createDrafts, type DraftsState, editKey, recordKey } from './lib/drafts';
 import { DraftsContext, DraftsKeptContext, type DraftsValue } from './lib/drafts-context';
-import { FormContext, SplitPaneContext } from './lib/form-context';
+import { ChartFullContext, FormContext, SplitPaneContext } from './lib/form-context';
 import type { FormFactor } from './lib/form-factor';
 import { readForm, watchForm } from './lib/form-factor-watch';
 import { createPlanMemory, PlanMemoryContext } from './lib/plan-memory';
@@ -35,8 +35,10 @@ import {
   isPaneChange,
   isSettingsPaneChange,
   type SettingsPane,
+  type SplitHold,
   settingsRowNav,
   settingsSplitOf,
+  splitFormOf,
   splitOf,
 } from './lib/split-view';
 import { applyTheme, type StorageLike, type Theme, writeTheme } from './lib/theme';
@@ -274,7 +276,20 @@ export function App(props: AppProps) {
       typeof document === 'undefined' ? undefined : watchForm(document.documentElement, setForm),
     [],
   );
-  const tradesSplit = splitOf(form, route, mark.stack) !== null;
+  // 当時のチャートの全画面の間は、端末を回しても 1 列 ⇄ 分割を替えない（詳細を作り直すと全画面が消える。#447）
+  const [hold, setHold] = useState<SplitHold | null>(null);
+  const holdNow = useRef({ form, href: hrefOf(route) });
+  holdNow.current = { form, href: hrefOf(route) };
+  const chartFull = useCallback(
+    (open: boolean) =>
+      setHold((h) => (open ? { ...holdNow.current, open } : h ? { ...h, open } : h)),
+    [],
+  );
+  useEffect(() => {
+    if (hold && !hold.open && (hold.form === form || hold.href !== hrefOf(route))) setHold(null);
+  }, [hold, form, route]);
+  const splitForm = splitFormOf(form, hold, hrefOf(route));
+  const tradesSplit = splitOf(splitForm, route, mark.stack) !== null;
   // 設定の分割（#353。広いの形だけ）
   const settingsSplit = settingsSplitOf(form, route, mark.stack);
   const split = tradesSplit || settingsSplit !== null;
@@ -689,7 +704,9 @@ export function App(props: AppProps) {
                             >
                               <FillHostContext.Provider value={fillHost}>
                                 <ChartQueueContext.Provider value={chartQueue}>
-                                  {body}
+                                  <ChartFullContext.Provider value={chartFull}>
+                                    {body}
+                                  </ChartFullContext.Provider>
                                 </ChartQueueContext.Provider>
                               </FillHostContext.Provider>
                             </ChatHost>

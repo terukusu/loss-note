@@ -41,6 +41,29 @@ export function splitOf(
 }
 
 /**
+ * 当時のチャートの全画面を開いたときの形（#447）。端末を回して 1 列 ⇄ 分割に替えると詳細が作り直され、開いている全画面と見ている
+ * 範囲が消えるので、その間は形を保つ。href = 開いた画面
+ */
+export interface SplitHold {
+  readonly form: FormFactor | null;
+  readonly href: string;
+  readonly open: boolean;
+}
+
+/**
+ * 分割を決める形。全画面が開いている間は開いたときの形のまま。閉じた後は、1 列で開いたならその画面を離れるまで 1 列のまま（1 列の
+ * 詳細はどの形でも成り立ち、見ていた範囲が残る）、分割で開いたなら今の形（分割は縦の形では狭すぎる）
+ */
+export function splitFormOf(
+  form: FormFactor | null,
+  hold: SplitHold | null,
+  href: string,
+): FormFactor | null {
+  if (!hold || hold.href !== href) return form;
+  return hold.open || !isSplitForm(hold.form) ? hold.form : form;
+}
+
+/**
  * AI に聞くの文脈に写す画面（#135 レビュー B2）: 分割の `/trades` では右に出している取引の詳細（tradeId・取引の詳細の先の計算・
  * ［この取引を振り返る］ が 1 列の詳細と同じに動く）。ほかは今の画面のまま
  */

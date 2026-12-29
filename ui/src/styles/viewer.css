@@ -103,3 +103,8 @@
 :root dialog.sheet--chart .sheet__body {
   align-items: stretch;
 }
+
+/* 横・広いの形は時間足の行が題の行の右に来るので、出どころは題のすぐ右に寄せる */
+:root:is([data-form="landscape"], [data-form="wide"]) dialog.sheet--chart .sheet__actions {
+  justify-self: start;
+}

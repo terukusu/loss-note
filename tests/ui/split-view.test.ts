@@ -13,6 +13,7 @@ import {
   settingsRowNav,
   settingsSplitOf,
   splitDeleteNav,
+  splitFormOf,
   splitOf,
   splitRowNav,
   splitSelection,
@@ -227,5 +228,24 @@ describe('設定の分割（#353 の R4・例 7〜10）', () => {
     expect(
       isSettingsPaneChange('wide', ROOT, ACC, undefined, ['/settings', '/settings/accounts']),
     ).toBe(false);
+  });
+});
+
+describe('当時のチャートの全画面の間は 1 列 ⇄ 分割を替えない（#447）', () => {
+  const at = (form: 'compact' | 'landscape' | 'wide', open: boolean) => ({
+    form,
+    open,
+    href: '/trades/t1',
+  });
+  it('開いている間は開いたときの形。ほかの画面では今の形', () => {
+    expect(splitFormOf('landscape', at('compact', true), '/trades/t1')).toBe('compact');
+    expect(splitFormOf('compact', at('landscape', true), '/trades/t1')).toBe('landscape');
+    expect(splitFormOf('landscape', at('compact', true), '/trades/t2')).toBe('landscape');
+    expect(splitFormOf('wide', null, '/trades/t1')).toBe('wide');
+  });
+  it('閉じた後: 1 列で開いたなら離れるまで 1 列のまま・分割で開いたなら今の形', () => {
+    expect(splitFormOf('landscape', at('compact', false), '/trades/t1')).toBe('compact');
+    expect(splitFormOf('compact', at('landscape', false), '/trades/t1')).toBe('compact');
+    expect(splitFormOf('landscape', at('compact', false), '/trades')).toBe('landscape');
   });
 });

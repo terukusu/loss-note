@@ -70,6 +70,34 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
       const look = async (what) => {
         await settle(p);
         const m = await measure(p, w <= 390, TAP);
+        // 全画面の題・出どころ・時間足の行・✕ が重ならない
+        const lap = await p.evaluate((q) => {
+          const root = document.querySelector(`${q}[open]`);
+          if (!root) return '';
+          const boxes = [
+            '.sheet__title',
+            '.sheet__actions .bars__sub',
+            '.bars__tools',
+            '.sheet__close',
+          ]
+            .map((c) => [c, root.querySelector(c)?.getBoundingClientRect()])
+            .filter(([, r]) => r && r.width > 1);
+          return boxes
+            .flatMap(([a, x], i) =>
+              boxes
+                .slice(i + 1)
+                .filter(
+                  ([, y]) =>
+                    x.left < y.right - 1 &&
+                    y.left < x.right - 1 &&
+                    x.top < y.bottom - 1 &&
+                    y.top < x.bottom - 1,
+                )
+                .map(([b]) => `${a} と ${b}`),
+            )
+            .join();
+        }, FULL);
+        if (lap) throw new Error(`${tag} ${what}: 重なり ${lap}`);
         const bad = [
           ...(m.h > 0 ? [`横 ${m.h}px`] : []),
           ...m.small.map((x) => `当たり<44 ${x}`),
@@ -232,6 +260,14 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
             throw new Error(`${tag} 向きを変えた後の高さ`);
           await look('向きを変えた');
           await shot('turned');
+          if (w < h) {
+            // 回したまま閉じても、元の図に同じ範囲が残る（詳細は一覧との分割に作り替えない）
+            await cross();
+            await closed('回したままの ✕');
+            sameRange(turned, await geo(), '回したまま閉じた');
+            await shot('turned-after');
+            await open();
+          }
           await p.setViewportSize({ width: w, height: h });
           await settle(p);
           const again = await geo();
@@ -391,7 +427,9 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         }
         // 次の戻るは画面を移る
         await p.goBack();
-        await p.waitForURL((u) => u.pathname === '/trades', { timeout: 5000 });
+        await p.waitForFunction((path) => location.pathname !== path, url('fu-now').split('?')[0], {
+          timeout: 5000,
+        });
         expectEq(errors.join(), '', `${tag} ページのエラー`);
       } finally {
         release();

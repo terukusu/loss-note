@@ -13,6 +13,9 @@ export const FormContext = createContext<FormFactor | null>(null);
  */
 export const SplitPaneContext = createContext<((id: string | null) => void) | null>(null);
 
+/** 当時のチャートの全画面を開いた・閉じたと殻へ知らせる（その間は分割を替えない。#447。split-view.ts の splitFormOf）。無い（テスト）は知らせない */
+export const ChartFullContext = createContext<((open: boolean) => void) | null>(null);
+
 /**
  * 分割の右の列の中か（#353。設定の分割の右の項目の画面は「‹ 設定」を置かない = 一覧が左に見えている）。無い（1 列）は false
  */

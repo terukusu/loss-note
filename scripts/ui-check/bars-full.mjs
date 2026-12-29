@@ -303,6 +303,9 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
           await p.locator(SURF).focus();
           await p.keyboard.press('0');
           await settle(p);
+          // この後の「広げる」が足の並びの端に当たらないよう、1 回せばめておく（ほかの窓と同じ始まり）
+          await p.keyboard.press('+');
+          await settle(p);
         }
 
         // 向きを変える（往復しても元のまま）

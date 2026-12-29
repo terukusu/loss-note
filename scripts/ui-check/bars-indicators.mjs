@@ -78,6 +78,8 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
   );
   const panes = () => p.locator(`${SEC}-surface :is([data-pane], [data-pnl-pane])`).count();
   const start = await panes();
+  const under = () => p.evaluate((q) => document.querySelector(q)?.textContent ?? '', `${SEC}-pnl`);
+  const row = await under();
   await p.locator(`${SEC}-tune-here`).click();
   await p.locator(`${SEC}-tunesheet[open]`).waitFor({ timeout: 5000 });
   const chip = (name) => p.locator(`${SEC}-tunesheet .chips button`, { hasText: name });
@@ -103,7 +105,8 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
   );
   await look(`${prefix} 消した後の図`);
   if (prefix === 'detail')
-    expectEq(await p.locator(`${SEC}-pnl dt`).count(), 3, `${tag} 3 つの数は残る（C140）`);
+    // この取引は計算できない理由の 1 行。3 つの値が残ることは値の出る T-D10 で見る
+    expectEq([row !== '', await under()].join(), `true,${row}`, `${tag} 図の下の行は残る（C140）`);
   await p.locator(`${SEC}-tune-here`).click();
   await p.locator(`${SEC}-tunesheet[open]`).waitFor({ timeout: 5000 });
   for (const name of offs) await chip(name).click();
@@ -333,13 +336,13 @@ export async function barsIndicatorsStep(kit, { trade }) {
         if (Math.abs(a.h - off.h - plus) > 1.5)
           throw new Error(`${tag}: 図の高さ ${off.h} → ${a.h}（足す分 ${plus}）`);
         await shot('off');
-        // 5 つとも消す（#462）: 足・印・LC の線・時刻の帯だけ。3 つの数は残る
+        // 5 つとも消す（#462）: 足・印・LC の線・時刻の帯だけ。図の下の行は残る
         fake.chartSettings = BARE;
         await open();
         const bare = await look('5 つとも消す');
         expectEq([bare.ids, bare.paneH.length].join(), ',0', `${tag} 段が無い`);
         expectEq(await p.locator('[data-pnl-pane], [data-pnl-note]').count(), 0, `${tag} 含み損益`);
-        expectEq(await p.locator('#detail-bars-pnl dt').count(), 3, `${tag} 3 つの数`);
+        expectEq(await p.locator('#detail-bars-pnl').count(), 1, `${tag} 図の下の行`);
         if (Math.abs(bare.h - price) > 1.5)
           throw new Error(`${tag}: 段の無い図の高さ ${bare.h}（足の図 ${price}）`);
         await shot('bare');

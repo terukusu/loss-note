@@ -101,7 +101,7 @@ describe('結果は動かさない', () => {
       expect(text(byId(t, IDS.shot) as El)).toBe('スクショを入れる');
       expect(byId(t, IDS.action)).toBeUndefined();
       expect(text(byId(t, IDS.line) as El)).toBe(
-        'この取引のチャートは、アプリでは作れませんオプションに対応する相場データがありません',
+        'この取引のチャートは、アプリでは作れませんこのオプションに対応する相場データがありません',
       );
     }
     // スクショがもうある取引は道を出さない

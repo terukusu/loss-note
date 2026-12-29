@@ -8,9 +8,11 @@
 - 決まるのは、少なくとも片方が読めて、もう片方が空・同じ物・別の物の印を含まない文字のときだけ。片方でも別の物
   （対応する別の物も、ダウ・TOPIX・VIX などの足が無い物も）と読めるか、読めない文字の中に別の物の書き方があれば
   決めない。原資産の種類の設定が表の種類と違うときも決めない（「GOLD」という株など）
-- 先物・オプションは決めない（無期限先物で代用しない）: 商品の形が先物・オプション、足（legs）を持つ、限月がある、名前か
-  原資産に先物・オプション・大きさ・限月・取引所の記号の印がある。限月の先物とは基差があり、オプションは価格の検査を
-  しないので取り違えを弾けない
+- 先物・オプション（商品の形が先物・オプション、足（legs）を持つ、限月がある）は、日経 225 だけ指数の足で代用する
+  （``_derivative_symbol_for``。#443・C137・ADR-0040）。限月・大きさ・先物 / オプション・取引所の言葉を外した残りが
+  日経 225 の書き方に **ちょうど** 当たるときだけで、日経 VI・日経 300・配当指数・ドル建てなどは文字が残って当たらない。
+  価格の検査は先物が ``PROXY_TOLERANCE``、オプションは無し（許容 None。値がプレミアムか原資産の価格か決まらない）
+- 商品の形が現物・CFD なのに、名前か原資産に先物・オプション・大きさ・限月・取引所の記号の印がある銘柄は決めない
 - 元の物に連動する別の商品（ETF・レバレッジ・ベア / ブル・VIXY などの商品名・銘柄コード）の印があれば、もう片方が何でも
   決めない（``_PRODUCT_MARK``）
 - 2 つの株に読める書き方（「グーグル」= GOOGL と GOOG・「TSMC」= 米国の TSM と台湾の株）は決めない。ティッカーだけ
@@ -20,7 +22,7 @@
 import re
 import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from loss_note_api.bars_attach.checks import TOLERANCE
 from loss_note_api.bars_attach.symbols import id_key, product_form, underlying_kind_of
@@ -31,7 +33,8 @@ class Symbol:
     coin: str  # 公開 API の記号
     currency: str  # 値の通貨（銘柄の価格の通貨と照らす）
     kind: str  # 原資産の種類（schema の underlyingKind の値）
-    tolerance: float = TOLERANCE  # 価格の検査の許容（売値と買値の差が広い物だけ広げる）
+    # 価格の検査の許容（売値と買値の差が広い物・先物だけ広げる）。None = 価格を照らさない（オプション）
+    tolerance: float | None = TOLERANCE
 
 
 # core/instrument-guess.ts の別名の表の写し（id → 書き方。idKey の形）
@@ -255,14 +258,90 @@ def symbol_of_text(text: str | None, table: Mapping[str, Symbol] = HYPERLIQUID) 
     return table.get(thing) if thing is not None else None
 
 
+# ── 先物・オプション（#443・C137・ADR-0040）──
+
+# 指数の足で代用してよい物と、先物の価格の検査の許容。測った差（Hyperliquid の日経 225 と期近の先物・1 時間足の終値
+# 1,082 本）は 95% 点 0.32%・最大 0.85%。先の限月は配当の分だけさらにずれるので余裕を持たせる。ほかの物を足すときは、
+# 差を測ってから足す
+PROXY_TOLERANCE = {"nikkei225": 0.015}
+
+_MONTH_NAME = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+# 外す言葉。行使価格 → 日付・限月 → 商品の形・大きさ・取引所の順に、空白に替える（つながった数字は外さない）
+_DERIVATIVE_WORDS = tuple(re.compile(p, re.IGNORECASE) for p in (
+    # 行使価格: 「プット 40,000円」「P40000」「40000 C」
+    r"(?:コール|プット|(?<![a-z])(?:call|put|[cp]))\s*[0-9]{2,3},?[0-9]{3}(?![0-9])円?",
+    r"(?<![0-9,])[0-9]{2,3},?[0-9]{3}円?\s*(?:コール|プット|(?:call|put|[cp])(?![a-z]))",
+    # 限月・週次の日付: 「27/03」「2027-03-12」「27年3月限」「3月限」「(2703)」「MAR27」「第2週」
+    r"(?<![0-9])(?:20)?[2-4][0-9]\s*[/\-.年]\s*(?:1[0-2]|0?[1-9])(?![0-9])"
+    r"(?:\s*[/\-.月]\s*(?:3[01]|[12][0-9]|0?[1-9])(?![0-9])日?)?(?:\s*月)?(?:限月?|物)?",
+    r"(?<![0-9])(?:1[0-2]|0?[1-9])月(?:限|物)",
+    r"(?<![0-9])(?:20)?[2-4][0-9](?:1[0-2]|0[1-9])(?![0-9])",
+    rf"(?<![a-z]){_MONTH_NAME}\.?[\s\-']?(?:20)?[2-4][0-9](?![0-9])",
+    r"第[1-5]週",
+    # 商品の形・大きさ・取引所
+    r"先物|限月|期近|期先|当限|(?<![a-z])(?:futures?|futs?)(?![a-z])",
+    r"オプション|オプ|コール|プット|ウィークリー|(?<![a-z])(?:options?|op|call|put|weekly)(?![a-z])",
+    r"mini(?![a-z])|ミニ|micro(?![a-z])|マイクロ|large(?![a-z])|ラージ",
+    r"大阪(?:取引所)?|大取|大証|(?<![a-z])ose(?![a-z])",
+    r"(?<=[0-9])op(?![a-z])",
+))  # fmt: skip
+# 取引所の銘柄の記号（NK225・NK225M・NK225MC + 限月の符号）。別名の表の書き方に直す
+_NK_CODE = re.compile(r"(?<![a-z0-9])nk225(?:mc|m)?(?:[fghjkmnquvxz](?:20)?[2-4]?[0-9])?(?![a-z0-9])", re.IGNORECASE)
+_OPTION_WORD = re.compile(r"オプション|オプ|コール|プット|(?<![a-z])(?:options?|op|call|put)(?![a-z])", re.IGNORECASE)
+# 日経 225 の書き方の無い自由な名前でも、別の物とみなす言葉
+_OTHER_PRODUCT = re.compile(r"ボラ|配当|ドル|(?<![a-z])(?:vi|usd|nkd|div|vol)(?![a-z])", re.IGNORECASE)
+
+
+def _strip_derivative(text: str) -> str:
+    out = _NK_CODE.sub(" nk225 ", text)
+    for words in _DERIVATIVE_WORDS:
+        out = words.sub(" ", out)
+    return _EMPTY_PAREN.sub(" ", out)
+
+
+def derivative_thing_of(text: str) -> str | None:
+    """先物・オプションの名前 → 代用してよい物の ID。言葉を外した残りがちょうど当たるときだけ"""
+    thing = _read(_strip_derivative(unicodedata.normalize("NFKC", text)))
+    return thing if thing in PROXY_TOLERANCE else None
+
+
+def is_derivative(trade: dict, instrument: dict | None) -> bool:
+    record = trade.get("record") or {}
+    return bool(record.get("legs") or record.get("contractMonth")
+                or product_form(trade, instrument) in ("future", "option"))  # fmt: skip
+
+
+def _derivative_symbol_for(trade: dict, instrument: dict | None, texts: list[str],
+                           table: Mapping[str, Symbol]) -> Symbol | None:  # fmt: skip
+    """先物・オプションの取引 → 指数の足の記号。名前と原資産の少なくとも片方が読めて、もう片方が空・同じ物・ほかの物を
+    思わせない文字のときだけ"""
+    option = bool((trade.get("record") or {}).get("legs")) or product_form(trade, instrument) == "option"
+    things = [derivative_thing_of(t) for t in texts]
+    found = {t for t in things if t is not None}
+    if len(found) != 1:
+        return None
+    (thing,) = found
+    for text, read in zip(texts, things, strict=True):
+        # 形態が先物なのに名前がオプション: 価格が何か分からない
+        if not option and _OPTION_WORD.search(text):
+            return None
+        rest = _strip_derivative(text)
+        if read is None and (_things_in(text) or _DERIVATIVE_MARK.search(rest) or _PRODUCT_MARK.search(rest)
+                             or _OTHER_PRODUCT.search(rest)):  # fmt: skip
+            return None
+    sym = table.get(thing)
+    if sym is None or underlying_kind_of(trade, instrument) not in (None, "other", sym.kind):
+        return None
+    return replace(sym, tolerance=None if option else PROXY_TOLERANCE[thing])
+
+
 def symbol_for(trade: dict, instrument: dict | None, table: Mapping[str, Symbol] = HYPERLIQUID) -> Symbol | None:
     """取引の文書（record・snapshot）と銘柄の文書 → 取り出し元の表 table の記号（決まらなければ None）"""
-    record = trade.get("record") or {}
     inst = instrument or {}
-    if record.get("legs") or record.get("contractMonth") or product_form(trade, instrument) in ("future", "option"):
-        return None
     texts = [unicodedata.normalize("NFKC", t) for t in (inst.get("name"), inst.get("underlying"))
              if isinstance(t, str) and t.strip()]  # fmt: skip
+    if is_derivative(trade, instrument):
+        return _derivative_symbol_for(trade, instrument, texts, table)
     if any(_DERIVATIVE_MARK.search(t) or _PRODUCT_MARK.search(t) for t in texts):
         return None
     read = [_read(t) for t in texts]

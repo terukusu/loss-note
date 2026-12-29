@@ -129,8 +129,9 @@ def window(entry: int, exit_: int, timeframe: str, limit: int = MAX_FRAME_BARS) 
     return start, min(end, start + limit * step)
 
 
-def cut(rows: list[dict], record: dict, timeframe: str, tolerance: float) -> list[dict] | str:
-    """形成中の足を除いた並び → この取引の時間足の足か、作らない理由。決済は、範囲に入っていて足があるときだけ照らす"""
+def cut(rows: list[dict], record: dict, timeframe: str, tolerance: float | None) -> list[dict] | str:
+    """形成中の足を除いた並び → この取引の時間足の足か、作らない理由。決済は、範囲に入っていて足があるときだけ照らす。
+    tolerance が None なら価格を照らさない"""
     entry = bars.first_entry_time(record)
     if entry is None:
         return "noBarAtTime"

@@ -74,11 +74,52 @@ const SOURCE_BODY: ReadonlyMap<string, string> = new Map([
 const SYMBOL_NOTE: ReadonlyMap<string, string> = new Map([
   ['VOLIDXUSD', 'VIX 指数そのものではなく、期近の VIX 先物に近い値です。'],
 ]);
+/** 先物・オプションの取引に、元の指数の値を当てる記号 → 画面の名前（API の chart_symbols.PROXY_TOLERANCE の物。#443・C137） */
+const INDEX_NAME: ReadonlyMap<string, string> = new Map([
+  ['xyz:JP225', '日経225'],
+  ['JPNIDXJPY', '日経225'],
+]);
+/** 指数の値を当てる取引の種類: premium = 足を持たないオプション（記録の価格はプレミアムかもしれない） */
+export type Derivative = 'future' | 'option' | 'premium';
+
+/** 取引の種類（先物・オプションでなければ null。商品の形は記録したときの値） */
+export function derivativeOf(
+  t: Pick<StoredTrade, 'record' | 'snapshot'> | null,
+): Derivative | null {
+  if (t === null) return null;
+  const form = t.snapshot?.instrument?.productForm;
+  if (t.record.legs !== undefined) return 'option';
+  if (form === 'option') return 'premium';
+  return form === 'future' || t.record.contractMonth !== undefined ? 'future' : null;
+}
+
+/** 取引した先物・オプションそのものではなく、指数の値で描いた足か。その指数の名前（違えば null） */
+export function indexNameOf(
+  data: Pick<BarsData, 'symbol' | 'source'>,
+  derivative: Derivative | null,
+): string | null {
+  if (derivative === null || !SOURCE_BODY.has(data.source ?? '')) return null;
+  return INDEX_NAME.get(data.symbol) ?? null;
+}
+
+const DERIVATIVE_NOTE: Readonly<Record<Derivative, (name: string) => string>> = {
+  future: (n) => `${n} の値で、取引した先物そのものの値ではないので、少しずれます。`,
+  option: (n) =>
+    `${n} の値で、オプションの価格ではありません。原資産の価格を入れていない取引は、イン・決済の時刻だけを線で示します。`,
+  premium: (n) =>
+    `${n} の値で、オプションの価格ではありません。記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。`,
+};
+
 /** 「i」の文（公開の相場データでなければ null）。記号もここで言う（見出しの行には出さない = 幅 360px で 1 行に収め、できた前後で高さを変えない） */
-export function barsSourceBody(data: Pick<BarsData, 'symbol' | 'source'>): string | null {
+export function barsSourceBody(
+  data: Pick<BarsData, 'symbol' | 'source'>,
+  derivative: Derivative | null = null,
+): string | null {
   const body = SOURCE_BODY.get(data.source ?? '');
   if (body === undefined) return null;
-  return `${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は ${data.symbol} です。`;
+  const index = indexNameOf(data, derivative);
+  const note = derivative !== null && index !== null ? DERIVATIVE_NOTE[derivative](index) : '';
+  return `${note}${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は ${data.symbol} です。`;
 }
 
 /** 押す面の読み上げの名前 */
@@ -1076,11 +1117,17 @@ export const barsAnnounce = {
     `${label} の足の${which === 'low' ? '安値' : '高値'} ${formatPlain(value)} を LC に入れました`,
 };
 
-/** 見出しの添え（「5 分足 · EXAMPLE:IDX1! · TradingView」。記号・出どころが無ければ省く） */
+/**
+ * 見出しの添え（「5 分足 · EXAMPLE:IDX1! · TradingView」。記号・出どころが無ければ省く）。先物・オプションの取引を指数の値で描いたときは
+ * 出どころの代わりに「日経225 の値」（出どころの名前は「i」に。#443・C137）
+ */
 export function barsSubLine(
   timeframe: Timeframe,
   data?: Pick<BarsData, 'symbol' | 'source'>,
+  derivative: Derivative | null = null,
 ): readonly string[] {
+  const index = data ? indexNameOf(data, derivative) : null;
+  if (index !== null) return [TIMEFRAME_NAME[timeframe], `${index} の値`];
   const symbol = data && barsSourceBody(data) === null ? data.symbol : '';
   return [TIMEFRAME_NAME[timeframe], symbol, data?.source ?? ''].filter((x) => x !== '');
 }
@@ -1124,8 +1171,19 @@ export type BarsView =
       readonly sub: readonly string[];
       readonly data: BarsData;
       readonly model: BarsChartModel;
+      /** 描いた事実（指数の値に価格を重ねられない取引では、価格と LC を落としたもの） */
       readonly facts: DraftFacts;
+      /** 先物・オプションの取引か（「i」の文。#443） */
+      readonly derivative?: Derivative | null;
+      /** イン・決済の時刻だけを示す（足を持たないオプション。LC の線・帯・LC に入れる操作なし） */
+      readonly timesOnly?: true;
     };
+
+/** 価格と LC を落とした事実（プレミアムを指数の値の目盛りに置かない。#443） */
+export function timesOnlyFacts(f: DraftFacts): DraftFacts {
+  const timeOf = (p: { readonly time?: number }) => (p.time === undefined ? {} : { time: p.time });
+  return { ...f, entries: f.entries.map(timeOf), exit: timeOf(f.exit), lc: null };
+}
 
 /**
  * 取引の要約・足の読み込みの状態・今の下書きの事実 → 描くもの（要約が無ければ null = 部品ごと無い）。範囲は読み出した足の
@@ -1134,7 +1192,8 @@ export type BarsView =
 export function barsViewOf(
   summary: BarsSummary | null,
   load: BarsLoad,
-  facts: DraftFacts,
+  given: DraftFacts,
+  derivative: Derivative | null = null,
 ): BarsView | null {
   if (summary === null) return null;
   if (load.phase === 'failed') {
@@ -1143,7 +1202,9 @@ export function barsViewOf(
   if (load.phase !== 'ready') return { kind: 'loading', sub: barsSubLine(summary.timeframe) };
   const { data } = load;
   if (load.switcher?.busy) return { kind: 'loading', sub: barsSubLine(load.switcher.current) };
-  const sub = barsSubLine(data.timeframe, data);
+  const sub = barsSubLine(data.timeframe, data, derivative);
+  const timesOnly = derivative === 'premium' && indexNameOf(data, derivative) !== null;
+  const facts = timesOnly ? timesOnlyFacts(given) : given;
   if (barsAvailability(data.bars, data.timeframe, facts) === 'outOfRange') {
     return { kind: 'message', text: BARS_OUT_OF_RANGE, sub };
   }
@@ -1153,6 +1214,8 @@ export function barsViewOf(
     data,
     model: barsChartModel(data.bars, data.timeframe, facts),
     facts,
+    derivative,
+    ...(timesOnly ? { timesOnly } : {}),
   };
 }
 

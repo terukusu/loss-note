@@ -388,7 +388,7 @@ def test_chart_now_after_a_source_is_added(dow, tried, sources, can):
     doc = dow.store.get_trade(A, dow.tid)
     doc = {**doc, "barsRequest": {"requestedAt": 1, "tried": {**tried, "at": 2}}}
     chosen = tuple({"H": dow.hyper, "D": dow.duka}[c] for c in sources)
-    assert chart_make.can_make_now(chosen, dow.store, A, doc) is can
+    assert chart_make.can_make_now(chosen, lambda iid: dow.store.get_instrument(A, iid), doc) is can
 
 
 def test_no_bars_remembers_the_sources(env):

@@ -184,6 +184,173 @@
       "names": ["ビットコインキャッシュ", "bch"]
     }
   },
+  "derivatives": [
+    {
+      "name": "日経225先物",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225先物 27/03",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225先物(2703)",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225先物 2027年3月限",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225先物 2027年6月限 ラージ",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225mini",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225 mini 2703",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225mini 27年3月限",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225ミニ 3月限",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225マイクロ先物",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "マイクロ日経225",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経平均先物",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "JP225 FUT MAR27",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "Nikkei 225 Futures Mar 2027",
+      "id": "alias:nikkei225",
+      "option": false
+    },
+    {
+      "name": "日経225オプション",
+      "id": "alias:nikkei225",
+      "option": true
+    },
+    {
+      "name": "日経225ミニオプション",
+      "id": "alias:nikkei225",
+      "option": true
+    },
+    {
+      "name": "日経225OP",
+      "id": "alias:nikkei225",
+      "option": true
+    },
+    {
+      "name": "日経225オプ",
+      "id": "alias:nikkei225",
+      "option": true
+    },
+    {
+      "name": "日経VI先物",
+      "id": "alias:nikkeivi",
+      "option": false
+    },
+    {
+      "name": "日経平均VI先物 27/03",
+      "id": "alias:nikkeivi",
+      "option": false
+    },
+    {
+      "name": "日経300先物",
+      "id": "name:日経300",
+      "option": false
+    },
+    {
+      "name": "日経平均配当指数先物",
+      "id": "name:日経平均配当指数",
+      "option": false
+    },
+    {
+      "name": "日経225ドル建て先物",
+      "id": "name:日経225ドル建て",
+      "option": false
+    },
+    {
+      "name": "JPX日経400先物",
+      "id": "alias:jpx400",
+      "option": false
+    },
+    {
+      "name": "TOPIX先物",
+      "id": "alias:topix",
+      "option": false
+    },
+    {
+      "name": "グロース250先物 27/03",
+      "id": "alias:growth250",
+      "option": false
+    },
+    {
+      "name": "NYダウ先物",
+      "id": "alias:dow",
+      "option": false
+    },
+    {
+      "name": "S&P500先物",
+      "id": "alias:sp500",
+      "option": false
+    },
+    {
+      "name": "E-mini S&P500 27/03",
+      "id": "name:eminis&p5002703",
+      "option": false
+    },
+    {
+      "name": "ナスダック100先物",
+      "id": "alias:nasdaq100",
+      "option": false
+    },
+    {
+      "name": "金先物",
+      "id": "alias:gold",
+      "option": false
+    },
+    {
+      "name": "WTI原油先物 27/03",
+      "id": "alias:wti",
+      "option": false
+    },
+    {
+      "name": "架空指数X先物",
+      "id": "name:架空指数x",
+      "option": false
+    }
+  ],
   "cases": [
     {
       "name": "日本225",

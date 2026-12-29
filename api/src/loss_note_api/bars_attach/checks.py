@@ -9,7 +9,8 @@
   大引けの後・PTS の夜間・出来高の無い足）を見ない。含む足がある点は 0.5% で見る（#393・C118。記号は銘柄コードから
   決まり取り違えの余地が小さい）。照らした点の数は ``checked_points`` で数え、0 で付けた件数を報告に出す
 - 足を持つ取引（オプション）は、価格の幅を見ず時刻を含む足があるかだけを見る（原資産の価格は現物の指数で入ることがあり、
-  mini の先物の足と基差で 0.5% を超えうる。記号は足の限月から決まる）
+  mini の先物の足と基差で 0.5% を超えうる。記号は足の限月から決まる）。許容が None のときも同じ（アプリがオプションに
+  日経 225 の足を当てるとき。#443・C137）
 """
 
 from loss_note_api.bars_attach.slicing import containing
@@ -17,10 +18,14 @@ from loss_note_api.bars_attach.slicing import containing
 TOLERANCE = 0.005
 
 
-def price_issue(rows: list[dict], t_ms: int, price: float, tf: str, tolerance: float = TOLERANCE) -> str | None:
+def price_issue(rows: list[dict], t_ms: int, price: float, tf: str,
+                tolerance: float | None = TOLERANCE) -> str | None:  # fmt: skip
+    """tolerance が None なら価格を照らさず、時刻を含む足があるかだけを見る"""
     bar = containing(rows, t_ms, tf)
     if bar is None:
         return "noBarAtTime"
+    if tolerance is None:
+        return None
     gap = max(bar["low"] - price, price - bar["high"], 0)
     return "priceMismatch" if gap > abs(price) * tolerance else None
 
@@ -44,21 +49,18 @@ def points_of(record: dict) -> list[tuple[int, float]]:
 
 def trade_issue(rows: list[dict], record: dict, tf: str, resp_currency: str | None,
                 price_currency: str | None, *, stock: bool = False,
-                tolerance: float = TOLERANCE) -> str | None:  # fmt: skip
+                tolerance: float | None = TOLERANCE) -> str | None:  # fmt: skip
     """通貨 → 価格（時刻の順）の最初の理由（無ければ None）。stock = 自動の株の記号の取引（含む足の無い点を見ない）。
     tolerance = 許容（取り出し元の記号ごとに広いものがある。chart_symbols.Symbol）"""
     issue = currency_issue(resp_currency, price_currency)
     if issue:
         return issue
-    legs = bool(record.get("legs"))
+    if record.get("legs"):
+        tolerance = None
     for t, price in points_of(record):
         if stock and containing(rows, t, tf) is None:
             continue
-        if legs:
-            issue = None if containing(rows, t, tf) is not None else "noBarAtTime"
-        else:
-            issue = price_issue(rows, t, price, tf, tolerance)
-        if issue:
+        if issue := price_issue(rows, t, price, tf, tolerance):
             return issue
     return None
 

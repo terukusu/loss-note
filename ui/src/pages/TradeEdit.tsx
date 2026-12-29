@@ -14,6 +14,7 @@
 // 残る。#75）。チャートの無い枠に記録された時間足は保存で外し、その旨を出す。保存できたら前の画面（詳細）へ戻る。
 // TradeEdit は hook を持たない。「見つかりません」の面は詳細と同じ。TradeEditView も hook を持たない（開いているシートは
 // TradeEditScreen が持つ）
+import { chartPriceMarks } from '../lib/chart-price';
 import { summaryDraftOf } from '../lib/date-only-view';
 import { notePress, takeSubmit } from '../lib/keyboard-reveal';
 import '../styles/record.css';
@@ -664,7 +665,8 @@ function TradeEditBody(p: TradeEditViewProps) {
     // 日付だけだった時刻（#393・C116）: 取引の欄のシートの時刻の欄の位置に、日付の文字 + 時・分の欄
     ...(state.dayFields ? { dayFields: state.dayFields } : {}),
     ...(read.dayFields?.errorAt === undefined ? {} : { errorAt: read.dayFields.errorAt }),
-    marks: p.aiMarks ?? {},
+    marks: { ...chartPriceMarks(state.trade, d), ...(p.aiMarks ?? {}) },
+    ...(state.trade?.chartPrices ? { chartNote: true } : {}),
     onUpdate: p.onUpdate,
     // 足の一覧は取引の欄のシートではなく画面の足のカード（#281）
     legsOnPage: true,
@@ -792,7 +794,7 @@ function TradeEditBody(p: TradeEditViewProps) {
             summary={tradeSummary(
               summaryDraftOf(d, state.dayFields),
               e,
-              {},
+              chartPriceMarks(state.trade, d),
               read.option,
               read.currency?.account,
               'edit',

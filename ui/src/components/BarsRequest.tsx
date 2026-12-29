@@ -26,7 +26,7 @@
 // BarsRequestView は hook を持たない。購読と controller は useBarsRequest（画面の hook の層）
 import '../styles/bars.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { BarsRequest, BarsSummary, StoredTrade } from '../../../core/record';
+import type { BarsRequest, BarsSummary, ChartPrices, StoredTrade } from '../../../core/record';
 import type { BarsShape } from '../lib/bars-chart';
 import { shapeClass, shapeOf } from '../lib/bars-indicators';
 import {
@@ -252,6 +252,7 @@ export function useBarsRequest(
       updatedAt?: number,
       bars?: BarsSummary | null,
       chartNow?: boolean,
+      prices?: ChartPrices | null,
     ) => void;
     /** できるチャートの保有中の含み損益（#445。詳細だけ） */
     readonly pnl?: OpenPnlView | null;
@@ -281,10 +282,10 @@ export function useBarsRequest(
     () =>
       createBarsRequestController({
         request: createRequest(api),
-        onSaved: (id, req, updatedAt, bars, now) => {
+        onSaved: (id, req, updatedAt, bars, now, prices) => {
           const t = pressed.current;
           if (t?.id === id) live.current.queue?.handled(id, chartMarkWith(t, req, bars ?? null));
-          if (live.current.tradeId === id) live.current.onSaved(req, updatedAt, bars, now);
+          if (live.current.tradeId === id) live.current.onSaved(req, updatedAt, bars, now, prices);
         },
         current: (id) => (live.current.tradeId === id ? live.current.trade : null),
       }),
@@ -338,6 +339,7 @@ export function useBarsRequest(
       result.updatedAt,
       result.bars ?? null,
       result.chartNow === true,
+      result.chartPrices ?? null,
     );
   }, [trade, result]);
 

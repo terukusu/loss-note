@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from loss_note_api import bars, bars_request, bars_write, schema
+from loss_note_api import bars, bars_request, bars_write, schema, underlying_prices
 from loss_note_api.bars_attach import REASONS, SOURCE, checks, coverage, slicing
 from loss_note_api.bars_attach.plan import Group, Targets, group_key, resolve
 from loss_note_api.bars_attach.symbols import price_currency_of
@@ -113,8 +113,8 @@ def decide(doc: dict, instrument: dict | None, groups: dict[tuple[str, str], Gro
     rows = slicing.slice_for(src, entry, exit_ if isinstance(exit_, int) else entry, r.timeframe)
     if not rows:
         return Skip("noBars")
-    issue = checks.trade_issue(src, record, r.timeframe, g.currency, price_currency_of(doc, instrument),
-                               stock=r.stock)  # fmt: skip
+    issue = checks.trade_issue(src, underlying_prices.own_facts(doc), r.timeframe, g.currency,
+                               price_currency_of(doc, instrument), stock=r.stock)  # fmt: skip
     if issue:
         return Skip(issue)
     body = {"timeframe": r.timeframe, "symbol": g.symbol, "source": SOURCE, "bars": rows}

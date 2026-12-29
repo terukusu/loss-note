@@ -9,7 +9,7 @@
 //   印・要約・chartNow が今の画面（deps.current）と同じなら onSaved を呼ばない。404・401・403 は 'stop'（続けて読んでも変わらない）
 // - 送れた直後（BARS_REQUEST_GUARD_MS の間）の押下は無視する（2 度押しで 2 本送らない。#404 のデザインレビュー 1）
 // - dispose の後・別の取引を送り始めた後に届いた応答は捨てる
-import type { BarsRequest, BarsSummary, StoredTrade } from '../../../core/record';
+import type { BarsRequest, BarsSummary, ChartPrices, StoredTrade } from '../../../core/record';
 import { parseBarsSummary } from './bars-chart';
 import {
   BARS_REQUEST_FAILED,
@@ -22,6 +22,7 @@ import {
   barsRequestPath,
   parseBarsRequest,
 } from './bars-request';
+import { parseChartPrices } from './chart-price';
 import { conflictReason } from './position-group';
 import { AUTH_EXPIRED, type FailureKind, getJson, kindOf, type RequestFn } from './request';
 
@@ -60,6 +61,8 @@ export function createBarsRequestController(deps: {
     updatedAt?: number,
     bars?: BarsSummary | null,
     chartNow?: boolean,
+    /** チャートの値で入れた原資産の価格（#459） */
+    prices?: ChartPrices | null,
   ) => void;
   /** 今の画面が持つ取引（読み直しが同じなら写さない。無ければいつも写す） */
   readonly current?: (
@@ -90,7 +93,14 @@ export function createBarsRequestController(deps: {
         ? json.updatedAt
         : undefined;
     const bars = parseBarsSummary(json as { bars?: BarsSummary });
-    deps.onSaved(tradeId, req, updatedAt, bars, json.chartNow === true);
+    deps.onSaved(
+      tradeId,
+      req,
+      updatedAt,
+      bars,
+      json.chartNow === true,
+      parseChartPrices(json.chartPrices),
+    );
   };
 
   const same = (tradeId: string, json: Record<string, unknown>) => {

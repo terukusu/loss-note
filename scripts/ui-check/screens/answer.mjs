@@ -957,6 +957,122 @@ export async function flows(kit) {
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。原資産の 2 欄は LC の枠・名前は詳細と同じ・最初の画面に 2 欄と LC・右の列の状態の 1 行は列の見える所・空で押すと要求なしでイン（原資産）へ・保存の本文に向き L と 2 つの価格`;
   });
 
+  // T-A19（#459・設計書 C139）: チャートの値で原資産の価格が入った振り返り待ち。答えの画面は 2 欄が値つきで LC の上・名前の横に「約」・
+  // 2 欄の下に「チャートの値（おおよそ）」と「i」。イン（原資産）を直すとその欄の「約」だけ消え、両方直しても LC の位置が動かない。
+  // 直した値と残した値で保存でき、保存の後は残した側だけ「約」。詳細のカードと、答えのある取引の編集の画面も「約」。
+  // --shots は answer-chart-price（開いた所）・answer-chart-price-detail・answer-chart-price-edit
+  await check('T-A19', async () => {
+    const seen = [];
+    const rec = PENDING_NO_UNDERLYING.record;
+    const chartPrices = {
+      entry: { price: 37020, timeframe: '5m' },
+      exit: { price: 36880, timeframe: '5m' },
+    };
+    const record = {
+      ...rec,
+      entries: [{ ...rec.entries[0], price: 37020 }],
+      exit: { ...rec.exit, price: 36880 },
+    };
+    const priced = { ...PENDING_NO_UNDERLYING, id: 'px-cp', chartPrices, record };
+    const { pendingReview: _p, ...facts } = record;
+    const answered = {
+      ...priced,
+      id: 'cp-done',
+      schemaVersion: 2,
+      record: {
+        ...facts,
+        side: 'L',
+        lc: 36400,
+        lcBasis: 'chart',
+        stopOrderPlaced: 'unanswered',
+        lcDecidedBeforeEntry: true,
+        lcMove: { kind: 'none' },
+        timeframeChange: 'none',
+      },
+    };
+    for (const [w, h] of [
+      [360, 640],
+      [390, 844],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {
+          trades: [...REVIEW_S1, priced, answered],
+        });
+        fake.instruments.push(FAKE_OPT_QRV);
+        const tag = `${w}×${h} ${theme}`;
+        const marks = () =>
+          p
+            .locator('#record-entry-mark, #record-exit-mark')
+            .evaluateAll((els) => els.map((e) => e.textContent));
+        const lcTop = () =>
+          p.evaluate(() => {
+            const y = (q) => document.querySelector(q).getBoundingClientRect().top;
+            return Math.round(y('#record-lc') - y('.record__lc'));
+          });
+        try {
+          await p.goto(`${base}/trades/px-cp`);
+          await p.locator('.pendingcard').waitFor({ timeout: 15000 });
+          await settle(p);
+          const card = await text(p, '.pendingcard');
+          for (const s of ['約 37,020', '約 36,880'])
+            expectEq(card.includes(s), true, `${tag} 詳細の ${s}`);
+          await lookOf(p, seen)(`${tag} 詳細`, w);
+          await shotOf(p)('answer-chart-price-detail', w, h, theme);
+
+          await p.goto(`${base}/trades/cp-done/edit`);
+          await p.locator('.appbar__title').waitFor({ timeout: 15000 });
+          await p.getByText('約 37,020').first().waitFor({ timeout: 15000 });
+          await settle(p);
+          await lookOf(p, seen)(`${tag} 編集`, w);
+          await shotOf(p)('answer-chart-price-edit', w, h, theme);
+
+          await p.goto(`${base}/trades/px-cp/answer`);
+          await p.locator(SUBMIT).waitFor({ timeout: 15000 });
+          await settle(p);
+          expectEq(await p.locator('.record__lc #record-entry').inputValue(), '37020', `${tag} 値`);
+          expectEq((await marks()).join(), '約,約', `${tag} 印`);
+          const note = p.locator('.record__chartnote');
+          expectEq(
+            ((await note.textContent()) ?? '').includes('チャートの値（おおよそ）'),
+            true,
+            `${tag} 2 欄の下の 1 行`,
+          );
+          await lookOf(p, seen)(`${tag} 答え`, w);
+          await shotOf(p)('answer-chart-price', w, h, theme);
+          const top = await lcTop();
+          await p.locator('#record-entry').fill('37100');
+          expectEq((await marks()).join(), '約', `${tag} 直した後の印`);
+          await p.locator('#record-exit').fill('36900');
+          expectEq((await marks()).length, 0, `${tag} 両方直した後の印`);
+          expectEq(await note.isVisible(), false, `${tag} 両方直した後の 1 行`);
+          expectEq(await lcTop(), top, `${tag} LC の欄の位置`);
+          await p.locator('#record-exit').fill('36880');
+          await p.locator('#record-lc').fill('36400');
+          await seg(p, 'LC を動かしたか', 'そのまま').click();
+          await seg(p, '時間足を変えたか', 'そのまま').click();
+          await p.locator(SUBMIT).click();
+          await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
+          const put = fake.puts.at(-1);
+          expectEq(put?.body.entries?.[0]?.price, 37100, `${tag} 直したイン`);
+          expectEq(put?.body.exit?.price, 36880, `${tag} 残した決済`);
+          expectEq('chartPrices' in (put?.body ?? {}), false, `${tag} 本文に印が無い`);
+          expectEq(
+            (await p.locator('.answer__saved').textContent())?.includes(
+              'イン 37,100 → 決済 約 36,880',
+            ),
+            true,
+            `${tag} 保存の後の文`,
+          );
+          expectEq(errors.length, 0, `${tag} ページのエラー ${errors[0] ?? ''}`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。チャートの値の 2 欄に「約」と「チャートの値（おおよそ）」・直した欄だけ消える・LC の欄は動かない・詳細と編集も「約」`;
+  });
+
   // T-A11（#386・設計書 C112・AC-8 の自動の部分・KEEP-6）: 足のデータ（5 分足 120 本）を付けた振り返り待ち（px-bars）の 1 件の画面。
   // LC の枠の前に当時の足（見出し「当時のチャート」・記号 · 出どころ・押せることの 1 行）・窓の横スクロール 0・
   // 初めの見え方にイン・決済（イン + 12 本）の両方の印の足と、エントリーの前の 3 本以上が入る（#415・C123 の AC-6）・

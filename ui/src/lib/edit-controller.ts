@@ -34,6 +34,7 @@ import {
   accountCurrencyOf,
   type BarsRequest,
   type BarsSummary,
+  type ChartPrices,
   type InstrumentRecord,
   isAnswered,
   isPendingReview,
@@ -56,6 +57,7 @@ import {
 } from './batch-read';
 import { type BatchRunner, createBatchRunner, STOPPED } from './batch-runner';
 import { chartFillTargets, placeable, readChartBatch, splitByCapacity } from './chart-batch';
+import { filledFields, type PriceDraftField, withChartPrices } from './chart-price';
 import { CHART_READ_TIMEOUT_MS } from './chart-read';
 import {
   type ChartSlots,
@@ -91,6 +93,7 @@ import {
   editFxOpts,
   editPreview,
   editSnapshot,
+  factsDraftOf,
   mergeAnswer,
   mergedOf,
   mergeEdit,
@@ -315,13 +318,16 @@ export interface EditController {
   dismissLegAdd(): void;
   /**
    * 足の依頼を送れた（#404・C121。答えの画面）: 保存した取引の最上位の barsRequest（null = 外した）と updatedAt だけを差し替える
-   * （下書き・判定・チャートは変えない。取引が無ければ何もしない）
+   * （下書き・判定・チャートは変えない。取引が無ければ何もしない）。prices = 足と一緒に入った原資産の価格（#459）: 空の欄と
+   * チャートの値のままの欄のうち、本人が触っていない欄だけ下書きにも入れる（書きかけに数えない）。typing = いま入力中の欄（空でも入れない）
    */
   applyBarsRequest(
     req: BarsRequest | null,
     updatedAt?: number,
     bars?: BarsSummary | null,
     chartNow?: boolean,
+    prices?: ChartPrices | null,
+    typing?: PriceDraftField | null,
   ): void;
   dispose(): void;
 }
@@ -1632,9 +1638,10 @@ export function createEditController(deps: {
       dropLegNotice();
       emit();
     },
-    applyBarsRequest(req, updatedAt, bars, chartNow) {
-      const trade = state.trade;
-      if (disposed || trade === null) return;
+    applyBarsRequest(req, updatedAt, bars, chartNow, prices, typing) {
+      const before = state.trade;
+      if (disposed || before === null) return;
+      const trade = withChartPrices(before, prices, updatedAt);
       const { barsRequest: _old, chartNow: _now, chartAuto: _auto, ...kept } = trade;
       // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
       const rest = bars ? { ...kept, bars } : kept;
@@ -1643,7 +1650,32 @@ export function createEditController(deps: {
         updatedAt === undefined
           ? rest
           : { ...rest, updatedAt: Math.max(rest.updatedAt, updatedAt) };
-      set({ trade: req ? { ...base, barsRequest: req, ...(chartNow ? { chartNow } : {}) } : base });
+      const next: StoredTrade = req
+        ? { ...base, barsRequest: req, ...(chartNow ? { chartNow } : {}) }
+        : base;
+      const values: Partial<Record<PriceDraftField, string>> = {};
+      if (state.phase === 'editing') {
+        const stored = factsDraftOf(next.record, []);
+        for (const f of filledFields(before, next)) {
+          if (state.draft[f] === state.initial[f] && !touched.has(f) && f !== typing)
+            values[f] = stored[f];
+        }
+      }
+      if (Object.keys(values).length === 0) {
+        set({ trade: next });
+        return;
+      }
+      const draft = { ...state.draft, ...values };
+      const initial = { ...state.initial, ...values };
+      const read = withDraft(
+        next,
+        state.instruments,
+        state.accounts,
+        draft,
+        initial,
+        state.refresh,
+      );
+      set({ trade: next, initial, ...read });
     },
     dispose() {
       disposed = true;

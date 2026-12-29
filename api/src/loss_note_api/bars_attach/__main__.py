@@ -22,6 +22,10 @@
 - ``export-source --exit-from <YYYY-MM-DD> --exit-to <YYYY-MM-DD>``（prod・読むだけ）: リハーサル用に、
   決済の日（日本時間）が範囲の振り返り待ちと、依頼の印のある取引（決済の日・理由によらない。#404 の PR-C）と、
   銘柄・口座・設定を ``source.json`` に写す
+- ``fill-underlying [--dry-run]``（書く。#459・C139）: 足の付いている日経 225 のオプションの振り返り待ちの、空の
+  原資産の価格を保存済みの足の値で入れる（足は取りに行かない）。何度流しても同じ結果。入れた取引と欄の名前は
+  ``fill-underlying.json`` に足し合わせる（価格は書かない）。``--undo`` = その記録の取引で、入れた値のままの欄だけを
+  空に戻す（足は残す）
 - ``import-source``（emulator だけ・書く）: ``source.json`` を同じ ID でエミュレーターの利用者に入れる
 
 画面に出すのは件数だけ（メール・uid・プロジェクト ID・トークン・価格を出さない）。明細は作業ディレクトリの JSON にだけ。
@@ -45,7 +49,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from loss_note_api import bars, bars_request, bars_write
+from loss_note_api import bar_frames, bars, bars_request, bars_write, underlying_prices
 from loss_note_api.bars_attach import attach, coverage, ohlcv, plan
 from loss_note_api.bars_attach.identity import Stop, resolve_uid
 from loss_note_api.bars_attach.symbols import JST
@@ -630,6 +634,85 @@ def cmd_import(a, store, uid, deps: Deps) -> int:
     return 0
 
 
+def _write_fills(path: Path, record: dict[str, list[str]]) -> None:
+    _write_json(path, [{"tradeId": t, "fields": f} for t, f in record.items()])
+
+
+def _undo_fill(a, store, uid, deps: Deps, path: Path) -> int:
+    """入れた値の切り戻し: 記録にある取引の、入れた値のままの欄だけを空に戻す（足は残す）"""
+    record = {m["tradeId"]: m["fields"] for m in _read_json(path, [])}
+    counts = {"unfilled": 0, "kept": 0, "missing": 0}
+    for tid, names in list(record.items()):
+        if a.dry_run:
+            doc = store.get_trade(uid, tid)
+            same = doc is not None and underlying_prices.unfill(doc, tuple(names)) is doc
+            result = "missing" if doc is None else "kept" if same else "unfilled"
+        else:
+            result = bars_write.unfill_prices(store, uid, tid, tuple(names), deps.clock)
+            if result == "unfilled":
+                del record[tid]
+                _write_fills(path, record)
+        counts[result] += 1
+    deps.out(f"{'空に戻す（試し）' if a.dry_run else '空に戻した'} {counts['unfilled']} 件・"
+             f"そのまま（変えた・答えあり） {counts['kept']} 件・取引が無い {counts['missing']} 件")  # fmt: skip
+    return 0
+
+
+def cmd_fill_underlying(a, store, uid, deps: Deps) -> int:
+    """足の付いている振り返り待ちに原資産の価格を入れる（#459・C139）。入れた取引と欄は ``fill-underlying.json`` に足し
+    合わせる（書き込みの前に 1 件ずつ残すので、途中で止まっても記録に漏れが無い）"""
+    d = _workdir(a.dir)
+    path = d / "fill-underlying.json"
+    if a.undo:
+        return _undo_fill(a, store, uid, deps, path)
+    record = {m["tradeId"]: m["fields"] for m in _read_json(path, [])}
+    counts = {"filled": 0, "changed": 0, "missing": 0}
+    targets = same = unreadable = 0
+    fields = {"entry": 0, "exit": 0}
+    written = []
+    for tid, doc in store.list_trades(uid):
+        if not doc.get(bars.KEY) or not underlying_prices.is_target(doc.get("record") or {}):
+            continue
+        saved = [store.get_bars(uid, tid), *(store.get_bar_frame(uid, tid, tf) for tf in
+                                             bar_frames.saved_timeframes(doc))]  # fmt: skip
+        try:
+            values = [bars.bars_response(x) for x in saved if x is not None]
+        except bars.UnknownBarsVersion:
+            unreadable += 1
+            continue
+        if not any(underlying_prices.is_index_symbol(v["symbol"]) for v in values):
+            continue
+        targets += 1
+        new = underlying_prices.fill(doc, values, refine=True)
+        if new is doc:
+            same += 1
+            continue
+        before, after = underlying_prices.marks_of(doc), underlying_prices.marks_of(new)
+        names = [f for f in fields if after.get(f) != before.get(f)]
+        result = "filled"
+        if not a.dry_run:
+            _write_fills(path, record | {tid: sorted({*record.get(tid, ()), *names})})
+            result = bars_write.fill_prices(store, uid, tid, doc, values, deps.clock)
+            if result == "filled":
+                record[tid] = sorted({*record.get(tid, ()), *names})
+            else:
+                _write_fills(path, record)
+        counts[result] += 1
+        if result == "filled":
+            written.append({"tradeId": tid, "fields": names})
+            for f in names:
+                fields[f] += 1
+    if a.dry_run:
+        _write_json(d / "fill-underlying-dry-run.json", written)
+    head = "入れる（試し）" if a.dry_run else "入れた"
+    deps.out(f"対象 {targets} 件・{head} {counts['filled']} 件（イン {fields['entry']} 欄・決済 {fields['exit']} 欄）・"
+             f"変わらない {same} 件")  # fmt: skip
+    if counts["changed"] or counts["missing"] or unreadable:
+        deps.out(f"読んだ後に変わった {counts['changed']} 件・取引が無い {counts['missing']} 件・"
+                 f"足の版を読めない {unreadable} 件")  # fmt: skip
+    return 0
+
+
 # ── 入口 ──
 
 
@@ -666,6 +749,9 @@ def _parser() -> argparse.ArgumentParser:
     s = mode("export-source")
     s.add_argument("--exit-from", required=True)
     s.add_argument("--exit-to", required=True)
+    s = mode("fill-underlying")
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--undo", action="store_true")
     mode("import-source")
     return p
 
@@ -713,7 +799,8 @@ def main(argv: list[str], env: Mapping[str, str], deps: Deps | None = None) -> i
         else:
             uid = a.uid
         run = {"plan": cmd_plan, "attach": cmd_attach, "readback": cmd_readback, "detach": cmd_detach,
-               "export-source": cmd_export, "import-source": cmd_import}[a.mode]  # fmt: skip
+               "export-source": cmd_export, "import-source": cmd_import,
+               "fill-underlying": cmd_fill_underlying}[a.mode]  # fmt: skip
         return run(a, store, uid, deps)
     except Usage as e:
         deps.out(f"止めた: {e}")

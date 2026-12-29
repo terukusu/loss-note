@@ -26,6 +26,9 @@
 - 同じ取引の同じ取得は、同時に 1 本だけ（時間足を足すのは ``Limiter.enter`` の job、［チャートを作る］ は印を書く前の
   ``Limiter.claim``）。2 本目は待たせずに ``busy`` で返し、画面が少し待って頼み直すと、1 本目の保存したものが見つかる。
   ［チャートを作る］ の 2 本目は 1 本目の印を書き換えない（1 本目の足が付かなくなる）。歯止めを通った後にも読み直す
+- 日経 225 のオプションの振り返り待ち（#459・C139）: 足と一緒に入れた原資産の価格が長い足の値なら、残りの時間で短い
+  足を 1 本だけ足して入れ直す（``_refine``）。取れなくても付いたチャートはそのまま。1 分の回数が ``REFINE_WITHIN`` に
+  達していれば取りに行かない（取り込みの後の自動 1 分 20 回と合わせても ``USER_LIMIT`` に収まる）
 - 取っている間に印・記録が変わった（取り消した・直した）取引には付けず、理由も書かない
 """
 
@@ -35,7 +38,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from loss_note_api import bar_frames, bars, bars_request, bars_write, schema
+from loss_note_api import bar_frames, bars, bars_request, bars_write, schema, underlying_prices
 from loss_note_api.bars_attach import checks, slicing, timeframes
 from loss_note_api.bars_attach.symbols import price_currency_of
 from loss_note_api.chart_source import ChartSource, SourceOverBudget, SourceTooWide, SourceUnavailable
@@ -58,6 +61,7 @@ TOTAL_SECONDS = 12.0
 BUNDLE_FINE_MS = 160 * 86_400_000
 USER_LIMIT = 24
 USER_WINDOW_SECONDS = 60.0
+REFINE_WITHIN = 8
 MAX_CONCURRENT = 2
 
 
@@ -89,8 +93,9 @@ class Limiter:
         self._running = 0
         self._jobs: set[tuple] = set()
 
-    def enter(self, uid: str, job: tuple | None = None) -> bool:
-        """通れば True（終わったら同じ job で leave）。job = 同じものを 2 本走らせない取得の鍵"""
+    def enter(self, uid: str, job: tuple | None = None, within: int = USER_LIMIT) -> bool:
+        """通れば True（終わったら同じ job で leave）。job = 同じものを 2 本走らせない取得の鍵。within = 1 分の回数が
+        これ未満のときだけ通す"""
         now = self._now()
         with self._lock:
             for key in list(self._used):
@@ -102,7 +107,7 @@ class Limiter:
             q = self._used.get(uid)
             if job is not None and job in self._jobs:
                 return False
-            if self._running >= MAX_CONCURRENT or (q is not None and len(q) >= USER_LIMIT):
+            if self._running >= MAX_CONCURRENT or (q is not None and len(q) >= within):
                 return False
             self._used.setdefault(uid, deque()).append(now)
             self._running += 1
@@ -377,10 +382,13 @@ def _frame_from(source: ChartSource, symbol: Symbol, record: dict, tf: str, now:
 
 def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter, uid: str, trade_id: str, doc: dict,
                tf: str, clock: Callable[[], int],
-               monotonic: Callable[[], float] = time.monotonic) -> tuple[dict | None, str | None]:  # fmt: skip
+               monotonic: Callable[[], float] = time.monotonic, *,
+               refine_since: float | None = None) -> tuple[dict | None, str | None]:  # fmt: skip
     """チャートのある取引に時間足 tf を足す。戻り値は (今の取引の文書, 一時の失敗の理由)。取れないと決まった理由は
-    取引の文書に残し、次からは取りに行かない（取り出し元が増えたら・取引を直したら、また取りに行く）"""
-    started = monotonic()
+    取引の文書に残し、次からは取りに行かない（取り出し元が増えたら・取引を直したら、また取りに行く）。
+    refine_since（#459）: チャートを作り始めた時刻。作った直後の入れ直しとして、残りの時間と回数の内で取る"""
+    refine = refine_since is not None
+    started = refine_since if refine_since is not None else monotonic()
     now = clock()
     record = doc.get("record") or {}
     instrument = store.get_instrument(uid, record.get("instrumentId") or "")
@@ -388,7 +396,7 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
         return doc, None
     capable = _capable(sources, doc, instrument)
     job = job_of(uid, trade_id, None if any(s.bundles for s, _ in capable) else tf)
-    if not limiter.enter(uid, job):
+    if not limiter.enter(uid, job, REFINE_WITHIN if refine else USER_LIMIT):
         return doc, "busy"
     values: dict[str, dict] = {}
     failures: dict[str, str] = {}
@@ -434,8 +442,41 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
     log_event(event="chart_frame", reason=later or failures.get(tf) or "made", ms=_ms(started, monotonic))
     if not values and not failures:
         return doc, later
-    saved = bars_write.put_frames(store, uid, trade_id, doc, list(values.values()), failures, names, clock)
+    saved = bars_write.put_frames(store, uid, trade_id, doc, list(values.values()), failures, names, clock,
+                                  refine=refine)  # fmt: skip
     return saved, later
+
+
+def _finer(sources: tuple[ChartSource, ...], doc: dict, instrument: dict | None, now: int) -> str | None:
+    """入れた原資産の価格を入れ直せる、いちばん短い時間足（その値の時刻がすべて 1 回の取得の範囲に入るもの）"""
+    marks = underlying_prices.active(doc)
+    record = doc["record"]
+    entry = bars.first_entry_time(record)
+    if not marks or entry is None:
+        return None
+    times = [underlying_prices.time_of(record, f) or 0 for f in marks]
+    longest = max(bar_frames.TIMEFRAMES.index(m["timeframe"]) for m in marks.values())
+    states = frame_states(sources, doc, instrument, now)
+    for tf in bar_frames.TIMEFRAMES[:longest]:
+        start, end = bar_frames.window(entry, _exit_time(record, entry), tf)
+        if states[tf]["state"] == "ready" and all(start <= t < end for t in times):
+            return tf
+    return None
+
+
+def _refine(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter, uid: str, trade_id: str, doc: dict,
+            instrument: dict | None, clock: Callable[[], int], started: float, monotonic) -> dict | None:  # fmt: skip
+    """チャートを作った直後: 長い足の値で入れた原資産の価格を、短い足の値に入れ直す（#459・C139）。取れなければ doc の
+    まま。1 分足からまとめて組む取り出し元は、短い足があれば初めから付いているので頼まない"""
+    try:
+        single = tuple(s for s in sources if not s.bundles)
+        tf = _finer(single, doc, instrument, clock())
+        if tf is None:
+            return doc
+        return make_frame(store, single, limiter, uid, trade_id, doc, tf, clock, monotonic, refine_since=started)[0]
+    except Exception as e:  # チャートは保存済み。入れ直しの失敗で、できたという応答を失敗にしない
+        log_event(event="chart_refine", exc=type(e).__name__, ms=_ms(started, monotonic))
+        return doc
 
 
 def make_chart(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter, uid: str, trade_id: str, doc: dict,
@@ -456,7 +497,9 @@ def make_chart(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
         if not isinstance(saved, NotMade):
             reason = "changed" if saved is None else "made"  # None = 取っている間に消えた
             log_event(event="chart_make", reason=reason, ms=_ms(started, monotonic))
-            return saved
+            if saved is None:
+                return None
+            return _refine(store, sources, limiter, uid, trade_id, saved, instrument, clock, started, monotonic)
         # 付けられない大きさ・記録（押し直しても同じ結果）: 試した取り出し元を残して ［チャートを作る］ を出し続けない
         result = replace(saved, sources=tuple(s.name for s in sources))
     log_event(event="chart_make", reason=result.reason, ms=_ms(started, monotonic))

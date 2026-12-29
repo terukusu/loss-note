@@ -77,6 +77,10 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 （``chart_make``。#431・C128・ADR-0036）。``?auto=true``（取り込みの後・答えの画面を開いたとき。#439・C130）は、
 取り出し元が無い・もう結果が出ている・本人が取り消した取引では何も書かずに今の取引を返す。
 
+原資産の価格の自動の入力（Issue #459・設計書 C139）: 日経 225 のオプションの振り返り待ちに足が付くと、空の原資産の
+価格を足の値で埋め、最上位の ``chartPrices`` に欄ごとの印を持つ（``underlying_prices``。版は上げない）。応答に出す印は
+入れた値のままの欄だけ。取引の PUT で値の変わった欄は印を外し、二度と入れない。
+
 日付だけの時刻（Issue #393・設計書 C115・4.2）: エントリーの ``day``（``time`` の代わり）と決済の ``dateOnly: true``
 （``time`` はその日の日本時間の終わり）。検査は ``schema.validate_trade``。直しは保存済みが日付だけ（決済の印か
 ``day`` のエントリー）で本文の決済に ``dateOnly`` の鍵が無ければ 409 ``dateOnlyMissing``（日付だけを知らない画面が
@@ -117,6 +121,7 @@ from loss_note_api import (
     trade_pages,
     trade_range,
     trade_version,
+    underlying_prices,
 )
 from loss_note_api.auth import AuthUnavailable, InvalidToken, TokenVerifier, bearer_token
 from loss_note_api.chart_source import ChartSource
@@ -237,6 +242,9 @@ def trade_response(trade_id: str, doc: dict) -> dict:
     # 足の依頼の印（#404・C120）: 依頼の出ている取引だけ。無い取引は今と同じ形（KEEP-3）
     if doc.get(bars_request.KEY):
         res[bars_request.KEY] = doc[bars_request.KEY]
+    # チャートの値で入れた原資産の価格の印（#459・C139）: 入れた値のままの欄だけ。無い取引は今と同じ形
+    if marks := underlying_prices.active(doc):
+        res[underlying_prices.KEY] = marks
     return res
 
 
@@ -625,6 +633,8 @@ def make_blueprint(
                 "record": new_record,
             }
             new = bars_request.after_record_change(new, doc["record"])
+            # チャートの値で入れた原資産の価格（#459・C139）: 本人が変えた欄は印を外し、二度と入れない
+            new = underlying_prices.after_record_change(new, doc["record"])
             return with_chart_summary(new, chart_docs) if chart_docs else new
 
         def regroup(group: dict, old: dict, new: dict) -> dict | None:

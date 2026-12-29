@@ -1,6 +1,8 @@
 // 当時のチャートの指標（#446・設計書 C136）の描く形の純関数。計算は core/technicals.ts、期間・色・表示は core/chart-settings.ts。
 // - 移動平均は価格の図に重ね、値幅は広げない（足が潰れない）。見えている所がすべて図の外なら名前に ↑ / ↓
-// - RSI・ストキャスティクスは 0〜100 で固定、MACD は見えている範囲の値に合わせて 0 を含める
+// - RSI・ストキャスティクスは 10〜90（見えている値がはみ出すときだけ 0・100 の側へ広げる）、MACD は見えている範囲の値に合わせて 0 を含める
+// - 計算の始まりの近くは、始まる前の足が無い分だけ本来の値から大きくずれる（RSI 14 の最初の値で平均 6・最大 27）。ずれが読み違えない
+//   大きさ（RSI で平均 1 未満）に収まるまでの足は描かない・値も出さない（SETTLE）
 // - 値の無い所は描かない。見えている所に 1 つも無ければ、名前の後ろに理由（足不足 52/75本・75本目から）
 // - 名前の行は「線の見本 + 名前 + 値」。文字は文字の色で、色は見本の線だけ（%D とシグナルは破線）
 import type { ChartSettings, ColorKey, IndColor } from '../../../core/chart-settings';
@@ -31,7 +33,7 @@ export interface IndPane {
   readonly hist: Series | null;
   /** 横の細い線の値 */
   readonly guides: readonly number[];
-  /** 目盛りの範囲（null = 見えている範囲の値に合わせる） */
+  /** 目盛りの範囲（null = 見えている範囲の値に合わせる。0〜100 の指標は、はみ出す値が見えているときだけ広げる） */
   readonly fixed: PriceScale | null;
 }
 
@@ -72,17 +74,25 @@ export function indicatorsOf(bars: readonly Bar[], s: ChartSettings): Indicators
     need: number,
     d: number,
     dash = false,
-  ): IndLine => ({ key, color: colors[key], dash, label, values, need, digits: d });
+  ): IndLine => ({
+    key,
+    color: colors[key],
+    dash,
+    label,
+    values: from(values, need),
+    need,
+    digits: d,
+  });
   const panes: IndPane[] = [];
   if (show.rsi) {
     panes.push({
       id: 'rsi',
       name: `RSI ${p.rsi}`,
       spoken: 'RSI',
-      lines: [line('rsi', '', rsi(closes, p.rsi), p.rsi + 1, 1)],
+      lines: [line('rsi', '', rsi(closes, p.rsi), SETTLE.rsi(p.rsi), 1)],
       hist: null,
       guides: [70, 30],
-      fixed: { min: 0, max: 100 },
+      fixed: { min: 10, max: 90 },
     });
   }
   if (show.stoch) {
@@ -98,20 +108,21 @@ export function indicatorsOf(bars: readonly Bar[], s: ChartSettings): Indicators
       ],
       hist: null,
       guides: [80, 20],
-      fixed: { min: 0, max: 100 },
+      fixed: { min: 10, max: 90 },
     });
   }
   if (show.macd) {
     const v = macd(closes, p.macdFast, p.macdSlow, p.macdSignal);
+    const signal = SETTLE.signal(p.macdSlow, p.macdSignal);
     panes.push({
       id: 'macd',
       name: `MACD ${p.macdFast}/${p.macdSlow}/${p.macdSignal}`,
       spoken: 'MACD',
       lines: [
-        line('macd', '', v.macd, p.macdSlow, digits),
-        line('macdSignal', 'シグナル', v.signal, p.macdSlow + p.macdSignal - 1, digits, true),
+        line('macd', '', v.macd, SETTLE.macd(p.macdSlow), digits),
+        line('macdSignal', 'シグナル', v.signal, signal, digits, true),
       ],
-      hist: v.hist,
+      hist: from(v.hist, signal),
       guides: [0],
       fixed: null,
     });
@@ -124,33 +135,61 @@ export function indicatorsOf(bars: readonly Bar[], s: ChartSettings): Indicators
   };
 }
 
+/**
+ * 描き始める足（何本目か）。始まりの平均の名残が消えるまで待つ。合成の足 1,500 通り（1 本の値動き ±1%）で、十分に長い足で計算した値と
+ * 比べて決めた: RSI は 3 × 期間 + 1 本目でずれの平均が 0.8（95% が 2.0 未満）、MACD は 1.75 × 長期・シグナルは 2 × 長期 + 1 本目で
+ * ずれの平均が MACD の普段の大きさの約 1 割。移動平均は価格に比べたずれが小さい（足 1 本の値幅より小さい）ので待たない
+ */
+export const SETTLE = {
+  rsi: (n: number) => 3 * n + 1,
+  macd: (slow: number) => Math.ceil(1.75 * slow),
+  signal: (slow: number, n: number) => Math.max(slow + n - 1, 2 * slow + 1),
+} as const;
+
+const from = (values: Series, need: number): Series =>
+  values.map((v, i) => (i < need - 1 ? null : v));
+
 const visible = (values: Series, range: Range): readonly number[] =>
   values.slice(Math.max(0, range.from), range.to + 1).filter((v): v is number => v !== null);
 
 /** 段の目盛りの範囲 */
 export function paneScale(pane: IndPane, range: Range): PriceScale {
-  if (pane.fixed) return pane.fixed;
   const all = [...pane.lines.map((l) => l.values), ...(pane.hist ? [pane.hist] : [])];
-  let min = 0;
-  let max = 0;
+  let { min, max } = pane.fixed ?? { min: 0, max: 0 };
   for (const s of all)
     for (const v of visible(s, range)) {
       if (v < min) min = v;
       if (v > max) max = v;
     }
-  if (max - min <= 0) return { min: -1, max: 1 };
+  if (pane.fixed) return { min, max };
+  // 全く動かない足の計算の誤差（価格の 1e-9 倍）に目盛りを合わせない
+  if (max - min <= 10 ** -((pane.lines[0]?.digits ?? 0) + 4)) return { min: -1, max: 1 };
   const pad = (max - min) * 0.05;
   return { min: min - pad, max: max + pad };
 }
 
-/** 段の上の、名前の行のために空ける高さ（線が名前と値の文字に重ならない。低い段では線を優先して狭める） */
-export const paneTop = (h: number): number => (h >= 36 ? 15 : h * 0.3);
+/** 段の上の、名前の行のために空ける高さ（線が名前と値の文字に重ならない。低すぎる段では線を優先して狭める） */
+export const paneTop = (h: number): number => (h >= 40 ? 18 : h * 0.3);
 
 /** 値の高さ（下の端は 2px 空けて、線が段の境に接しない） */
 export const paneY = (s: PriceScale, v: number, h: number): number => {
   const top = paneTop(h);
   return top + ((s.max - v) / (s.max - s.min)) * Math.max(1, h - top - 2);
 };
+
+/** 目盛りの数字を置く値（数字どうしが接する低い段では上の 1 つだけ。横の線はどれも描く） */
+export function paneTicks(
+  pane: IndPane,
+  scale: PriceScale,
+  h: number,
+): readonly { readonly value: number; readonly y: number }[] {
+  const out: { value: number; y: number }[] = [];
+  for (const value of pane.guides) {
+    const y = paneY(scale, value, h);
+    if (out.every((t) => Math.abs(t.y - y) >= 13)) out.push({ value, y });
+  }
+  return out;
+}
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -249,8 +288,8 @@ function placeRow(name: string, items: readonly RowItem[]): { parts: RowPart[]; 
 }
 
 /**
- * 名前の行の部品（index = 選んだ・指した足。null は値なし）。幅に入らなければ、段は線の名前を、移動平均は「足不足」の 3 文字を省く
- * （線の形と並び・読み上げは残る）
+ * 名前の行の部品と幅（index = 選んだ・指した足。null は値なし）。幅に入らなければ順に短くする（線の形と並び・読み上げは残る）:
+ * 段は線の名前を省く。移動平均は値の小数を 1 桁 → 名前「EMA」→ 小数をもう 1 桁・「足不足」の 3 文字
  */
 export function indicatorRow(
   name: string,
@@ -262,21 +301,32 @@ export function indicatorRow(
     readonly width: number;
     readonly scale?: PriceScale;
   },
-): readonly RowPart[] {
-  const items = (compact: boolean): RowItem[] =>
-    lines.map((line) => {
-      const note = missingText(line, a.count, a.range, compact);
-      const v = a.index === null ? undefined : line.values[a.index];
-      const away = a.scale ? emaAway(line.values, a.range, a.scale) : '';
-      return {
-        line,
-        label: `${compact && !a.scale ? '' : line.label}${away}`,
-        value: note !== '' || v === undefined ? '' : v === null ? '–' : formatInd(v, line.digits),
-        note,
-      };
-    });
-  const full = placeRow(name, items(false));
-  return full.width <= a.width ? full.parts : placeRow(name, items(true)).parts;
+): { readonly parts: readonly RowPart[]; readonly width: number } {
+  const ema = a.scale !== undefined;
+  const row = (level: number) =>
+    placeRow(
+      ema && level >= 2 ? '' : name,
+      lines.map((line) => {
+        const note = missingText(line, a.count, a.range, level > 0);
+        const v = a.index === null ? undefined : line.values[a.index];
+        const away = a.scale ? emaAway(line.values, a.range, a.scale) : '';
+        const cut = ema ? Math.min(level, 1) + (level >= 3 ? 1 : 0) : 0;
+        return {
+          line,
+          label: `${!ema && level > 0 ? '' : line.label}${away}`,
+          value:
+            note !== '' || v === undefined
+              ? ''
+              : v === null
+                ? '–'
+                : formatInd(v, Math.max(0, line.digits - cut)),
+          note,
+        };
+      }),
+    );
+  let got = row(0);
+  for (let level = 1; level <= (ema ? 3 : 1) && got.width > a.width; level++) got = row(level);
+  return got;
 }
 
 /** 選んだ足の値の読み上げ（選んでいなければ、足りなくて出ていない指標だけ） */

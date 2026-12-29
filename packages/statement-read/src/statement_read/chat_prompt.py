@@ -37,7 +37,7 @@ SCREEN_NAMES: dict[str, str] = {
     "settingsInstruments": "銘柄（設定の次の画面）",
     "settingsAiUsage": "AI の利用状況（設定の次の画面）",
     "settingsEmotions": "心理のタグ（設定の次の画面）",
-    "settingsChart": "チャート（設定の次の画面。当時のチャートの指標の期間と色）",
+    "settingsChart": "チャート（設定の次の画面。指標の期間と色）",
     "settingsExport": "データの書き出し（設定の次の画面）",
     "glossary": "用語集",
 }

@@ -6,12 +6,12 @@
 .bars {
   /* 図の高さ（部品が入れ物の高さを測って描く）。広い形は幅に合わせて高く */
   --bars-price: 200px;
-  /* 指標（#446）の分の高さ: 移動平均の名前の行 + 段。段の分は足を描く高さ（--bars-price − 上の端と時刻の帯の 36px）に比で掛ける
-     （bars-chart.ts の PANE_SHARE。足を描く高さは指標の有無で変わらない） */
+  /* 指標（#446）の分の高さ: 移動平均の名前の行（価格の図の上の端）と、段（--bars-panes = 段の数）。段 1 つ = 足を描く高さ（--bars-price −
+     上の端と時刻の帯の 36px）の 1/3、下限 54px（bars-chart.ts の barsLayout・PANE_MIN と同じ式。足を描く高さは指標の有無で変わらない） */
   --bars-legend: 0px;
   --bars-panes: 0;
-  --bars-under: calc(var(--bars-legend) + (var(--bars-price) - 36px) * var(--bars-panes));
-  --bars-h: calc(var(--bars-price) + var(--bars-under));
+  --bars-under: calc(var(--bars-panes) * max(54px, (var(--bars-price) - 36px) / 3));
+  --bars-h: calc(var(--bars-price) + var(--bars-legend) + var(--bars-under));
   /* 右の価格の目盛りの帯の幅（bars-chart.ts の AXIS_W と同じ値。図の中の読み出しを帯に掛けない） */
   --bars-axis: 52px;
   /* 図の下の時刻の目盛りの帯（bars-chart.ts の TIME_BAND と同じ値。待ちの影と本物の足の図の高さをそろえる） */
@@ -30,19 +30,19 @@
 }
 
 .bars--legend {
-  --bars-legend: 18px;
+  --bars-legend: 20px;
 }
 
 .bars--panes1 {
-  --bars-panes: 0.28205;
+  --bars-panes: 1;
 }
 
 .bars--panes2 {
-  --bars-panes: 0.5625;
+  --bars-panes: 2;
 }
 
 .bars--panes3 {
-  --bars-panes: 0.81818;
+  --bars-panes: 3;
 }
 
 :root[data-form="wide"] .bars {
@@ -641,8 +641,8 @@
 
 .bars__lc {
   stroke: var(--accent);
-  stroke-width: 1.5;
-  stroke-dasharray: 4 3;
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
 }
 
 .bars__axisbg {
@@ -718,15 +718,15 @@
   opacity: 0.45;
 }
 
-/* 名前の行の文字は線に重なることがあるので、面の色で縁を取る。大きさは固定（決まった幅の図の中に、線の見本と幅の見積もり
-   （bars-indicators.ts の textW）で並べるため。ページの拡大では図ごと大きくなる） */
+/* 名前の行は面の色の地の上（足・線・縦の点線が字を貫かない）。文字の大きさは固定（決まった幅の図の中に、線の見本と幅の見積もり
+   （bars-indicators.ts の textW）で並べるため。ページの拡大では図ごと大きくなる。C136） */
+.ind__ground {
+  fill: var(--s1);
+}
+
 .ind__text {
   font-size: var(--bars-label);
   fill: var(--ink-2);
-  stroke: var(--s1);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-  paint-order: stroke;
 }
 
 .ind__text--value {
@@ -878,7 +878,7 @@
 
 .bars__frame--wait .wait__candles {
   flex: none;
-  block-size: calc(var(--bars-price) - var(--bars-time));
+  block-size: calc(var(--bars-price) + var(--bars-legend) - var(--bars-time));
   /* 指標の段の分は空ける（影は価格の図の所だけ。文は時刻の帯の高さ） */
   margin-block-end: var(--bars-under);
 }
@@ -1018,7 +1018,7 @@
 /* 全画面（#447・設計書 C135。層は viewer.css の .sheet--chart）: 図が窓の高さを使い切り、操作は端の細い行だけ。縦の形 = 上に題の行・
    下に時間足の行（親指の届く所）と押した後の行、横・広い形 = 時間足の行を題の行の右に並べる */
 .bars--full {
-  --bars-tools-w: 340px;
+  --bars-tools-w: 392px;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -1054,8 +1054,13 @@
   block-size: auto;
 }
 
+/* 全画面の段の高さは窓から決まる（barsLayout と同じ式。8px = 図の上の余白） */
 .bars--full .bars__reveal .wait__candles {
-  block-size: calc(100% - var(--bars-under));
+  block-size: calc(
+    100% -
+    var(--bars-panes) *
+    max(54px, (100% - 8px - var(--bars-legend)) / (var(--bars-panes) + 3))
+  );
 }
 
 .bars--full .bars__message {
@@ -1077,7 +1082,7 @@
 }
 
 /* 横の形の答え・編集: 押した後の 1 行も題の行の左に置き、題と出どころは読み上げだけにする（高さを図に使う）。幅の狭い横の窓では図の下 */
-@media (min-width: 720px) {
+@media (min-width: 800px) {
   :root[data-form="landscape"] .bars--full.bars--pick .bars__pickrow {
     position: absolute;
     inset-block-start: calc(var(--safe-top) + var(--sp-1));

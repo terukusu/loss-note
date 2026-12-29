@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHART_SETTINGS, IND_COLORS } from '../../core/chart-settings';
-import { AXIS_W, LEGEND_H, PANE_SHARE, PLOT_TOP, TIME_BAND } from '../../ui/src/lib/bars-chart';
+import { AXIS_W, LEGEND_H, PANE_MIN, PLOT_TOP, TIME_BAND } from '../../ui/src/lib/bars-chart';
 import { PRIMITIVE_NAME, readTokens } from './helpers/css-tokens';
 
 /**
@@ -1090,6 +1090,16 @@ describe('指標の線の色（#446・ADR-0039）', () => {
     expect(bad).toEqual([]);
   });
 
+  it('どの色も LC の線の色（--accent）から 10 以上離れる（同じ図に並ぶ）', () => {
+    const bad: string[] = [];
+    for (const [theme, d] of THEMES)
+      for (const c of IND_COLORS) {
+        const e = diff(d.get(`--ind-${c}`) ?? '', d.get('--accent') ?? '');
+        if (!(e >= 10)) bad.push(`${theme} ${c} = ${e.toFixed(1)}`);
+      }
+    expect(bad).toEqual([]);
+  });
+
   it('AC-9: 初めの色は、同じ所に並ぶどの 2 本も、色覚の違いでも 8 以上離れる', () => {
     const together = [
       [D.ema1, D.ema2, D.ema3],
@@ -1296,15 +1306,12 @@ describe('#415 当時の足の足（設計書 C123）', () => {
     expect(decls(bars?.body ?? '').get('--bars-axis')).toBe(`${AXIS_W}px`);
   });
 
-  it('指標の段の高さは barsLayout と同じ比（#446。足を描く高さが指標の有無で変わらない）', () => {
+  it('指標の段の高さは barsLayout と同じ式（#446。足を描く高さが指標の有無で変わらない）', () => {
     const of = (sel: string, name: string) =>
       decls(blocks(barsCss).find((b) => b.selector === sel)?.body ?? '').get(name) ?? '';
     expect(of('.bars--legend', '--bars-legend')).toBe(`${LEGEND_H}px`);
     expect(of('.bars', '--bars-under')).toContain(`${PLOT_TOP + TIME_BAND}px`);
-    expect(PANE_SHARE.length).toBeGreaterThan(3);
-    for (let n = 1; n < PANE_SHARE.length; n++) {
-      const under = n * (PANE_SHARE[n] as number);
-      expect(Number(of(`.bars--panes${n}`, '--bars-panes'))).toBeCloseTo(under / (1 - under), 4);
-    }
+    expect(of('.bars', '--bars-under')).toContain(`${PANE_MIN}px`);
+    for (let n = 1; n <= 3; n++) expect(of(`.bars--panes${n}`, '--bars-panes')).toBe(String(n));
   });
 });

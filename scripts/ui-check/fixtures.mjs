@@ -2254,6 +2254,9 @@ export async function installFakeApi(context, opts = {}) {
     }
     if (key === 'PUT /api/settings/chart') {
       api.writes.push({ key, body });
+      if (JSON.stringify(body?.base ?? null) !== JSON.stringify(api.chartSettings)) {
+        return json(route, 409, { error: 'conflict', settings: api.chartSettings });
+      }
       api.chartSettings = body?.settings ?? null;
       return json(route, 200, { settings: api.chartSettings });
     }

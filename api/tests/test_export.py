@@ -120,9 +120,9 @@ def test_emotion_tag_choices_included(api):
 def test_chart_settings_included(api):
     """#446 の指標の設定も書き出す（未保存は null）。B の設定は A に入らない"""
     f = load_fixture("chart-settings.json")
-    assert api.put("/api/settings/chart", B, {"settings": f["valid"][0]}).status_code == 200
+    assert api.put("/api/settings/chart", B, {"settings": f["valid"][0], "base": None}).status_code == 200
     assert api.get(PATH, A).get_json()["chartSettings"] is None
-    assert api.put("/api/settings/chart", A, {"settings": f["valid"][1]}).status_code == 200
+    assert api.put("/api/settings/chart", A, {"settings": f["valid"][1], "base": None}).status_code == 200
     assert api.get(PATH, A).get_json()["chartSettings"] == f["valid"][1]
     assert api.get(PATH, A).get_json()["chartSettings"] == api.get("/api/settings/chart", A).get_json()["settings"]
 

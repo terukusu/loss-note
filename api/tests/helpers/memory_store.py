@@ -25,7 +25,7 @@ import secrets
 import string
 import threading
 
-from loss_note_api import accounts, bar_frames, notes, position_groups, trade_pages, trade_range
+from loss_note_api import accounts, bar_frames, chart_settings, notes, position_groups, trade_pages, trade_range
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
@@ -631,9 +631,14 @@ class MemoryStore:
         with self._lock:
             return copy.deepcopy(self._col(uid, "settings").get(CHART_SETTINGS_DOC))
 
-    def put_chart_settings(self, uid, doc):
+    def put_chart_settings(self, uid, doc, base):
         with self._lock:
-            self._col(uid, "settings")[CHART_SETTINGS_DOC] = copy.deepcopy(doc)
+            col = self._col(uid, "settings")
+            now = col.get(CHART_SETTINGS_DOC)
+            if chart_settings.settings_of(now) not in (base, doc["settings"]):
+                return copy.deepcopy(now)
+            col[CHART_SETTINGS_DOC] = copy.deepcopy(doc)
+            return None
 
     # ── 会話の同意（#302）──
     def get_chat_settings(self, uid):

@@ -1,6 +1,10 @@
 // 指標の設定の通信と状態（#446 の R6・R7）。偽の API と手で進める時計で回す
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CHART_SETTINGS as D } from '../../core/chart-settings';
+import {
+  DEFAULT_CHART_SETTINGS as D,
+  mergeChartSettings,
+  parseChartSettings,
+} from '../../core/chart-settings';
 import {
   CHART_SETTINGS_SAVE_FAILED,
   CHART_SETTINGS_SAVE_MS,
@@ -89,7 +93,7 @@ describe('chart-settings-controller', () => {
     expect(c.getState().settings).toEqual(want);
     expect(puts()).toHaveLength(0);
     await save();
-    expect(puts().map((x) => x.body)).toEqual([{ settings: want }]);
+    expect(puts().map((x) => x.body)).toEqual([{ settings: want, base: null }]);
     // 開き直した画面
     const again = createChartSettingsController({ request: createRequest(fake.api) });
     await again.load();
@@ -153,7 +157,92 @@ describe('chart-settings-controller', () => {
     expect(c.getState()).toMatchObject({ settings: D, errors: {} });
     expect(c.getState().texts.ema1).toBe('5');
     await save();
-    expect(puts().at(-1)?.body).toEqual({ settings: D });
+    expect(puts().at(-1)?.body).toEqual({ settings: D, base: MINE });
+  });
+  it('ほかの端末の変更を消さない: 保存が断られたら、こちらで変えた項目だけを載せて送り直す', async () => {
+    const { c, fake, puts, save } = make({ chartSettings: MINE });
+    await c.load();
+    // ほかの端末: EMA 1 本目と MACD の長期を変えた
+    const other = createChartSettingsController({ request: createRequest(fake.api) });
+    await other.load();
+    other.period('ema1', '10');
+    other.period('macdSlow', '30');
+    await other.flush();
+    c.color('rsi', 'gray');
+    await save();
+    await settle();
+    const want = {
+      ...MINE,
+      periods: { ...MINE.periods, ema1: 10, macdSlow: 30 },
+      colors: { ...MINE.colors, rsi: 'gray' },
+    };
+    expect(puts().at(-1)?.body).toMatchObject({ settings: want });
+    expect(c.getState()).toMatchObject({ settings: want, error: null });
+    expect(c.getState().texts).toMatchObject({ ema1: '10', macdSlow: '30' });
+    await other.refresh();
+    expect(other.getState().settings).toEqual(want);
+  });
+  it('mergeChartSettings: MACD の短期・長期は組で。重ねても必ず正しい設定', () => {
+    const set = (fast: number, slow: number) => ({
+      ...D,
+      periods: { ...D.periods, macdFast: fast, macdSlow: slow },
+    });
+    expect(mergeChartSettings(D, set(20, 26), set(5, 15)).periods).toMatchObject({
+      macdFast: 20,
+      macdSlow: 26,
+    });
+    expect(mergeChartSettings(D, D, set(5, 15))).toEqual(set(5, 15));
+    for (const [a, b] of [
+      [set(20, 26), set(5, 15)],
+      [set(12, 13), set(30, 40)],
+    ] as const)
+      expect(parseChartSettings(mergeChartSettings(D, a, b))).not.toBeNull();
+  });
+  it('refresh: 開き直し・戻ったときに読み直す。待っている変更・打っている途中の文字は残す。読めなければそのまま', async () => {
+    const { c, fake, gets, save } = make();
+    await c.refresh();
+    expect(gets()).toHaveLength(0);
+    await c.load();
+    const other = createChartSettingsController({ request: createRequest(fake.api) });
+    await other.load();
+    other.period('rsi', '9');
+    await other.flush();
+    c.period('ema1', '');
+    await c.refresh();
+    expect(c.getState().settings.periods.rsi).toBe(9);
+    expect(c.getState().texts).toMatchObject({ rsi: '9', ema1: '' });
+    expect(c.getState().errors).toMatchObject({ ema1: 'range' });
+    const n = gets().length;
+    c.show('ema', false);
+    await c.refresh();
+    expect(gets()).toHaveLength(n);
+    await save();
+    const bad = make({ failOnce: { [`GET ${PATH}`]: 503 } });
+    await bad.c.load();
+    await bad.c.refresh();
+    expect(bad.c.getState().phase).toBe('ready');
+  });
+  it('flush: 離れる・ログアウトの前に、待っている保存をすぐ送り、送り終えるまで待つ', async () => {
+    const { c, puts, fake } = make();
+    await c.flush();
+    expect(puts()).toHaveLength(0);
+    await c.load();
+    c.show('ema', false);
+    await c.flush();
+    expect(puts()).toHaveLength(1);
+    c.show('rsi', false);
+    const first = c.flush();
+    c.show('macd', false);
+    await Promise.all([first, c.flush()]);
+    expect(puts().length).toBeLessThanOrEqual(3);
+    const again = createChartSettingsController({ request: createRequest(fake.api) });
+    await again.load();
+    expect(again.getState().settings.show).toEqual({
+      ema: false,
+      rsi: false,
+      stoch: true,
+      macd: false,
+    });
   });
   it('ログアウト: 待っている保存・前の利用者の応答を捨てる', async () => {
     const { c, puts, save } = make({ chartSettings: MINE });

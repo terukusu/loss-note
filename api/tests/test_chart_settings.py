@@ -24,24 +24,25 @@ def test_lists_match_screen():
 
 @pytest.mark.parametrize("value", F["valid"])
 def test_valid(value):
-    assert schema.validate_chart_settings({"settings": value}) == (value, [])
+    assert schema.validate_chart_settings({"settings": value, "base": None}) == (value, [])
 
 
 @pytest.mark.parametrize("case", F["invalid"], ids=lambda c: f"{c['field']}-{c['kind']}")
 def test_invalid(case):
-    value, issues = schema.validate_chart_settings({"settings": case["value"]})
+    value, issues = schema.validate_chart_settings({"settings": case["value"], "base": None})
     assert value is None
     assert issues == [{"field": case["field"], "kind": case["kind"]}]
 
 
-@pytest.mark.parametrize("body", [None, [], {}, {"settings": None}, {"settings": F["valid"][0], "x": 1}])
+@pytest.mark.parametrize("body", [None, [], {}, {"settings": None, "base": None}, {"settings": F["valid"][0]},
+                                  {"settings": F["valid"][0], "base": None, "x": 1}])
 def test_invalid_body(body):
     assert schema.validate_chart_settings(body)[0] is None
 
 
 def test_unsaved_is_null_and_saved_per_user(api):
     assert api.get(PATH, A).get_json() == {"settings": None}
-    res = api.put(PATH, A, {"settings": F["valid"][1]})
+    res = api.put(PATH, A, {"settings": F["valid"][1], "base": None})
     assert res.status_code == 200, res.get_json()
     assert res.get_json() == {"settings": F["valid"][1]}
     assert api.get(PATH, A).get_json() == {"settings": F["valid"][1]}
@@ -49,12 +50,28 @@ def test_unsaved_is_null_and_saved_per_user(api):
 
 
 def test_rejects_and_keeps_saved(api):
-    assert api.put(PATH, A, {"settings": F["valid"][1]}).status_code == 200
+    assert api.put(PATH, A, {"settings": F["valid"][1], "base": None}).status_code == 200
     for case in F["invalid"]:
-        res = api.put(PATH, A, {"settings": case["value"]})
+        res = api.put(PATH, A, {"settings": case["value"], "base": F["valid"][1]})
         assert res.status_code == 400
         assert res.get_json()["error"] == "invalid"
     assert api.get(PATH, A).get_json() == {"settings": F["valid"][1]}
+
+
+def test_other_device_change_is_kept(api):
+    """ほかの端末が先に変えていたら書かずに 409 と今の設定。その値を base にすれば書ける"""
+    first, other = F["valid"][0], F["valid"][1]
+    assert first != other
+    assert api.put(PATH, A, {"settings": other, "base": None}).status_code == 200
+    color = next(c for c in F["colors"] if c != other["colors"]["rsi"])
+    mine = other | {"colors": other["colors"] | {"rsi": color}}
+    for old in (None, first):
+        res = api.put(PATH, A, {"settings": mine, "base": old})
+        assert (res.status_code, res.get_json()) == (409, {"error": "conflict", "settings": other})
+        assert api.get(PATH, A).get_json() == {"settings": other}
+    assert api.put(PATH, A, {"settings": mine, "base": other}).status_code == 200
+    # 応答が届かずに同じ保存を送り直しても成功（同じ値）
+    assert api.put(PATH, A, {"settings": mine, "base": other}).get_json() == {"settings": mine}
 
 
 def test_needs_login(api):
@@ -66,7 +83,7 @@ def test_other_settings_stay(api):
     body = {"capitalYen": 1_000_000, "riskTolerancePct": 1, "performanceUnit": "yen"}
     assert api.put("/api/settings", A, body).status_code == 200
     assert api.put("/api/settings/emotion-tags", A, {"hidden": ["fomo"]}).status_code == 200
-    assert api.put(PATH, A, {"settings": F["valid"][1]}).status_code == 200
+    assert api.put(PATH, A, {"settings": F["valid"][1], "base": None}).status_code == 200
     got = api.get("/api/settings", A).get_json()
     assert {k: got[k] for k in body} == body
     assert api.get("/api/settings/emotion-tags", A).get_json() == {"hidden": ["fomo"]}

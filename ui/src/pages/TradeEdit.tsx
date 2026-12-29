@@ -306,6 +306,7 @@ function TradeEditScreen({
     api,
     onLc: (action) => controller.update(action),
     prefix: 'edit',
+    ...(state.trade ? { name: editHeading(state.trade, state.instruments).title } : {}),
     // 物差しの帯（#415 R5）: 判定のカードと同じく判定が出ている間だけ
     bands: barsBandsOf(state.preview, state.preview.judgment !== undefined),
   });

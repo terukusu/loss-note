@@ -12,11 +12,15 @@ import type { Bar } from './bars-chart';
 export const CHART_SETTINGS_TITLE = 'チャート';
 export const CHART_SETTINGS_LEAD =
   '取引の「当時のチャート」に出す指標です。変えると、その場で保存します。';
+/** 設定の画面の外（当時のチャート）で知らせる保存の失敗 */
+export const CHART_NOT_SAVED = '指標の設定を保存できず、前の設定に戻しました';
+/** 全画面から開く設定のシートの題とボタンの名前 */
+export const CHART_TUNE_TITLE = '指標の設定';
 export const CHART_SETTINGS_INFO = {
   label: '指標の計算',
   body: [
     '指標は、選んだ時間足の終値（ストキャスティクスは高値と安値も）から計算します。EMA は 2 ÷（期間 + 1）の重みで最初の期間の平均から始め、RSI は Wilder の平滑、ストキャスティクスはスローです。',
-    '始まりの足や取り出し元が違うと、ほかのチャートの値とわずかに違います。判定・R には使いません。',
+    '計算の始まりに近い足では値が大きくずれるので、落ち着くまでの足には線を出しません（RSI 14 は 43 本目から、MACD 12/26 は 46 本目から）。取り出し元が違うと、ほかのチャートの値とは少し違います。判定・R には使いません。',
   ],
   id: 'settings-chart-info',
 } as const;
@@ -110,7 +114,7 @@ export function periodErrorText(key: PeriodKey, kind: PeriodErrorKind | undefine
 export const SAMPLE_BARS: readonly Bar[] = (() => {
   const wave = (i: number) =>
     1000 + 34 * Math.sin(i / 17) + 11 * Math.sin(i / 4.3) + 5 * Math.sin(i * 1.9) + i * 0.12;
-  return Array.from({ length: 240 }, (_, i) => {
+  return Array.from({ length: 420 }, (_, i) => {
     const open = wave(i - 1);
     const close = wave(i);
     return {

@@ -118,3 +118,34 @@ export const sameChartSettings = (a: ChartSettings, b: ChartSettings): boolean =
   INDICATORS.every((k) => a.show[k] === b.show[k]) &&
   PERIOD_KEYS.every((k) => a.periods[k] === b.periods[k]) &&
   COLOR_KEYS.every((k) => a.colors[k] === b.colors[k]);
+
+/**
+ * ほかの端末の変更と合わせる: base（こちらが最後に読んだ設定）から mine で変えた項目だけを theirs に載せる。MACD の短期と長期は大小の
+ * 決まりがあるので、どちらかを変えていれば両方をこちらの値にする
+ */
+export function mergeChartSettings(
+  base: ChartSettings,
+  mine: ChartSettings,
+  theirs: ChartSettings,
+): ChartSettings {
+  const over = <K extends string, V>(
+    b: Readonly<Record<K, V>>,
+    m: Readonly<Record<K, V>>,
+    t: Readonly<Record<K, V>>,
+  ): Record<K, V> => {
+    const out: Record<K, V> = { ...t };
+    for (const k of Object.keys(m) as K[]) if (m[k] !== b[k]) out[k] = m[k];
+    return out;
+  };
+  const periods = over(base.periods, mine.periods, theirs.periods);
+  const { macdFast, macdSlow } = mine.periods;
+  if (macdFast !== base.periods.macdFast || macdSlow !== base.periods.macdSlow) {
+    periods.macdFast = macdFast;
+    periods.macdSlow = macdSlow;
+  }
+  return {
+    show: over(base.show, mine.show, theirs.show),
+    periods,
+    colors: over(base.colors, mine.colors, theirs.colors),
+  };
+}

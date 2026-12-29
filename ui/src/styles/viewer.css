@@ -86,7 +86,7 @@
 
 :root dialog.sheet--chart .sheet__head,
 :root dialog.sheet--chart .sheet__head:has(.sheet__actions) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   padding: var(--sp-1) 0;
 }
 
@@ -97,7 +97,25 @@
 }
 
 :root dialog.sheet--chart .sheet__title {
+  /* 題は「どの取引か」（#446）。長い名前は 1 行で切る（全体は詳細の題と読み上げにある） */
+  max-inline-size: 60vw;
+  overflow: hidden;
   color: var(--ink);
+  font-size: var(--fs-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) dialog.sheet--chart .sheet__title {
+  max-inline-size: calc(
+    100vw -
+    392px -
+    var(--tap) -
+    6 *
+    var(--sp-3) -
+    var(--safe-left) -
+    var(--safe-right)
+  );
 }
 
 :root dialog.sheet--chart .sheet__body {
@@ -105,10 +123,10 @@
 }
 
 /* 横・広いの形は時間足の行が題の行の右に来るので、出どころは題のすぐ右に寄せ、その行の手前で折り返す（幅 667px の横の窓で、長い記号と
-   提供元が 2 行に。340px = bars.css の --bars-tools-w） */
+   提供元が 2 行に。392px = bars.css の --bars-tools-w） */
 :root:is([data-form="landscape"], [data-form="wide"]) dialog.sheet--chart .sheet__actions {
   justify-self: start;
-  margin-inline-end: calc(340px + var(--sp-2));
+  margin-inline-end: calc(392px + var(--sp-2));
 }
 
 .sheet--chart .bars__sub {

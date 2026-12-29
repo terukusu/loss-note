@@ -433,6 +433,7 @@ function TradeAnswerScreen({
     api,
     onLc: (action) => controller.update(action),
     prefix: 'answer',
+    ...(state.trade ? { name: answerHeading(state.trade, state.instruments, null).title } : {}),
     // 物差しの帯（#415 R5）: 判定のカードと同じく答えがそろって判定が出てから
     bands: barsBandsOf(state.preview, state.preview.judgment !== undefined),
   });

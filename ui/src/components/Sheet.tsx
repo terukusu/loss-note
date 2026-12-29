@@ -36,6 +36,8 @@ export interface SheetViewProps {
   /** dialog の id（開いたボタンの aria-controls） */
   readonly id: string;
   readonly title: string;
+  /** 題の後ろに続ける、読み上げだけの文字（当時のチャートの全画面 = 題は「どの取引か」。#446） */
+  readonly titleSpoken?: string | undefined;
   readonly kind?: SheetKind;
   /** 広い形の吹き出しで先に試す向き（3 つの質問・物差しは上 = 説明している所を隠さない） */
   readonly prefer?: 'above' | 'below';
@@ -79,6 +81,7 @@ export function SheetView(p: SheetViewProps) {
           {p.lead ? <div class="sheet__lead">{p.lead}</div> : null}
           <h2 class="sheet__title" id={titleId} tabIndex={-1} ref={p.titleRef ?? null}>
             {p.title}
+            {p.titleSpoken ? <span class="sr-only">{p.titleSpoken}</span> : null}
           </h2>
           {p.actions ? <div class="sheet__actions">{p.actions}</div> : null}
           <IconButton
@@ -250,6 +253,7 @@ export function Sheet(p: SheetProps) {
     <SheetView
       id={p.id}
       title={p.title}
+      titleSpoken={p.titleSpoken}
       {...(p.kind ? { kind: p.kind } : {})}
       {...(p.prefer ? { prefer: p.prefer } : {})}
       lead={p.lead}

@@ -762,8 +762,13 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     // 当時のチャートの指標の設定（#446。未保存は null・正しい形だけ丸ごと置き換え）
     if (key === 'GET /api/settings/chart') return json(200, { settings: chartSettings });
     if (key === 'PUT /api/settings/chart') {
-      const next = parseChartSettings((body as { settings?: unknown } | undefined)?.settings);
-      if (!next) return json(400, { error: 'invalid' });
+      const sent = body as { settings?: unknown; base?: unknown } | undefined;
+      const next = parseChartSettings(sent?.settings);
+      if (!next || sent?.base === undefined) return json(400, { error: 'invalid' });
+      const same = (v: unknown) => JSON.stringify(v) === JSON.stringify(chartSettings);
+      if (!same(sent.base) && !same(next)) {
+        return json(409, { error: 'conflict', settings: chartSettings });
+      }
       chartSettings = next;
       return json(200, { settings: next });
     }

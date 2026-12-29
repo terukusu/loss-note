@@ -6,7 +6,7 @@
   min-width: 0;
 }
 
-/* 見本: スクロールしても上に残る（下の欄を変えながら見られる）。低い窓では残さない */
+/* 見本: スクロールしても上に残る（下の欄を変えながら見られる）。横の形と、高さ 700px 未満の窓では残さない（欄の場所が足りない） */
 .chartsample {
   position: sticky;
   top: var(--above);
@@ -19,8 +19,15 @@
   outline: 4px solid var(--bg);
 }
 
-.split__detail .chartsample {
+.split__detail .chartsample,
+.sheet .chartsample {
   top: 0;
+}
+
+@media (max-height: 699px) {
+  .chartsample {
+    position: static;
+  }
 }
 
 /* キーボードが出ている間も残さない（打っている欄が見本の下に隠れない） */
@@ -35,7 +42,8 @@
 }
 
 .chartsample__box {
-  height: 290px;
+  /* 移動平均の名前の行と足 90px + 段 3 つ × 54px + 端（components/ChartSettings.tsx の SAMPLE_H と同じ値） */
+  height: 254px;
   min-width: 0;
   overflow: hidden;
 }
@@ -64,15 +72,26 @@
   gap: var(--sp-2);
 }
 
+.chartset__grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.chartset__field {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
 .chartset__color {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1);
   width: 100%;
   min-width: 0;
   min-height: var(--tap);
-  padding: 0 var(--sp-2);
+  padding: var(--sp-1);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-md);
   background: transparent;
@@ -82,9 +101,13 @@
   cursor: pointer;
 }
 
-/* 線の色は期間の欄の下の段に（期間が 1 つの RSI も左の端から） */
-.chartset__color--first {
-  grid-column-start: 1;
+/* 開く印（下向き） */
+.chartset__open {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--ink-3);
+  rotate: 90deg;
 }
 
 .chartset__color:focus-visible {

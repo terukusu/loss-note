@@ -15,7 +15,10 @@ import {
   type BarsView,
   barsChartModel,
   barsLayout,
+  LEGEND_H,
+  PANE_MIN,
   TIME_BAND,
+  TOP_ROOM,
 } from '../../ui/src/lib/bars-chart';
 import {
   digitsOf,
@@ -27,6 +30,8 @@ import {
   linePath,
   missingText,
   paneScale,
+  paneTicks,
+  paneTop,
   paneY,
   type RowPart,
   shapeClass,
@@ -54,8 +59,12 @@ const withShow = (show: Partial<ChartSettings['show']>): ChartSettings => ({
   show: { ...D.show, ...show },
 });
 const OFF = withShow({ ema: false, rsi: false, stoch: false, macd: false });
-const words = (parts: readonly RowPart[]) =>
+const words = ({ parts }: { readonly parts: readonly RowPart[] }) =>
   parts.map((p) => (p.kind === 'text' ? p.text : p.dash ? '╌' : '─')).join(' ');
+
+/** ページの中の図の高さ（bars.css の --bars-h と同じ式） */
+const pageH = (price: number, shape: ReturnType<typeof shapeOf>) =>
+  price + (shape.legend ? LEGEND_H : 0) + shape.panes * Math.max(PANE_MIN, (price - 36) / 3);
 
 describe('縦の割り付け', () => {
   it('段の数・名前の行によらず、足を描く高さは指標の無いときと同じ（図の高さを CSS の比で足したとき）', () => {
@@ -67,42 +76,45 @@ describe('縦の割り付け', () => {
         withShow({ ema: false, macd: false, stoch: false }),
       ]) {
         const shape = shapeOf(s);
-        const k = [0, 0.28205, 0.5625, 0.81818][shape.panes] as number;
-        const h = price + (shape.legend ? 18 : 0) + (price - 36) * k;
+        const h = pageH(price, shape);
         const l = barsLayout(h, shape);
-        expect(l.plotH).toBeCloseTo(price - 36, 1);
+        const legend = shape.legend ? LEGEND_H : 0;
+        expect(l.plotH - legend).toBeCloseTo(price - 36, 6);
+        expect(l.topRoom).toBe(TOP_ROOM + legend);
+        // 線を描く所: 名前の行の下に 34px 以上
+        for (const pane of l.panes) expect(pane.h - paneTop(pane.h)).toBeGreaterThanOrEqual(35);
         expect(l.panes).toHaveLength(shape.panes);
         expect(l.baseY).toBeCloseTo(h - TIME_BAND, 6);
         const last = l.panes.at(-1);
         if (last) expect(last.y + last.h).toBeCloseTo(l.baseY, 6);
       }
   });
-  it('AC-3: 全画面の高さでは段が高くなり、価格の図が半分以上', () => {
-    const inline = barsLayout(200 + 18 + 164 * 0.81818, shapeOf(D));
+  it('AC-3: 全画面の高さでは段が高くなり、価格の図が横の形で 4 割・縦で半分', () => {
+    const inline = barsLayout(pageH(200, shapeOf(D)), shapeOf(D));
     for (const [h, min] of [
-      [330, 30],
+      [330, 54],
       [690, 70],
       [840, 90],
     ] as const) {
       const l = barsLayout(h, shapeOf(D));
       expect(l.panes[0]?.h).toBeGreaterThanOrEqual(min);
-      expect(l.plotH / (h - TIME_BAND)).toBeGreaterThan(h > 600 ? 0.5 : 0.45);
+      expect(l.plotH / (h - TIME_BAND)).toBeGreaterThan(h > 600 ? 0.5 : 0.4);
     }
     expect(barsLayout(690, shapeOf(D)).panes[0]?.h).toBeGreaterThan(inline.panes[0]?.h as number);
   });
-  it('段の数が増えても、隙間なく上から並び、段は合わせて半分まで', () => {
+  it('段の数が増えても、隙間なく上から並び、段は合わせて 7 割まで', () => {
     for (let panes = 0; panes <= 6; panes++)
       for (const legend of [true, false]) {
         const l = barsLayout(690, { legend, panes });
         expect(l.panes).toHaveLength(panes);
-        let y = l.priceY + (legend ? 18 : 0);
+        let y = l.priceY;
         for (const p of l.panes) {
           expect(p.y).toBeCloseTo(y, 6);
           expect(p.h).toBeGreaterThan(0);
           y = p.y + p.h;
         }
         expect(y).toBeCloseTo(l.baseY, 6);
-        expect(l.plotH).toBeGreaterThanOrEqual((690 - TIME_BAND) * 0.45);
+        expect(l.plotH).toBeGreaterThanOrEqual((690 - TIME_BAND) * 0.28);
       }
   });
   it('#447 の範囲の引き継ぎと両立: 全画面 → 閉じるで、段の線は足と同じ横の位置のまま・割り付けも元に戻る', () => {
@@ -137,8 +149,8 @@ describe('縦の割り付け', () => {
     for (const l of [page, wide, back]) expect(firstX(l)).toBeCloseTo(l.at.pitch / 2, 0);
     expect(wide.at.pitch).toBeCloseTo(pitch * 3, 6);
     expect(back.at.scroll).toBeCloseTo(page.at.scroll, 6);
-    const h = 200 + 18 + 164 * 0.81818;
-    expect(barsLayout(h, shapeOf(D)).plotH).toBeCloseTo(164, 1);
+    const h = pageH(200, shapeOf(D));
+    expect(barsLayout(h, shapeOf(D)).plotH).toBeCloseTo(164 + LEGEND_H, 1);
     expect(barsLayout(690, shapeOf(D)).plotH).toBeGreaterThan(164);
   });
   it('E7: 4 つとも出さなければ、前と同じ割り付け・同じクラス', () => {
@@ -157,15 +169,23 @@ describe('線と目盛り', () => {
     expect(linePath([null, null], 0, 1, x, y)).toBe('');
     expect(linePath([1, 2, 3], 1, 1, x, y)).toBe('M1 2');
   });
-  it('RSI・ストキャスは 0〜100、MACD は見えている範囲で 0 を含む', () => {
+  it('RSI・ストキャスは 10〜90（はみ出す値が見えていればそこまで）、MACD は見えている範囲で 0 を含む', () => {
     const ind = indicatorsOf(make(120), D);
     const [a, b, m] = ind.panes;
     if (!a || !b || !m) throw new Error('段');
     const r = { from: 60, to: 110 };
-    expect([paneScale(a, r), paneScale(b, r)]).toEqual([
-      { min: 0, max: 100 },
-      { min: 0, max: 100 },
-    ]);
+    for (const pane of [a, b]) {
+      const seen = pane.lines.flatMap((l) => l.values.slice(60, 111)) as number[];
+      expect(paneScale(pane, r)).toEqual({
+        min: Math.min(10, ...seen),
+        max: Math.max(90, ...seen),
+      });
+    }
+    const flat = { ...a, lines: a.lines.map((l) => ({ ...l, values: l.values.map(() => 50) })) };
+    expect(paneScale(flat, r)).toEqual({ min: 10, max: 90 });
+    // 目盛りの数字は、接しない高さのときだけ 2 つ
+    expect(paneTicks(flat, { min: 10, max: 90 }, 54).map((t) => t.value)).toEqual([70, 30]);
+    expect(paneTicks(flat, { min: 10, max: 90 }, 30).map((t) => t.value)).toEqual([70]);
     const s = paneScale(m, r);
     expect(s.min).toBeLessThan(0);
     expect(s.max).toBeGreaterThan(0);
@@ -176,6 +196,43 @@ describe('線と目盛り', () => {
       }
     // 値がまだ無い・ずっと 0 でも幅を持つ
     expect(paneScale(m, { from: 0, to: 3 })).toEqual({ min: -1, max: 1 });
+    // 全く動かない足: 計算の誤差に目盛りを合わせない
+    for (const c of [38123.45, 0.1, 1.08523]) {
+      const still = make(120).map((x) => ({ ...x, open: c, high: c, low: c, close: c }));
+      const pane = indicatorsOf(still, D).panes[2];
+      if (!pane) throw new Error('段');
+      expect(paneScale(pane, { from: 60, to: 119 }), String(c)).toEqual({ min: -1, max: 1 });
+    }
+  });
+  it('線は段の名前の行に重ならない（どの高さの段でも・下の端にも接しない）', () => {
+    for (const h of [54, 72, 120]) {
+      expect(paneY({ min: 10, max: 90 }, 90, h)).toBe(18);
+      expect(paneY({ min: 10, max: 90 }, 10, h)).toBe(h - 2);
+    }
+  });
+  it('始まりの近くの、本来の値からのずれが大きい所は描かない（長い足で計算した値と比べる）', () => {
+    const long = make(400);
+    const cut = long.slice(200);
+    const whole = indicatorsOf(long, D).panes;
+    const part = indicatorsOf(cut, D).panes;
+    for (const [k, need] of [
+      [0, 43],
+      [2, 46],
+    ] as const) {
+      const got = part[k]?.lines[0]?.values ?? [];
+      expect(got.findIndex((v) => v !== null)).toBe(need - 1);
+      expect(part[k]?.lines[0]?.need).toBe(need);
+    }
+    for (let i = 42; i < 200; i++)
+      expect(
+        Math.abs(
+          (part[0]?.lines[0]?.values[i] as number) -
+            (whole[0]?.lines[0]?.values[i + 200] as number),
+        ),
+      ).toBeLessThan(3);
+    // シグナルと棒は 53 本目から
+    expect(part[2]?.lines[1]?.values.findIndex((v) => v !== null)).toBe(52);
+    expect(part[2]?.hist?.findIndex((v) => v !== null)).toBe(52);
   });
   it('移動平均が見えている所ですべて図の外なら ↑ / ↓', () => {
     const r = { from: 0, to: 2 };
@@ -222,28 +279,32 @@ describe('名前の行と読み上げ', () => {
       words(indicatorRow('EMA', ind.emas, { count: 52, range, index: null, width: 304 })),
     ).toBe('EMA ─ 5 ─ 25 ─ 75 足不足 52/75本');
     for (const l of [...ind.emas.slice(0, 2), ...ind.panes.flatMap((p) => p.lines)])
-      expect(missingText(l, 52, range)).toBe('');
-    expect(indicatorSpeech(ind, null)).toBe('EMA 75 は足が足りません（75本要るところ 52本）');
+      expect(missingText(l, 52, range)).toBe(l.key === 'macdSignal' ? '足不足 52/53本' : '');
+    expect(indicatorSpeech(ind, null)).toContain('EMA 75 は足が足りません（75本要るところ 52本）');
   });
   it('まだ値の出ない所まで払ったら「75本目から」', () => {
     const ind = indicatorsOf(make(200), D);
     expect(missingText(ind.emas[2] as never, 200, { from: 0, to: 60 })).toBe('75本目から');
     expect(missingText(ind.emas[2] as never, 200, { from: 0, to: 74 })).toBe('');
   });
-  it('幅 304px に、どの桁の価格の EMA 3 本の値も入る・幅 240px の段の行も入る', () => {
-    const end = (parts: readonly RowPart[]) => {
-      const last = parts.at(-1);
-      return last?.kind === 'text' ? last.x + last.text.length * 7.4 : 0;
-    };
-    for (const base of [1.08, 151, 4321, 39012, 101234]) {
-      const ind = indicatorsOf(make(200, base), D);
-      const at = { count: 200, range: { from: 150, to: 199 }, index: 190 };
-      expect(end(indicatorRow('EMA', ind.emas, { ...at, width: 304 })), String(base)).toBeLessThan(
-        306,
-      );
-      for (const p of ind.panes)
-        expect(end(indicatorRow(p.name, p.lines, { ...at, width: 240 })), p.id).toBeLessThan(250);
-    }
+  it('どの桁の価格でも、値と「足不足」の理由が幅の中に入る（360px の窓の図は 274px まで）', () => {
+    for (const base of [1.08, 151, 4321, 39012, 101234])
+      for (const width of [274, 304, 700]) {
+        const ind = indicatorsOf(make(200, base), D);
+        const at = { count: 200, range: { from: 150, to: 199 }, index: 190, width };
+        const scale = { min: 0, max: base * 2 };
+        const row = indicatorRow('EMA', ind.emas, { ...at, scale });
+        expect(row.width, `${base} ${width}`).toBeLessThanOrEqual(width);
+        // 3 本の線の見本と期間・値はどの幅でも残る
+        expect(words(row)).toMatch(/─ 5 [\d.]+ ─ 25 [\d.]+ ─ 75 [\d.]+$/);
+        for (const p of ind.panes)
+          expect(indicatorRow(p.name, p.lines, at).width, p.id).toBeLessThanOrEqual(width);
+        const few = indicatorsOf(make(52, base), D);
+        const short = { count: 52, range: { from: 10, to: 51 }, index: 50, width };
+        const got = indicatorRow('EMA', few.emas, { ...short, scale });
+        expect(got.width, `${base} ${width} 足不足`).toBeLessThanOrEqual(width);
+        expect(words(got)).toMatch(/52\/75本$/);
+      }
   });
   it('読み上げは選んだ足のすべての指標の値', () => {
     const bars = make(120);

@@ -9,17 +9,15 @@
 // 持たない SettingsLinksView に任せる
 import type { JSX } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ColorKey } from '../../../core/chart-settings';
-import { api, signOutActive } from '../auth/session';
+import { api } from '../auth/session';
 import { AiUsageCard, useAiUsage } from '../components/AiUsage';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { Button, RowLink } from '../components/Button';
-import { ChartSettingsView } from '../components/ChartSettings';
+import { ChartSettingsPanel } from '../components/ChartSettings';
 import { EmotionChoicesView, useEmotionChoices } from '../components/EmotionChoices';
 import { SettingsInstall } from '../components/InstallApp';
 import { PageHeader } from '../components/PageHeader';
 import { Segment } from '../components/Segment';
-import { useChartSettings } from '../lib/chart-settings-context';
 import { CHART_SETTINGS_TITLE } from '../lib/chart-settings-view';
 import { type EmotionChoicesState, hiddenOf } from '../lib/emotion-choices-controller';
 import { EMOTION_CHOICES_TITLE, emotionChoicesMeta } from '../lib/emotion-tags';
@@ -340,24 +338,10 @@ export function SettingsEmotionsView(
 /** 設定の次の画面「チャート」（#446。当時のチャートの指標の期間・色・表示。変えた時点で保存） */
 export function SettingsChart() {
   const back = useSettingsBack();
-  const { controller, state } = useChartSettings();
-  const [picking, setPicking] = useState<ColorKey | null>(null);
   return (
     <>
       <TopBar back={settingsBackOf(back)} title={CHART_SETTINGS_TITLE} />
-      {controller && state ? (
-        <ChartSettingsView
-          state={state}
-          picking={picking}
-          onPick={setPicking}
-          onShow={controller.show}
-          onColor={controller.color}
-          onPeriod={controller.period}
-          onDefaults={controller.restoreDefaults}
-          onReload={() => void controller.load(true)}
-          onRelogin={() => void signOutActive()}
-        />
-      ) : null}
+      <ChartSettingsPanel />
     </>
   );
 }

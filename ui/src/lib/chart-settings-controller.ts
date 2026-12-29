@@ -3,6 +3,9 @@
 // - 使う画面が初めて開いたとき GET /api/settings/chart を 1 回読む。未保存・読めないときは既定。読むのに 3 秒より掛かったら先に既定で描く
 // - 表示・色・正しい期間はすぐ見せ、保存は少し待ってまとめて送る（打っている途中の数を 1 文字ずつ送らない）。要求は 1 本ずつで、いつも
 //   最新の全体を送る
+// - ほかの端末の変更を消さない: 設定の画面を開いた・アプリに戻ったとき（refresh）に読み直す。保存には最後に読んだ設定（base）を添え、
+//   保存済みと違って断られたら（409）、こちらで変えた項目だけを今の設定に載せて送り直す
+// - 画面を離れる・閉じる・ログアウトの前（flush）は、待っている保存をすぐ送る（keepalive）
 // - 期間の文字に誤りがある間は、見せる設定も保存もその前のまま（誤りは欄ごと）
 // - 保存できなければ最後に保存できた値へ戻して知らせる
 import {
@@ -11,6 +14,7 @@ import {
   DEFAULT_CHART_SETTINGS,
   type IndColor,
   type Indicator,
+  mergeChartSettings,
   PERIOD_KEYS,
   type PeriodErrorKind,
   type PeriodKey,
@@ -33,6 +37,8 @@ export const CHART_SETTINGS_SAVE_FAILED = '保存できませんでした。前�
 /** 続けて変えたときに待つ時間と、読み込みを待たずに既定で描くまでの時間 */
 export const CHART_SETTINGS_SAVE_MS = 500;
 export const CHART_SETTINGS_WAIT_MS = 3_000;
+/** ほかの端末の変更と重なったときに送り直す回数 */
+const MAX_REBASE = 3;
 
 type Texts = Readonly<Record<PeriodKey, string>>;
 
@@ -59,6 +65,12 @@ export interface ChartSettingsController {
   color(key: ColorKey, color: IndColor): void;
   period(key: PeriodKey, text: string): void;
   restoreDefaults(): void;
+  /** ほかの端末の変更を取り込む（待っている変更・保存があれば何もしない。読めていなければ読み直す） */
+  refresh(): Promise<void>;
+  /** 待っている保存をすぐ送り、送り終えるまで待つ */
+  flush(): Promise<void>;
+  /** 保存できなかった知らせを閉じる */
+  dismissError(): void;
   /** ログアウト: 捨てる（送っている要求の結果も見ない） */
   reset(): void;
 }
@@ -94,9 +106,11 @@ export function createChartSettingsController(deps: {
   const listeners = new Set<(s: ChartSettingsState) => void>();
   let state = start();
   let saved: ChartSettings = DEFAULT_CHART_SETTINGS;
+  /** 保存済みの値（API が返したまま。未保存は null）。保存の前提 base として送る */
+  let base: unknown = null;
   let loading: Promise<void> | null = null;
   let timer: unknown = null;
-  let sending = false;
+  let sending: Promise<void> | null = null;
   /** ログアウトのたびに進む（前の利用者の応答を捨てる） */
   let epoch = 0;
 
@@ -104,10 +118,21 @@ export function createChartSettingsController(deps: {
     state = { ...state, ...patch };
     for (const fn of listeners) fn(state);
   };
-  const read = async (res: Response) => {
-    const body = await getJson<{ settings?: unknown }>(res, 200);
+  /** 応答 { settings } → 保存済みの値（そのまま）と、描く設定（未保存・知らない形は既定） */
+  const read = async (res: Response, ok = 200) => {
+    const body = await getJson<{ settings?: unknown }>(res, ok);
     if (!body || body.settings === undefined) throw new Error('shape');
-    return body.settings === null ? null : parseChartSettings(body.settings);
+    return {
+      raw: body.settings,
+      settings: parseChartSettings(body.settings) ?? DEFAULT_CHART_SETTINGS,
+    };
+  };
+  /** 設定だけを替える（打っている途中の期間の文字は残す） */
+  const adopt = (settings: ChartSettings): Partial<ChartSettingsState> => {
+    const before = textsOf(state.settings);
+    const texts = { ...textsOf(settings) };
+    for (const k of PERIOD_KEYS) if (state.texts[k] !== before[k]) texts[k] = state.texts[k];
+    return { settings, texts };
   };
 
   const run = async () => {
@@ -117,8 +142,9 @@ export function createChartSettingsController(deps: {
       if (at === epoch) set({ pending: false });
     }, CHART_SETTINGS_WAIT_MS);
     try {
-      const got = (await read(await deps.request(CHART_SETTINGS_PATH))) ?? DEFAULT_CHART_SETTINGS;
+      const { raw, settings: got } = await read(await deps.request(CHART_SETTINGS_PATH));
       if (at !== epoch) return;
+      base = raw;
       saved = got;
       set({ phase: 'ready', settings: got, texts: textsOf(got), errors: {}, pending: false });
     } catch (e) {
@@ -135,35 +161,54 @@ export function createChartSettingsController(deps: {
     }
   };
 
-  const pump = async (): Promise<void> => {
-    if (sending || sameChartSettings(state.settings, saved)) return;
-    const at = epoch;
-    const sent = state.settings;
-    sending = true;
-    try {
+  /** 1 回の保存（409 = ほかの端末が先に変えていた: こちらの変更だけを載せて送り直す） */
+  const send = async (at: number): Promise<void> => {
+    for (let left = MAX_REBASE; at === epoch; left--) {
+      const sent = state.settings;
+      if (sameChartSettings(sent, saved)) return;
       const res = await deps.request(CHART_SETTINGS_PATH, {
         method: 'PUT',
         headers: JSON_HEADERS,
-        body: JSON.stringify({ settings: sent }),
+        body: JSON.stringify({ settings: sent, base }),
+        keepalive: true,
       });
-      await read(res);
+      const clash = res.status === 409 && left > 0;
+      const got = await read(res, clash ? 409 : 200);
       if (at !== epoch) return;
+      base = got.raw;
+      if (clash) {
+        const merged = mergeChartSettings(saved, state.settings, got.settings);
+        saved = got.settings;
+        set(adopt(merged));
+        continue;
+      }
       saved = sent;
-      sending = false;
-      if (timer === null) void pump();
-    } catch (e) {
-      if (at !== epoch) return;
-      sending = false;
-      stop();
-      const kind = kindOf(e);
-      set({
-        settings: saved,
-        texts: textsOf(saved),
-        errors: {},
-        error: kind === 'auth' ? AUTH_EXPIRED : CHART_SETTINGS_SAVE_FAILED,
-        errorKind: kind,
-      });
+      // 送っている間に変えた分は、待ちのタイマーが送る（無ければここで続ける）
+      if (timer !== null) return;
+      left = MAX_REBASE + 1;
     }
+  };
+  const pump = (): Promise<void> => {
+    if (sending) return sending;
+    const at = epoch;
+    const mine = send(at)
+      .catch((e: unknown) => {
+        if (at !== epoch) return;
+        stop();
+        const kind = kindOf(e);
+        set({
+          settings: saved,
+          texts: textsOf(saved),
+          errors: {},
+          error: kind === 'auth' ? AUTH_EXPIRED : CHART_SETTINGS_SAVE_FAILED,
+          errorKind: kind,
+        });
+      })
+      .finally(() => {
+        if (sending === mine) sending = null;
+      });
+    sending = mine;
+    return mine;
   };
 
   const stop = () => {
@@ -174,7 +219,8 @@ export function createChartSettingsController(deps: {
     stop();
     timer = setTimer(() => {
       timer = null;
-      void pump();
+      // 送っている間なら、終わってから最新を送る
+      void (sending ? sending.then(pump) : pump());
     }, CHART_SETTINGS_SAVE_MS);
   };
   const change = (settings: ChartSettings, patch: Partial<ChartSettingsState> = {}) => {
@@ -225,11 +271,41 @@ export function createChartSettingsController(deps: {
       if (state.phase !== 'ready') return;
       change(DEFAULT_CHART_SETTINGS, { texts: textsOf(DEFAULT_CHART_SETTINGS), errors: {} });
     },
+    async refresh() {
+      if (state.phase === 'failed') return this.load(true);
+      const still = () =>
+        state.phase === 'ready' && !timer && !sending && sameChartSettings(state.settings, saved);
+      if (!still()) return;
+      const at = epoch;
+      try {
+        const got = await read(await deps.request(CHART_SETTINGS_PATH));
+        if (at !== epoch || !still()) return;
+        base = got.raw;
+        if (sameChartSettings(got.settings, saved)) return;
+        saved = got.settings;
+        set(adopt(got.settings));
+      } catch {
+        // 読み直せなければ今のまま（保存のときに base で確かめる）
+      }
+    },
+    async flush() {
+      if (timer === null) {
+        await sending;
+        return;
+      }
+      stop();
+      await sending;
+      await pump();
+    },
+    dismissError() {
+      if (state.phase === 'ready' && state.error !== null) set({ error: null });
+    },
     reset() {
       epoch += 1;
       stop();
-      sending = false;
+      sending = null;
       loading = null;
+      base = null;
       saved = DEFAULT_CHART_SETTINGS;
       set(start());
     },

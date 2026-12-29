@@ -6,7 +6,7 @@ import type { ChartSettingsController, ChartSettingsState } from './chart-settin
 
 export const ChartSettingsContext = createContext<ChartSettingsController | null>(null);
 
-/** 設定を購読し、まだ読んでいなければ読む（on = false の間は読まない = チャートの無い取引） */
+/** 設定を購読し、まだ読んでいなければ読む（on = false の間は読まない = チャートの無い取引）。前に読めなかったら、画面を開いたときに読み直す */
 export function useChartSettings(on = true): {
   readonly controller: ChartSettingsController | null;
   readonly state: ChartSettingsState | null;
@@ -14,6 +14,9 @@ export function useChartSettings(on = true): {
   const controller = useContext(ChartSettingsContext);
   const [, tick] = useState(0);
   useEffect(() => controller?.subscribe(() => tick((n) => n + 1)), [controller]);
+  useEffect(() => {
+    if (on && controller?.getState().phase === 'failed') void controller.load(true);
+  }, [controller, on]);
   const phase = controller?.getState().phase;
   useEffect(() => {
     if (on && phase === 'idle') void controller?.load();

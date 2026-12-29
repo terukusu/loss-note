@@ -40,8 +40,10 @@
 ``{**doc, ...}`` で組むのでタグを保つ（前の版の API も同じ作りなので、切り戻してもタグは消えない。版は上げない）。
 選択肢に出さないタグの設定（Issue #163・ADR-0023）は ``GET`` / ``PUT /api/settings/emotion-tags`` 本文 ``{hidden}``
 （``users/{uid}/settings/emotionTags``。設定の文書 ``current`` とは別。取引のタグ・集計は変えない）。
-当時のチャートの指標の設定（Issue #446・ADR-0039）は ``GET`` / ``PUT /api/settings/chart`` 本文 ``{settings}``
+当時のチャートの指標の設定（Issue #446・ADR-0039）は ``GET`` / ``PUT /api/settings/chart`` 本文 ``{settings, base}``
 （``users/{uid}/settings/chart``。未保存は ``{settings: null}`` = 既定は画面が持つ。判定・集計には使わない）。
+``base`` は画面が最後に読んだ・保存した設定で、保存済みの値と違えば書かずに 409 と今の設定を返す
+（ほかの端末の変更を消さない）。
 
 Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上位の ``reflection``（``record`` の外。心理のタグと同じ
 作り）。書くのは ``PUT /api/trade-reflections`` 本文 ``{tradeIds, good, more}`` だけで、取引の集合の Good / More を
@@ -1360,7 +1362,9 @@ def make_blueprint(
         value, issues = schema.validate_chart_settings(body)
         if value is None:
             return invalid(issues)
-        store.put_chart_settings(g.uid, {"settings": value, "updatedAt": clock()})
+        now = store.put_chart_settings(g.uid, {"settings": value, "updatedAt": clock()}, body["base"])
+        if now is not None:
+            return error(409, "conflict", settings=chart_settings.settings_of(now))
         return {"settings": value}
 
     # ── データの書き出し（#167・ADR-0025）──

@@ -3,7 +3,8 @@
 //   出さない設定と同じ
 // - 段の所を押しても足を選び、縦線が全部の段を通り、値が出る。時間足を替えると計算し直す。足が足りない日足は理由の文
 // - 全画面では段が高くなる。保存した設定（期間・色・出さない段）で描く
-// --shots は detail-ind-open / -picked / -1d / -full / -off
+// - 全画面の題はどの取引か。指標の設定を図を閉じずに開いて変えられる
+// --shots は detail-ind-open / -picked / -1d / -full / -tune / -off
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
@@ -123,6 +124,7 @@ export async function barsIndicatorsStep(kit, { trade }) {
             bad,
           };
         }, S);
+      const text = (q) => p.locator(q).evaluate((e) => e.textContent ?? '');
       const look = async (what) => {
         await settle(p);
         const m = await measure(p, w <= 390, TAP);
@@ -163,14 +165,48 @@ export async function barsIndicatorsStep(kit, { trade }) {
         await p.locator('#detail-bars-full').click();
         await p.locator('#detail-bars-fullsheet[open]').waitFor({ timeout: 5000 });
         const full = await look('全画面');
-        if (!(full.paneH[0] > a.paneH[0]))
+        if (!(full.paneH[0] >= a.paneH[0] && (w === 844 || full.paneH[0] > a.paneH[0])))
           throw new Error(`${tag}: 全画面の段が高くならない（${a.paneH[0]} → ${full.paneH[0]}）`);
         // AC-3: 全画面の 1 段の高さの下限
-        const least = w === 844 ? 30 : w === 1440 ? 90 : w === 390 ? 70 : 60;
+        const least = w === 844 ? 54 : w === 1440 ? 90 : w === 390 ? 70 : 60;
         if (full.paneH[0] < least)
           throw new Error(`${tag}: 全画面の段が ${full.paneH[0]}px（下限 ${least}）`);
         if (theme === 'dark') heights.push(`${w}: ${a.paneH[0]}→${full.paneH[0]}`);
         await shot('full');
+        // 全画面の題はどの取引か。指標の設定を図を閉じずに変えられる（色のシートを閉じても設定のシートは開いたまま）
+        const title = await text('#detail-bars-fullsheet .sheet__title');
+        if (!/ · [LS] の当時のチャート$/.test(title)) throw new Error(`${tag}: 題（${title}）`);
+        await p.locator('#detail-bars-tune').click();
+        await p.locator('#detail-bars-tunesheet[open]').waitFor({ timeout: 5000 });
+        await look('全画面の設定');
+        await shot('tune');
+        await p.locator('#settings-chart-color-ema1').click();
+        await p.locator('#settings-chart-colors[open]').waitFor({ timeout: 5000 });
+        await p.keyboard.press('Escape');
+        await p.locator('#settings-chart-colors[open]').waitFor({ state: 'hidden', timeout: 5000 });
+        expectEq(
+          await p.locator('#detail-bars-tunesheet[open]').count(),
+          1,
+          `${tag} 設定のシートは残る`,
+        );
+        await p.locator('#settings-chart-ema1').fill('7');
+        await p.waitForFunction(
+          () =>
+            /EMA.*7/.test(
+              document.querySelector('#detail-bars-fullsheet [data-ind-row="ema"]')?.textContent ??
+                '',
+            ),
+          null,
+          { timeout: 5000 },
+        );
+        await p.locator('#settings-chart-ema1').fill('5');
+        await p.keyboard.press('Escape');
+        await p.locator('#detail-bars-tunesheet[open]').waitFor({ state: 'hidden', timeout: 5000 });
+        expectEq(
+          await p.evaluate(() => document.activeElement?.id),
+          'detail-bars-tune',
+          `${tag} 設定のボタンへフォーカスが戻る`,
+        );
         await p.keyboard.press('Escape');
         await p.locator('#detail-bars-fullsheet[open]').waitFor({ state: 'hidden', timeout: 5000 });
         await settle(p);
@@ -193,7 +229,7 @@ export async function barsIndicatorsStep(kit, { trade }) {
         const day = await look('日足');
         if (!/足不足 \d+\/75本/.test(day.rows[0]))
           throw new Error(`${tag}: 足の足りない理由が無い（${day.rows[0]}）`);
-        expectEq(day.drawn, 7, `${tag} 日足の線の数`);
+        expectEq(day.drawn, 6, `${tag} 日足の線の数`);
         await shot('1d');
         // 保存した設定で描く
         fake.chartSettings = MINE;
@@ -211,7 +247,7 @@ export async function barsIndicatorsStep(kit, { trade }) {
         const off = await look('すべて出さない');
         expectEq(off.ids, '', `${tag} 出さない`);
         // 足を描く高さは同じ（指標の分だけ図が高い）
-        const plus = 18 + (off.h - 36) * 0.81818;
+        const plus = 20 + 3 * Math.max(54, (off.h - 36) / 3);
         if (Math.abs(a.h - off.h - plus) > 1.5)
           throw new Error(`${tag}: 図の高さ ${off.h} → ${a.h}（足す分 ${plus}）`);
         await shot('off');

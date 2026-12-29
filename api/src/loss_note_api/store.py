@@ -29,7 +29,17 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Protocol
 
-from loss_note_api import accounts, bar_frames, bars, notes, pending_queue, position_groups, trade_pages, trade_version
+from loss_note_api import (
+    accounts,
+    bar_frames,
+    bars,
+    chart_settings,
+    notes,
+    pending_queue,
+    position_groups,
+    trade_pages,
+    trade_version,
+)
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID, BuildDefault
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.lazy_sdk import firestore_sdk
@@ -248,9 +258,10 @@ class Store(Protocol):
     def get_emotion_settings(self, uid: str) -> Doc | None: ...
     def put_emotion_settings(self, uid: str, doc: Doc) -> None: ...
 
-    # 当時のチャートの指標の設定（#446・ADR-0039）。users/{uid}/settings/chart を丸ごと置き換える
+    # 当時のチャートの指標の設定（#446・ADR-0039）。users/{uid}/settings/chart を丸ごと置き換える。保存済みの設定が base
+    # （画面が読んだ値。未保存は None）と違えば書かずに、今の文書を返す（ほかの端末の変更を消さない）。書いたら None
     def get_chart_settings(self, uid: str) -> Doc | None: ...
-    def put_chart_settings(self, uid: str, doc: Doc) -> None: ...
+    def put_chart_settings(self, uid: str, doc: Doc, base: object) -> Doc | None: ...
 
     # 明細の特徴の覚え（#66・ADR-0017）。users/{uid}/statement_profiles/{鍵} = {accountId, updatedAt}。
     # 読むだけ（明細の読み取り）と、口座の存在の確かめと上書きを 1 つのトランザクションで（覚える入口）。
@@ -1090,8 +1101,18 @@ class FirestoreStore:
         return snap.to_dict() if snap.exists else None
 
     @_guard
-    def put_chart_settings(self, uid, doc):
-        self._user(uid).collection("settings").document(CHART_SETTINGS_DOC).set(doc)
+    def put_chart_settings(self, uid, doc, base):
+        ref = self._user(uid).collection("settings").document(CHART_SETTINGS_DOC)
+
+        def body(tx):
+            snap = ref.get(transaction=tx)
+            now = snap.to_dict() if snap.exists else None
+            if chart_settings.settings_of(now) not in (base, doc["settings"]):
+                return now
+            tx.set(ref, doc)
+            return None
+
+        return self._transaction(body)
 
     # ── 会話の同意（#302・ADR-0029。設定の文書 current とは別の文書）──
     @_guard

@@ -364,7 +364,10 @@ export function App(props: AppProps) {
   // 通信が戻った・画面に戻ったら、待っている・止まった列を続ける
   useEffect(() => {
     const onBack = () => {
-      if (document.visibilityState === 'visible') chartQueue.nudge();
+      if (document.visibilityState !== 'visible') return;
+      chartQueue.nudge();
+      // 指標の設定（#446）: ほかの端末で変えた分を取り込む・読めていなければ読み直す
+      void chartSettings.refresh();
     };
     window.addEventListener('online', onBack);
     document.addEventListener('visibilitychange', onBack);
@@ -372,7 +375,7 @@ export function App(props: AppProps) {
       window.removeEventListener('online', onBack);
       document.removeEventListener('visibilitychange', onBack);
     };
-  }, [chartQueue]);
+  }, [chartQueue, chartSettings]);
   const [unlinkState, setUnlinkState] = useState<UnlinksState>(unlinks.getState());
   useEffect(() => unlinks.subscribe(setUnlinkState), [unlinks]);
   // 下のシート（#129。9.3）: 1 つでも開いている間は、トーストの取り消しの時間（削除の [元に戻す]・書きかけの知らせ）を止める
@@ -443,13 +446,14 @@ export function App(props: AppProps) {
       0,
     );
   };
-  // タブが隠れた・ページを離れるときは、待っている削除をすぐ送る（届かなければ取引は残る側に倒れる）
+  // タブが隠れた・ページを離れるときは、待っている削除と指標の設定の保存をすぐ送る（届かなければ取引・前の設定が残る側に倒れる）
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === 'hidden') void deletions.flush();
+      if (document.visibilityState === 'hidden') onPageHide();
     };
     const onPageHide = () => {
       void deletions.flush();
+      void chartSettings.flush();
     };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('pagehide', onPageHide);
@@ -457,7 +461,7 @@ export function App(props: AppProps) {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [deletions]);
+  }, [deletions, chartSettings]);
 
   useEffect(() => session.subscribe(setAuth), [session]);
   useEffect(() => {
@@ -510,9 +514,8 @@ export function App(props: AppProps) {
     // 状態が signedOut になると門がログイン画面へ置き換える。戻り先は付けない
     setSignOutBusy(true);
     setSignOutError(null);
-    // 待っている削除は、ログアウトの前に送る（ID トークンがあるうちに）
-    deletions
-      .flush()
+    // 待っている削除と指標の設定の保存は、ログアウトの前に送る（ID トークンがあるうちに）
+    Promise.all([deletions.flush(), chartSettings.flush()])
       .then(() => session.signOut())
       .then(() => {
         deletions.reset();

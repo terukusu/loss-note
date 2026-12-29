@@ -1011,7 +1011,9 @@ def validate_emotion_settings(body: Any) -> tuple[dict | None, list[Issue]]:
 
 
 def validate_chart_settings(body: Any) -> tuple[dict | None, list[Issue]]:
-    """``PUT /api/settings/chart`` の本文 ``{settings: {show, periods, colors}}`` → ``(値, issues)``。
+    """``PUT /api/settings/chart`` の本文 ``{settings: {show, periods, colors}, base}`` → ``(settings, issues)``。
+
+    base（画面が読んだ保存済みの設定。未保存は null）は保存済みの値と比べるだけなので、鍵があることだけを見る。
 
     どの欄も必須・期間は範囲の中の整数・MACD は 短期 < 長期・色は一覧の ID。
     issues は道筋と種類だけ（送った値を映さない）
@@ -1060,10 +1062,12 @@ def validate_chart_settings(body: Any) -> tuple[dict | None, list[Issue]]:
             c.add(f"{path}.periods.macdFast", "order")
         return out
 
-    src = c.obj(body, "", ("settings",))
+    src = c.obj(body, "", ("settings", "base"))
     if src is None:
         return None, c.issues
     value = c.field(src, "settings", "", settings, required=True)
+    if "base" not in src:
+        c.add("base", "required")
     if c.issues:
         return None, c.issues
     return value, []

@@ -127,6 +127,7 @@ import {
   zoomAt,
 } from '../lib/bars-zoom';
 import { useChartSettings } from '../lib/chart-settings-context';
+import { CHART_NOT_SAVED, CHART_TUNE_TITLE } from '../lib/chart-settings-view';
 import { ChartFullContext } from '../lib/form-context';
 import { formatPlain } from '../lib/format';
 import { TIMEFRAME_NAME } from '../lib/reasons';
@@ -134,6 +135,7 @@ import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
 import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { IconButton } from './Button';
+import { ChartTuneSheet } from './ChartSettings';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { Sheet } from './Sheet';
@@ -160,6 +162,8 @@ export function barsIds(prefix: BarsPrefix) {
     full: `${base}-full`,
     fullSheet: `${base}-fullsheet`,
     indicators: `${base}-indicators`,
+    tune: `${base}-tune`,
+    tuneSheet: `${base}-tunesheet`,
   } as const;
 }
 
@@ -233,6 +237,10 @@ export interface BarsChartViewProps {
   readonly full?: boolean;
   /** 全画面で開く */
   readonly onFull?: () => void;
+  /** 指標の設定を開く（全画面の中だけ。#446） */
+  readonly onTune?: () => void;
+  /** 図の時刻の帯に重ねる知らせ（指標の設定を保存できなかった） */
+  readonly chartNote?: string | null;
   /** できた動きを見せ終えた図か（全画面との行き来で描き直しても、もう一度は動かさない） */
   readonly settled?: boolean;
   readonly scrollRef?: RefObject<HTMLDivElement>;
@@ -530,6 +538,16 @@ function FrameRow(p: BarsChartViewProps & { readonly ids: ReturnType<typeof bars
           if (chart) p.onZoomOpen?.(p.zoomOpen !== true);
         }}
       />
+      {/* 指標の設定（#446）: 全画面の行の右端。時間の範囲を開いている間は場所を譲る */}
+      {p.onTune && !open ? (
+        <IconButton
+          id={p.ids.tune}
+          icon="settings"
+          label={CHART_TUNE_TITLE}
+          class="bars__zoombtn"
+          onClick={p.onTune}
+        />
+      ) : null}
     </div>
   );
 }
@@ -555,8 +573,12 @@ function BarsSurface(
   const body = bodyWidthOf(pitch);
   const plotW = plotWidthOf(n, pitch);
   const range = visibleRange(p.scroll, viewW, n, pitch);
-  // 見えている印の価格は値幅に含める（印が図の外に出ない）。上の端は TOP_ROOM px 空ける（読み出しの帯。#415）
-  const scale = withTopRoom(priceScale(bars, range, markPricesIn(model, range)), plotH);
+  // 見えている印の価格は値幅に含める（印が図の外に出ない）。上の端は読み出しと移動平均の名前の行の分を空ける（#415・#446）
+  const scale = withTopRoom(
+    priceScale(bars, range, markPricesIn(model, range)),
+    plotH,
+    layout.topRoom,
+  );
   const y = (price: number) => yOf(scale, price, plotH);
   const from = Math.max(0, range.from - DRAW_MARGIN);
   const to = Math.min(n - 1, range.to + DRAW_MARGIN);
@@ -830,6 +852,17 @@ function BarsSurface(
       </g>
     );
   };
+  const lcLine =
+    lcAt?.kind === 'line' ? (
+      <line
+        class="bars__lc"
+        data-lc={model.lc ?? undefined}
+        x1={0}
+        x2={bandX}
+        y1={lcAt.y}
+        y2={lcAt.y}
+      />
+    ) : null;
   const sel = p.ui.selected;
   const hover = p.hover ?? null;
   const ids = barsIds(p.prefix ?? 'answer');
@@ -965,16 +998,7 @@ function BarsSurface(
         </svg>
       </div>
       <svg class="bars__over" width={width} height={chartH} aria-hidden="true" focusable="false">
-        {lcAt?.kind === 'line' ? (
-          <line
-            class="bars__lc"
-            data-lc={model.lc ?? undefined}
-            x1={0}
-            x2={bandX}
-            y1={lcAt.y}
-            y2={lcAt.y}
-          />
-        ) : null}
+        {ind ? null : lcLine}
         <rect class="bars__axisbg" x={bandX} y={0} width={width - bandX} height={chartH} />
         {ticks.map((t) => (
           <text
@@ -998,6 +1022,7 @@ function BarsSurface(
             index={hover ?? (p.ui.announce !== '' ? sel : null)}
             width={width}
             bandX={bandX}
+            between={lcLine}
           />
         ) : null}
         {entryTagY !== null && entryText !== null
@@ -1033,6 +1058,8 @@ function BarsSurface(
       <p class="bars__note" id={ids.note} role="status">
         {p.switcher?.note ? (
           <span>{frameNoteText(p.switcher.note.tf, p.switcher.note.reason)}</span>
+        ) : p.chartNote ? (
+          <span>{p.chartNote}</span>
         ) : null}
       </p>
       {/* できたときの現れ方（#431）: 作っている間と同じ所の影を左から右へ拭い、下の本物の足に替える（何も無いコマを作らない）。価格の
@@ -1061,7 +1088,10 @@ export type BarsChartProps = Pick<
   | 'switcher'
   | 'onFrame'
   | 'shape'
+  | 'chartNote'
 > & {
+  /** どの取引か（「US30 · L」。全画面の題。無ければ「当時のチャート」） */
+  readonly name?: string;
   /** 指標の設定（#446。無ければ指標なし） */
   readonly settings?: ChartSettings | null;
   /** 取引の ID（別の取引に替わったら見え方を初めに戻す） */
@@ -1098,6 +1128,8 @@ export function BarsChart(p: BarsChartProps) {
   const [hover, setHover] = useState<number | null>(null);
   const [pinching, setPinching] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
+  /** 全画面から指標の設定のシートを開いている */
+  const [tuning, setTuning] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
   const pinchRef = useRef(false);
@@ -1259,6 +1291,7 @@ export function BarsChart(p: BarsChartProps) {
   const w = width > 0 ? width : DEFAULT_WIDTH;
   const first = startAt(viewWidthOf(w));
   const toggle = (on: boolean) => {
+    setTuning(false);
     settled.current = data;
     setHover(null);
     setFull(on);
@@ -1327,12 +1360,28 @@ export function BarsChart(p: BarsChartProps) {
         id={ids.fullSheet}
         kind="chart"
         open={full}
-        title={BARS_TITLE}
+        title={p.name ?? BARS_TITLE}
+        titleSpoken={p.name ? ` の${BARS_TITLE}` : undefined}
         actions={source.length > 0 ? <p class="bars__sub">{sourceParts(source)}</p> : null}
         onDismiss={() => toggle(false)}
       >
-        {full ? <BarsFullView {...view} /> : null}
+        {full ? (
+          <BarsFullView
+            {...view}
+            {...(settings
+              ? {
+                  onTune: () => {
+                    document.getElementById(ids.tune)?.focus();
+                    setTuning(true);
+                  },
+                }
+              : {})}
+          />
+        ) : null}
       </Sheet>
+      {full && tuning ? (
+        <ChartTuneSheet id={ids.tuneSheet} onDismiss={() => setTuning(false)} />
+      ) : null}
     </>
   );
 }
@@ -1349,11 +1398,13 @@ export function useBarsChart(
     readonly api: ApiFn;
     readonly onLc?: (action: DraftAction) => void;
     readonly prefix: BarsPrefix;
+    /** どの取引か（全画面の題。#446） */
+    readonly name?: string;
     /** 物差しの帯（#415 R5。barsBandsOf。無ければ帯なし） */
     readonly bands?: BarsBands | null;
   },
 ): Omit<BarsChartProps, 'disabled'> | null {
-  const { api, onLc, prefix, bands = null } = deps;
+  const { api, onLc, prefix, name, bands = null } = deps;
   const controller = useMemo(() => createBarsController({ request: createRequest(api) }), [api]);
   const [load, setLoad] = useState<BarsState>(controller.getState());
   useEffect(() => {
@@ -1381,7 +1432,7 @@ export function useBarsChart(
   const current =
     load.phase !== 'idle' && load.id === tradeId ? load : ({ phase: 'idle' } as const);
   // 指標の設定（#446）: 読んでいる間は足だけを先に描かない（後から段が増えて下が動かない）
-  const { state: chart } = useChartSettings(summary !== null);
+  const { controller: chartSettings, state: chart } = useChartSettings(summary !== null);
   const settings = chart?.settings ?? null;
   const drawable = barsViewOf(summary, current, facts);
   const view: BarsView | null =
@@ -1409,14 +1460,20 @@ export function useBarsChart(
     prefix,
     ui,
     bands,
+    ...(name ? { name } : {}),
     ...(settings ? { settings, shape: shapeOf(settings) } : {}),
+    // 設定の画面を離れた後に保存の失敗が分かったときも、図で知らせる（押す・動かすと消える）
+    chartNote: chart?.phase === 'ready' && chart.error !== null ? CHART_NOT_SAVED : null,
     ...(tradeId === null ? {} : { tradeId }),
     switcher: current.phase === 'ready' ? (current.switcher ?? null) : null,
     onFrame: (tf) => void controller.pick(tf),
     ...(arriving ? { arriving, arrived } : {}),
     onInput: (input) => {
       if (view.kind !== 'chart') return;
-      if (input.type !== 'focus') controller.dismissNote();
+      if (input.type !== 'focus') {
+        controller.dismissNote();
+        chartSettings?.dismissError();
+      }
       const r = barsStep(ui, input, view, { pick: mode === 'pick' });
       setUi(r.ui);
       if (r.action) onLc?.(r.action);

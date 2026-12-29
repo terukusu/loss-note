@@ -7,6 +7,7 @@ import {
   PERIOD_KEYS,
 } from '../../core/chart-settings';
 import {
+  ChartColorSheet,
   ChartSampleView,
   ChartSettingsView,
   colorButtonId,
@@ -14,7 +15,12 @@ import {
 } from '../../ui/src/components/ChartSettings';
 import { indicatorsOf } from '../../ui/src/lib/bars-indicators';
 import type { ChartSettingsState } from '../../ui/src/lib/chart-settings-controller';
-import { CHART_GROUPS, colorTitle, SAMPLE_BARS } from '../../ui/src/lib/chart-settings-view';
+import {
+  CHART_GROUPS,
+  COLOR_NAME,
+  colorTitle,
+  SAMPLE_BARS,
+} from '../../ui/src/lib/chart-settings-view';
 import { all, byId, type El, text } from './helpers/bars-tree';
 
 vi.mock('../../ui/src/components/Sheet', async (load) => {
@@ -55,20 +61,20 @@ const log =
   (...a: unknown[]) => {
     calls.push([name, ...a]);
   };
-const tree = (s = state(), picking: (typeof COLOR_KEYS)[number] | null = null) =>
+const tree = (s = state()) =>
   expand(
     ChartSettingsView({
       state: s,
-      picking,
       onPick: log('pick'),
       onShow: log('show'),
-      onColor: log('color'),
       onPeriod: log('period'),
       onDefaults: log('defaults'),
       onReload: log('reload'),
       onRelogin: log('relogin'),
     }),
   );
+const sheet = (picking: (typeof COLOR_KEYS)[number]) =>
+  expand(ChartColorSheet({ settings: D, picking, onPick: log('pick'), onColor: log('color') }));
 
 describe('設定の画面「チャート」', () => {
   it('すべての期間の欄と色のボタンがある。色のボタンは何の色かを読み上げる', () => {
@@ -76,6 +82,9 @@ describe('設定の画面「チャート」', () => {
     for (const k of PERIOD_KEYS) expect(byId(t, periodInputId(k))?.props.value).toBe(texts[k]);
     for (const k of COLOR_KEYS)
       expect(byId(t, colorButtonId(k))?.props['aria-label']).toMatch(/の色: .+/);
+    // どの色のボタンにも、見える色の名前（色だけで伝えない）
+    for (const k of COLOR_KEYS)
+      expect(text(byId(t, colorButtonId(k)) as El)).toBe(COLOR_NAME[D.colors[k]]);
     expect(colorTitle('ema2')).toBe('EMA 2 本目の色');
     expect(colorTitle('rsi')).toBe('RSIの色');
     expect(colorTitle('macdSignal')).toBe('MACD シグナルの色');
@@ -91,7 +100,7 @@ describe('設定の画面「チャート」', () => {
     expect(calls).toEqual([['pick', 'rsi'], ['defaults']]);
   });
   it('色のシート: 6 色・今の色に印・押すと変えて閉じる', () => {
-    const t = tree(state(), 'ema1');
+    const t = sheet('ema1');
     const opts = all(t, (e) => e.props['data-color'] !== undefined);
     expect(opts.map((o) => o.props['data-color'])).toEqual([...IND_COLORS]);
     expect(opts.filter((o) => o.props['aria-pressed'] === 'true').map(text)).toEqual(['水色']);

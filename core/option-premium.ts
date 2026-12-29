@@ -1,6 +1,6 @@
 // オプションのポジションの足ごとのプレミアムの推移（Issue #464・設計書 C142・ADR-0041）の純関数。含み損益のために読んだ 1 時間ごとの気配
 // （option-open-pnl.ts と同じもの）を、足ごとの線と約定の印に並べる。表示だけ。判定・R・集計に使わず、保存しない。
-// - 値は気配の仲値そのもの。気配の無い時間は null（線を切る）。含み損益の計算で安い足を 0 や直前の値とみなす決まりは使わない
+// - 値は気配の仲値そのもの。気配の無い時間は線を切る（立会の端の時間だけは切らない。#473）。含み損益の計算で安い足を 0 や直前の値とみなす決まりは使わない
 // - 横軸は、保有の間に気配を見た時間と、立会なのに気配を見ていない時間（場所を空ける）。立会の無い時間は詰める。左の端 0 = 最初に建てた
 //   時刻、右の端 1 = 最後に決済した時刻
 // - 同じ限月・P / C・行使価格・売買の足は 1 本にまとめる（同じ値の破線を重ねると実線に見える）。印は足ごと
@@ -51,12 +51,12 @@ export interface PremiumChart {
 const hourOf = (time: number) => Math.floor(time / HOUR_MS);
 
 /**
- * 日本時間の 6 時台（夜の立会は 6 時に終わる）と 16 時台（日中と夜の立会の間）。含み損益の割合は控えめに立会の時間と数えるが、図では
- * 気配が無くても抜けと見せない（毎日 2 回、線が切れてしまう）
+ * 立会の端の時間: 日本時間の 5〜8 時台（夜の立会の終わり〜日中の立会の始まり）と 16 時台（日中と夜の間）。売値か買値の片方しか無い
+ * ことが多く、毎朝線が切れてしまうので、気配が無いだけなら線を切らない（#473）。値があればそのまま使う
  */
-const isBreak = (hour: number): boolean => {
+const isEdge = (hour: number): boolean => {
   const jst = (hour + 9) % 24;
-  return jst === 6 || jst === 16;
+  return (jst >= 5 && jst <= 8) || jst === 16;
 };
 
 /** 気配を読む前に記録だけで決まる、線の一覧（足の並びの順） */
@@ -88,6 +88,13 @@ export function premiumLines(p: OptionPosition, legs: readonly Leg[]): readonly 
   return [...out.values()];
 }
 
+const isHeldAt = ({ fills }: PremiumLine, time: number): boolean =>
+  fills.some((f) => f.open.time < time && time < f.close.time);
+
+/** 線の気配（同じ契約の足には同じ気配が返る） */
+const pointsOf = ({ fills }: PremiumLine, quotes: OptionQuotes) =>
+  quotes.legs.find((q) => q.id === fills[0]?.legId)?.points ?? [];
+
 /** a〜b の間に、どの足も持っていない時があるか（1 時間の中で決済して建て直したときも線をつながない） */
 const isFlatBetween = ({ fills }: PremiumLine, a: number, b: number): boolean =>
   fills.some(
@@ -104,10 +111,19 @@ export function premiumChart(
   quotes: OptionQuotes,
 ): PremiumChart | null {
   const [from, to] = [hourOf(p.entry), hourOf(p.exit)];
+  /** 持っている足のどれかに仲値のある時間 */
+  const priced = new Set(
+    lines.flatMap((line) =>
+      pointsOf(line, quotes)
+        .filter((q) => q.mid !== null && isHeldAt(line, q.time))
+        .map((q) => hourOf(q.time)),
+    ),
+  );
   const market = [
-    ...quotes.times,
+    // 端の時間は、どの足にも値が無ければ場所を取らない
+    ...quotes.times.filter((t) => !isEdge(hourOf(t)) || priced.has(hourOf(t))),
     ...missedHours(p, quotes.times)
-      .filter((h) => !isBreak(h))
+      .filter((h) => !isEdge(h))
       .map((h) => (h + 1) * HOUR_MS - 1),
   ]
     .filter((t) => hourOf(t) >= from && hourOf(t) <= to)
@@ -130,18 +146,17 @@ export function premiumChart(
     .map((time) => ({ time, x: x(time) }));
 
   const series = lines.map((line) => {
-    // 同じ契約の足には同じ気配が返る
-    const own = quotes.legs.find((q) => q.id === line.fills[0]?.legId)?.points ?? [];
-    const mids = new Map(own.map((q) => [hourOf(q.time), q]));
+    const mids = new Map(pointsOf(line, quotes).map((q) => [hourOf(q.time), q]));
     const runs: { x: number; price: number }[][] = [];
     let run: { x: number; price: number }[] | null = null;
     let last = p.entry;
     const at = hours.map(({ time: seen }): PremiumAt => {
       const q = mids.get(hourOf(seen));
       const time = q?.time ?? seen;
-      const isHeld = line.fills.some((f) => f.open.time < time && time < f.close.time);
+      const isHeld = isHeldAt(line, time);
       if (!isHeld || !q || q.mid === null) {
-        run = null;
+        // 端の時間に気配が無いだけなら、前後の値をつなぐ
+        if (!isHeld || !isEdge(hourOf(time))) run = null;
         if (isHeld) return 'none';
         if (line.fills.every((f) => f.open.time >= time)) return 'before';
         return line.fills.every((f) => f.close.time <= time) ? 'after' : 'flat';

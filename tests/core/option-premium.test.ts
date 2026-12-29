@@ -161,11 +161,71 @@ describe('横軸', () => {
     );
   });
 
-  it('立会の合間（16 時台）に気配が無くても、線を切らない', () => {
-    const t = Date.UTC(2027, 0, 4, 5); // 14 時
-    const times = [t + H - M, t + 2 * H - M, t + 4 * H - M];
-    const leg: Spec = { ...P37, in: [260, t + 10 * M], out: [210, t + 4.5 * H] };
-    expect(prices(chartOf([leg], quotesOf([[200, 210, 220]], times)))).toEqual([[[200, 210, 220]]]);
+  describe('立会の端の時間（日本時間の 5〜8 時台・16 時台。#473）', () => {
+    /** 日本時間 h 時（1/4 の夜から数える。29 = 翌朝 5 時）の最後の気配 */
+    const jst = (h: number) => Date.UTC(2027, 0, 4, h - 9) + H - M;
+    const NIGHT = [27, 28, 29, 32, 33, 34];
+    const night: Spec = { ...P37, in: [260, jst(27) - 30 * M], out: [210, jst(35) - 30 * M] };
+    const run = (mids: readonly Mids[], hs = NIGHT, legs: readonly Spec[] = [night]) =>
+      chartOf(legs, quotesOf(mids, hs.map(jst)));
+
+    it('5 時台と 8 時台が片側だけの気配（仲値なし）でも切らず、選べる時刻と場所からも外す', () => {
+      const c = run([[200, 210, null, null, 220, 230]]);
+      expect(prices(c)).toEqual([[[200, 210, 220, 230]]]);
+      expect(c?.hours.map((h) => h.time)).toEqual([27, 28, 33, 34].map(jst));
+    });
+
+    it('値のある 5 時台・8 時台の点はそのまま使う', () => {
+      expect(prices(run([[200, 210, 215, 218, 220, 230]]))).toEqual([
+        [[200, 210, 215, 218, 220, 230]],
+      ]);
+    });
+
+    it('片方の足だけ値があれば時刻は残り、無い足は「気配なし」のまま線をつなぐ', () => {
+      const c = run(
+        [
+          [200, 210, 215, null, 220, 230],
+          [100, 101, null, null, 102, 103],
+        ],
+        NIGHT,
+        [night, { ...night, strike: 36_000, side: 'sell' }],
+      );
+      expect(prices(c)?.[1]).toEqual([[100, 101, 102, 103]]);
+      expect(c?.series[1]?.at).toEqual([100, 101, 'none', 102, 103]);
+    });
+
+    it('端でない時間（4 時台・9 時台）の気配が無ければ、端とつながっていても切る', () => {
+      expect(prices(run([[200, null, null, null, 220, 230]]))).toEqual([[[200], [220, 230]]]);
+      expect(prices(run([[200, 210, null, null, null, 230]]))).toEqual([[[200, 210], [230]]]);
+    });
+
+    it('端の時間に決済して建て直したら切る', () => {
+      const c = run(
+        [
+          [200, 210, null, null, 220, 230],
+          [200, 210, null, null, 220, 230],
+        ],
+        NIGHT,
+        [
+          { ...night, out: [210, jst(29) - 30 * M] },
+          { ...night, in: [215, jst(32) - 5 * M] },
+        ],
+      );
+      expect(prices(c)).toEqual([
+        [
+          [200, 210],
+          [220, 230],
+        ],
+      ]);
+    });
+
+    it('16 時台は、気配の行が無くても、片側だけでも切らない', () => {
+      const leg: Spec = { ...P37, in: [260, jst(14) - 30 * M], out: [210, jst(18) - 30 * M] };
+      expect(prices(run([[200, 210, 220]], [14, 15, 17], [leg]))).toEqual([[[200, 210, 220]]]);
+      expect(prices(run([[200, 210, null, 220]], [14, 15, 16, 17], [leg]))).toEqual([
+        [[200, 210, 220]],
+      ]);
+    });
   });
 
   it('E5: 立会なのに気配の記録が無い 2 時間は、場所を空けて切る', () => {

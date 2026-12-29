@@ -63,6 +63,11 @@ def kind_of(doc: dict) -> str | None:
     return "failed" if isinstance(req.get("failure"), dict) else "open"
 
 
+def is_untried(doc: dict) -> bool:
+    """まだ結果の無い印を持つか（作っている間の取引もこの形）"""
+    return kind_of(doc) == "open" and "tried" not in doc[KEY]
+
+
 def failure_of(req: dict, reason: str, now: int) -> dict:
     """付けられなかった理由を持つ印（依頼した時刻は前の値のまま。``updatedAt`` は書き込みの側が足す）。
     reason は ``FAILURE_REASONS`` のどれか（外れたら ValueError。理由の印に決まった語のほかを書かない）"""

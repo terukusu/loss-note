@@ -827,6 +827,9 @@ def make_blueprint(
         if autos and autos != ["true"]:
             return invalid([{"field": "auto", "kind": "invalid"}])
         left = False  # 何もしない（読んだ文書のまま返す）
+        # 同じ取引のチャートを作っている間の 2 本目か（別の画面・2 回の押下）。印を書く前に押さえる（#441）
+        job = chart_make.job_of(g.uid, trade_id)
+        mine = bool(chart_sources) and chart_limiter.claim(job)
 
         def mutate(doc: dict) -> dict:
             nonlocal left
@@ -838,6 +841,8 @@ def make_blueprint(
             left = bool(autos) and (not chart_sources or not bars_request.auto_open(doc))
             if left:
                 return doc
+            if chart_sources and not mine and bars_request.is_untried(doc):
+                return doc  # 1 本目が、この印に足か理由を付ける。書き換えると 1 本目が捨てられる
             # 出し直しは前の印（理由も）を捨てる
             now = clock()
             return {**bars_request.without(doc), bars_request.KEY: bars_request.request_of(now),
@@ -847,9 +852,16 @@ def make_blueprint(
         def make(doc: dict) -> dict | None:
             if left:
                 return doc
+            if not mine:
+                # 取りに行かない。保存はせず、応答だけ「混んでいる」（少し待って頼み直すと 1 本目の結果が見つかる）
+                return {**doc, bars_request.KEY: bars_request.tried_of(doc[bars_request.KEY], "busy", clock())}
             return chart_make.make_chart(store, chart_sources, chart_limiter, g.uid, trade_id, doc, clock)
 
-        return write_bars_request(trade_id, mutate, make if chart_sources else None)
+        try:
+            return write_bars_request(trade_id, mutate, make if chart_sources else None)
+        finally:
+            if mine:
+                chart_limiter.release(job)
 
     @bp.delete("/trades/<path:trade_id>/bars-request")
     def delete_bars_request(trade_id: str):

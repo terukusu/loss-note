@@ -3,6 +3,7 @@
 通信はしない: 公開 API の応答は架空の値で作り、urllib の ``open`` の代わりを差し込む。値・時刻・取引はすべて架空。
 """
 
+import contextlib
 import io
 import json
 import urllib.error
@@ -387,6 +388,47 @@ def test_cancel_while_fetching(chart_api, clock, up, price, capsys):
     assert '"made"' not in out.out + out.err
     if price == 50_000.0:
         assert '"changed"' in out.out + out.err
+
+
+def test_second_press_while_fetching_does_not_fetch(chart_api, clock, up):
+    """再レビュー RN3: 作っている間の 2 本目は取らず、保存もしない（1 本目が付く）。応答だけ busy"""
+    tid, _ = make(chart_api, clock())
+    inner = []
+
+    def again():
+        up.on_call = None
+        before = raw(chart_api, tid)
+        inner.append(press(chart_api, tid))
+        assert raw(chart_api, tid) == before
+
+    up.on_call = again
+    assert "bars" in press(chart_api, tid)
+    assert inner[0]["barsRequest"]["tried"]["reason"] == "busy" and len(up.requests) == 1
+    assert chart_api.put(f"/api/trades/{tid}/bars-request", A).status_code == 409  # hasBars
+
+
+def test_cancel_and_press_again_while_fetching(chart_api, clock, up):
+    """取り消して押し直した印は残り、1 本目の足は付かない。もう一度押せば作れる"""
+    tid, _ = make(chart_api, clock())
+
+    def again():
+        up.on_call = None
+        chart_api.delete(f"/api/trades/{tid}/bars-request", A)
+        press(chart_api, tid)
+
+    up.on_call = again
+    res = press(chart_api, tid)
+    assert "bars" not in res and set(res["barsRequest"]) == {"requestedAt"}
+    assert "bars" in press(chart_api, tid)
+
+
+def test_job_is_released_after_an_error(chart_api, clock, up, monkeypatch):
+    tid, _ = make(chart_api, clock())
+    with monkeypatch.context() as m, contextlib.suppress(ZeroDivisionError):
+        m.setattr(chart_make, "collect", lambda *_a, **_k: 1 / 0)
+        chart_api.put(f"/api/trades/{tid}/bars-request", A)
+    assert "bars" in press(chart_api, tid)
+    assert chart_api.put("/api/trades/nothing/bars-request", A).status_code == 404
 
 
 def test_edit_while_fetching(chart_api, clock, up):

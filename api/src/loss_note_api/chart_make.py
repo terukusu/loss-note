@@ -22,9 +22,10 @@
 - 連打の歯止め（``Limiter``）はインスタンスの記憶の中: 利用者ごとに 1 分 24 回、同時に 2 本。超えたら
   待たせずに ``busy``。
   取り込みの後の自動（#439）は画面が 3 秒以上空けて 1 件ずつ送る（1 分 20 回）ので、残りの 4 回が手で押す分。
-  取り出し元の規約の上限（Hyperliquid は IP ごとに 1 分 1200 の重み。約 300 本の足の要求 1 本で約 25）の半分ほど
-- 同じ取引の同じ取得は、同時に 1 本だけ（``Limiter.enter`` の job）。2 本目は待たせずに ``busy`` で返し、画面が少し
-  待って頼み直すと、1 本目の保存したものが見つかる。歯止めを通った後にも、保存済みかを読み直す
+  取り出し元の規約の上限（Hyperliquid は IP ごとに 1 分 1200 の重み。約 500 本の足の要求 1 本で約 30）の半分ほど
+- 同じ取引の同じ取得は、同時に 1 本だけ（時間足を足すのは ``Limiter.enter`` の job、［チャートを作る］ は印を書く前の
+  ``Limiter.claim``）。2 本目は待たせずに ``busy`` で返し、画面が少し待って頼み直すと、1 本目の保存したものが見つかる。
+  ［チャートを作る］ の 2 本目は 1 本目の印を書き換えない（1 本目の足が付かなくなる）。歯止めを通った後にも読み直す
 - 取っている間に印・記録が変わった（取り消した・直した）取引には付けず、理由も書かない
 """
 
@@ -109,10 +110,27 @@ class Limiter:
                 self._jobs.add(job)
             return True
 
+    def claim(self, job: tuple) -> bool:
+        """同じ取得が走っていなければ押さえて True（終わったら release）。回数・同時の本数には数えない"""
+        with self._lock:
+            if job in self._jobs:
+                return False
+            self._jobs.add(job)
+            return True
+
+    def release(self, job: tuple) -> None:
+        with self._lock:
+            self._jobs.discard(job)
+
     def leave(self, job: tuple | None = None) -> None:
         with self._lock:
             self._running -= 1
             self._jobs.discard(job)
+
+
+def job_of(uid: str, trade_id: str, timeframe: str | None = None) -> tuple:
+    """取得の鍵。時間足なし = ［チャートを作る］ と、まとめて組む取り出し元（どの時間足でも同じファイルを取る）"""
+    return uid, trade_id, timeframe
 
 
 def covers(source: ChartSource, doc: dict, now: int, tf: str = bar_frames.DEFAULT,
@@ -363,8 +381,7 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
     if frame_states(sources, doc, instrument, now)[tf]["state"] != "ready":
         return doc, None
     capable = _capable(sources, doc, instrument)
-    # まとめて組む取り出し元は、どの時間足を選んでも同じファイルを取る
-    job = (uid, trade_id, None if any(s.bundles for s, _ in capable) else tf)
+    job = job_of(uid, trade_id, None if any(s.bundles for s, _ in capable) else tf)
     if not limiter.enter(uid, job):
         return doc, "busy"
     values: dict[str, dict] = {}

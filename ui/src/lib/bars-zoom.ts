@@ -2,7 +2,7 @@
 // - 見え方は「足 1 本の幅 pitch（px）」と「横のスクロールの位置 scroll（px）」の 2 つ。広げる・縮めるは pitch を変え、指の間（ポインタ・
 //   足）の時刻が画面の同じ横の位置に残るように scroll を合わせる（端では寄せる）
 // - 印の札と三角が同じ足・近い足で重ならない並べ方もここ（4 時間足ではイン・決済が同じ足に入ることが多い）
-import { BAR_PITCH, MARK_TRI_W, plotWidthOf } from './bars-chart';
+import { BAR_PITCH, barsStartScroll, MARK_TRI_W, plotWidthOf, startPitch } from './bars-chart';
 
 export const PITCH_MIN = 2;
 export const PITCH_MAX = 32;
@@ -14,10 +14,13 @@ export interface BarsZoom {
   readonly scroll: number;
 }
 
-/** 幅の下限: 全部の足が窓に収まるところまで（それより縮めても余白が増えるだけ）。2px 〜 初めの 8px */
+/** 価格の札（「LC 98.05」）が目盛りの帯より広いときに、右の足へかぶさる分（px） */
+const TAG_OVER = 24;
+
+/** 幅の下限: 全部の足が窓（右の札がかぶさる分を除く）に収まるところまで（それより縮めても余白が増えるだけ）。2px 〜 8px */
 export function minPitch(n: number, viewW: number): number {
   if (n <= 0 || !(viewW > 0)) return PITCH_MIN;
-  return Math.min(BAR_PITCH, Math.max(PITCH_MIN, viewW / n));
+  return Math.min(BAR_PITCH, Math.max(PITCH_MIN, (viewW - TAG_OVER) / n));
 }
 
 export const clampPitch = (pitch: number, n: number, viewW: number) =>
@@ -25,8 +28,6 @@ export const clampPitch = (pitch: number, n: number, viewW: number) =>
 
 /** 足が少なくて窓が余るときの初めの幅の上限（日足が数本しか無い取引など） */
 export const PITCH_FIT_MAX = 20;
-/** 価格の札（「LC 98.05」）が目盛りの帯より広いときに、右の足へかぶさる分（px） */
-const TAG_OVER = 24;
 /** 窓が余るなら、足が窓（右の札がかぶさる分を除く）を埋める幅まで広げる（余らなければそのまま） */
 export const fitPitch = (pitch: number, n: number, viewW: number) =>
   n > 0 ? Math.max(pitch, Math.min(PITCH_FIT_MAX, (viewW - TAG_OVER) / n)) : pitch;
@@ -63,6 +64,50 @@ export function zoomAnchor(at: BarsZoom, viewW: number, bars: readonly (number |
 /** 時間足を替えた後のスクロール: 足 index の中心を窓の x に置く */
 export const scrollForBar = (index: number, x: number, n: number, viewW: number, pitch: number) =>
   clampScroll((index + 0.5) * pitch - x, n, viewW, pitch);
+
+/** 初めの見え方（［戻す］ もここ）: 足が少なくて窓に全部入るなら、広げた幅で左の端から */
+export function startView(
+  mode: 'pick' | 'view',
+  entryIndex: number,
+  exitIndex: number | null,
+  n: number,
+  viewW: number,
+): BarsZoom {
+  const base = startPitch(viewW);
+  const pitch = fitPitch(base, n, viewW);
+  const scroll = pitch > base ? 0 : barsStartScroll(mode, entryIndex, exitIndex, n, viewW, pitch);
+  return { pitch, scroll: Math.max(0, Math.min(scroll, plotWidthOf(n, pitch) - viewW)) };
+}
+
+/** 時間足を替えるときに引き継ぐ見え方: 基準の時刻と窓の中の位置、本人が決めた幅（null = 変えていない = 初めの幅） */
+export interface KeptView {
+  readonly time: number;
+  readonly x: number;
+  readonly pitch: number | null;
+}
+
+/** 引き継いだ見え方: 時刻の足 index を同じ横の位置に。足が少なければ窓を埋める（その幅は引き継がない = keptAfter） */
+export function carriedView(kept: KeptView, index: number, n: number, viewW: number): BarsZoom {
+  const own = kept.pitch === null ? startPitch(viewW) : clampPitch(kept.pitch, n, viewW);
+  const pitch = fitPitch(own, n, viewW);
+  return { pitch, scroll: scrollForBar(index, kept.x, n, viewW, pitch) };
+}
+
+/**
+ * 次の時間足へ引き継ぐもの: kept = 今の時間足に来たときに引き継いだもの（初めの見え方なら null）、shown = そのとき描いた見え方、
+ * now = 今の見え方、at = 今の基準の時刻と位置。本人が何も動かしていなければ kept のまま（足の少ない日足を通っても、窓を埋めた幅と
+ * 端で寄った位置を残さない）。横へ動かしただけなら、幅は引き継いだもののまま
+ */
+export function keptAfter(
+  kept: KeptView | null,
+  shown: BarsZoom,
+  now: BarsZoom,
+  at: { readonly time: number; readonly x: number },
+): KeptView {
+  const zoomed = Math.abs(now.pitch - shown.pitch) > 1e-6;
+  if (kept && !zoomed && Math.abs(now.scroll - shown.scroll) <= 1) return kept;
+  return { ...at, pitch: zoomed ? now.pitch : (kept?.pitch ?? null) };
+}
 
 /** Ctrl（⌘）とホイール → 倍率。1 回の量を抑える（マウスの 1 目盛り = 約 1.27 倍・トラックパッドは細かく） */
 export function wheelFactor(deltaY: number, deltaMode: number): number {

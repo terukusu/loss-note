@@ -10,9 +10,12 @@ import {
 } from '../../ui/src/lib/bars-chart';
 import {
   type BarsZoom,
+  carriedView,
   clampPitch,
   fitPitch,
   glyphXs,
+  type KeptView,
+  keptAfter,
   markTagsOf,
   markTagWidth,
   minPitch,
@@ -22,6 +25,7 @@ import {
   pinchOf,
   pinchZoom,
   scrollForBar,
+  startView,
   wheelFactor,
   ZOOM_STEP,
   zoomAnchor,
@@ -43,7 +47,7 @@ const timeAt = (z: BarsZoom, x: number) => (z.scroll + x) / z.pitch;
 
 describe('幅の下限と上限', () => {
   it('全部の足が収まるところまで・2px 〜 32px・足が少なければ初めの 8px が下限', () => {
-    expect(minPitch(65, W)).toBe(4);
+    expect(minPitch(59, W)).toBe(4); // 右の札がかぶさる 24px を除く
     expect(minPitch(1000, W)).toBe(PITCH_MIN);
     expect(minPitch(6, W)).toBe(BAR_PITCH);
     expect(minPitch(0, W)).toBe(PITCH_MIN);
@@ -100,6 +104,85 @@ describe('足が少ない（日足が数本しか無い取引。#441 のデザ�
     expect(fitPitch(8, 5, 252)).toBe(PITCH_FIT_MAX);
     expect(fitPitch(24, 5, 252)).toBe(24);
     expect(fitPitch(8, 0, 252)).toBe(8);
+  });
+});
+
+describe('時間足を行き来した後の範囲（#441 の再レビュー RN2）', () => {
+  /** 時間足: エントリーの足の位置と本数（日足は少ない・4 時間足は 450 本前 + 後 50 本） */
+  const H4 = { entry: 450, n: 501 };
+  type Tf = typeof H4;
+  /** 画面と同じ順: 引き継いだものがあれば引き継ぎ、無ければ初めの見え方。離れるときに次へ渡すものを決める */
+  const walk = (
+    viewW: number,
+    mode: 'pick' | 'view',
+    steps: readonly { tf: Tf; touch?: (z: BarsZoom, tf: Tf) => BarsZoom }[],
+  ) => {
+    let kept: KeptView | null = null;
+    const seen: BarsZoom[] = [];
+    for (const { tf, touch } of steps) {
+      const at: BarsZoom = kept
+        ? carriedView(kept, tf.entry, tf.n, viewW)
+        : startView(mode, tf.entry, tf.entry, tf.n, viewW);
+      const now = touch ? touch(at, tf) : at;
+      const x = (tf.entry + 0.5) * now.pitch - now.scroll;
+      kept = keptAfter(kept, at, now, { time: 0, x });
+      seen.push(at);
+    }
+    return seen;
+  };
+  const same = (a?: BarsZoom, b?: BarsZoom) => {
+    expect(a?.pitch).toBeCloseTo(b?.pitch ?? Number.NaN, 9);
+    expect(a?.scroll).toBeCloseTo(b?.scroll ?? Number.NaN, 6);
+  };
+  const DAYS: Tf[] = [
+    { entry: 53, n: 60 },
+    { entry: 18, n: 22 },
+    { entry: 3, n: 5 },
+    { entry: 53, n: 103 },
+  ];
+
+  it('本人が変えていなければ、日足を何度通っても 4 時間足は初めの範囲と位置', () => {
+    for (const w of [252, 285, 560, 900, 1200])
+      for (const mode of ['pick', 'view'] as const)
+        for (const d of DAYS) {
+          const z = walk(w, mode, [{ tf: H4 }, { tf: d }, { tf: H4 }, { tf: d }, { tf: H4 }]);
+          same(z[0], startView(mode, H4.entry, H4.entry, H4.n, w));
+          same(z[2], z[0]);
+          same(z[4], z[0]);
+          // 日足は窓が余れば埋める
+          expect(z[1]?.pitch).toBeCloseTo(fitPitch(startPitch(w), d.n, w), 9);
+        }
+  });
+
+  it('4 時間足が無くて日足から始まっても、4 時間足は初めの幅', () => {
+    for (const w of [285, 900])
+      for (const d of DAYS)
+        expect(walk(w, 'view', [{ tf: d }, { tf: H4 }])[1]?.pitch).toBeCloseTo(startPitch(w), 9);
+  });
+
+  it('本人が変えた幅は引き継ぎ、日足の窓を埋めた幅では上書きしない', () => {
+    const to = (pitch: number) => (z: BarsZoom, tf: Tf) => zoomAt(z, pitch, 100, tf.n, 285);
+    const d = DAYS[1] as Tf;
+    const z = walk(285, 'view', [{ tf: H4, touch: to(6) }, { tf: d }, { tf: H4 }]);
+    expect(z[1]?.pitch).toBeCloseTo((285 - 24) / 22, 9);
+    expect(z[2]?.pitch).toBeCloseTo(6, 9);
+    // 日足で変えた幅は、4 時間足へ
+    const y = walk(285, 'view', [{ tf: H4 }, { tf: d, touch: to(16) }, { tf: H4 }]);
+    expect(y[2]?.pitch).toBeCloseTo(16, 9);
+  });
+
+  it('日足で横へ動かしただけなら、幅は初めのまま・位置は動かした所', () => {
+    const pan = (z: BarsZoom): BarsZoom => ({ ...z, scroll: z.scroll - 40 });
+    const d = { entry: 100, n: 200 };
+    const z = walk(285, 'view', [{ tf: H4 }, { tf: d, touch: pan }, { tf: H4 }]);
+    expect(z[2]?.pitch).toBeCloseTo(startPitch(285), 9);
+    expect(z[2]?.scroll).toBeCloseTo((z[0]?.scroll ?? 0) - 40, 6);
+  });
+
+  it('初めの範囲は「−」の下限より狭くならない（足が窓よりわずかに多いとき）', () => {
+    for (let n = 1; n <= 400; n++)
+      for (const w of [252, 285, 560, 900])
+        expect(startView('view', 0, 0, n, w).pitch).toBeGreaterThanOrEqual(minPitch(n, w) - 1e-9);
   });
 });
 

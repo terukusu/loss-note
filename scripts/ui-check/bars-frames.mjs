@@ -192,6 +192,10 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
       const lc = () => (pick ? p.locator('#record-lc').inputValue() : null);
 
       try {
+        // 作る返事は、開く前から止めておく（取引の詳細は、含み損益の計算が開いてすぐ 15 分足を作り始める。#445）
+        wait = new Promise((ok) => {
+          release = ok;
+        });
         await p.goto(`${base}${url('fr-now')}`);
         await p.locator(SURF).waitFor({ timeout: 15000 });
         await settle(p);
@@ -244,9 +248,6 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         if (!(apart >= 8)) throw new Error(`${tag} 時間足の列とボタンの間 ${apart}px`);
 
         // 初めての時間足: 動く影 → 図。下の欄は動かず、イン の横の位置が残る
-        wait = new Promise((ok) => {
-          release = ok;
-        });
         await tab('15m').click();
         await until((q) => document.querySelector(`${q} .wait__candles--moving`), SEC, '影の動き');
         expectEq(await topOf(), top, `${tag} 取っている間の下の欄`);

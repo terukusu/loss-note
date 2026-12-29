@@ -4,6 +4,7 @@
 // 頼んでいない取引・作れない取引（エントリーの時刻が無い）は印なし。判定・R・集計に入らない
 import type { BarsRequest, StoredTrade } from '../../../core/record';
 import { barsRequestState, FAILURE_FIX } from './bars-request';
+import { withChartPrices } from './chart-price';
 import { type ChartQueueState, chartsLeft } from './chart-queue';
 
 export type ChartMark = 'made' | 'cannot' | 'mismatch' | 'failed';
@@ -37,7 +38,13 @@ export const CHART_MARK_NAME: Readonly<Record<ChartMark, string>> = {
 /** 裏で作った結果を、読み込み済みの取引に写す（結果のほうが新しいときだけ） */
 export function withChartResult(t: StoredTrade, result: StoredTrade | undefined): StoredTrade {
   if (result === undefined || t.bars !== undefined || result.updatedAt <= t.updatedAt) return t;
-  const { barsRequest: _r, chartNow: _n, chartAuto: _a, ...rest } = t;
+  // 足と一緒に入った原資産の価格も（#459）
+  const {
+    barsRequest: _r,
+    chartNow: _n,
+    chartAuto: _a,
+    ...rest
+  } = withChartPrices(t, result.chartPrices, result.updatedAt);
   return {
     ...rest,
     updatedAt: result.updatedAt,

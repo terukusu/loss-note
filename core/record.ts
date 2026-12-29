@@ -284,6 +284,18 @@ export interface BarsRequest {
   readonly tried?: { readonly reason: BarsTryReason; readonly at: number };
 }
 
+export type ChartPriceField = 'entry' | 'exit';
+/** チャートの値で入れた価格と、値を読んだ足の時間足 */
+export interface ChartPrice {
+  readonly price: number;
+  readonly timeframe: string;
+}
+/**
+ * チャートの値で入れた原資産の価格の印（#459・設計書 C139）。record の外にあり、判定・R・集計の入力には入らない。書くのは API だけ
+ * （足が付いたとき）。応答にあるのは、入れた値のままの欄だけ
+ */
+export type ChartPrices = { readonly [K in ChartPriceField]?: ChartPrice };
+
 export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly id: string;
   /** 足を持つ取引だけ 2・振り返り待ちは 3（API が本文の形で決める） */
@@ -314,6 +326,8 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly bars?: BarsSummary;
   /** 足の依頼の印（#404。依頼の出ている取引だけ鍵がある） */
   readonly barsRequest?: BarsRequest;
+  /** チャートの値で入れた原資産の価格の印（#459。日経 225 のオプションだけ） */
+  readonly chartPrices?: ChartPrices;
   /** 印のある取引のうち、今その場で作れるもの（#431。1 件の取引を読んだ応答と、一覧のページ（#443）だけ・保存しない） */
   readonly chartNow?: boolean;
   /** 保有中の含み損益に使うオプションの気配を読める取引（#445。1 件の応答だけ・保存しない） */

@@ -7,6 +7,7 @@ import { hasDateOnly } from '../../../core/date-only';
 import type { Grade, Judgment } from '../../../core/judge';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
+  type ChartPriceField,
   isPendingReview,
   lacksUnderlyingPrice,
   type StoredTrade,
@@ -14,10 +15,11 @@ import {
 } from '../../../core/record';
 import { badgeModel, type Tier } from './badge';
 import { type BarsBands, barsBandsOf } from './bars-chart';
+import { priceText } from './chart-price';
 import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
 import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
-import { formatPrice, formatQuantity, totalQuantity } from './format';
+import { formatQuantity, totalQuantity } from './format';
 import { type OpenPnlView, openPnlStart } from './open-pnl-view';
 import type { DetailState, GroupDetail } from './trade-detail-controller';
 import { type ChartSlotView, factPnlText } from './trade-view';
@@ -129,10 +131,11 @@ export function pendingFacts(
 ): readonly { label: string; value: string; pnl?: number }[] {
   const r = t.record;
   // 原資産の価格の無い足を持つ振り返り待ち（#377・C108）は「未入力」（答えの画面で入れる）
-  const priceText = (p: number | undefined) =>
-    p === undefined ? PENDING_ASK_VALUE : formatPrice(p);
-  const entry = r.entries.map((e) => priceText(e.price)).join(' / ');
-  const exit = priceText(r.exit.price);
+  // 足（レッグ）を持つ取引のエントリーは 1 つ。チャートの値で入れた価格は「約」（#459）
+  const text = (f: ChartPriceField, p: number | undefined) =>
+    p === undefined ? PENDING_ASK_VALUE : priceText(t, f, p);
+  const entry = r.entries.map((e) => text('entry', e.price)).join(' / ');
+  const exit = text('exit', r.exit.price);
   const pnl = factPnlYen(t);
   // 文字は一覧・ホームの振り返り待ちの行と同じ出どころ（#380。factPnlText は pnl が無いときだけ無い）
   const pnlRow =
@@ -160,9 +163,13 @@ export function pendingFacts(
  * 保存の後の判定のカードの添えのイン・決済・数量（#378）: 買い増し（エントリーが 2 つ以上）のインは「 / 」でつなぎ、数量は合計
  * （事実の段 pendingFacts と同じ書き方）。足を持つ取引は数量を出さない。エントリーが 1 つなら今の「イン 100 → 決済 103 · 数量 100」
  */
-export function entriesText(r: Pick<TradeRecord, 'entries' | 'exit' | 'legs'>): string {
-  const entry = r.entries.map((e) => formatPrice(e.price)).join(' / ');
-  return `イン ${entry} → 決済 ${formatPrice(r.exit.price)}${r.legs ? '' : ` · 数量 ${formatQuantity(totalQuantity(r.entries))}`}`;
+export function entriesText(
+  r: Pick<TradeRecord, 'entries' | 'exit' | 'legs'>,
+  chartPrices?: StoredTrade['chartPrices'],
+): string {
+  const t = { record: r as TradeRecord, ...(chartPrices ? { chartPrices } : {}) };
+  const entry = r.entries.map((e) => priceText(t, 'entry', e.price)).join(' / ');
+  return `イン ${entry} → 決済 ${priceText(t, 'exit', r.exit.price)}${r.legs ? '' : ` · 数量 ${formatQuantity(totalQuantity(r.entries))}`}`;
 }
 
 /** 削除の行の文字 */

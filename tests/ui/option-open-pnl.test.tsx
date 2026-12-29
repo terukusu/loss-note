@@ -118,6 +118,23 @@ describe('値と印', () => {
     expect(exit?.value?.main).toBe('−20,000円');
   });
 
+  it('振り返り待ちの原資産の価格（チャートの値。#459）が入っても、値は変わらない', () => {
+    const r = PENDING.record as unknown as { entries: object[]; exit: object };
+    const filled = {
+      ...PENDING,
+      chartPrices: {
+        entry: { price: 50_120, timeframe: '1h' },
+        exit: { price: 49_870, timeframe: '1h' },
+      },
+      record: {
+        ...r,
+        entries: [{ ...r.entries[0], price: 50_120 }],
+        exit: { ...r.exit, price: 49_870 },
+      },
+    } as unknown as StoredTrade;
+    expect(openPnlItems(readyOf(filled))).toEqual(openPnlItems(readyOf(PENDING)));
+  });
+
   it('名前の行は、最大も選んだ足の値も「約」。読み上げは「おおよそ」', () => {
     const v = readyOf(ANSWERED);
     const pane = pnlPane(v, DATA);

@@ -557,6 +557,8 @@ def test_cancel_and_press_again_while_fetching(chart_api, clock, up):
     def again():
         up.on_call = None
         chart_api.delete(f"/api/trades/{tid}/bars-request", A)
+        # 依頼の見分けは時刻（ミリ秒）。同じミリ秒の中で押し直すと 1 本目と区別が付かないので、時計を進める
+        clock.advance(1)
         press(chart_api, tid)
 
     up.on_call = again

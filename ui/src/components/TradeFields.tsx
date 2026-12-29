@@ -11,6 +11,7 @@
 import type { ComponentChildren } from 'preact';
 import type { AccountRecord, InstrumentRecord, RecordEntry } from '../../../core/record';
 import type { ExitReason, TimeframeChange } from '../../../core/trade';
+import { CHART_PRICE_INFO, CHART_PRICE_NOTE, CHART_PRICE_NOTE_ID } from '../lib/chart-price';
 import { clockFieldDescription, type DayFields, slashDay } from '../lib/date-only-view';
 import { ENTER_DONE, type EnterProps, enterChain, enterPropsOf } from '../lib/enter-chain';
 import { lcMovePicto, timeframePicto } from '../lib/pictogram';
@@ -47,6 +48,8 @@ export interface TradeFieldsProps {
   readonly instruments: readonly InstrumentRecord[];
   /** 明細の読み取りの印（記録する画面だけ。#15） */
   readonly marks: Marks;
+  /** 原資産の価格にチャートの値が入っていた取引（#459）: 2 欄の下に「チャートの値（おおよそ）」の 1 行 */
+  readonly chartNote?: boolean;
   readonly onUpdate: (action: DraftAction) => void;
   /** 口座（名前の順。#47。2 つ以上で欄を出す） */
   readonly accounts?: readonly AccountRecord[];
@@ -466,6 +469,7 @@ function SideAndPrices(
       {...enter('record-exit')}
       {...mark('exitPrice')}
       {...(e.exitPrice ? { error: e.exitPrice } : {})}
+      {...(p.marks.exitPrice === 'chart' ? { describedBy: CHART_PRICE_NOTE_ID } : {})}
     />
   );
   if (p.fixed) {
@@ -495,9 +499,23 @@ function SideAndPrices(
           {...enter('record-entry')}
           {...mark('entryPrice')}
           {...(e.entryPrice ? { error: e.entryPrice } : {})}
+          {...(p.marks.entryPrice === 'chart' ? { describedBy: CHART_PRICE_NOTE_ID } : {})}
         />
         {exitField}
       </div>
+      {p.chartNote ? (
+        // 両方を直した後も行の高さは残す（入力の途中で下の欄を動かさない）
+        <p
+          class={`field__hint record__pairnote record__chartnote${
+            p.marks.entryPrice === 'chart' || p.marks.exitPrice === 'chart'
+              ? ''
+              : ' record__chartnote--off'
+          }`}
+        >
+          <span id={CHART_PRICE_NOTE_ID}>{CHART_PRICE_NOTE}</span>
+          <InfoTip {...CHART_PRICE_INFO} />
+        </p>
+      ) : null}
       {p.onPage ? side : null}
     </>
   );

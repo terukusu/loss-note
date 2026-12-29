@@ -61,7 +61,7 @@ export const TRY_PRESS: Readonly<Partial<Record<BarsTryReason, string>>> = {
   forming: '足が確定した後に押すと、その場で作ります',
   unavailable: '［もう一度作る］で、すぐに試せます',
   busy: '1 分ほど待って押すと、その場で作ります',
-  budget: '明日以降に押すと、その場で作ります',
+  budget: '次の朝 9 時（日本時間）から作れます',
 };
 
 /**

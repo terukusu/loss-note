@@ -9,13 +9,18 @@ export const noSourceText = (data: string): string => `${data}の取得元が無
 export const OPTION_PRICES_TEXT = {
   noSource: noSourceText('オプション価格'),
   notTarget: 'この銘柄のオプション価格には対応していません',
-  budget: '今日のデータの上限に達しました。明日以降に開くと表示されます',
+  // 1 日の上限は UTC の日付で数える = 日本時間の 9 時に替わる（「明日」とは限らない）
+  budget: '今日のデータの上限に達しました。次の朝 9 時（日本時間）から読めます',
   pricesUnread: 'オプション価格を読めませんでした。開き直すと、もう一度読みます',
 } as const;
 
 /** 取得元の無いときの「i」に足す文（直し方は書かない = 画面では替えられない） */
 export const NO_SOURCE_INFO =
   'オプション価格の取得元が無いため、この値だけ表示できません。記録・判定・振り返りと、チャートのほかの表示は、いつもどおり使えます。';
+
+/** 対象外の銘柄の「i」 */
+export const NOT_TARGET_INFO =
+  '対応しているのは、日経225 オプションの月次の限月（乗数 1,000）です。ほかのオプションでも、記録・判定・振り返りと、チャートのほかの表示は使えます。';
 
 /** 足の取得元の無いときのチャート */
 export const CHART_NO_SOURCE_TEXT = {

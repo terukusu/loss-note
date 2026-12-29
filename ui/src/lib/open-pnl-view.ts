@@ -40,7 +40,7 @@ import {
 import { textW } from './bars-indicators';
 import { formatMoney, formatR } from './format';
 import type { Finest } from './open-pnl-frame';
-import { NO_SOURCE_INFO, OPTION_PRICES_TEXT } from './price-data';
+import { NO_SOURCE_INFO, NOT_TARGET_INFO, OPTION_PRICES_TEXT } from './price-data';
 import { TIMEFRAME_NAME } from './reasons';
 
 /** カードの下の行の ID（作っている間の枠と、できたチャートで同じ） */
@@ -305,6 +305,7 @@ const OPTION_INFO = `オプションの 1 時間ごとの気配の仲値（売�
 /** 「i」の文 */
 export function openPnlInfo(v: OpenPnlView): string {
   if (v.phase === 'blocked' && v.reason === 'noSource') return NO_SOURCE_INFO;
+  if (v.phase === 'blocked' && v.reason === 'notTarget') return NOT_TARGET_INFO;
   if (v.phase === 'blocked' ? v.option : v.position !== undefined) return OPTION_INFO;
   const head = '当時の足の高値・安値から計算した、保有中の損益です。手数料とスワップは入りません。';
   const tail = '判定と集計には使いません。';

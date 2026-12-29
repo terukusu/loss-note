@@ -39,6 +39,9 @@ class Chart:
     now: int
     sent: Callable[[], int]  # 相手に送った要求の数
     fail: Callable[[], None]  # これから先、相手は落ちる
+    # 場面の銘柄（日経225 を扱わない取り出し元は、扱う銘柄の名前と通貨を渡す）
+    name: str = "日経225"
+    currency: str = "JPY"
 
 
 def _hyperliquid() -> Chart:
@@ -63,8 +66,8 @@ def test_every_source_has_a_stand_in():
     assert set(QUOTES) == set(option_prices.SOURCES)
 
 
-def trade(name="日経225", form="spotCfd") -> tuple[dict, dict]:
-    inst = {"name": name, "priceCurrency": "JPY", "productForm": form}
+def trade(name: str, currency: str = "JPY") -> tuple[dict, dict]:
+    inst = {"name": name, "priceCurrency": currency, "productForm": "spotCfd"}
     return {"record": {}, "snapshot": {"instrument": inst}}, inst
 
 
@@ -74,14 +77,15 @@ def chart(request) -> Chart:
 
 
 def symbol_of(chart: Chart):
-    symbol = chart.source.symbol_for(*trade())
+    symbol = chart.source.symbol_for(*trade(chart.name, chart.currency))
     assert symbol is not None
     return symbol
 
 
 def test_chart_symbol(chart):
     s = symbol_of(chart)
-    assert 1 <= len(s.coin) <= bars.TEXT_MAX and s.currency == "JPY" and 1 <= len(chart.source.name) <= bars.TEXT_MAX
+    assert 1 <= len(s.coin) <= bars.TEXT_MAX and s.currency == chart.currency
+    assert 1 <= len(chart.source.name) <= bars.TEXT_MAX
     assert chart.source.symbol_for(*trade("架空の会社XYZ")) is None
     # 銘柄を決めるだけでは送らない
     assert chart.sent() == 0
@@ -132,9 +136,9 @@ def test_registered_sources_match_the_screen():
     got = []
     for name in sorted(CHARTS):
         c = CHARTS[name]()
-        coin = symbol_of(c).coin
-        assert underlying_prices.is_index_symbol(coin)
-        got.append({"source": c.source.name, "nikkei225": coin})
+        index = c.source.symbol_for(*trade("日経225"))
+        assert index is None or underlying_prices.is_index_symbol(index.coin)
+        got.append({"source": c.source.name, "symbol": symbol_of(c).coin, "nikkei225": index and index.coin})
     if os.environ.get("UPDATE_FIXTURES"):
         FIXTURE.write_text(json.dumps({"charts": got}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     assert json.loads(FIXTURE.read_text(encoding="utf-8")) == {"charts": got}

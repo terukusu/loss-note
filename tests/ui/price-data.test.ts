@@ -6,14 +6,16 @@ import { CHART_NO_SOURCE_TEXT, OPTION_PRICES_TEXT } from '../../ui/src/lib/price
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const { charts } = JSON.parse(read('tests/fixtures/records/price-sources.json')) as {
-  charts: { source: string; nikkei225: string }[];
+  charts: { source: string; symbol: string; nikkei225: string | null }[];
 };
 
 describe('登録した足の取り出し元', () => {
   it.each(charts)('$source: 出どころの説明と、日経225 の値だと分かる記号がある', (c) => {
-    const data = { source: c.source, symbol: c.nikkei225 };
-    expect(barsSourceBody(data)).toContain(c.source);
-    expect(indexNameOf(data, 'option')).toBe('日経225');
+    expect(barsSourceBody({ source: c.source, symbol: c.symbol })).toContain(c.source);
+    // 日経225 を扱わない取り出し元は null
+    if (c.nikkei225 !== null) {
+      expect(indexNameOf({ source: c.source, symbol: c.nikkei225 }, 'option')).toBe('日経225');
+    }
   });
 
   it('画面の知らない取り出し元なら null（抜けると上の検査が失敗する）', () => {

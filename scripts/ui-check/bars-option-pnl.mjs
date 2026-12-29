@@ -211,7 +211,9 @@ export async function barsOptionPnlStep(kit, { trade }) {
       await p.locator(`${ROW} .pnl__reason`).waitFor({ timeout: 8000 });
       await look('1 日の上限');
       if (
-        !(await rowText()).includes('今日のデータの上限に達しました。明日以降に開くと表示されます')
+        !(await rowText()).includes(
+          '今日のデータの上限に達しました。次の朝 9 時（日本時間）から読めます',
+        )
       )
         throw new Error(`${tag}: 上限の理由（${await rowText()}）`);
       await shot('budget');

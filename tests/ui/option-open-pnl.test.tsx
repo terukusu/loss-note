@@ -194,7 +194,7 @@ describe('出せないとき（E16・AC-9）', () => {
   it.each([
     [quotes([], []), 'この限月のオプション価格がありません'],
     [quotes([200, 330, 180, 220], []), '気配の無い時間が多く、計算できません'],
-    ['budget', '今日のデータの上限に達しました。明日以降に開くと表示されます'],
+    ['budget', '今日のデータの上限に達しました。次の朝 9 時（日本時間）から読めます'],
     ['pricesUnread', 'オプション価格を読めませんでした。開き直すと、もう一度読みます'],
   ] as const)('理由の 1 行（段の場所は保つ） %#', (got, want) => {
     const v = readyOf(ANSWERED, got as never);
@@ -262,6 +262,12 @@ describe('気配を使えない取引（#463・C141）', () => {
     const info = openPnlInfo(marked('noSource'));
     expect(info).toContain('記録・判定・振り返り');
     expect(info).not.toMatch(/設定|環境/);
+  });
+
+  it('対象外の「i」は、対応しているものを言う', () => {
+    expect(openPnlInfo(marked('notTarget'))).toContain(
+      '日経225 オプションの月次の限月（乗数 1,000）',
+    );
   });
 
   it('「利用できません」は取得元の無いときだけ', () => {

@@ -60,7 +60,11 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
     const lap =
       !apart([title, row.querySelector('.info__icon'), ...acts]) ||
       !apart([row.querySelector('.info'), ...acts]);
+    // 右端の 2 つのボタンの丸がくっつかない
+    const [a, b] = acts.map(box);
+    const gap = Math.round(b.left - a.right);
     return {
+      gap,
       text: (row.textContent ?? '').trim(),
       lines: Math.round(box(title).height / Number.parseFloat(getComputedStyle(title).lineHeight)),
       wrap: title.scrollWidth > title.clientWidth + 1,
@@ -69,7 +73,7 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
   }, SEC);
   expectEq(
     JSON.stringify(head),
-    JSON.stringify({ text: '当時のチャート', lines: 1, wrap: false, lap: false }),
+    JSON.stringify({ gap: 8, text: '当時のチャート', lines: 1, wrap: false, lap: false }),
     `${tag} 見出しの行`,
   );
   const panes = () => p.locator(`${SEC}-surface :is([data-pane], [data-pnl-pane])`).count();

@@ -402,11 +402,15 @@ export function splitLabel(l: PositionLegView): string {
   return `${v.head} · ${v.prices} の足を別のポジションに${POSITION_ACTIONS.split}`;
 }
 
-/** 分けた・入れた後の知らせ（足のシートの一覧の下。［元に戻す］ と並べる） */
+/** 分けた・入れた後の知らせ（足のシートの一覧の上。［元に戻す］ と並べる） */
 export function positionEditText(e: {
   readonly kind: 'split' | 'merge';
   readonly legs: number;
+  readonly recorded?: 'rest' | 'piece';
 }): string {
+  if (e.recorded === 'rest')
+    return `足 ${e.legs} 本を分けました。残りの足は記録済みなので取り込みません`;
+  if (e.recorded === 'piece') return `足 ${e.legs} 本を分けました。記録済みなので取り込みません`;
   return e.kind === 'split'
     ? `足 ${e.legs} 本を別のポジションにしました`
     : `次のポジションの足 ${e.legs} 本を入れました`;
@@ -465,27 +469,28 @@ export const additionFieldLabel = (name: string, field: keyof typeof ADDITION_FI
 
 /**
  * 追加する銘柄の乗数の欄の下の添え（空のままならどうなるか。置き文字を値の代わりに使わない。#390 のデザインレビュー 1・6）:
- * 空なら 1（オプションは乗数待ちの間「入力が必要です」・入れたら添えなし）。価格の通貨は選ぶ欄で今の値を表示するので添えを置かない
+ * 空なら 1（オプションは乗数待ちの間、乗数が何かの 1 行。必須は名前の横の札が言う・入れたら添えなし）。価格の通貨は選ぶ欄で今の値を表示するので添えを置かない
  * （同じことを 2 回言わない = ui-guidelines P1。#428）
  */
-export const ADDITION_REQUIRED = '入力が必要です';
+export const ADDITION_REQUIRED = '価格が 1 動いたときの 1 枚の損益';
 export function additionHints(
   a: Pick<InstrumentAddition, 'create'>,
   r: Pick<AdditionReading, 'awaiting'>,
 ): { readonly multiplier: string | null } {
   const option = a.create.productForm === 'option';
-  // 株の約定履歴の足す銘柄は当てた既定（#393・C117）
+  // 株の約定履歴（#393・C117）と日経 225 の先物・オプション（C133）の足す銘柄は当てた既定
   const d = a.create.defaults;
   return {
-    multiplier: option
-      ? r.awaiting
-        ? ADDITION_REQUIRED
-        : null
-      : d !== undefined
+    multiplier:
+      d !== undefined
         ? `空なら ${formatPlain(d.multiplier)}`
-        : a.create.productForm === 'future'
-          ? FUTURE_MULTIPLIER_HINT
-          : '空なら 1',
+        : option
+          ? r.awaiting
+            ? ADDITION_REQUIRED
+            : null
+          : a.create.productForm === 'future'
+            ? FUTURE_MULTIPLIER_HINT
+            : '空なら 1',
   };
 }
 
@@ -524,8 +529,8 @@ export function additionSuggestion(
 export function additionPlaceholders(a: Pick<InstrumentAddition, 'create'>): {
   readonly multiplier: string | null;
 } {
-  if (a.create.productForm === 'option') return { multiplier: null };
   const d = a.create.defaults;
+  if (a.create.productForm === 'option' && d === undefined) return { multiplier: null };
   return { multiplier: d === undefined ? '1' : formatPlain(d.multiplier) };
 }
 
@@ -599,7 +604,7 @@ export function currencyField(
   instruments: readonly { readonly priceCurrency?: string | null }[],
 ): { readonly value: string; readonly options: readonly { value: string; label: string }[] } {
   const fallback =
-    a.create.productForm === 'option' ? accountCurrency : (a.create.defaults?.priceCurrency ?? '');
+    a.create.defaults?.priceCurrency ?? (a.create.productForm === 'option' ? accountCurrency : '');
   const typed = text.priceCurrency.trim().toUpperCase();
   const value = typed === '' ? fallback : typed;
   const codes = currencyChoices(accountCurrency, instruments);
@@ -612,8 +617,13 @@ export function currencyField(
 }
 
 /** 追加する銘柄のシートの「i」の中身 */
-export const ADDITIONS_INFO =
-  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。乗数は空なら 1 で追加します（価格の通貨を選んでも同じです）。乗数は損益・1R・リスク（%）の計算に使うので、倍率のある先物は入力してください。明細の損益から乗数が分かる取引では、欄の下に分かった値が表示され、［入れる］ で入力できます。価格の通貨が未設定のままだと（株の約定履歴の銘柄は、選ばなければ JPY）、明細の損益の無い取引の損益と 1R は表示されません。オプションは乗数を入力するまで取り込めません。取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直せますが、取り込んだ取引の値は変わりません。';
+export const ADDITIONS_INFO: readonly string[] = [
+  '一覧に無い銘柄は、名前から当てた取引の形態・原資産の種類で、取り込むときに銘柄の一覧へ追加します。',
+  '乗数は、価格が 1 動いたときに 1 枚で損益がいくら動くかです（例: 日経225オプションは 1000、ミニオプションは 100）。欄の下に「空なら 1000」のように表示されている銘柄は取引所の決めた値、ほかの銘柄は空なら 1 で追加します。倍率のある先物は入力してください。ほかのオプションは乗数を入力するまで取り込めません。乗数は証券会社の商品の説明にあります。',
+  '明細の損益から乗数が分かる取引では、欄の下に分かった値が表示され、［入れる］ で入力できます。',
+  '価格の通貨が未設定のままだと（株の約定履歴の銘柄は、選ばなければ JPY）、明細の損益の無い取引の損益と 1R は表示されません。',
+  '取り込んだ取引は追加したときの値で計算します。後から設定の「銘柄」で直しても、取り込んだ取引の値は変わりません。',
+];
 
 /** 追加する銘柄の様子（行の札・主のボタンの押せない理由） */
 export interface AdditionsStatus {
@@ -704,13 +714,14 @@ export function savedPartText(n: number): string {
 /**
  * 保存できなかった理由（request.ts の失敗の種類と、ログイン切れで送らなかった分・使う銘柄を足せなかった分 instrument。#390）
  */
-export type SaveFailure = 'auth' | 'network' | 'other' | 'stopped' | 'instrument';
+export type SaveFailure = 'auth' | 'network' | 'other' | 'stopped' | 'instrument' | 'changed';
 export const SAVE_FAILURE_TEXT: Readonly<Record<SaveFailure, string>> = {
   auth: 'ログインが切れました',
   network: '通信できませんでした',
   other: '保存を受け付けませんでした',
   stopped: 'ログインが切れたため送っていません',
   instrument: '銘柄を追加できませんでした',
+  changed: '取り込む内容が変わりました。ファイルをもう一度選んでください',
 };
 
 export function failedText(n: number): string {
@@ -905,6 +916,16 @@ export function pnlUnreadText(candidates: readonly { readonly pnlUnread?: true }
   // 数えるのは呼ぶ側が渡した候補（確認の画面は選んでいる候補だけ = 取り込む件数と合わせる。レビュー N6）
   const n = candidates.filter((c) => c.pnlUnread).length;
   return n === 0 ? null : `差損益を読めなかった取引 ${n} 件 · 明細の損益なしで取り込みます`;
+}
+
+/** 足の一部だけが記録済みのポジションの札と読み上げ・足の印（C134） */
+export const OVERLAP_BADGE = '一部記録済み';
+export const LEG_RECORDED = '記録済み';
+
+/** 足の一部だけが記録済みのポジションの 1 行（無ければ null。「一部の足が記録済み 1 件 · 最初は選んでいません」） */
+export function overlapText(positions: readonly { readonly overlap?: true }[]): string | null {
+  const n = positions.filter((c) => c.overlap).length;
+  return n === 0 ? null : `一部の足が記録済み ${n} 件 · 最初は選んでいません`;
 }
 
 /**

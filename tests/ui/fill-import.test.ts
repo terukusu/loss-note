@@ -8,9 +8,9 @@ import {
   buildImport,
   type ImportModel,
   importList,
-  recordedKeyOf,
   savedRangesOf,
 } from '../../ui/src/lib/fill-import';
+import { recordedKeyOf } from '../../ui/src/lib/fill-recorded';
 import { applyDraft, type DraftField, EMPTY_DRAFT, readDraft } from '../../ui/src/lib/record-form';
 import { forAll } from '../core/helpers/prng';
 import { account, defaultAccount } from './helpers/accounts';

@@ -514,6 +514,11 @@
 }
 
 .fimport__leghead {
+  /* 札「記録済み」は、入らなければ次の行へ（［分ける］ を押し出さない。#450） */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--sp-2);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -578,6 +583,16 @@
 /* 取り込まないに切り替えた行（行の中身ごと薄く。チェックの枠は見えるまま） */
 .fimport__row--off .fimport__rowtext,
 .fimport__row--off .fimport__pnl {
+  opacity: 0.5;
+}
+
+/* 一部記録済みで最初から外した行: 外した理由の札と「足 N 本 ›」は薄くしない（#450） */
+.fimport__pos--overlap.fimport__pos--off .fimport__legs,
+.fimport__pos--overlap .fimport__row--off .fimport__rowtext {
+  opacity: 1;
+}
+
+.fimport__pos--overlap .fimport__row--off :is(.fimport__clock, .fimport__name) {
   opacity: 0.5;
 }
 

@@ -4,9 +4,8 @@
 // 一覧に無い銘柄・取引の欄の誤り・記録済みを除く → 取り込む候補（振り返り待ちの作成の本文）。
 // - 本文: 出どころ「明細」・振り返り待ち（答えの欄を持たない。C104）・損益と手数料は行の通貨が口座に合うときだけ
 //   （記録する画面の fillFromRow と同じ pnlFillOf）・口座は 2 つ以上のときだけ（readDraft と同じ）
-// - 記録済み: 銘柄・向き・エントリー（時刻（分）・価格・数量）の並び・決済（時刻（分）・価格）がすべて同じ保存済みの取引
+// - 記録済み: 保存済みの取引と同じもの（fill-recorded.ts。足を持つ取引は足の単位 = C134）
 // - オプションの約定の行（form = option）は fill-import-option.ts がポジションに組み、先物の取引と同じ一覧に並べる（#377・C109）。
-//   記録済みの鍵は足を持つ取引だけ別の形（optionRecordedKeyOf）で、先物の鍵と混ざらない
 // - 約定の履歴の CSV の行（row.csv。#392）: 重なりの鍵は形の知っている列すべて（rowKey）。新規の行は取引日、決済の行は指す建玉
 //   （新規建日・新規建単価・新規建手数料）を matchFills に渡し、建玉の指定で当てる（C107 の FIFO の例外）。約定番号・約定日時・
 //   銘柄・取引・約定価格が同じ先物の決済の行（建玉ごとに分かれた行）は 1 件の取引にまとめる（R7。エントリーは新規の行ごとに
@@ -25,9 +24,14 @@
 //   一覧の同じ名前だけで当て（限月・別名の当て方を使わない = 株の名前の末尾の数字を限月と読まない）、無ければ株の既定の仮の銘柄
 //   （stockCreate）。記録済みは日の粒度の鍵（recordedKeyOf）で、保存済みの側は分の鍵と日の鍵の両方を数える（recordedKeysOf。
 //   時刻を入れた後の保存済みにも当たる）
-import { dayEndOf, entryAfterExit, hasDateOnly, jstDayOf } from '../../../core/date-only';
+import { dayEndOf, entryAfterExit } from '../../../core/date-only';
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
-import { guessInstrument, yearMonthOf } from '../../../core/instrument-guess';
+import {
+  guessInstrument,
+  listedFutureOf,
+  listedSpelling,
+  yearMonthOf,
+} from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
   type AccountRecord,
@@ -36,7 +40,7 @@ import {
   type PendingTradeRecord,
   type StoredTrade,
 } from '../../../core/record';
-import type { Leg, Side } from '../../../core/trade';
+import type { Side } from '../../../core/trade';
 import { toLocalInput } from './datetime';
 import {
   type AdditionCreate,
@@ -50,12 +54,12 @@ import {
   buildOptionImport,
   csvLotOf,
   type OptionRowIn,
-  optionRecordedKeyOf,
   type PositionCandidate,
   type PositionEdit,
 } from './fill-import-option';
 import { type StockRowIn, stockCreate, stockFactsOf, stockFillsOf } from './fill-import-stock';
 import type { FillOrderType, FillRow } from './fill-read';
+import { findRecorded, type KeyRecord, recordedCounts, takeRecorded } from './fill-recorded';
 import { nameKey } from './instrument-name';
 import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
 import { pnlFillOf } from './statement-account';
@@ -231,84 +235,6 @@ function overlapKey(row: FillRow, ms: number | null): string {
   ]);
 }
 
-/** 記録済みの鍵を作る記録の形 */
-type KeyRecord = {
-  readonly instrumentId: string;
-  readonly contractMonth?: string;
-  readonly side?: Side;
-  readonly entries: readonly {
-    readonly time?: number;
-    readonly day?: string;
-    readonly price?: number;
-    readonly quantity: number;
-  }[];
-  readonly exit: { readonly time: number; readonly price?: number; readonly dateOnly?: true };
-  readonly legs?: readonly Leg[];
-};
-
-/**
- * 保存済みの取引の記録済みの鍵（銘柄・限月・向き・エントリーの列・決済。エントリーに時刻の無い取引は当てない = null）。
- * 足を持つ取引は足の集合の鍵（fill-import-option.ts の optionRecordedKeyOf。先物の鍵とは形が違う。#377）。
- * 日付だけの欄を持つ取引（#393・R8）は日の粒度の鍵（dayRecordedKeyOf）
- */
-export function recordedKeyOf(record: KeyRecord): string | null {
-  if (record.legs !== undefined) return optionRecordedKeyOf(record);
-  if (hasDateOnly(record)) return dayRecordedKeyOf(record);
-  return minuteRecordedKeyOf(record);
-}
-
-/**
- * 日の粒度の記録済みの鍵（#393・R8）: 銘柄・限月・向き・エントリーの (日付, 価格, 数量) の並び・決済の (日付, 価格)。日付は日付だけの
- * 欄なら保存した日付、時刻の欄なら日本時間の日付。エントリーに時刻も日付も無ければ null。分の鍵と混ざらない頭「day:」
- */
-function dayRecordedKeyOf(record: KeyRecord): string | null {
-  if (record.entries.some((e) => e.day === undefined && e.time === undefined)) return null;
-  const entries = record.entries
-    .map((e) => [e.day ?? jstDayOf(e.time as number), e.price ?? Number.NaN, e.quantity] as const)
-    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) || a[1] - b[1] || a[2] - b[2]);
-  return `day:${JSON.stringify([
-    record.instrumentId,
-    record.contractMonth ?? null,
-    record.side,
-    entries,
-    jstDayOf(record.exit.time),
-    record.exit.price,
-  ])}`;
-}
-
-/**
- * 保存済みの取引の記録済みの鍵の全部（#393・R8）: 足を持つ取引は足の集合の鍵だけ、ほかは分の鍵（エントリーがすべて時刻のとき）と
- * 日の粒度の鍵（エントリーに時刻か日付があるとき）。時刻を入れた後の保存済みの取引にも、日付だけの候補が当たる
- */
-export function recordedKeysOf(record: KeyRecord): string[] {
-  if (record.legs !== undefined) {
-    const k = optionRecordedKeyOf(record);
-    return k === null ? [] : [k];
-  }
-  const out: string[] = [];
-  const minute = minuteRecordedKeyOf(record);
-  if (minute !== null) out.push(minute);
-  const day = dayRecordedKeyOf(record);
-  if (day !== null) out.push(day);
-  return out;
-}
-
-/** 分の粒度の記録済みの鍵（エントリーに時刻の無い取引は null） */
-function minuteRecordedKeyOf(record: KeyRecord): string | null {
-  if (record.entries.some((e) => e.time === undefined)) return null;
-  const entries = record.entries
-    .map((e) => [minuteOf(e.time as number), e.price ?? Number.NaN, e.quantity] as const)
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
-  return JSON.stringify([
-    record.instrumentId,
-    record.contractMonth ?? null,
-    record.side,
-    entries,
-    minuteOf(record.exit.time),
-    record.exit.price,
-  ]);
-}
-
 /** 記録済みを読む決済の時刻の範囲（最小 −1 日 〜 最大 +1 日。API の 367 日の上限に合わせて 366 日ずつに分ける） */
 export function savedRangesOf(span: {
   readonly min: number;
@@ -320,15 +246,6 @@ export function savedRangesOf(span: {
   const out: { exitFrom: number; exitTo: number }[] = [];
   for (let a = from; a < to; a += 366 * DAY)
     out.push({ exitFrom: a, exitTo: Math.min(to, a + 366 * DAY) });
-  return out;
-}
-
-/** 保存済みの取引の記録済みの鍵ごとの件数 */
-export function recordedCounts(saved: readonly Pick<StoredTrade, 'record'>[]): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const t of saved) {
-    for (const k of recordedKeysOf(t.record as KeyRecord)) out.set(k, (out.get(k) ?? 0) + 1);
-  }
   return out;
 }
 
@@ -414,19 +331,36 @@ export function buildImport(input: BuildInput): ImportModel {
   const matchOf = (
     symbol: string,
     ms: number,
+    exchange = false,
   ): { readonly instrument: InstrumentRecord | undefined; readonly contractMonth?: string } => {
-    const g = guessInstrument(symbol, known, yearMonthOf(toLocalInput(ms)));
+    const ref = yearMonthOf(toLocalInput(ms));
+    const g = guessInstrument(symbol, known, ref);
     if (g?.kind === 'exact') return { instrument: g.instrument };
     if (g?.kind === 'month') return { instrument: g.instrument, contractMonth: g.contractMonth };
     if (g?.kind === 'new' && addableName(g.name, g.create.underlying)) {
+      // 日経 225（ラージ・ミニ・マイクロの印のある名前）と日経平均VI の先物は取引所の乗数と JPY を既定にする（C133）。取引所の
+      // 約定の履歴の CSV だけ（CFD の会社の「先物」は乗数が違う）
+      const listed = exchange && g.create.productForm === 'future' ? listedFutureOf(g.name) : null;
+      const create: AdditionCreate =
+        listed === null
+          ? g.create
+          : {
+              ...g.create,
+              // 「VI先物」の原資産を「VI」のまま足すと、後で足す「日経平均VI」と別のまとまりになる
+              ...(listed.id === 'nikkeivi' && ref !== null
+                ? { underlying: listedSpelling(listed.id, instruments, ref) }
+                : {}),
+              underlyingKind: 'index',
+              defaults: { multiplier: listed.multiplier, priceCurrency: listed.priceCurrency },
+            };
       const inst = pendingInstrumentOf(
         g.name,
-        g.create,
+        create,
         values[pendingIdOf(g.name)],
         accountCurrency,
       );
       known.push(inst);
-      pending.set(inst.id, { name: inst.name, create: g.create, sendCreate: g.guessed });
+      pending.set(inst.id, { name: inst.name, create, sendCreate: g.guessed });
       return {
         instrument: inst,
         ...(g.contractMonth === undefined ? {} : { contractMonth: g.contractMonth }),
@@ -470,7 +404,7 @@ export function buildImport(input: BuildInput): ImportModel {
       counts.unplaceable++;
     else {
       // 銘柄の当て方は記録する画面と同じ（同じ名前か、末尾の限月を外した名前。限月の年は約定の月から。足す名前は仮の銘柄）
-      const m = matchOf(row.symbol, x.ms);
+      const m = matchOf(row.symbol, x.ms, row.csv !== undefined);
       placed.push({
         row,
         image,
@@ -513,7 +447,7 @@ export function buildImport(input: BuildInput): ImportModel {
   });
 
   // 記録済みは鍵ごとの件数で持つ（多重集合。同じ鍵の取引が 2 件あって保存済みが 1 件なら、1 件だけ記録済み）
-  const recorded = recordedCounts(input.saved);
+  const recorded = recordedCounts(input.saved, instruments);
 
   const candidates: ImportCandidate[] = [];
   let min: number | null = null;
@@ -535,10 +469,9 @@ export function buildImport(input: BuildInput): ImportModel {
       continue;
     }
     const body = built.body as PendingTradeRecord;
-    const key = recordedKeyOf(body as KeyRecord);
-    const left = key === null ? 0 : (recorded.get(key) ?? 0);
-    if (key !== null && left > 0) {
-      recorded.set(key, left - 1);
+    const hit = findRecorded(recorded, body as KeyRecord, known);
+    if (hit.state === 'all') {
+      takeRecorded(recorded, hit);
       counts.recorded++;
       continue;
     }
@@ -600,10 +533,9 @@ export function buildImport(input: BuildInput): ImportModel {
       continue;
     }
     const body = built.body as PendingTradeRecord;
-    const key = recordedKeyOf(body as KeyRecord);
-    const left = key === null ? 0 : (recorded.get(key) ?? 0);
-    if (key !== null && left > 0) {
-      recorded.set(key, left - 1);
+    const hit = findRecorded(recorded, body as KeyRecord, known);
+    if (hit.state === 'all') {
+      takeRecorded(recorded, hit);
       counts.recorded++;
       continue;
     }
@@ -659,10 +591,9 @@ export function buildImport(input: BuildInput): ImportModel {
       continue;
     }
     const body = built.body as PendingTradeRecord;
-    const key = recordedKeyOf(body as KeyRecord);
-    const left = key === null ? 0 : (recorded.get(key) ?? 0);
-    if (key !== null && left > 0) {
-      recorded.set(key, left - 1);
+    const hit = findRecorded(recorded, body as KeyRecord, known);
+    if (hit.state === 'all') {
+      takeRecorded(recorded, hit);
       counts.recorded++;
       continue;
     }

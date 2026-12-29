@@ -3,8 +3,15 @@
 import pytest
 from helpers.records import load_fixture
 
-from loss_note_api import chart_symbols
-from loss_note_api.chart_symbols import ALIASES, SYMBOLS, UNSUPPORTED, symbol_for, symbol_of_text
+from loss_note_api import chart_dukascopy, chart_symbols
+from loss_note_api.chart_symbols import (
+    ALIASES,
+    SYMBOLS,
+    UNSUPPORTED,
+    derivative_thing_of,
+    symbol_for,
+    symbol_of_text,
+)
 
 FX = load_fixture("chart-symbols.json")
 # core の同じ物の鍵 → 記号
@@ -108,10 +115,96 @@ def test_name_and_underlying(name, underlying, want):
     ({}, {"productForm": "option"}),
     ({"legs": [{"contractMonth": "2027-03"}]}, {}),
     ({"contractMonth": "2027-03"}, {}),
-    ({}, {"underlyingKind": "stock"}),
 ])  # fmt: skip
-def test_futures_options_and_other_kinds_are_not_replaced(record, inst):
-    assert symbol_for(trade(**record), {"name": "日経225", **inst}) is None
+def test_other_futures_and_options_are_not_replaced(record, inst):
+    """日経 225 のほかの先物・オプションは、指数の足があっても代用しない（限月とのずれを測っていない）"""
+    for name in ("S&P500", "ナスダック100", "金", "WTI原油", "ビットコイン", "ドル円", "NVDA", "TOPIX", "日経VI",
+                 "NYダウ"):  # fmt: skip
+        assert symbol_for(trade(**record), {"name": name, **inst}) is None, name
+        assert symbol_for(trade(**record), {"name": name, **inst}, chart_dukascopy.SYMBOLS) is None, name
+
+
+def test_kind_other_than_the_table_is_not_used():
+    assert symbol_for(trade(), {"name": "日経225", "underlyingKind": "stock"}) is None
+
+
+# ── 日経 225 の先物・オプション（#443・C137）──
+
+@pytest.mark.parametrize("case", FX["derivatives"], ids=lambda c: c["name"])
+def test_derivative_names_match_core(case):
+    """core が日経 225 と読む名前だけが当たる"""
+    ours = derivative_thing_of(case["name"]) == "nikkei225"
+    assert ours == (case["id"] == "alias:nikkei225")
+    form = "option" if case["option"] else "future"
+    for table, coin in ((chart_symbols.HYPERLIQUID, "xyz:JP225"), (chart_dukascopy.SYMBOLS, "JPNIDXJPY")):
+        got = symbol_for(trade(), {"name": case["name"], "productForm": form}, table)
+        assert (got.coin if got else None) == (coin if ours else None)
+        if got:
+            assert got.currency == "JPY" and got.tolerance == (None if case["option"] else 0.015)
+
+
+@pytest.mark.parametrize("name,underlying,want", [
+    ("NK225M", "日経225", True),
+    ("NK225MH2027", None, True),
+    ("OSE NK225MCH27", None, True),
+    ("大阪 日経225先物", None, True),
+    ("日経225先物 27/03/12", None, True),
+    ("架空の口座の取引", "日経225", True),
+    ("225先物", None, True),
+    ("225ミニ 27/03", "日経225", True),
+    ("日経225mini 12限月", None, True),
+    ("日経225先物 18/12", None, True),
+    # 読めない物の名前に先物の言葉が付く = 別の先物
+    ("長期国債先物", "日経225", False),
+    ("REIT先物", "日経225", False),
+    ("CORE30先物", "日経225", False),
+    ("架空の銀行業先物", "日経225", False),
+    ("架空の気候変動指数先物 27/03", "日経225", False),
+    ("225", None, False),
+    ("日経 2510", None, False),
+    ("日経先物 2703", None, True),
+    ("先物", "日経平均", True),
+    ("日経225mini 2703", "日経225", True),
+    ("日経225先物", "日経225mini", True),
+    (None, "日経225", True),
+    # もう片方が別の物・別の物を思わせる
+    ("TOPIX先物", "日経225", False),
+    ("日経225先物", "TOPIX", False),
+    ("日経VI先物", "日経225", False),
+    ("日経300先物", "日経225", False),
+    ("架空VI先物", "日経225", False),
+    ("架空の配当先物", "日経225", False),
+    ("NKD", "日経225", False),
+    ("ESH27", "日経225", False),
+    ("日経225先物ベア", "日経225", False),
+    ("日経225 1570", "日経225", False),
+    ("日経2252703", None, False),
+    # 形態は先物なのに、名前がオプション
+    ("日経225オプション", "日経225", False),
+    ("日経225 C40000", "日経225", True),
+    (None, None, False),
+])  # fmt: skip
+def test_nikkei_future_names(name, underlying, want):
+    sym = symbol_for(trade(), {"name": name, "underlying": underlying, "productForm": "future"})
+    assert (sym is not None) is want
+
+
+@pytest.mark.parametrize("name", [
+    "日経225オプション 27年3月限 プット 40,000円", "日経225 C40000 2703", "日経225 27-03 P38500",
+    "日経225ウィークリーオプション 27/03/05", "日経225 40000 コール 27/03", "日経225",
+    "日経225miniOP", "225オプション", "日経225オプション 27年3月第2週限 C52000",
+])  # fmt: skip
+def test_nikkei_option_names(name):
+    for over, inst in (({}, {"productForm": "option"}), ({"legs": [{"contractMonth": "2027-03"}]}, {})):
+        sym = symbol_for(trade(**over), {"name": name, **inst})
+        assert sym is not None and sym.tolerance is None
+
+
+def test_contract_month_alone_is_a_future():
+    assert symbol_for(trade(contractMonth="2027-03"), {"name": "日経225"}).tolerance == 0.015
+    assert symbol_for(trade(), {"name": "日経225"}).tolerance == 0.005
+    assert symbol_for(trade(), {"name": "日経225先物", "productForm": "spotCfd"}) is None
+    assert symbol_for(trade(), {"name": "日経225先物", "productForm": "future", "underlyingKind": "stock"}) is None
 
 
 def test_kind_of_stock_and_commodity_with_same_word():

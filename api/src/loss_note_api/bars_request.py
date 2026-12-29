@@ -63,6 +63,15 @@ def kind_of(doc: dict) -> str | None:
     return "failed" if isinstance(req.get("failure"), dict) else "open"
 
 
+def result_of(doc: dict) -> str | None:
+    """印に残っている作れなかった理由（道具の ``failure`` が先。まだ結果が無い・印が無ければ None）"""
+    req = doc.get(KEY)
+    if not isinstance(req, dict):
+        return None
+    got = req.get("failure") or req.get("tried")
+    return got.get("reason") if isinstance(got, dict) else None
+
+
 def is_untried(doc: dict) -> bool:
     """まだ結果の無い印を持つか（作っている間の取引もこの形）"""
     return kind_of(doc) == "open" and "tried" not in doc[KEY]
@@ -114,7 +123,8 @@ def cancelled(doc: dict) -> dict:
 
 def auto_open(doc: dict) -> bool:
     """自動の要求（``?auto=true``）で作ってよいか: 本人が取り消していず、まだ結果の出ていない取引（印が無い・
-    試した理由の無い作成待ち・歯止めで試せなかった ``busy``）。結果の出た取引を自動で試し直さない"""
+    試した理由の無い作成待ち・歯止めで試せなかった ``busy``）。結果の出た取引を自動で試し直さない（例外は、作れる
+    ようになった古い印 = ``chart_make.can_retry_auto``。#443）"""
     if doc.get(AUTO_OFF) is True:
         return False
     if KEY not in doc:

@@ -3,14 +3,14 @@
 // - 銘柄（R4）: 商品の形がオプションの銘柄の中から、記録する画面の明細のオプションの行と同じ当て方（statement-positions.ts の
 //   optionInstrumentName。原資産の名前 → 無ければ銘柄の名前）。当たらなければ、#118 と同じ名前（原資産 +「オプション」など）・
 //   原資産の種類（underlyingKindOf）の商品の形 オプションの仮の銘柄で組む（#390 の R3。乗数が入るまでポジションは乗数待ち =
-//   awaiting で、取り込む数に入れず損益を出さない）。その名前の銘柄がオプションでない形で一覧・足す銘柄にあれば「銘柄が一覧に無い」
+//   awaiting で、日経 225 の通常・ミニだけは取引所の乗数が既定なので待たない = C133。取り込む数に入れず損益を出さない）。その名前の銘柄がオプションでない形で一覧・足す銘柄にあれば「銘柄が一覧に無い」
 // - 足とポジション（R2〜R4）: core/fill-match.ts の matchFills（鍵 = 銘柄 + 限月 + P / C + 行使価格・向き = 足の売買）→
 //   core/fill-positions.ts の legsOfMatch・groupLegs。約定の履歴の CSV の行（#392）は先物と同じく、新規の行の取引日と決済の行が
 //   指す建玉（新規建日・新規建単価・新規建手数料）を渡し、建玉の指定で当てる（csvLotOf。足の新規の分の手数料 = 新規建手数料・
 //   消費税、満期で消えた足 = 新規の行の手数料・消費税の残り）
 // - 取り込まないポジション（R5。最初に当たった理由 1 つ）: 保有中 → 足が欠けているかもしれない → 足が 11 本以上 → 銘柄が一覧に無い →
 //   記録済み → 取引の欄の誤り。足に組めなかった行（新規の見つからない決済・新規 / 決済・売買・数量・時刻・限月・P / C・行使価格の
-//   読めない行）が同じ銘柄のポジションの建てた時刻〜建玉が 0 になった時刻に入れば、そのポジションを「足が欠けているかもしれない」に
+//   読めない行）が同じ銘柄のポジションの建てた時刻〜最後の足が建玉から出た時刻に入れば、そのポジションを「足が欠けているかもしれない」に
 //   して行としては数えない。時刻の読めない行はどこにでも入り得るので、同じ銘柄のポジションをすべてそうする（取り込まない側）
 // - 直す操作（R7）: 分ける（その足を新しいポジションにして元のすぐ後）・入れる（同じ銘柄の次のポジションの足を足す。11 本以上は不可）。
 //   直したポジションは本文・記録済み・取引の欄の誤りを組み直す
@@ -20,6 +20,8 @@
 //   手数料の和（すべて読めて、行の通貨が口座に合い、決済の行の足がすべてこのポジションにあるときだけ）
 import { type Fill, type FillLot, matchFills } from '../../../core/fill-match';
 import {
+  bundleLegs,
+  bundleQuantity,
   compareLegs,
   type FillLeg,
   type FillPosition,
@@ -27,7 +29,14 @@ import {
   legsOfMatch,
   type OptionFill,
 } from '../../../core/fill-positions';
-import { underlyingKindOf, yearMonthOf } from '../../../core/instrument-guess';
+import {
+  fitsListed,
+  listedOptionInstrumentOf,
+  listedOptionOf,
+  listedSpelling,
+  underlyingKindOf,
+  yearMonthOf,
+} from '../../../core/instrument-guess';
 import { MAX_LEGS, positionExitOrderType, positionExitPoint } from '../../../core/option';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
@@ -47,6 +56,7 @@ import {
   pendingInstrumentOf,
 } from './fill-import-additions';
 import type { FillRow } from './fill-read';
+import { findRecorded, type KeyRecord, type Ledger, takeRecorded } from './fill-recorded';
 import { findInstrument, nameKey } from './instrument-name';
 import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
 import { pnlFillOf } from './statement-account';
@@ -83,6 +93,8 @@ export interface PositionLegView {
   readonly entryTime: number;
   /** 決済の時刻（満期で消滅は SQ の日の終わり） */
   readonly exitTime: number;
+  /** 保存済みの取引に同じ足がある（一部だけ重なるポジションの足。C134） */
+  readonly recorded?: true;
 }
 
 export interface PositionView {
@@ -120,6 +132,8 @@ export interface PositionCandidate {
   readonly sort: readonly [number, number];
   /** 足すオプションの銘柄の乗数を待っている（取り込む数に入れない・押せない。#390 の R4） */
   readonly awaiting?: 'multiplier';
+  /** 足の一部だけが記録済み（最初は選ばない。C134） */
+  readonly overlap?: true;
 }
 
 /** ポジションの組み立ての結果（理由の件数は fill-import.ts の SkipKind の部分） */
@@ -139,7 +153,7 @@ export interface OptionImport {
   };
   readonly unlistedNames: readonly string[];
   readonly invalidFields: readonly DraftField[];
-  /** 記録済みを読む範囲に入れる決済の時刻（一覧に当たった銘柄のポジション） */
+  /** 記録済みを読む範囲に入れる時刻（一覧に当たった銘柄のポジション） */
   readonly exitTimes: readonly number[];
   /** 足すオプションの銘柄（#390 の R3。出た順。使う候補の無い銘柄も含む = 呼ぶ側が絞る） */
   readonly additions: readonly {
@@ -157,8 +171,8 @@ export interface OptionBuildInput {
   readonly instruments: readonly InstrumentRecord[];
   readonly accounts: readonly AccountRecord[];
   readonly accountId: string;
-  /** 記録済みの鍵ごとの件数（使った分を減らす。先物の鍵とは形が違うので混ざらない） */
-  readonly recorded: Map<string, number>;
+  /** 記録済みの台帳（使った分を減らす。先物の鍵とは形が違うので混ざらない） */
+  readonly recorded: Ledger;
   readonly edits: readonly PositionEdit[];
   /** 足す銘柄に入れた乗数・価格の通貨（#390） */
   readonly additionValues?: Readonly<Record<string, AdditionValue>>;
@@ -168,34 +182,9 @@ export interface OptionBuildInput {
 
 const MINUTE = 60_000;
 const minuteOf = (ms: number) => Math.floor(ms / MINUTE);
+/** 前のまとめ方で別の足と 1 件になった保存済みの、決済の時点のずれの見込み（四半期 1 つ分） */
+const MIXED_EXIT_MARGIN = 92 * 86_400_000;
 const rowId = (r: { readonly image: number; readonly index: number }) => `${r.image}-${r.index}`;
-
-/** 足を持つ保存済みの取引の記録済みの鍵（銘柄 + 足の集合を並べ替えた JSON）。時刻の無い足が 1 本でもあれば null（比べない） */
-export function optionRecordedKeyOf(record: {
-  readonly instrumentId: string;
-  readonly legs?: readonly Leg[];
-}): string | null {
-  const legs = record.legs;
-  if (legs === undefined || legs.length === 0) return null;
-  if (legs.some((l) => l.entry.time === undefined || l.exit.time === undefined)) return null;
-  const items = legs
-    .map((l) =>
-      JSON.stringify([
-        l.contractMonth,
-        l.optionType,
-        l.strike,
-        l.side,
-        l.quantity,
-        l.entry.price,
-        l.exit.price,
-        l.exit.kind,
-        minuteOf(l.entry.time as number),
-        minuteOf(l.exit.time as number),
-      ]),
-    )
-    .sort();
-  return JSON.stringify(['option', record.instrumentId, items]);
-}
 
 interface Group {
   readonly key: string;
@@ -270,7 +259,16 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
       findInstrument(m.name, instruments) === undefined
     ) {
       const id = pendingIdOf(m.name);
-      const made = adds.get(id);
+      // 書き方の違う名前（225ＯＰ・日経225ＯＰ）がどちらも一覧に無ければ、1 つの銘柄として足す（C134）。足した後の当て方
+      // （statement-positions.ts の listedOptionHit）と同じ規則なので、保存の前の組み直しで選んでいない足が混ざらない
+      const want = listedOptionOf(name);
+      const made =
+        adds.get(id) ??
+        (want === null
+          ? undefined
+          : [...adds.values()].find(
+              (i) => listedOptionInstrumentOf(i)?.size === want.size && fitsListed(i, want),
+            ));
       if (made) instrument = made;
       else {
         const underlying = m.name.replace(/オプション$/u, '').trim();
@@ -278,11 +276,21 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
           year: 2000,
           month: 1,
         };
-        const create: AdditionCreate = {
-          ...(underlying === '' || underlying === m.name ? {} : { underlying }),
-          underlyingKind: underlyingKindOf(underlying, instruments, ref),
-          productForm: 'option',
-        };
+        // 日経 225 の通常・ミニは取引所の乗数を既定にして聞かない（C133）
+        const listed = want;
+        const create: AdditionCreate =
+          listed === null
+            ? {
+                ...(underlying === '' || underlying === m.name ? {} : { underlying }),
+                underlyingKind: underlyingKindOf(underlying, instruments, ref),
+                productForm: 'option',
+              }
+            : {
+                underlying: listedSpelling(listed.id, instruments, ref),
+                underlyingKind: 'index',
+                productForm: 'option',
+                defaults: { multiplier: listed.multiplier, priceCurrency: listed.priceCurrency },
+              };
         if (addableName(m.name, create.underlying)) {
           instrument = pendingInstrumentOf(
             m.name,
@@ -305,7 +313,9 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
   };
   /** 乗数を待っている銘柄か（足すオプションの銘柄で、乗数が入っていない） */
   const awaitingOf = (i: InstrumentRecord): boolean =>
-    isPendingId(i.id) && (input.additionValues?.[i.id]?.multiplier ?? null) === null;
+    isPendingId(i.id) &&
+    additions.find((a) => a.id === i.id)?.create.defaults === undefined &&
+    (input.additionValues?.[i.id]?.multiplier ?? null) === null;
 
   const fills: OptionFill[] = [];
   /** fills の ref → 入力の行 */
@@ -354,6 +364,9 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
     source.push(r);
   }
 
+  /** 記録済みの見分けに使う銘柄（足す銘柄も名前から物と大きさが分かる） */
+  const known = [...instruments, ...adds.values()];
+
   const match = matchFills(fills);
   for (const ref of match.orphans) {
     const f = fills[ref] as OptionFill;
@@ -400,7 +413,7 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
       counts.optionGap++;
       continue;
     }
-    if (p.legs.length > MAX_LEGS) {
+    if (bundleLegs(p.legs).length > MAX_LEGS) {
       counts.optionTooMany++;
       continue;
     }
@@ -434,12 +447,18 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
     builtOf.set(w, { legs: w.legs, built });
     return built;
   };
+  /** 本文ごとの importable の答え（台帳を使い始める前にだけ聞くので、足が変わらなければ同じ。#450 のレビュー F7） */
+  const importableOf = new Map<Built, boolean>();
   /** 候補になるか（記録済みでない・取引の欄の誤りが無い）。入れる先の「次のポジション」は候補の中で探す */
   const importable = (w: Work): boolean => {
     const b = build(w);
-    if (b.errors.length > 0) return false;
-    const key = optionRecordedKeyOf(b.body);
-    return key === null || (input.recorded.get(key) ?? 0) === 0;
+    const hit = importableOf.get(b);
+    if (hit !== undefined) return hit;
+    const ok =
+      b.errors.length === 0 &&
+      findRecorded(input.recorded, b.body as KeyRecord, known).state !== 'all';
+    importableOf.set(b, ok);
+    return ok;
   };
   const nextOf = (i: number): number => {
     const w = work[i] as Work;
@@ -452,15 +471,15 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
     const w = work[i];
     if (w === undefined) continue;
     if (e.kind === 'split') {
-      if (w.legs.length < 2) continue;
-      const leg = w.legs.find((l) => legId(l) === e.leg);
-      if (leg === undefined) continue;
-      w.legs = w.legs.filter((l) => l !== leg);
-      work.splice(i + 1, 0, { id: `${w.id}~${e.leg}`, group: w.group, legs: [leg], root: w.root });
+      const bundles = bundleLegs(w.legs);
+      const leg = bundles.find((b) => legId(b[0] as FillLeg) === e.leg);
+      if (leg === undefined || bundles.length < 2) continue;
+      w.legs = w.legs.filter((l) => !leg.includes(l));
+      work.splice(i + 1, 0, { id: `${w.id}~${e.leg}`, group: w.group, legs: leg, root: w.root });
     } else {
       const j = nextOf(i);
       const next = work[j];
-      if (next === undefined || w.legs.length + next.legs.length > MAX_LEGS) continue;
+      if (next === undefined || bundleLegs([...w.legs, ...next.legs]).length > MAX_LEGS) continue;
       w.legs = [...w.legs, ...next.legs].sort(compareLegs);
       work.splice(j, 1);
     }
@@ -470,22 +489,30 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
   const exitTimes: number[] = [];
   // 候補の「次のポジション」は記録済みを使う前に決める（使った後の数で候補を数え直さない）
   const nexts = work.map((_, i) => nextOf(i));
+  // 足がすべて記録済みのポジションを先に引く（一部だけ重なるポジションに、先に使わせない）
+  const done = new Set<Work>();
+  for (const w of work) {
+    const { body, bundles } = build(w);
+    // 同じ足を含む保存済みのポジションの決済の時点は、この足の決済と違うことがある（別の足と 1 件になっている）ので、広めに読む
+    for (const [l] of bundles)
+      if (l) exitTimes.push(l.entry.time, (l.exit?.time ?? 0) + MIXED_EXIT_MARGIN);
+    const hit = findRecorded(input.recorded, body as KeyRecord, known);
+    if (hit.state !== 'all') continue;
+    takeRecorded(input.recorded, hit);
+    counts.recorded++;
+    done.add(w);
+  }
   work.forEach((w, seq) => {
+    if (done.has(w)) return;
     const instrument = groupByKey.get(w.group)?.instrument as InstrumentRecord;
     const built = build(w);
-    exitTimes.push(built.exit);
-    const key = optionRecordedKeyOf(built.body);
-    const left = key === null ? 0 : (input.recorded.get(key) ?? 0);
-    if (key !== null && left > 0) {
-      input.recorded.set(key, left - 1);
-      counts.recorded++;
-      return;
-    }
     if (built.errors.length > 0) {
       counts.invalid++;
       for (const f of built.errors) invalidFields.add(f);
       return;
     }
+    const hit = findRecorded(input.recorded, built.body as KeyRecord, known);
+    takeRecorded(input.recorded, hit);
     const next = work[nexts[seq] as number];
     const awaiting = awaitingOf(instrument);
     candidates.push({
@@ -495,11 +522,12 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
       body: built.body,
       sort: [w.root, seq],
       ...(awaiting ? { awaiting: 'multiplier' as const } : {}),
+      ...(hit.state === 'part' ? { overlap: true as const } : {}),
       view: {
         name: instrument.name,
-        // 足の行の値と鍵は同じ並び（bodyOf が並べ直した sorted）から取る
+        // 足の行の値と鍵は同じ並び（bodyOf がまとめた bundles）から取る
         legs: (built.body.legs ?? []).map((l, n) => ({
-          key: legId(built.sorted[n] as FillLeg),
+          key: legId(built.bundles[n]?.[0] as FillLeg),
           optionType: l.optionType,
           contractMonth: l.contractMonth,
           strike: l.strike,
@@ -510,6 +538,7 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
           expired: l.exit.kind === 'expired',
           entryTime: l.entry.time as number,
           exitTime: l.exit.time as number,
+          ...(hit.legs[n] ? { recorded: true as const } : {}),
         })),
         start: built.body.entries[0].time as number,
         exit: built.exit,
@@ -517,15 +546,15 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
         // 乗数を待っている間は損益を出さない（満期で消えた足の損益が乗数で決まる）
         pnl: awaiting ? null : built.pnl,
         currency: built.currency,
-        canSplit: w.legs.length >= 2,
+        canSplit: built.bundles.length >= 2,
         next:
           next === undefined
             ? null
             : {
                 id: next.id,
                 start: (next.legs[0] as FillLeg).entry.time,
-                legs: next.legs.length,
-                tooMany: w.legs.length + next.legs.length > MAX_LEGS,
+                legs: build(next).bundles.length,
+                tooMany: bundleLegs([...w.legs, ...next.legs]).length > MAX_LEGS,
               },
       },
     });
@@ -541,9 +570,10 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
   };
 }
 
-/** 足の並び → 保存の形の足（l1 から）。価格の読めない足は価格 NaN（誤りで止める） */
-function legsOf(legs: readonly FillLeg[]): Leg[] {
-  return legs.map((l, i) => ({
+/** 同じ約定の分割をまとめた並び → 保存の形の足（l1 から）。価格の読めない足は価格 NaN（誤りで止める） */
+function legsOf(bundles: readonly (readonly FillLeg[])[]): Leg[] {
+  const firsts = bundles.map((b) => ({ ...(b[0] as FillLeg), quantity: bundleQuantity(b) }));
+  return firsts.map((l, i) => ({
     id: `l${i + 1}`,
     optionType: l.optionType,
     contractMonth: l.contractMonth,
@@ -561,7 +591,7 @@ function legsOf(legs: readonly FillLeg[]): Leg[] {
 
 /** 決済の時点（C54。満期で消滅・保有中を除いた足の組でも同じ関数） */
 function exitOf(legs: readonly FillLeg[]): number {
-  const saved = legsOf([...legs].sort(compareLegs));
+  const saved = legsOf(bundleLegs(legs));
   return positionExitPoint(saved)?.time ?? Math.max(...saved.map((l) => l.exit.time ?? 0));
 }
 
@@ -569,8 +599,8 @@ const validLegPrice = (p: number) => Number.isFinite(p) && p >= 0 && p <= MAX_AB
 
 interface Built {
   readonly body: PendingTradeRecord;
-  /** 本文の足（body.legs）と同じ並びの足（足の鍵を取る） */
-  readonly sorted: readonly FillLeg[];
+  /** 本文の足（body.legs）と同じ並びの、足ごとの約定の組（足の鍵を取る） */
+  readonly bundles: readonly (readonly FillLeg[])[];
   readonly errors: DraftField[];
   readonly exit: number;
   readonly pnl: number | null;
@@ -586,7 +616,8 @@ function bodyOf(
   ctx: Pick<OptionBuildInput, 'instruments' | 'accounts' | 'accountId'>,
 ): Built {
   const sorted = [...legsIn].sort(compareLegs);
-  const legs = legsOf(sorted);
+  const bundles = bundleLegs(sorted);
+  const legs = legsOf(bundles);
   const errors: DraftField[] = [];
   if (
     legs.some(
@@ -596,7 +627,7 @@ function bodyOf(
     errors.push('legs');
   const point = positionExitPoint(legs);
   const pointLeg =
-    point === undefined ? undefined : sorted[legs.findIndex((l) => l.id === point.legId)];
+    point === undefined ? undefined : bundles[legs.findIndex((l) => l.id === point.legId)]?.[0];
   const pointRow =
     pointLeg === undefined || pointLeg.close === null ? undefined : source[pointLeg.close];
   const fromStatement: ExitOrderType | undefined = pointRow?.row.orderType;
@@ -660,5 +691,5 @@ function bodyOf(
   };
   // ポジションの損益（明細の損益 + 満期で消えた足、無ければ足の合計。4.7）。詳細の振り返り待ちのカードと同じ値
   const shown = errors.length > 0 ? null : (factPnlYen({ record: body, snapshot }) ?? null);
-  return { body, sorted, errors, exit: exitTime, pnl: shown, currency };
+  return { body, bundles, errors, exit: exitTime, pnl: shown, currency };
 }

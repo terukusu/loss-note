@@ -80,6 +80,7 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 版は上げない。
 """
 
+import functools
 from collections.abc import Callable
 
 from flask import Blueprint, Response, g, jsonify, request
@@ -448,7 +449,12 @@ def make_blueprint(
             return {"items": [trade_response(tid, doc) for tid, doc in items]}
         order, limit, after = params
         page, next_cursor = trade_pages.split_page(order, store.list_trades_page(g.uid, order, after, limit), limit)
-        return {"items": [trade_response(tid, doc) for tid, doc in page], "next": next_cursor}
+        # 取引のタブの一覧（#443）: 「作れない」の古い印のうち、今は作れる取引に ``chartNow``（画面は印を出さない）。
+        # 銘柄を読むのは、印のある取引だけ
+        find = instrument_finder()
+        return {"items": [{**trade_response(tid, doc),
+                           **({"chartNow": True} if chart_make.can_make_now(chart_sources, find, doc) else {})}
+                          for tid, doc in page], "next": next_cursor}  # fmt: skip
 
     @bp.post("/trades")
     def create_trade():
@@ -501,13 +507,19 @@ def make_blueprint(
         res.status_code = 201
         return res
 
+    def instrument_finder():
+        """銘柄の ID → 文書（この要求の間は同じ銘柄を 1 回だけ読む）"""
+        uid = g.uid
+        return functools.cache(lambda iid: store.get_instrument(uid, iid))
+
     def with_chart_now(trade_id: str, doc: dict) -> dict:
         """1 件の取引の応答。作成待ちのうち今その場で作れる銘柄だけ ``chartNow``（#431）、答えの画面を開いたら
         押さなくても作り始めてよい振り返り待ちだけ ``chartAuto``（#439）を足す（どちらも保存しない・外へ要求しない）"""
         res = trade_response(trade_id, doc)
-        if chart_make.can_make_now(chart_sources, store, g.uid, doc):
+        find = instrument_finder()
+        if chart_make.can_make_now(chart_sources, find, doc):
             res["chartNow"] = True
-        if chart_make.can_make_auto(chart_sources, store, g.uid, doc):
+        if chart_make.can_make_auto(chart_sources, find, doc):
             res["chartAuto"] = True
         return res
 
@@ -827,6 +839,10 @@ def make_blueprint(
         if autos and autos != ["true"]:
             return invalid([{"field": "auto", "kind": "invalid"}])
         left = False  # 何もしない（読んだ文書のまま返す）
+        # 前は「作れない」だった印を、作れるようになった後に自動で試し直すか（#443）。トランザクションの前に銘柄まで
+        # 見ておき、中では印と記録が同じままかだけを比べる
+        seen = store.get_trade(g.uid, trade_id) if autos and chart_sources and valid_id(trade_id) else None
+        retry = seen is not None and chart_make.can_retry_auto(chart_sources, instrument_finder(), seen)
         # 同じ取引のチャートを作っている間の 2 本目か（別の画面・2 回の押下）。印を書く前に押さえる（#441）
         job = chart_make.job_of(g.uid, trade_id)
         mine = bool(chart_sources) and chart_limiter.claim(job)
@@ -838,7 +854,9 @@ def make_blueprint(
                 raise Conflict(issue)
             if issue is not None:
                 raise InvalidRecord([{"field": bars_request.KEY, "kind": issue}])
-            left = bool(autos) and (not chart_sources or not bars_request.auto_open(doc))
+            again = retry and all(doc.get(k) == seen.get(k)
+                                  for k in (bars_request.KEY, bars_request.AUTO_OFF, "record"))  # fmt: skip
+            left = bool(autos) and (not chart_sources or not (again or bars_request.auto_open(doc)))
             if left:
                 return doc
             if chart_sources and not mine and bars_request.is_untried(doc):

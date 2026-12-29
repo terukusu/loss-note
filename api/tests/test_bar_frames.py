@@ -219,7 +219,7 @@ def test_other_users_trade_is_not_found(chart_api, clock, up):  # noqa: F811
 
 def test_unsupported_symbol_keeps_its_bars(chart_api, clock, up):  # noqa: F811
     """E2: 限月つきの先物。手元の道具で付けた足だけを見せ、ほかは理由"""
-    tid, _ = attached(chart_api, clock(), name="日経225mini", inst={"productForm": "future"}, contractMonth="2027-03")
+    tid, _ = attached(chart_api, clock(), name="TOPIX先物", inst={"productForm": "future"}, contractMonth="2027-03")
     got = frame(chart_api, tid, "4h", "put")
     assert got["timeframe"] == "5m" and got["frames"]["4h"] == {"state": "none", "reason": "noSymbol"}
     assert states(got)["5m"] == "saved" and up.requests == []

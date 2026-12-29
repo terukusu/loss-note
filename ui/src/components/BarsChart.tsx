@@ -53,6 +53,7 @@ import {
   barsHint,
   barsLayout,
   barsLoadTarget,
+  barsLook,
   barsReadout,
   barsSourceBody,
   barsStep,
@@ -64,6 +65,7 @@ import {
   DRAW_MARGIN,
   type DraftFacts,
   dateMark,
+  derivativeOf,
   type FrameSwitcher,
   firstEntryTime,
   lcActionOf,
@@ -254,7 +256,7 @@ export function BarsChartView(p: BarsChartViewProps) {
   const [tf, ...meta] = v.sub;
   const switcher = p.switcher ?? null;
   const chart = v.kind === 'chart' ? v : null;
-  const sourceBody = chart ? barsSourceBody(chart.data) : null;
+  const sourceBody = chart ? barsSourceBody(chart.data, chart.derivative, p.mode !== 'view') : null;
   return (
     <section class={sectionClass(p)} id={ids.section} aria-labelledby={ids.title}>
       {/* 見出しの行は図のカードの中の上端（ほかの部分と同じ組み）。押せることの 1 行もカードの中の下端（待ちの間は同じ場所に待ちの文。#431） */}
@@ -303,6 +305,7 @@ export function BarsChartView(p: BarsChartViewProps) {
         ) : (
           <BarsStage {...p} />
         )}
+        <FarPriceNote {...p} />
       </div>
       {p.arriving ? (
         <p class="sr-only" role="status">
@@ -329,9 +332,17 @@ export function BarsFullView(p: BarsChartViewProps) {
   return (
     <div class={`${sectionClass(p)} bars--full`}>
       <BarsStage {...p} />
+      <FarPriceNote {...p} />
       <BarsViewStatus {...p} />
     </div>
   );
+}
+
+/** 見るだけの図の下の 1 行: 原資産の値が離れていて価格を描かない（#443）。押せる画面は押せることの 1 行に出す */
+function FarPriceNote(p: BarsChartViewProps) {
+  return p.view.kind === 'chart' && p.view.farPrice && p.mode === 'view' ? (
+    <p class="field__hint bars__message">{p.view.farPrice}</p>
+  ) : null;
 }
 
 /** 見るだけ（取引の詳細）の読み上げ */
@@ -406,7 +417,7 @@ function BarsStage(p: BarsChartViewProps) {
               ? barsReadout(
                   hoverBar,
                   label(hover),
-                  lcActionOf(v.data, hover, v.facts)?.which,
+                  v.timesOnly ? undefined : lcActionOf(v.data, hover, v.facts)?.which,
                   p.width > 0 ? p.width : DEFAULT_WIDTH,
                 )
               : null
@@ -429,7 +440,7 @@ function BarsStage(p: BarsChartViewProps) {
             />
           ) : null}
           <p class="field__hint bars__hint" id={ids.status} role="status">
-            {p.ui.announce !== '' ? p.ui.announce : barsHint(chart.facts)}
+            {p.ui.announce !== '' ? p.ui.announce : (chart.farPrice ?? barsHint(chart.facts))}
           </p>
           {picked ? (
             <IconButton
@@ -1319,7 +1330,8 @@ export function useBarsChart(
 
   const current =
     load.phase !== 'idle' && load.id === tradeId ? load : ({ phase: 'idle' } as const);
-  const view = barsViewOf(summary, current, facts);
+  const derivative = derivativeOf(trade);
+  const view = barsViewOf(summary, current, facts, derivative);
   // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・裏で作った・読み直した。#431）
   const without = useRef<string | null>(null);
   if (tradeId !== null && summary === null) without.current = tradeId;
@@ -1334,13 +1346,13 @@ export function useBarsChart(
     return () => clearTimeout(t);
   }, [drawn, tradeId]);
   if (view === null) return null;
-  const mode = onLc ? 'pick' : 'view';
+  const { mode, bands: shownBands } = barsLook(view, derivative, onLc !== undefined, bands);
   return {
     view,
     mode,
     prefix,
     ui,
-    bands,
+    bands: shownBands,
     ...(tradeId === null ? {} : { tradeId }),
     switcher: current.phase === 'ready' ? (current.switcher ?? null) : null,
     onFrame: (tf) => void controller.pick(tf),

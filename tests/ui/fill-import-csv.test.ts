@@ -502,7 +502,7 @@ describe('オプションの行（AC-6・AC-7 の #10・例 #8〜#10）', () => 
     const m = buildOpt([
       csvText([
         {
-          at: '2026/12/01 10:00',
+          at: '2026/12/02 09:30',
           symbol: P36,
           kind: '新規買',
           price: 100,
@@ -539,7 +539,7 @@ describe('オプションの行（AC-6・AC-7 の #10・例 #8〜#10）', () => 
     expect(m.skipped).toEqual([]);
     expect(m.positions).toHaveLength(1);
     const legs = m.positions[0]?.body.legs ?? [];
-    // 12/01 の 100 の新規は決済されず満期で消滅（決済値 0）、12/02 の 110 の新規が 12/04 に 50 で決済
+    // 12/02 9:30 の 100 の新規は決済されず満期で消滅（決済値 0）、12/02 10:00 の 110 の新規が 12/04 に 50 で決済
     expect(legs.map((l) => [l.entry.price, l.exit.price, l.exit.kind])).toEqual([
       [100, 0, 'expired'],
       [110, 50, 'closed'],

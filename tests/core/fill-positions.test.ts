@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { sqEndOf, sqOpenOf } from '../../core/contract-month';
 import { matchFills } from '../../core/fill-match';
 import {
+  bundleLegs,
+  bundleQuantity,
   type FillLeg,
   type FillPosition,
   groupLegs,
   legsOfMatch,
   type OptionFill,
-  zeroPoints,
 } from '../../core/fill-positions';
 import { forAll, type Rng } from './helpers/prng';
 
@@ -414,7 +415,180 @@ describe('足とポジション（AC-2・例 E1〜E8）', () => {
   });
 });
 
-// ── 性質（AC-3）: どの並べ方の入力でも、足の枚数の和 = 新規の数量の和、ポジションの中で建玉が 0 になるのは end だけ ──
+/** 1 日 = day（1 が 12/01）・h:m */
+const at = (day: number, h: number, m = 0) => jst(2026, 12, day, h, m);
+type LegSpec = readonly [
+  leg: 'buy' | 'sell',
+  strike: number,
+  open: number,
+  close: number | null,
+  qty?: number,
+  month?: string,
+];
+/** 足ごとの約定（値段は決まった架空の値）→ ポジションごとの [売買, 行使価格] */
+function grouped(list: readonly LegSpec[], rangeEnd?: number) {
+  const specs = list.flatMap(([leg, strike, open, close, qty = 1, month = '2027-01']) => [
+    { at: open, action: 'open' as const, leg, strike, month, qty, price: 100 },
+    ...(close === null
+      ? []
+      : [{ at: close, action: 'close' as const, leg, strike, month, qty, price: 50 }]),
+  ]);
+  return positions(specs, rangeEnd).map((p) => p.legs.map((l) => `${l.side} ${l.strike}`));
+}
+
+describe('まとめ方（#450・C134）', () => {
+  const SELL = 'sell 36000';
+  const BUY = 'buy 35000';
+  it.each<[string, readonly LegSpec[], string[][]]>([
+    [
+      'E1: 同じ期間に持っていた別の狙いの足は混ぜない',
+      [
+        ['buy', 35000, at(1, 9), at(8, 10)],
+        ['buy', 35000, at(1, 10), at(8, 10)],
+        ['buy', 35000, at(1, 11), at(8, 10)],
+        ['buy', 34000, at(1, 20), at(14, 10)],
+        ['sell', 33000, at(1, 20, 30), at(14, 10, 5), 2],
+      ],
+      [
+        [BUY, BUY, BUY],
+        ['buy 34000', 'sell 33000'],
+      ],
+    ],
+    [
+      'E2: 5 分後のロールは 1 件',
+      [
+        ['sell', 36000, at(1, 10), at(3, 10)],
+        ['sell', 35500, at(3, 10, 5), at(6, 10)],
+      ],
+      [[SELL, 'sell 35500']],
+    ],
+    [
+      'E3: 11 分後なら別の件',
+      [
+        ['sell', 36000, at(1, 10), at(3, 10)],
+        ['sell', 35500, at(3, 10, 11), at(6, 10)],
+      ],
+      [[SELL], ['sell 35500']],
+    ],
+    [
+      'E4: 同じ物の建て直しは別の件',
+      [
+        ['sell', 36000, at(1, 10), at(3, 13)],
+        ['sell', 36000, at(3, 13, 5), at(6, 10)],
+      ],
+      [[SELL], [SELL]],
+    ],
+    [
+      'E5: 片方だけ先に決済',
+      [
+        ['sell', 36000, at(1, 10), at(3, 10)],
+        ['buy', 35000, at(1, 10), at(8, 10)],
+      ],
+      [[SELL, BUY]],
+    ],
+    [
+      'E6: 次の日に買いを足し、別の日に決済（裸の売りを残さない）',
+      [
+        ['sell', 36000, at(1, 10), at(5, 10)],
+        ['buy', 35000, at(2, 10), at(9, 10)],
+      ],
+      [[SELL, BUY]],
+    ],
+    [
+      'E7: 日をまたいだ買いどうしは別の件',
+      [
+        ['buy', 36000, at(1, 10), at(5, 10)],
+        ['buy', 35000, at(3, 10), at(9, 10)],
+      ],
+      [['buy 36000'], [BUY]],
+    ],
+    [
+      'E8: 売りの相手の買いが替わった',
+      [
+        ['sell', 36000, at(1, 10), at(9, 10)],
+        ['buy', 35000, at(1, 10), at(4, 10)],
+        ['buy', 34000, at(4, 12), at(8, 10)],
+      ],
+      [[SELL, BUY, 'buy 34000']],
+    ],
+    [
+      '相手の限月が売りより先に終わる買いは、裸の売りの相手にしない',
+      [
+        ['sell', 36000, at(1, 10), at(9, 10), 1, '2027-02'],
+        ['buy', 35000, at(2, 10), at(5, 10), 1, '2027-01'],
+      ],
+      [[SELL], [BUY]],
+    ],
+    [
+      '同時に持っていた時間が 60 分ちょうどの買いは相手にしない',
+      [
+        ['sell', 36000, at(1, 10), at(5, 10)],
+        ['buy', 35000, at(5, 9), at(9, 10)],
+      ],
+      [[SELL], [BUY]],
+    ],
+    [
+      '新規の差は 60 分まで（買いどうし）',
+      [
+        ['buy', 36000, at(1, 10), at(5, 10)],
+        ['buy', 35000, at(1, 11), at(9, 10)],
+        ['buy', 34000, at(1, 12, 1), at(12, 10)],
+      ],
+      [['buy 36000', BUY], ['buy 34000']],
+    ],
+  ])('%s', (_n, list, want) => {
+    expect(grouped(list)).toEqual(want);
+    const sets = (g: string[][]) => g.map((x) => [...x].sort());
+    expect(sets(grouped([...list].reverse()))).toEqual(sets(want));
+  });
+
+  it('E20: 長く持った売りの相手は、足 10 本まで（11 本以上になる件とは 1 件にしない。取り込めない件を作らない）', () => {
+    const buysOf = (n: number): Spec[] =>
+      Array.from({ length: n }, (_, i) => {
+        const b = { leg: 'buy', strike: 35000 - i * 100, qty: 1 } as const;
+        return [
+          { ...b, at: at(2 + i, 10), action: 'open', price: 50 },
+          { ...b, at: at(2 + i, 15), action: 'close', price: 40 },
+        ] satisfies Spec[];
+      }).flat();
+    const s = { leg: 'sell', strike: 36000, qty: 1, month: '2027-01' } as const;
+    const sell: Spec[] = [
+      { ...s, at: at(1, 10), action: 'open', price: 120 },
+      { ...s, at: at(31, 10), action: 'close', price: 50 },
+    ];
+    const sizes = (n: number) => positions([...sell, ...buysOf(n)]).map((p) => p.legs.length);
+    expect(sizes(5)).toEqual([6]);
+    expect(sizes(9)).toEqual([10]);
+    expect(sizes(12)).toEqual([10, 1, 1, 1]);
+  });
+
+  it('E9: 別の日に建てた買いがどちらも満期で消滅しても 1 件にしない', () => {
+    expect(
+      grouped(
+        [
+          ['buy', 36000, at(1, 10), null],
+          ['buy', 35000, at(3, 10), null],
+        ],
+        jst(2027, 1, 15),
+      ),
+    ).toEqual([['buy 36000'], [BUY]]);
+  });
+
+  it('E10: 同じ約定の分割は 1 まとまり・2 枚。建値・時刻・決済値のどれかが違えば別', () => {
+    const one = (over: Partial<Spec>, close: Partial<Spec> = {}): Spec[] => [
+      { at: at(1, 10), action: 'open', leg: 'buy', strike: 35000, qty: 1, price: 50, ...over },
+      { at: at(5, 10), action: 'close', leg: 'buy', strike: 35000, qty: 1, price: 60, ...close },
+    ];
+    const bundles = (specs: readonly Spec[]) =>
+      positions(specs).flatMap((p) => bundleLegs(p.legs).map(bundleQuantity));
+    expect(bundles([...one({}), ...one({})])).toEqual([2]);
+    expect(bundles([...one({}), ...one({ price: 51 })])).toEqual([1, 1]);
+    expect(bundles([...one({}), ...one({ at: at(1, 10, 1) })])).toEqual([1, 1]);
+    expect(bundles([...one({}), ...one({}, { price: 61 })])).toEqual([1, 1]);
+  });
+});
+
+// ── 性質: どの並べ方の入力でも、足の枚数の和 = 新規の数量の和。売りの足は相手の買いを別の件に残さない ──
 
 const DAY0 = jst(2026, 12, 1, 9);
 const STRIKES = [34000, 35000, 36000] as const;
@@ -460,7 +634,7 @@ function gen(r: Rng): { specs: Spec[]; rangeEnd: number } {
 const round = (x: number) => Number(x.toPrecision(12));
 
 describe('性質（AC-3）', () => {
-  it('足の枚数の和 = 新規の数量の和・建玉が 0 になるのは end だけ・足は互いに素で和集合は全足', () => {
+  it('足の枚数の和 = 新規の数量の和（まとめた後も）・足は互いに素で和集合は全足・裸の売りの相手が別の件に残らない', () => {
     forAll(37701, 600, gen, ({ specs, rangeEnd }) => {
       const f = fills(specs);
       const legs = legsOfMatch(matchFills(f), f, rangeEnd);
@@ -471,9 +645,28 @@ describe('性質（AC-3）', () => {
       expect(new Set(inPositions.map((l) => l.key)).size).toBe(legs.length);
       expect(inPositions.length).toBe(legs.length);
       for (const p of ps) {
-        const zeros = zeroPoints(p.legs);
-        if (Number.isFinite(p.end)) expect(zeros).toEqual([p.end]);
-        else expect(zeros).toEqual([]);
+        const bundles = bundleLegs(p.legs);
+        expect(bundles.flat().length).toBe(p.legs.length);
+        expect(round(bundles.reduce((n, b) => n + bundleQuantity(b), 0))).toBe(
+          round(p.legs.reduce((n, l) => n + l.quantity, 0)),
+        );
+        // 相手の買いが 1 本も無い売りがあれば、同じ銘柄の別の件に、60 分を超えて同時に持っていた相手の買いは無い
+        const mate = (b: FillLeg, x: FillLeg) =>
+          b.side === 'buy' && b.optionType === x.optionType && b.contractMonth >= x.contractMonth;
+        for (const x of p.legs.filter((l) => l.side === 'sell')) {
+          if (p.legs.some((b) => mate(b, x))) continue;
+          for (const q of ps.filter(
+            (o) =>
+              o !== p &&
+              o.group === p.group &&
+              // 合わせて 11 本以上になる件とは 1 件にしない（E20）
+              bundleLegs([...p.legs, ...o.legs]).length <= 10,
+          ))
+            for (const b of q.legs.filter((l) => mate(l, x)))
+              expect(
+                Math.min(b.until, x.until) - Math.max(b.entry.time, x.entry.time) / MIN,
+              ).toBeLessThanOrEqual(60);
+        }
         expect(new Set(p.legs.map((l) => l.group)).size).toBe(1);
       }
     });

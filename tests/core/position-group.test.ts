@@ -326,6 +326,66 @@ describe('判定（C78）', () => {
     expect(inSlip.judgment?.grade).toBe('A');
     expect(kinds(inSlip)).toContain('gapSlip');
   });
+
+  it('部分ごと: LC の価格の 0.1%（37,700 → 37.7）までの滑りも許す（C132）', () => {
+    // 幅 300 の 10% = 30 は越える。固定の部分は 37,665（越えた幅 35）、残りの部分だけを動かす
+    const at = (rest: number) =>
+      ok({
+        members: [
+          main({ exitPrice: rest, orderType: 'market' }),
+          hedge({ price: 37_665, quantity: 50, exitPrice: 37_420 }),
+        ],
+      });
+    expect(at(37_663).judgment?.grade).toBe('A'); // 越えた幅 37
+    expect(kinds(at(37_663))).toContain('gapSlip');
+    expect(kinds(at(37_662))).toContain('heldPastLc'); // 越えた幅 38
+  });
+
+  it('損失 2% は全メンバーの損益の合計 ÷ 本玉の口座の資金の小さいほうで見る（1R が出なくても・口座が違っても。C132）', () => {
+    // 固定 37,665（越えた幅 35）。本玉 −700,000 円 + 決済の代わり +pnl
+    const at = (pnl: number, over: Partial<Parameters<typeof main>[0]> = {}) =>
+      ok({
+        members: [
+          main({ exitPrice: 37_400, statementPnlYen: -700_000, ...over }),
+          hedge({ price: 37_665, exitPrice: 37_420, statementPnlYen: pnl }),
+        ],
+      });
+    const cap = { capitalYen: 20_000_000 };
+    expect(at(300_000, cap).judgment?.grade).toBe('A'); // −400,000 円 = 2.0%
+    expect(kinds(at(299_000, cap))).toContain('heldPastLc'); // −401,000 円
+    // ドル建て・為替なしのエントリーが 2 つの本玉: 1R は出ないが損益と資金はある
+    const noOneR = {
+      ...cap,
+      priceCurrency: 'USD',
+      entries: [
+        { price: 38_000, quantity: 0.5, time: ENTRY },
+        { price: 38_000, quantity: 0.5, time: ENTRY },
+      ],
+    } as const;
+    expect(at(300_000, noOneR).riskPct).toBeUndefined();
+    expect(at(300_000, noOneR).judgment?.grade).toBe('A');
+    expect(kinds(at(299_000, noOneR))).toContain('heldPastLc');
+    // 本玉が 2 つの口座: 小さいほうの資金 10,000,000 円で見る
+    const two = (pnl: number) =>
+      ok({
+        members: [
+          main({ exitPrice: 37_400, statementPnlYen: -350_000, quantity: 0.5, ...cap }),
+          main(
+            {
+              exitPrice: 37_400,
+              statementPnlYen: -350_000,
+              quantity: 0.5,
+              capitalYen: 10_000_000,
+              accountId: 'acc-b',
+            },
+            'm2',
+          ),
+          hedge({ price: 37_665, exitPrice: 37_420, statementPnlYen: pnl }),
+        ],
+      });
+    expect(two(500_000).judgment?.grade).toBe('A'); // −200,000 円 = 2.0%
+    expect(kinds(two(499_000))).toContain('heldPastLc');
+  });
 });
 
 describe('R・損益・1R・リスク（C79・5.8 の 6〜8）', () => {

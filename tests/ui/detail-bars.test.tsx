@@ -456,8 +456,8 @@ describe('#415 PR-2 物差しの帯（詳細 = 見るだけでも同じ規則）
     expect(detailBarsBands(p.c.getState())).toBeNull();
   });
 
-  it('LC を越えた答えのある取引（LC 100.4）は越えた帯も（段 = 崩れ）', async () => {
-    const { c } = await open(answeredPlain('v9', { lc: 100.4 }));
+  it('LC を越えた答えのある取引（LC 100.45）は越えた帯も（段 = 崩れ）', async () => {
+    const { c } = await open(answeredPlain('v9', { lc: 100.45 }));
     const b = detailBarsBands(c.getState());
     expect(b?.items.map((x) => x.kind)).toEqual(['plan', 'over']);
     expect(b?.tier).toBe('break');

@@ -170,6 +170,35 @@ describe('例の表（AC-1・AC-3）', () => {
     expectSameAsCore(yes, { ...direct({}, 99.4, NO_CAPITAL), gapSlipAnswer: true });
   });
 
+  it('#448: 狭い LC（99.80）の 99.74 は許す滑りなので聞かない。損失が資金の 2% を超えたら聞く', () => {
+    const fill = (d: Draft, values: Partial<Draft>) => applyDraft(d, { type: 'fill', values });
+    // 損失 2,600 円 = 0.26%
+    const narrow = fill(E6, { lc: '99.80', exitPrice: '99.74', pnlYen: '-2,600' });
+    const small = readDraft(narrow, CAPITAL_1M);
+    expect(small.preview.judgment?.grade).toBe('A');
+    expect(texts(small)).toContain('窓・滑り');
+    expect(small.preview.showGapSlip).toBe(false);
+    // 損失 20,800 円 = 2.08%（1R は 16,000 円 = 1.6% で過剰リスクではない）
+    const big = readDraft(fill(narrow, { pnlYen: '-20,800' }), CAPITAL_1M);
+    expect(big.preview.judgment?.grade).toBe('B');
+    expect(big.preview.showGapSlip).toBe(true);
+  });
+
+  it('#448 の E5: LC 99.99・決済 99.95 の数量 400,000（損失 2.0%）は聞かず、410,000（2.05%）は聞く', () => {
+    const at = (quantity: string) =>
+      readDraft(
+        applyDraft(E6, {
+          type: 'fill',
+          values: { lc: '99.99', exitPrice: '99.95', quantity },
+        }),
+        { ...CAPITAL_1M, instruments: [{ ...US30, priceCurrency: 'JPY' }] },
+      );
+    expect(at('400000').preview.judgment?.grade).toBe('A');
+    expect(at('400000').preview.showGapSlip).toBe(false);
+    expect(at('410000').preview.judgment?.grade).toBe('B');
+    expect(at('410000').preview.showGapSlip).toBe(true);
+  });
+
   it('AC-6: E2・E7 では「窓・滑りでしたか」を聞かない。聞かない取引の答えは送らない', () => {
     expect(readDraft(E2, CAPITAL_1M).preview.showGapSlip).toBe(false);
     expect(readDraft(E7, NO_CAPITAL).preview.showGapSlip).toBe(false);

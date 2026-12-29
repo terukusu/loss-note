@@ -1,7 +1,7 @@
 // 取引の計算の入口（#13・#4 が使う）: 検査 → 数値 → 判定（設計書 5 章）
 import { type Judgment, judge } from './judge';
 import { type OneRSource, optionOneR, positionExitOrderType } from './option';
-import { isOverRisk, oneRYen, pnlYen, riskPct, rMultiple } from './pnl';
+import { isOverRisk, lossPct, oneRYen, pnlYen, riskPct, rMultiple } from './pnl';
 import { hasPrePlan } from './pre-plan';
 import type { TradeInput } from './trade';
 import { type Issue, validateTrade } from './validate';
@@ -47,7 +47,8 @@ export function evaluateTrade(input: TradeInput): Evaluation {
     ...(oneR === undefined ? {} : { oneRYen: oneR }),
     ...(pct === undefined ? {} : { riskPct: pct, overRisk: isOverRisk(pct) }),
   };
-  const judgment = judge(t, nums);
+  const loss = lossPct(t);
+  const judgment = judge(t, { ...nums, ...(loss === undefined ? {} : { lossPct: loss }) });
   const source = optionR?.source;
   return {
     ok: true,

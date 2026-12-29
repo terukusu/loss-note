@@ -138,15 +138,15 @@ const model = (
   });
 
 describe('AC-1: 例の表 #1〜#3・#5・#9 の銘柄の行', () => {
-  it('#1: X40 と 架空指数X は「架空指数X · EUR」の 1 行に 6 件 · 100%（6 / 6）· 余計に失った分 なし', () => {
+  it('#1: X40 と 架空指数X は「架空指数X · EUR」の 1 行に 6 件 · 100%（6 / 6）· 規律コスト なし', () => {
     const v = model(E1).instrument;
     expect(v?.headText).toBe('6 件 · 1 銘柄');
     expect(v?.rows.map((r) => r.text)).toEqual([
-      '架空指数X · EUR 6 件 · 100%（6 / 6）· 余計に失った分 なし',
+      '架空指数X · EUR 6 件 · 100%（6 / 6）· 規律コスト なし',
     ]);
     expect(v?.main.map((r) => r.trailId)).toEqual(['ix40']);
     expect(v?.main[0]?.srText).toBe(
-      '架空指数X · EUR 6 件、計画どおり率 100%（6 / 6）、余計に失った分 なし',
+      '架空指数X · EUR 6 件、計画どおり率 100%（6 / 6）、規律コスト なし',
     );
   });
 
@@ -159,7 +159,7 @@ describe('AC-1: 例の表 #1〜#3・#5・#9 の銘柄の行', () => {
     ]);
   });
 
-  it('#3: Y225 の 5 件（B −2.0 が 1 件・A が 4 件）→ 80%（4 / 5）· 余計に失った分 −1.0R', () => {
+  it('#3: Y225 の 5 件（B −2.0 が 1 件・A が 4 件）→ 80%（4 / 5）· 規律コスト −1.0R', () => {
     // 規律コスト = (−2.0 − (−1.0)) = −1.0（LC を 99.0 へ広げて決済）
     const five = [
       tr('t1', 'iy225', 0, -2, { widened: 99 }),
@@ -169,7 +169,7 @@ describe('AC-1: 例の表 #1〜#3・#5・#9 の銘柄の行', () => {
       tr('t5', 'iy225', 4, -1),
     ];
     expect(model(five).instrument?.rows.map((r) => r.text)).toEqual([
-      '架空指数Y · JPY 5 件 · 80%（4 / 5）· 余計に失った分 −1.0R',
+      '架空指数Y · JPY 5 件 · 80%（4 / 5）· 規律コスト −1.0R',
     ]);
   });
 
@@ -405,8 +405,8 @@ describe('AC-5: 銘柄の行から期間の取引へ（例の表 #7）', () => {
       ['t2', 'X40'],
       ['t1', 'X40'],
     ]);
-    expect(m.summary).toBe('6 件 · 100%（6 / 6）· 余計に失った分 なし');
-    expect(m.summaryParts).toEqual(['6 件', '計画どおり率 100%（6 / 6）', '余計に失った分 なし']);
+    expect(m.summary).toBe('6 件 · 100%（6 / 6）· 規律コスト なし');
+    expect(m.summaryParts).toEqual(['6 件', '計画どおり率 100%（6 / 6）', '規律コスト なし']);
     // 同じまとまりのほかの銘柄の ID でも同じ行
     expect(trail({ kind: 'instrument', id: 'ixidx' }).rows).toHaveLength(6);
   });

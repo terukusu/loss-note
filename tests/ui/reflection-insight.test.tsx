@@ -166,7 +166,7 @@ describe('AC-1: E1 の More のカード', () => {
     expect(more?.title).toBe('More の話題ごとの規律');
     expect(more?.headText).toBe('11 件のうち 5 件に記入');
     expect(lines('more', m)).toEqual([
-      '数量が多すぎた 5 件 · 0%（0 / 5）· 余計に失った分 −1.8R',
+      '数量が多すぎた 5 件 · 0%（0 / 5）· 規律コスト −1.8R',
       '根拠が揃う前に入った 1 件 · 件数が少ない',
       '出口を決めていなかった 1 件 · 件数が少ない',
       '自分で書いた行 1 件 · 件数が少ない',
@@ -199,7 +199,7 @@ describe('AC-1: E1 の More のカード', () => {
       ['notes', '/review/trades?period=7d&notes=more'],
     ]);
     expect(text(all([rows[0] as El], hasClass('sr-only')))).toBe(
-      '数量が多すぎた 5 件、計画どおり率 0%（0 / 5）、余計に失った分 −1.8R',
+      '数量が多すぎた 5 件、計画どおり率 0%（0 / 5）、規律コスト −1.8R',
     );
     expect(text(all([rows[3] as El], hasClass('sr-only')))).toBe(
       '自分で書いた行 1 件、件数が少ない（あと 4 件で表示）',
@@ -217,7 +217,7 @@ describe('AC-2: E2 の Good のカード', () => {
     expect(good?.title).toBe('Good の話題ごとの規律');
     expect(good?.headText).toBe('11 件のうち 5 件に記入');
     expect(lines('good')).toEqual([
-      'ルールどおりに動けた 5 件 · 100%（5 / 5）· 余計に失った分 なし',
+      'ルールどおりに動けた 5 件 · 100%（5 / 5）· 規律コスト なし',
       '早めに撤退できた 3 件 · 件数が少ない',
       '利を伸ばせた 1 件 · 件数が少ない',
       '自分で書いた行 1 件 · 件数が少ない',
@@ -230,13 +230,13 @@ describe('AC-2: E2 の Good のカード', () => {
 });
 
 describe('AC-3: 取り込みを含める（E3）', () => {
-  it('More 12 件のうち 6 件・数量が多すぎた 6 件 · 0%（0 / 6）· 余計に失った分 −2.3R、Good 12 件のうち 5 件', () => {
+  it('More 12 件のうち 6 件・数量が多すぎた 6 件 · 0%（0 / 6）· 規律コスト −2.3R、Good 12 件のうち 5 件', () => {
     const m = model(R1, true);
     expect(m.reflection?.cards.map((c) => c.headText)).toEqual([
       '12 件のうち 6 件に記入',
       '12 件のうち 5 件に記入',
     ]);
-    expect(lines('more', m)?.[0]).toBe('数量が多すぎた 6 件 · 0%（0 / 6）· 余計に失った分 −2.3R');
+    expect(lines('more', m)?.[0]).toBe('数量が多すぎた 6 件 · 0%（0 / 6）· 規律コスト −2.3R');
     expect(lines('good', m)).toEqual(lines('good'));
   });
 });
@@ -317,12 +317,12 @@ describe('AC-6: 行から期間の取引へ（E7・E8）', () => {
 
   it('E7: 数量が多すぎた = 題・名前つきの要約・行 T6・T5・T4・T3・T2・同じ側のほかの話題の添え', () => {
     const { m, tree } = viewOf(R1, { kind: 'topic', side: 'more', id: 'oversized' });
-    expect(m?.summary).toBe('5 件 · 0%（0 / 5）· 余計に失った分 −1.8R');
+    expect(m?.summary).toBe('5 件 · 0%（0 / 5）· 規律コスト −1.8R');
     expect(text(all(tree, (e) => e.type === 'h1'))).toBe('数量が多すぎた');
     expect(all(tree, hasClass('review__trailpart')).map(text)).toEqual([
       '5 件',
       '計画どおり率 0%（0 / 5）',
-      '余計に失った分 −1.8R',
+      '規律コスト −1.8R',
     ]);
     expect(all(tree, hasClass('traderow')).map((a) => a.props.href)).toEqual([
       '/trades/t6',

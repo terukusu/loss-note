@@ -1,7 +1,7 @@
 // 振り返りのタブの「気づき」の心理ごとの集計の表示の形（#162。設計書 6.1・6.2・9.4・C44・C55）。DOM・通信に触れない。
 // 対象の取引は規律の振り返り（review-view.ts の reviewModel）と同じ: 消した印を外し、範囲の外を落とし、取り込みは切り替えに従う。
 // 数えるのは core/review.ts の reviewByEmotion（タグごとの部分集合に reviewPeriod を当てる）。文は規律の振り返りの規則のまま:
-// 率は formatRate・分数「5 / 5」、規律コストは「余計に失った分 −1.8R」「… なし」「… なし（R なし 1 件）」（#470・C144）、判定の出た取引が 5 件未満なら件数だけ。
+// 率は formatRate・分数「5 / 5」、規律コストは「規律コスト −1.8R」「… なし」「… なし（R なし 1 件）」（#470・C144）、判定の出た取引が 5 件未満なら件数だけ。
 // 成績は R だけ・色は付けない（C34。行に棒も置かない）
 // 連勝の後のカード（#185）も同じ対象・同じ文の規則で、連勝の後の取引の部分集合を数える（core の reviewAfterWinStreak）
 // Good / More のカード（#221）も同じ対象・同じ行の文の規則で、話題ごとの部分集合を数える（core の reviewByReflection）
@@ -47,7 +47,7 @@ import {
 } from './review-units';
 import {
   breachItemOf,
-  COST_SHORT,
+  COST_NAME,
   NO_COST,
   NO_CURVE,
   REVIEW_EMPTY,
@@ -62,7 +62,7 @@ export const FEW = '件数が少ない';
 /** 件数が少ない行のまとまりの見出し（値のある行と分けて 1 回だけ。#162 デザインレビュー 1） */
 export const FEW_HEAD = '件数が少ない（判定の出た取引が 5 件になると表示）';
 /** 列の見出し（#162 デザインレビュー 2） */
-export const COLUMN = { rate: '計画どおり率', cost: COST_SHORT } as const;
+export const COLUMN = { rate: '計画どおり率', cost: COST_NAME } as const;
 /** 平常心の行の印（比べる基準。#162 デザインレビュー 4） */
 export const BASE_MARK = '基準';
 /** 期間の取引にどの心理も付いていない（E5） */
@@ -104,7 +104,7 @@ export interface StreakModel {
   readonly rateText: string | null;
   readonly fractionText: string | null;
   readonly cost: InsightRow['cost'];
-  /** 心理の行と同じ形の要約（「5 件 · 60%（3 / 5）· 余計に失った分 −1.5R」「2 件 · 件数が少ない」）。0 件なら null */
+  /** 心理の行と同じ形の要約（「5 件 · 60%（3 / 5）· 規律コスト −1.5R」「2 件 · 件数が少ない」）。0 件なら null */
   readonly summary: string | null;
   /** 連勝の後が 0 件の文（1 件以上なら null） */
   readonly noneText: string | null;
@@ -170,7 +170,7 @@ export interface InsightRowText {
    * 規律コストが「なし」の行でも、測れていない取引があることをここで言う
    */
   readonly noRText: string | null;
-  /** 行の全文（テスト・例の表の形。「平常心 5 件 · 100%（5 / 5）· 余計に失った分 なし」） */
+  /** 行の全文（テスト・例の表の形。「平常心 5 件 · 100%（5 / 5）· 規律コスト なし」） */
   readonly text: string;
   /** 読み上げの全文（列の名前つき。見た目の部品は読み上げから外す） */
   readonly srText: string;
@@ -333,7 +333,7 @@ export function nextOf(
 }
 
 /**
- * 順位図の行の規律コストの見た目の文（#228・#470）: 「余計に −1.8R」（列の見出しが無いので、成績の R と取り違えない言葉を付ける）。
+ * 順位図の行の規律コストの見た目の文（#228・#470）: 「規律コスト −1.8R」（列の見出しが無いので、成績の R と取り違えない言葉を付ける）。
  * 0 の行は「なし」（R の出ない取引は行の noRText で言う）。R の出る取引が無い行は「R が出る取引がありません」のまま
  */
 export function rankCostOf(
@@ -341,7 +341,7 @@ export function rankCostOf(
 ): { lead: string; value: string } | null {
   if (!r.cost) return null;
   return {
-    lead: r.cost.kind === 'gap' ? COST_LEAD : r.cost.kind === 'measured' ? NO_COST : r.cost.lead,
+    lead: r.cost.kind === 'gap' ? COST_NAME : r.cost.kind === 'measured' ? NO_COST : r.cost.lead,
     value: r.cost.value,
   };
 }
@@ -374,9 +374,6 @@ export function rankRows<R extends InsightRowText>(main: readonly R[]): RankRow<
     }));
 }
 
-/** 順位図の行の数の前の言葉 */
-export const COST_LEAD = '余計に';
-
 /** 規律コストの値（名前なし。review-view.ts の見出しと同じ 3 つの分け方） */
 function costOf(v: PeriodReview): InsightRow['cost'] {
   if (v.curve.length === 0) return { kind: 'noCurve', lead: NO_CURVE, value: '' };
@@ -386,26 +383,26 @@ function costOf(v: PeriodReview): InsightRow['cost'] {
     : { kind: 'none', lead: NO_COST, value: '' };
 }
 
-/** 名前つきの規律コスト（「余計に失った分 −1.8R」「余計に失った分 なし」。R の出る取引が無ければ「R が出る取引がありません」だけ） */
+/** 名前つきの規律コスト（「規律コスト −1.8R」「規律コスト なし」。R の出る取引が無ければ「R が出る取引がありません」だけ） */
 function namedCostOf(v: PeriodReview): string {
   const text = costTextOf(v);
   return v.curve.length === 0 ? text : `${COLUMN.cost} ${text}`;
 }
 
-/** 行の値の要約（名前を除いた行の文。「5 件 · 0%（0 / 5）· 余計に失った分 −1.8R」「1 件 · 件数が少ない」。期間の取引の画面と共有。#185） */
+/** 行の値の要約（名前を除いた行の文。「5 件 · 0%（0 / 5）· 規律コスト −1.8R」「1 件 · 件数が少ない」。期間の取引の画面と共有。#185） */
 export function summaryOf(v: PeriodReview): string {
   const countText = `${v.total} 件`;
   if (v.rate === null) return `${countText} · ${FEW}`;
   return `${countText} · ${formatRate(v.rate)}（${v.planned} / ${v.judged}）· ${namedCostOf(v)}`;
 }
 
-/** 崩れ方の絞り方の要約（#239。崩れ方の行と同じ: 率を出さない。「5 件 · 余計に失った分 −3.8R」「1 件 · 件数が少ない」） */
+/** 崩れ方の絞り方の要約（#239。崩れ方の行と同じ: 率を出さない。「5 件 · 規律コスト −3.8R」「1 件 · 件数が少ない」） */
 export function reasonSummaryOf(v: PeriodReview): string {
   const countText = `${v.total} 件`;
   return v.rate === null ? `${countText} · ${FEW}` : `${countText} · ${namedCostOf(v)}`;
 }
 
-/** 崩れ方の絞り方の名前つきの要約（#239）: ["5 件", "余計に失った分 −3.8R"] / ["1 件", "余計に失った分 あと 4 件で表示"] */
+/** 崩れ方の絞り方の名前つきの要約（#239）: ["5 件", "規律コスト −3.8R"] / ["1 件", "規律コスト あと 4 件で表示"] */
 export function reasonLabeledSummaryOf(v: PeriodReview): string[] {
   const countText = `${v.total} 件`;
   return v.rate === null
@@ -421,7 +418,7 @@ function costTextOf(v: PeriodReview): string {
 
 /**
  * 名前つきの要約の組（期間の取引の画面の見せ方。気づきの表を離れても何の数か分かるように。Issue 185 のデザインレビュー 4）。
- * ["5 件", "計画どおり率 0%（0 / 5）", "余計に失った分 −1.8R"] / ["1 件", "計画どおり率 あと 4 件で表示"]
+ * ["5 件", "計画どおり率 0%（0 / 5）", "規律コスト −1.8R"] / ["1 件", "計画どおり率 あと 4 件で表示"]
  * （判定の出た取引が 5 件未満は、何が出ないかとあと何件で出るかを言う。「件数が少ない」だけでは何に対して少ないか分からない。#194）
  */
 export function labeledSummaryOf(v: PeriodReview): string[] {

@@ -151,13 +151,13 @@ describe('reviewModel: 例の表', () => {
     });
   });
 
-  it('S5: B −0.5R → 0 は文だけ・期間の合計 −0.5R を 1 回だけ', () => {
+  it('S5: B −0.5R → 0 は「なし」・期間の合計 −0.5R を 1 回だけ', () => {
     const m = model([S5]);
     expect(m.costText).toBe('±0.0R');
     expect(m.totals).toEqual(['期間の合計 −0.5R']);
     expect(m.headline).toEqual({
       kind: 'none',
-      phrases: ['LC を守らず', '余計に失った分はありません'],
+      value: 'なし',
     });
   });
 
@@ -223,17 +223,19 @@ describe('reviewModelFor: 読み終えた範囲と今の期間', () => {
 });
 
 describe('差が無い期間', () => {
-  it('差 0 の書き分け: C（曲線の外）があれば「R が出た取引では…」、無ければ「LC を守らず…」（#470・C144）', () => {
+  it('差 0 は「なし」。C（曲線の外）があれば件数の 1 行を添える（#470・#475・C144）', () => {
     // S7: 差は 0 だが LC の無い C（曲線の外）がある → 全部守れたと読める言い方にしない
     const s7 = model(S1, { hidden: new Set(['s1-3']) });
     expect(s7.noGapText).toBeNull();
     expect(s7.headline).toEqual({
-      kind: 'measured',
-      phrases: ['R が出た取引では、', '余計に失った分はありません'],
+      kind: 'none',
+      value: 'なし',
     });
+    expect(s7.noRText).toBe('LC が無い 1 件は R が出ないので入っていません');
     const clean = model(S1, { hidden: new Set(['s1-3', 's1-5']) });
     expect(clean.noGapText).toBe(NO_GAP);
     expect(clean.headline?.kind).toBe('none');
+    expect(clean.noRText).toBeNull();
     expect(model(S1).noGapText).toBeNull();
     expect(model([]).noGapText).toBeNull();
   });

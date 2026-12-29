@@ -479,7 +479,7 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
   review: [
     'この期間の振り返りをしてください',
     'いちばん多い崩れ方と、その取引を教えてください',
-    'LC を守らず余計に失った分とは何ですか',
+    '規律コストとは何ですか',
   ],
   settings: [
     '許容リスクとは何ですか',

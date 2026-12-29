@@ -548,7 +548,7 @@ export async function reviewGroup(vp, unit) {
         for (const want of [
           '57%',
           '4 / 7 件',
-          'LC を守らず余計に失った分',
+          '規律コスト',
           '−0.6R',
           '期間の合計 +0.3R（すべて LC を守っていれば +0.9R）',
         ]) {

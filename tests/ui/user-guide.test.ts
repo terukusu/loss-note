@@ -337,7 +337,7 @@ const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
   'B 悪い損失になるのはどんなときですか': ['rules:3.2'],
   'LC の物差しの見方を教えてください': ['glossary:ruler'],
   振り返りの画面の見方を教えてください: ['guide:8.1'],
-  'LC を守らず余計に失った分とは何ですか': ['rules:7.2', 'glossary:disciplineCost'],
+  規律コストとは何ですか: ['rules:7.2', 'glossary:disciplineCost'],
   計画どおり率とは何ですか: ['rules:7.1', 'glossary:planRate'],
   許容リスクとは何ですか: ['glossary:riskTolerance', 'guide:9.1'],
   // 入る前の計算（#6）

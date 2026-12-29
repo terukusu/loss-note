@@ -155,7 +155,7 @@ describe('AC-1: 気づきの心理の行は押せる行（同じ期間・取り�
     expect(links([rows[4] as El])[0]?.props.class).toBe('insight__fewlink');
     // 読み上げの名前は今までの全文（リンクの中の sr-only）
     expect(text(all([rows[1] as El], hasClass('sr-only')))).toBe(
-      '取り戻したい 5 件、計画どおり率 0%（0 / 5）、余計に失った分 −1.8R',
+      '取り戻したい 5 件、計画どおり率 0%（0 / 5）、規律コスト −1.8R',
     );
     expect(card.props.class).toContain('insight--trail');
   });
@@ -271,7 +271,7 @@ describe('期間の取引の画面（AC-1・AC-3・AC-4・AC-7・AC-8）', () =>
     expect(all(tree, hasClass('review__trailpart')).map(text)).toEqual([
       '5 件',
       '計画どおり率 0%（0 / 5）',
-      '余計に失った分 −1.8R',
+      '規律コスト −1.8R',
     ]);
     // 行の 2 行目に、絞った心理（取り戻したい）を除いた心理
     expect(all(tree, hasClass('traderow__note')).map(text)).toEqual([

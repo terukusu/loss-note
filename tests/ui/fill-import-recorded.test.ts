@@ -4,7 +4,11 @@ import type { InstrumentRecord, PendingTradeRecord, StoredTrade } from '../../co
 import type { FileRead, PickedFile } from '../../ui/src/lib/fill-csv';
 import { buildImport, type ImportModel } from '../../ui/src/lib/fill-import';
 import { createImportController } from '../../ui/src/lib/fill-import-controller';
-import { overlapText } from '../../ui/src/lib/fill-import-view';
+import {
+  overlapText,
+  positionEditText,
+  SAVE_FAILURE_TEXT,
+} from '../../ui/src/lib/fill-import-view';
 import { forAll } from '../core/helpers/prng';
 import { account, defaultAccount } from './helpers/accounts';
 import { createFakeApi, type FakeOptions } from './helpers/fake-api';
@@ -454,6 +458,146 @@ describe('確認の画面の操作と保存', () => {
     expect(
       posts(fake).map((x) => (x.body as PendingTradeRecord).legs?.map((l) => l.strike)),
     ).toEqual([[35000]]);
+  });
+
+  /** 書き方の違う 2 つの名前の足 3 本（225ＯＰ の 1 本と日経225ＯＰ の 2 本。近い時刻） */
+  const op = { underlying: '225ＯＰ' };
+  const nk = { underlying: '日経225ＯＰ' };
+  const legA = leg('buy', 35000, '2026-12-01 10:00', '2026-12-08 10:00', op);
+  const legB1 = leg('buy', 34000, '2026-12-01 10:20', '2026-12-08 10:00', nk);
+  const legB2 = leg('buy', 33000, '2026-12-01 10:30', '2026-12-08 10:00', nk);
+  const byStrikes = (m: ImportModel | null, ...want: number[]) =>
+    m?.positions.find((p) => p.view.legs.map((l) => l.strike).join() === want.join());
+
+  it('乗数を打って件が分かれたら、一部記録済みの印と選択を決め直す（重なる側は外し、重ならない側は選ぶ）', async () => {
+    const wrong = { ...N225, multiplier: 100 };
+    const past = await open(legB1, { instruments: [N225] });
+    await past.c.submit();
+    const { c, fake } = await open([...legA, ...legB1, ...legB2], {
+      instruments: [wrong],
+      trades: [...past.fake.trades],
+    });
+    const all = c.getState().model?.positions ?? [];
+    expect(all.map((p) => [p.view.legs.length, p.overlap])).toEqual([[3, true]]);
+    expect([...c.getState().excluded]).toEqual([all[0]?.id]);
+    const add = c.getState().model?.additions[0]?.id as string;
+    c.setAddition(add, 'multiplier', '77');
+    const s = c.getState();
+    expect(byStrikes(s.model, 34000, 33000)?.overlap).toBe(true);
+    expect([...s.excluded]).toEqual([byStrikes(s.model, 34000, 33000)?.id]);
+    // 打ち直して 1 件に戻れば、また外れる
+    c.setAddition(add, 'multiplier', '');
+    expect([...c.getState().excluded]).toEqual([all[0]?.id]);
+    await c.submit();
+    expect(posts(fake)).toHaveLength(0);
+  });
+
+  it('片方の乗数を変えて、変えていない側だけを選んでも、確かめた足のまま保存する', async () => {
+    const { c, fake } = await open([...legA, ...legB1, ...legB2], { instruments: [] });
+    const add = c.getState().model?.additions[0]?.id as string;
+    c.setAddition(add, 'multiplier', '77');
+    const m = c.getState().model as ImportModel;
+    expect(m.additions).toHaveLength(2);
+    // 乗数 1000 のままの側だけを選ぶ（足した後は、選んでいない側の足も同じ銘柄に当たる）
+    const kept = m.positions.find((p) => p.instrumentId !== add);
+    const want = kept?.view.legs.map((l) => l.strike);
+    for (const p of m.positions) if (p !== kept) c.toggle(p.id);
+    await c.submit();
+    expect(c.getState().saved).toMatchObject({ saved: 1, failed: 0 });
+    expect(
+      posts(fake).map((x) => (x.body as PendingTradeRecord).legs?.map((l) => l.strike)),
+    ).toEqual([want]);
+    const sent = posts(fake).map((x) => (x.body as PendingTradeRecord).instrumentId);
+    expect(sent).toEqual(fake.instruments.map((i) => i.id));
+  });
+
+  it('確かめた足のままの保存が通信で失敗しても ［もう一度］ で保存できる', async () => {
+    const { c, fake } = await open([...legA, ...legB1, ...legB2], {
+      instruments: [],
+      failOnce: { 'POST /api/trades': 503 },
+    });
+    const add = c.getState().model?.additions[0]?.id as string;
+    c.setAddition(add, 'multiplier', '77');
+    const m = c.getState().model as ImportModel;
+    const kept = m.positions.find((p) => p.instrumentId !== add);
+    for (const p of m.positions) if (p !== kept) c.toggle(p.id);
+    await c.submit();
+    expect(c.getState().saved).toMatchObject({ saved: 0, failed: 1 });
+    await c.submit();
+    expect(c.getState().saved).toMatchObject({ saved: 1, failed: 0 });
+    expect(fake.trades).toHaveLength(1);
+  });
+
+  it('確かめた後にほかの画面で足の一部が保存されていたら保存せず、内容が変わったと伝える', async () => {
+    const trades = await savedSell();
+    const { c, fake } = await open([...sell, ...buy], {});
+    const id = c.getState().model?.positions[0]?.id as string;
+    fake.trades.push(...trades);
+    await c.submit();
+    expect(posts(fake)).toHaveLength(0);
+    expect(c.getState().saved).toMatchObject({
+      saved: 0,
+      failed: 1,
+      failedReasons: { [id]: 'changed' },
+    });
+    expect(SAVE_FAILURE_TEXT.changed).toBe(
+      '取り込む内容が変わりました。ファイルをもう一度選んでください',
+    );
+  });
+
+  it('足を分けて残りが記録済みになったら、知らせと ［元に戻す］ は分けた側で出す', async () => {
+    const { c } = await open([...sell, ...buy], { trades: await savedSell() });
+    const p = c.getState().model?.positions[0];
+    const id = p?.id as string;
+    const key = p?.view.legs.find((l) => !l.recorded)?.key as string;
+    c.split(id, key);
+    const last = c.getState().lastEdit;
+    expect(last).toEqual({
+      kind: 'split',
+      position: c.getState().model?.positions[0]?.id,
+      legs: 1,
+      recorded: 'rest',
+      origin: id,
+    });
+    expect(positionEditText(last as NonNullable<typeof last>)).toBe(
+      '足 1 本を分けました。残りの足は記録済みなので取り込みません',
+    );
+    c.undoEdit();
+    expect(c.getState().model?.positions.map((x) => x.id)).toEqual([id]);
+    expect(c.getState().lastEdit).toBeUndefined();
+  });
+
+  it('記録済みの足を分けたら、元のポジションの知らせで記録済みと伝える', async () => {
+    const both = [
+      ...leg('buy', 35000, '2026-12-01 10:00', '2026-12-03 10:00'),
+      ...leg('sell', 36000, '2026-12-01 10:05', '2026-12-03 10:00'),
+    ];
+    const past = await open(both.slice(2), {});
+    await past.c.submit();
+    const { c } = await open(both, { trades: [...past.fake.trades] });
+    const p = c.getState().model?.positions[0];
+    c.split(p?.id as string, p?.view.legs.find((l) => l.recorded)?.key as string);
+    expect(c.getState().lastEdit).toEqual({
+      kind: 'split',
+      position: p?.id,
+      legs: 1,
+      recorded: 'piece',
+    });
+    expect(c.getState().model?.positions).toHaveLength(1);
+    expect(c.getState().excluded.size).toBe(0);
+  });
+
+  it('満期で消えた足の決済値を SQ の値に直した後も記録済み', () => {
+    const open1 = leg('buy', 35000, '2026-12-01 10:00', '2026-12-08 10:00').slice(0, 1);
+    const late = leg('buy', 30000, '2027-01-20 10:00', '2027-01-21 10:00');
+    const m = build([...open1, ...late]);
+    const body = bodies(m).find((b) => b.legs?.[0]?.exit.kind === 'expired') as PendingTradeRecord;
+    const fixed = {
+      ...body,
+      legs: body.legs?.map((l) => ({ ...l, exit: { ...l.exit, price: 120 } })),
+    } as unknown as PendingTradeRecord;
+    const again = build([...open1, ...late], [OPT_XYZ], saved(fixed));
+    expect([strikes(again), recorded(again)]).toEqual([[[30000]], 1]);
   });
 
   it('確認の後にほかの画面で同じポジションが保存されていたら送らない', async () => {

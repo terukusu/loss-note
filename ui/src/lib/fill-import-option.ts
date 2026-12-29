@@ -447,11 +447,18 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
     builtOf.set(w, { legs: w.legs, built });
     return built;
   };
+  /** 本文ごとの importable の答え（台帳を使い始める前にだけ聞くので、足が変わらなければ同じ。#450 のレビュー F7） */
+  const importableOf = new Map<Built, boolean>();
   /** 候補になるか（記録済みでない・取引の欄の誤りが無い）。入れる先の「次のポジション」は候補の中で探す */
   const importable = (w: Work): boolean => {
     const b = build(w);
-    if (b.errors.length > 0) return false;
-    return findRecorded(input.recorded, b.body as KeyRecord, known).state !== 'all';
+    const hit = importableOf.get(b);
+    if (hit !== undefined) return hit;
+    const ok =
+      b.errors.length === 0 &&
+      findRecorded(input.recorded, b.body as KeyRecord, known).state !== 'all';
+    importableOf.set(b, ok);
+    return ok;
   };
   const nextOf = (i: number): number => {
     const w = work[i] as Work;

@@ -141,6 +141,13 @@ export interface LastPositionEdit {
   readonly position: string;
   /** 分けた・入れた足の本数 */
   readonly legs: number;
+  /**
+   * 分けたら記録済みになって一覧から外れた側（C134）。rest = 残りの足（足のシートは分けた側 = position を見せる）・
+   * piece = 分けた足
+   */
+  readonly recorded?: 'rest' | 'piece';
+  /** recorded が rest のとき、分ける前のポジション（［元に戻す］ で戻る先） */
+  readonly origin?: string;
 }
 
 export interface ImportState {
@@ -246,6 +253,19 @@ const EMPTY: ImportState = {
 const factsKey = (c: AnyCandidate): string =>
   JSON.stringify([c.body.entries, c.body.exit, c.body.legs ?? null]);
 
+/** 分けた結果: 記録済みになって一覧から外れた側があれば、残った側を足のシートに見せる（C134） */
+function splitResult(model: ImportModel, position: string, splitId: string): LastPositionEdit {
+  const has = (id: string) => model.positions.some((c) => c.id === id);
+  if (!has(position) && has(splitId))
+    return { kind: 'split', position: splitId, legs: 1, recorded: 'rest', origin: position };
+  return {
+    kind: 'split',
+    position,
+    legs: 1,
+    ...(has(splitId) ? {} : { recorded: 'piece' as const }),
+  };
+}
+
 export function createImportController(deps: {
   readonly api: ApiFn;
   readonly zoneMemory?: ZoneMemory;
@@ -278,6 +298,8 @@ export function createImportController(deps: {
   let lastEditAt = -1;
   /** 最初の ［取り込む］ で送る直前の保存済みの取引（［もう一度］ で届いていた作成を見分ける。多重集合。N1） */
   let baseAtSave: StoredTrade[] = [];
+  /** 足した銘柄（仮の銘柄の ID → 本当の ID）。確かめた画面と同じ形・乗数・価格の通貨で足せたオプションの銘柄だけ（C134） */
+  let addedIds = new Map<string, string>();
   /** 「一部記録済み」で最初から外した候補（重なりが無くなれば選んだ状態に戻す）と、外すかを 1 度決めた候補（C134） */
   let autoOff = new Set<string>();
   let overlapSeen = new Set<string>();
@@ -338,7 +360,7 @@ export function createImportController(deps: {
     for (const id of [...overlapSeen]) {
       if (ids.has(id)) continue;
       overlapSeen.delete(id);
-      autoOff.delete(id);
+      if (autoOff.delete(id)) out.delete(id);
     }
     for (const c of model.positions) {
       if (c.overlap) {
@@ -393,7 +415,7 @@ export function createImportController(deps: {
   /** 組み直して、範囲を覆うまで保存済みを読む */
   const refresh = async (force = false) => {
     let model = rebuild();
-    set({ model });
+    set({ model, excluded: withOverlap(model, state.excluded) });
     const ok = await loadSaved(model, force);
     if (!ok) return false;
     model = rebuild();
@@ -573,6 +595,7 @@ export function createImportController(deps: {
       dropLastEdit();
       dropPasswordKeys();
       baseAtSave = [];
+      addedIds = new Map();
       resetOverlap();
       set({
         phase: 'reading',
@@ -752,7 +775,7 @@ export function createImportController(deps: {
       set({
         model,
         excluded: withOverlap(model, excluded),
-        lastEdit: { kind: 'split', position, legs: 1 },
+        lastEdit: splitResult(model, position, splitId),
       });
     },
 
@@ -794,7 +817,11 @@ export function createImportController(deps: {
       const additionTexts = { ...state.additionTexts, [id]: { ...prev, [field]: text } };
       set({ additionTexts });
       // 値が変わったときだけ組み直す（打った文字が同じ数なら組み直さない）。乗数待ちが入れば候補の数が変わる
-      if (!sameValues(before, additionValuesOf(additionTexts))) set({ model: rebuild() });
+      // （書き方の違う名前が別の銘柄に分かれて、ポジションの中身も変わり得る = 一部記録済みの印も決め直す。C134）
+      if (!sameValues(before, additionValuesOf(additionTexts))) {
+        const model = rebuild();
+        set({ model, excluded: withOverlap(model, state.excluded) });
+      }
     },
 
     async submit() {
@@ -842,6 +869,13 @@ export function createImportController(deps: {
           );
           if (disposed) return;
           if (out.instruments !== state.instruments) set({ instruments: out.instruments });
+          const real = out.instruments.find((i) => i.id === out.id);
+          if (
+            real?.productForm === 'option' &&
+            real.multiplier === reading.multiplier &&
+            real.priceCurrency === reading.priceCurrency
+          )
+            addedIds.set(a.id, real.id);
         } catch (e) {
           if (disposed) return;
           if (kindOf(e) === 'auth') {
@@ -869,6 +903,7 @@ export function createImportController(deps: {
       const plainGone = asked.filter((c) => !isPendingId(c.instrumentId) && !byId.has(c.id)).length;
       let recordable = authStop ? 0 : Math.max(0, recordedOf() - recordedBefore - plainGone);
       let vanished = 0;
+      const ledger = recordedCounts(saved, state.instruments);
       for (const c of asked) {
         if (authStop) {
           failed.push(c);
@@ -881,20 +916,41 @@ export function createImportController(deps: {
         }
         const f = instFail.get(c.instrumentId);
         const now = byId.get(c.id);
-        if (f === undefined && now === undefined && recordable > 0) {
+        if (f !== undefined) {
+          failed.push(c);
+          reasons[c.id] = f;
+          continue;
+        }
+        if (now !== undefined && !isPendingId(now.instrumentId) && factsKey(now) === factsKey(c)) {
+          wanted.push(now);
+          continue;
+        }
+        if (now === undefined && recordable > 0) {
           recordable--;
           vanished++;
-        } else if (
-          f !== undefined ||
-          now === undefined ||
-          isPendingId(now.instrumentId) ||
-          factsKey(now) !== factsKey(c)
-        ) {
-          // 足せなかった・409 の先の銘柄が形の違う銘柄で当たらなかった・組み直しで約定の中身が変わった（確かめた画面と違うものは
-          // 保存しない。C134）
-          failed.push(c);
-          reasons[c.id] = f ?? 'instrument';
-        } else wanted.push(now);
+          continue;
+        }
+        // 足した銘柄に、選んでいない別の書き方の足も当たって組み方が変わった（C134）: 確かめた画面の中身のまま、足した銘柄で送る。
+        // 確かめた後に同じ足が保存されていた・足した銘柄が画面と違うなら保存しない
+        const real = addedIds.get(c.instrumentId);
+        if (real !== undefined && c.body.legs !== undefined) {
+          const confirmed = {
+            ...c,
+            instrumentId: real,
+            body: { ...c.body, instrumentId: real },
+          } as AnyCandidate;
+          const hit = findRecorded(ledger, confirmed.body as KeyRecord, state.instruments);
+          if (hit.state === 'none') {
+            wanted.push(confirmed);
+            continue;
+          }
+        }
+        // 409 の先の銘柄が形の違う銘柄で当たらなかったときは「銘柄を追加できませんでした」、中身が変わったときは「変わった」
+        failed.push(c);
+        reasons[c.id] =
+          real !== undefined || (now !== undefined && !isPendingId(now.instrumentId))
+            ? 'changed'
+            : 'instrument';
       }
       if (!retry) baseAtSave = saved;
       // 台帳の鍵ごとに、あるはずの数（最初 = 組んだときの保存済み、［もう一度］ = 送る直前の保存済み + この取り込みで保存できた分）より
@@ -905,14 +961,20 @@ export function createImportController(deps: {
         ...(retry ? [count(baseAtSave), count(savedHere)] : [count(before)]),
       );
       const targets: AnyCandidate[] = [];
+      let skipped = 0;
       for (const c of wanted) {
         const hit = findRecorded(extra, c.body as KeyRecord, state.instruments);
-        if (hit.state === 'all') takeRecorded(extra, hit);
-        else targets.push(c);
+        if (hit.state === 'all') {
+          takeRecorded(extra, hit);
+          skipped++;
+        } else if (hit.state === 'part') {
+          // 確かめた後に、足の一部だけがほかの画面で保存された（そのまま送ると同じ足が 2 件になる。C134）
+          failed.push(c);
+          reasons[c.id] = 'changed';
+        } else targets.push(c);
       }
       // 送らなかった分: 最初は「記録済み」（ほかの画面で保存された）、［もう一度］ は前の要求が届いていた = 保存できた数。
       // 組み直して消えた候補のうち記録済みの件数が増えた分（409 の先の銘柄に記録済み）はどちらも記録済み
-      const skipped = wanted.length - targets.length;
       const already = retry ? skipped : 0;
       const recordedNow = (prevSaved?.recorded ?? 0) + (retry ? 0 : skipped) + vanished;
       let progress = skipped + vanished + failed.length;

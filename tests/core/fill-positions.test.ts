@@ -542,6 +542,26 @@ describe('まとめ方（#450・C134）', () => {
     expect(sets(grouped([...list].reverse()))).toEqual(sets(want));
   });
 
+  it('E20: 長く持った売りの相手は、足 10 本まで（11 本以上になる件とは 1 件にしない。取り込めない件を作らない）', () => {
+    const buysOf = (n: number): Spec[] =>
+      Array.from({ length: n }, (_, i) => {
+        const b = { leg: 'buy', strike: 35000 - i * 100, qty: 1 } as const;
+        return [
+          { ...b, at: at(2 + i, 10), action: 'open', price: 50 },
+          { ...b, at: at(2 + i, 15), action: 'close', price: 40 },
+        ] satisfies Spec[];
+      }).flat();
+    const s = { leg: 'sell', strike: 36000, qty: 1, month: '2027-01' } as const;
+    const sell: Spec[] = [
+      { ...s, at: at(1, 10), action: 'open', price: 120 },
+      { ...s, at: at(31, 10), action: 'close', price: 50 },
+    ];
+    const sizes = (n: number) => positions([...sell, ...buysOf(n)]).map((p) => p.legs.length);
+    expect(sizes(5)).toEqual([6]);
+    expect(sizes(9)).toEqual([10]);
+    expect(sizes(12)).toEqual([10, 1, 1, 1]);
+  });
+
   it('E9: 別の日に建てた買いがどちらも満期で消滅しても 1 件にしない', () => {
     expect(
       grouped(
@@ -635,7 +655,13 @@ describe('性質（AC-3）', () => {
           b.side === 'buy' && b.optionType === x.optionType && b.contractMonth >= x.contractMonth;
         for (const x of p.legs.filter((l) => l.side === 'sell')) {
           if (p.legs.some((b) => mate(b, x))) continue;
-          for (const q of ps.filter((o) => o !== p && o.group === p.group))
+          for (const q of ps.filter(
+            (o) =>
+              o !== p &&
+              o.group === p.group &&
+              // 合わせて 11 本以上になる件とは 1 件にしない（E20）
+              bundleLegs([...p.legs, ...o.legs]).length <= 10,
+          ))
             for (const b of q.legs.filter((l) => mate(l, x)))
               expect(
                 Math.min(b.until, x.until) - Math.max(b.entry.time, x.entry.time) / MIN,

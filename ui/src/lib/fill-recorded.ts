@@ -75,7 +75,7 @@ function dayKey(r: KeyRecord, part: string): string | null {
   ])}`;
 }
 
-/** 足の鍵。time = null はエントリーの時刻を除く */
+/** 足の鍵。time = null はエントリーの時刻を除く。満期で消えた足の決済値は約定の値でなく、本人が SQ の値に直すので入れない */
 const legKey = (l: Leg, part: string, time: number | null): string =>
   `leg:${JSON.stringify([
     part,
@@ -84,7 +84,7 @@ const legKey = (l: Leg, part: string, time: number | null): string =>
     l.strike,
     l.side,
     l.entry.price,
-    l.exit.price,
+    l.exit.kind === 'expired' ? null : l.exit.price,
     l.exit.kind,
     time === null ? null : minuteOf(time),
     minuteOf(l.exit.time as number),

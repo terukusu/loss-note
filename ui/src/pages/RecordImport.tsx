@@ -155,6 +155,16 @@ function focusLater(id: string) {
   requestAnimationFrame(() => document.getElementById(id)?.focus());
 }
 
+/** 押したボタンが無くなってフォーカスが body に落ちたときだけ移す */
+function focusIfLost(id: string) {
+  requestAnimationFrame(() => {
+    const a = document.activeElement;
+    // 閉じたシートの中の見出しは、ブラウザが次の描画で body に落とすまで activeElement のまま
+    if (a === null || a === document.body || a.closest('dialog:not([open])') !== null)
+      document.getElementById(id)?.focus();
+  });
+}
+
 export function RecordImport() {
   const drafts = useContext(DraftsContext);
   const nav = useContext(NavigatorContext);
@@ -281,6 +291,8 @@ export function RecordImport() {
         // 分けた・入れたの知らせと ［元に戻す］ は開いているシートの間だけ（閉じる・別の行を開いたら忘れる）
         controller.dismissEdit();
         setLegsOf(id);
+        // 分けた・戻したで開いた行が作り直されていると戻る先が無いので、いま見せていたポジションの足のボタンへ
+        if (id === null && legsShown !== null) focusIfLost(legsButtonId(legsShown));
       }}
       additionsOpen={additionsOpen && state.phase === 'confirm'}
       onAdditions={(open, focus) => {
@@ -288,9 +300,18 @@ export function RecordImport() {
         setAdditionsOpen(open);
       }}
       onAddition={(id, field, text) => controller.setAddition(id, field, text)}
-      onSplit={(position, leg) => controller.split(position, leg)}
+      onSplit={(position, leg) => {
+        controller.split(position, leg);
+        // 残りの足が記録済みで一覧から外れたら、分けた側を見せる（知らせと ［元に戻す］ を消さない。C134）
+        const last = controller.getState().lastEdit;
+        if (last?.origin === position) setLegsOf(last.position);
+      }}
       onMerge={(position) => controller.merge(position)}
-      onUndoEdit={() => controller.undoEdit()}
+      onUndoEdit={() => {
+        const origin = controller.getState().lastEdit?.origin;
+        controller.undoEdit();
+        if (origin !== undefined) setLegsOf(origin);
+      }}
       onSubmit={() => {
         void controller.submit().then(() => focusLater(IMPORT_SAVED_ID));
       }}
@@ -1078,7 +1099,9 @@ function PositionRow(
     </button>
   );
   return (
-    <li class={`fimport__item fimport__pos${on ? '' : ' fimport__pos--off'}`}>
+    <li
+      class={`fimport__item fimport__pos${on ? '' : ' fimport__pos--off'}${c.overlap ? ' fimport__pos--overlap' : ''}`}
+    >
       <label class={`fimport__row fimport__row--pos${on ? '' : ' fimport__row--off'}`}>
         <input
           type="checkbox"
@@ -1132,7 +1155,7 @@ function PositionRow(
 }
 
 /**
- * 足のシートの中身（どのポジションかの 1 行・足ごとの 2 行と 2 本目からの ［分ける］・分けた / 入れた後の知らせと ［元に戻す］・
+ * 足のシートの中身（どのポジションかの 1 行・分けた / 入れた後の知らせと ［元に戻す］・足ごとの 2 行と 2 本目からの ［分ける］・
  * 下の帯の次のポジションの 1 行と ［次のポジションをここに入れる］）
  */
 function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCandidate }) {
@@ -1147,14 +1170,24 @@ function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCa
         <span class="fimport__legposname">{view.name}</span>
         <span class="fimport__legposspan num">{positionLines(view).sub}</span>
       </p>
+      {/* 知らせの領域は空でも置いておく（中身が替わったときに読み上げる）。一覧の上 = 足が多くても・横の形でも、
+          見出しへ戻ったときに ［元に戻す］ まで見える（下だと貼り付きの帯に隠れる。#450） */}
+      <div class="fimport__legnote">
+        <span role="status">{last ? positionEditText(last) : ''}</span>
+        {last ? (
+          <Button variant="tonal" size="sm" onClick={p.onUndoEdit}>
+            {POSITION_ACTIONS.undo}
+          </Button>
+        ) : null}
+      </div>
       <ol class="fimport__leglist">
         {view.legs.map((l, n) => {
           const v = positionLegLine(l);
           return (
             <li key={l.key} class="fimport__leg">
               <span class="fimport__legtext">
-                <span class="fimport__leghead num">
-                  {v.head}
+                <span class="fimport__leghead">
+                  <span class="num">{v.head}</span>
                   {l.recorded ? (
                     <>
                       {' '}
@@ -1182,15 +1215,6 @@ function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCa
           );
         })}
       </ol>
-      {/* 知らせの領域は空でも置いておく（中身が替わったときに読み上げる） */}
-      <div class="fimport__legnote">
-        <span role="status">{last ? positionEditText(last) : ''}</span>
-        {last ? (
-          <Button variant="tonal" size="sm" onClick={p.onUndoEdit}>
-            {POSITION_ACTIONS.undo}
-          </Button>
-        ) : null}
-      </div>
       {next ? (
         <div class="fimport__legactions">
           <p class="fimport__legnext num">{nextPositionLine(next)}</p>

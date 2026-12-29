@@ -916,7 +916,6 @@
 /* 全画面（#447・設計書 C135。層は viewer.css の .sheet--chart）: 図が窓の高さを使い切り、操作は端の細い行だけ。縦の形 = 上に題の行・
    下に時間足の行（親指の届く所）と押した後の行、横・広い形 = 時間足の行を題の行の右に並べる */
 .bars--full {
-  --bars-tools-w: 340px;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;

@@ -241,6 +241,33 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         await look('開いた');
         await shot('open');
 
+        // 横の形のいちばん狭い幅（600px）: 出どころ・時間足の行・時間の範囲の操作が重ならない・はみ出さない・当たり 44px
+        if (w === 667) {
+          await p.setViewportSize({ width: 600, height: 375 });
+          for (const pad of [false, true]) {
+            if (pad) await p.locator(`${SEC}-zoom`).click();
+            await look(pad ? '600px の時間の範囲' : '600px');
+            await shot(pad ? 'narrow-zoom' : 'narrow');
+            const bad = await p.evaluate((q) => {
+              const tools = document.querySelector(`${q} .bars__tools`).getBoundingClientRect();
+              return [...document.querySelectorAll(`${q} .bars__tools button`)]
+                .map((e) => [
+                  e.getAttribute('aria-label') ?? e.textContent,
+                  e.getBoundingClientRect(),
+                ])
+                .filter(
+                  ([, r]) => r.width < 43.5 || r.left < tools.left - 1 || r.right > tools.right + 1,
+                )
+                .map(([n, r]) => `${n} ${Math.round(r.width)}`)
+                .join();
+            }, FULL);
+            expectEq(bad, '', `${tag} 600px の時間足の行`);
+          }
+          await p.locator(`${SEC}-zoom`).click();
+          await p.setViewportSize({ width: w, height: h });
+          await settle(p);
+        }
+
         // 何も動かさずに Esc で閉じる = まったく同じ
         await p.keyboard.press('Escape');
         await closed('Esc');

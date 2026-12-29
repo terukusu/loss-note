@@ -67,7 +67,7 @@ export type HoldEvent =
   /** 全画面を開いた（form = 端末の今の形） */
   | { readonly type: 'open'; readonly form: FormFactor | null; readonly href: string }
   /** 全画面を閉じた（画面が外れたときも） */
-  | { readonly type: 'close' }
+  | { readonly type: 'close'; readonly form: FormFactor | null }
   /** 端末の形か画面が替わった */
   | { readonly type: 'screen'; readonly form: FormFactor | null; readonly href: string };
 
@@ -79,8 +79,9 @@ export function nextHold(hold: SplitHold | null, e: HoldEvent): SplitHold | null
   if (e.type === 'open')
     return { form: splitFormOf(e.form, hold, e.href), href: e.href, open: true };
   if (hold === null) return null;
-  // 分割で開いたなら、閉じた後は今の形（覚えておくものが無い）
-  if (e.type === 'close') return isSplitForm(hold.form) ? null : { ...hold, open: false };
+  // 分割で開いた・回さずに閉じた（開いたときの形に戻した）なら、閉じた後は今の形（覚えておくものが無い）
+  if (e.type === 'close')
+    return isSplitForm(hold.form) || hold.form === e.form ? null : { ...hold, open: false };
   if (hold.href !== e.href) return null;
   return !hold.open && hold.form === e.form ? null : hold;
 }

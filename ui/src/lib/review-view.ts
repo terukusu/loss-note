@@ -159,7 +159,7 @@ export interface ReviewModel {
   /** 「危ない勝ち 1 件 +0.5R は運です」 */
   readonly luckText: string | null;
   /**
-   * 「LC が無い 1 件は R が出ないので、ここに入っていません」（計算できない取引は「計算できない n 件」）。1 枚目のカードに出す
+   * 「LC が無い 1 件は R が出ないので入っていません」（計算できない取引は「計算できない n 件」）。1 枚目のカードに出す
    */
   readonly noRText: string | null;
   /**
@@ -215,7 +215,7 @@ function outsideText(noLc: number, invalid: number): string | null {
     ...(noLc > 0 ? [`LC が無い ${noLc} 件`] : []),
     ...(invalid > 0 ? [`計算できない ${invalid} 件`] : []),
   ];
-  return `${parts.join('・')}は R が出ないので、ここに入っていません`;
+  return `${parts.join('・')}は R が出ないので入っていません`;
 }
 
 function legendOf(v: PeriodReview): LegendItem[] {

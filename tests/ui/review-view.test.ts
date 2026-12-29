@@ -74,7 +74,7 @@ describe('reviewModel: 例の表', () => {
       ['C 極悪な損失', 1, 'worst'],
     ]);
     expect(m.luckText).toBe('危ない勝ち 1 件 +0.5R は運です');
-    expect(m.noRText).toBe('LC が無い 1 件は R が出ないので、ここに入っていません');
+    expect(m.noRText).toBe('LC が無い 1 件は R が出ないので入っていません');
     expect(m.imports).toBeNull();
     expect(m.importsNote).toBeNull();
     // 内訳の帯: 判定の順に並び、幅の和は 1
@@ -189,7 +189,7 @@ describe('reviewModel: 例の表', () => {
     const noR = model([S1[4] as (typeof S1)[number]]);
     expect(noR.curve).toEqual([]);
     expect(noR.rows).toEqual([]);
-    expect(noR.noRText).toBe('LC が無い 1 件は R が出ないので、ここに入っていません');
+    expect(noR.noRText).toBe('LC が無い 1 件は R が出ないので入っていません');
     expect(noR.headline).toBeNull();
     expect(noR.totals).toEqual([]);
     expect(NO_CURVE).toBe('R が出る取引がありません');

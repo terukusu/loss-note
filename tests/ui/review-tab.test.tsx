@@ -207,7 +207,7 @@ describe('振り返りの段の並びと中身（S1）', () => {
     ]);
     const s = text(r);
     expect(s).toContain('危ない勝ち 1 件 +0.5R は運です');
-    expect(s).toContain('LC が無い 1 件は R が出ないので、ここに入っていません');
+    expect(s).toContain('LC が無い 1 件は R が出ないので入っていません');
   });
 
   it('AC-10: 「数で見る」の画面の表は R の出た 6 行（日付・銘柄・判定・R・2 つの累積 + 差）。上の帯は「‹ 振り返り」', () => {
@@ -595,7 +595,7 @@ describe('レビュー後の修正（#88 Phase 4・4b）', () => {
     expect(all([r], hasClass('num--display'))).toEqual([]);
     expect(all([r], hasClass('review__headmark'))).toEqual([]);
     const card = text(all([r], hasClass('review__costcard')));
-    const noR = 'LC が無い 1 件は R が出ないので、ここに入っていません';
+    const noR = 'LC が無い 1 件は R が出ないので入っていません';
     expect(card).toContain('R が出た取引では、余計に失った分はありません');
     expect(card).toContain(noR);
     expect(text(r).split(noR)).toHaveLength(2);

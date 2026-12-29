@@ -38,7 +38,7 @@ export async function flows(kit) {
         over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       }));
       if (!r.text.includes('8 件')) throw new Error('件数が 8 件でない');
-      if (!r.text.includes('LC が無い 1 件は曲線に入れていません')) {
+      if (!r.text.includes('LC が無い 1 件は R が出ないので入っていません')) {
         throw new Error('曲線の外の件数が 1 件でない');
       }
       expectEq(r.over, 0, '横スクロール');

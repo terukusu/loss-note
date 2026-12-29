@@ -362,11 +362,23 @@ describe('#415 帯の形（bandGeometry）', () => {
   it('帯が低くて札が入らなければ外へ（計画はインの辺の外・越えた帯は決済の辺の外）・面は最低 1px', () => {
     const p = bandGeometry(band('plan', 99.9, 100), model, bars, y, 8, 172);
     expect(p?.height).toBeCloseTo(5);
-    expect(p?.label.y).toBeCloseTo(43); // イン 100 = 50px の上 7px
+    expect(p?.label?.y).toBeCloseTo(43); // イン 100 = 50px の上 7px
     const thin = bandGeometry(band('plan', 99.999, 100), model, bars, y, 8, 172);
     expect(thin?.height).toBe(1);
     const o = bandGeometry(band('over', 99, 98.9), model, bars, y, 8, 172);
-    expect(o?.label.y).toBeCloseTo(112); // 決済 98.9 = 105px の下 7px
+    expect(o?.label?.y).toBeCloseTo(112); // 決済 98.9 = 105px の下 7px
+  });
+  it('保有が足 2 本までか 40px より狭ければ札なし（イン・決済の足に重なる。#441 のデザインレビュー 3）', () => {
+    const label = (index: number, pitch: number) =>
+      (['plan', 'over'] as const).map(
+        (k) =>
+          bandGeometry(band(k, 99, 98.6), { ...model, exit: { index } }, bars, y, 8, 172, pitch)
+            ?.label?.text,
+      );
+    expect(label(10, 8)).toEqual([undefined, undefined]);
+    expect(label(11, 32)).toEqual([undefined, undefined]);
+    expect(label(14, 4)).toEqual([undefined, undefined]);
+    expect(label(14, 8)).toEqual(['x', 'x']);
   });
   it('決済の印が無ければ最後の足まで・決済 ＜ エントリー・エントリーの足なしは描かない', () => {
     const b = band('plan', 99, 100);

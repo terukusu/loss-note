@@ -173,9 +173,12 @@ def test_timeframe_steps_up_on_short_history():
 def test_slice_e1():
     rows = e1_rows()
     got = slicing.slice_for(rows, E1_ENTRY, E1_EXIT, "5m")
-    # 前 200 本 + 保有の足（10:05〜11:20 の 16 本）+ 決済の足の後 50 本 = 266 本
-    assert len(got) == 266
-    assert got[0]["time"] == E1_ENTRY - 200 * M5
+    # 前に取れていた 300 本 + 保有の足（10:05〜11:20 の 16 本）+ 決済の足の後 50 本 = 366 本
+    assert len(got) == 366
+    assert got[0]["time"] == E1_ENTRY - 300 * M5
+    # 残すのは前 450 本まで
+    many = continuous(E1_ENTRY - 600 * M5, "5m", 700, seed=3)
+    assert slicing.slice_for(many, E1_ENTRY, E1_EXIT, "5m")[0]["time"] == E1_ENTRY - 450 * M5
     assert got[-1]["time"] == E1_EXIT + 50 * M5
     body = {"timeframe": "5m", "symbol": "OSE:NK225MH2027", "source": "TradingView", "bars": got}
     value, issues = schema.validate_bars(body)
@@ -317,7 +320,7 @@ def test_decide_e1_attaches_with_response_symbol():
     got = decide(e1(), NIKKEI_FUTURE, g, {})
     assert isinstance(got, Attach)
     assert got.body["symbol"] == "OSE:NK225MH2027" and got.body["source"] == "TradingView"
-    assert got.body["timeframe"] == "5m" and len(got.body["bars"]) == 266
+    assert got.body["timeframe"] == "5m" and len(got.body["bars"]) == 366
     # まだ取っていなければ noBars・記号が決まらなければ noSymbol
     assert decide(e1(), NIKKEI_FUTURE, {}, {}) == Skip("noBars")
     cfd = pending_doc(CFD_USD, [{"price": 1, "quantity": 1, "time": E1_ENTRY}], {"time": E1_EXIT, "price": 1})

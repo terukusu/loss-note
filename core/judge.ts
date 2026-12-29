@@ -3,7 +3,7 @@
 
 import { signOf, TOL } from './numeric';
 import { isMaxLossPlan, positionNetYen, positionPnlPriceCurrency } from './option';
-import { allLcs, priceMove } from './pnl';
+import { allLcs, isOverRisk, priceMove } from './pnl';
 import { isLongerTimeframe, type Timeframe, type TradeInput } from './trade';
 
 export type Reason =
@@ -76,6 +76,8 @@ export interface JudgeNumbers {
   readonly oneRYen?: number;
   readonly riskPct?: number;
   readonly overRisk?: boolean;
+  /** 決済の損失（資金の %。pnl.ts の lossPctFrom）。許す滑り（C132）だけが使う */
+  readonly lossPct?: number;
 }
 
 export interface Judgment {
@@ -119,16 +121,24 @@ function heldReference(t: TradeInput): number | undefined {
 /** 滑りとして許す割合（C71）: 比較先を越えた幅が、イン〜入る前の LC の幅のこの割合まで */
 export const SLIP_ALLOWANCE_RATIO = 0.1;
 
+/** 滑りとして許す割合（C132）: 比較先を越えた幅が、入る前の LC の価格のこの割合まで（滑りとスプレッドは価格に付く） */
+export const SLIP_PRICE_RATIO = 0.001;
+
 /**
- * 滑りとして許す幅（価格。C71）: 最後のエントリーのイン〜そのエントリーの入る前の LC（無ければ取引の LC）の幅の 10%。
- * 広げた・取り消したでも入る前の LC で測る（R の分母と同じ幅 = 0.1R）。足を持つ取引は原資産の価格（イン = 建てたときの原資産）。
- * 幅が出なければ 0（許さない）
+ * 滑りとして許す幅（価格。C71・C132）: 次の 2 つの大きいほう。
+ * - 最後のエントリーのイン〜そのエントリーの入る前の LC（無ければ取引の LC）の幅の 10%（= 0.1R）
+ * - その LC の価格の 0.1%。決済の損失が資金の 2%（過剰リスクの境）を超えた取引には使わない（狭い LC を
+ *   大きな数量で持った大きな損失を黙って許さない）。損失（%）が出ない取引には使う（確かめられないことを崩れにしない。C33 と同じ）
+ *
+ * 広げた・取り消したでも入る前の LC で測る。足を持つ取引は原資産の価格（イン = 建てたときの原資産）。LC が無ければ 0（許さない）
  */
-export function slipAllowance(t: TradeInput): number {
+export function slipAllowance(t: TradeInput, nums: Pick<JudgeNumbers, 'lossPct'>): number {
   const last = t.entries[t.entries.length - 1];
   const lc = last?.lc ?? t.lc;
   if (last === undefined || lc === undefined) return 0;
-  return SLIP_ALLOWANCE_RATIO * Math.abs(last.price - lc);
+  const byWidth = SLIP_ALLOWANCE_RATIO * Math.abs(last.price - lc);
+  if (nums.lossPct !== undefined && isOverRisk(nums.lossPct)) return byWidth;
+  return Math.max(byWidth, SLIP_PRICE_RATIO * Math.abs(lc));
 }
 
 /** 決済が比較先（C30）を不利な側に越えた幅（価格。越えていなければ 0 以下） */
@@ -142,41 +152,41 @@ function beyondReference(t: TradeInput): number | undefined {
 interface HeldOptions {
   /** 決済の理由・答えの「窓・滑り」を見ない */
   readonly ignoreGap: boolean;
-  /** 0.1R までの滑り（C71）を許さない */
+  /** 許す幅までの滑り（C71・C132）を許さない */
   readonly ignoreSlip: boolean;
 }
 
 const JUDGE: HeldOptions = { ignoreGap: false, ignoreSlip: false };
 const RAW: HeldOptions = { ignoreGap: true, ignoreSlip: true };
 
-/** 比較先を越えた幅が、許す滑りの外か（境目のちょうど 10% は許す側。誤差 1e-9） */
-function pastSlip(t: TradeInput, beyond: number, o: HeldOptions): boolean {
-  return o.ignoreSlip || beyond > slipAllowance(t) + TOL;
+/** 比較先を越えた幅が、許す滑りの外か（境目のちょうどは許す側。誤差 1e-9） */
+function pastSlip(t: TradeInput, nums: JudgeNumbers, beyond: number, o: HeldOptions): boolean {
+  return o.ignoreSlip || beyond > slipAllowance(t, nums) + TOL;
 }
 
 function gapRescued(t: TradeInput, o: HeldOptions): boolean {
   return !o.ignoreGap && (t.exit?.reason === 'gapSlip' || t.gapSlipAnswer === true);
 }
 
-/** 決済が比較先より不利で、0.1R までの滑りを越え、逆指値の約定でなく、窓・滑りでもなく、損失が 1R を超えたか */
-function heldPast(t: TradeInput, r: number | undefined, o: HeldOptions): boolean {
+/** 決済が比較先より不利で、許す滑りを越え、逆指値の約定でなく、窓・滑りでもなく、損失が 1R を超えたか */
+function heldPast(t: TradeInput, nums: JudgeNumbers, o: HeldOptions): boolean {
   const beyond = beyondReference(t);
-  if (t.exit === undefined || beyond === undefined || r === undefined) return false;
-  if (!(beyond > 0) || !pastSlip(t, beyond, o) || t.exit.orderType === 'stop') return false;
+  if (t.exit === undefined || beyond === undefined || nums.r === undefined) return false;
+  if (!(beyond > 0) || !pastSlip(t, nums, beyond, o) || t.exit.orderType === 'stop') return false;
   if (gapRescued(t, o)) return false;
-  return r < -1 - TOL;
+  return nums.r < -1 - TOL;
 }
 
 /**
  * 足を持つ取引の「持ち続けた」（C48）: 決済したときの原資産が比較先（C30）を不利な側に越えた（誤差 1e-9）幅が
- * 0.1R までの滑り（C71。原資産の価格で同じ割合）を越え、かつ逆指値でない（満期（SQ）は逆指値とみなさない。C54）・
+ * 許す滑り（C71・C132。原資産の価格で同じ規則）を越え、かつ逆指値でない（満期（SQ）は逆指値とみなさない。C54）・
  * 窓・滑りでもない。1R・損益の符号は見ない。「最大損失まで」は見ない（C50）
  */
-function heldPastOption(t: TradeInput, o: HeldOptions): boolean {
+function heldPastOption(t: TradeInput, nums: JudgeNumbers, o: HeldOptions): boolean {
   if (isMaxLossPlan(t)) return false; // 「最大損失まで」は持ち続けたを見ない（C50）
   const beyond = beyondReference(t);
   if (t.exit === undefined || beyond === undefined) return false;
-  if (!(beyond > TOL) || !pastSlip(t, beyond, o) || t.exit.orderType === 'stop') return false;
+  if (!(beyond > TOL) || !pastSlip(t, nums, beyond, o) || t.exit.orderType === 'stop') return false;
   return !gapRescued(t, o);
 }
 
@@ -244,14 +254,14 @@ function weightedReasons(t: TradeInput, nums: JudgeNumbers, outcome: Outcome): R
   if (tf) reasons.push(tf);
   if (t.option !== undefined) {
     // 勝ちでも理由に入る（勝ちなら危ない勝ち「持ち続けた」。C48）
-    if (t.exit !== undefined && heldPastOption(t, JUDGE)) {
+    if (t.exit !== undefined && heldPastOption(t, nums, JUDGE)) {
       reasons.push({
         kind: 'heldPastLc',
         underlying: t.exit.price,
         ...(nums.r === undefined ? {} : { r: nums.r }),
       });
     }
-  } else if (outcome === 'loss' && nums.r !== undefined && heldPast(t, nums.r, JUDGE)) {
+  } else if (outcome === 'loss' && nums.r !== undefined && heldPast(t, nums, JUDGE)) {
     reasons.push({ kind: 'heldPastLc', r: nums.r });
   }
   if (nums.riskPct !== undefined && nums.overRisk === true) {
@@ -281,11 +291,11 @@ export function collectReasons(t: TradeInput, nums: JudgeNumbers): Reason[] {
 
   if (grade === 'A') {
     reasons.push(t.exit.orderType === 'stop' ? { kind: 'stopFilled' } : { kind: 'asPlannedLc' });
-    // 決済が比較先より不利で、窓・滑り（理由または答え）か 0.1R までの滑り（C71）で救った
+    // 決済が比較先より不利で、窓・滑り（理由または答え）か許す滑り（C71・C132）で救った
     const rescued =
       t.option !== undefined
-        ? heldPastOption(t, RAW) && !heldPastOption(t, JUDGE)
-        : heldPast(t, nums.r, RAW) && !heldPast(t, nums.r, JUDGE);
+        ? heldPastOption(t, nums, RAW) && !heldPastOption(t, nums, JUDGE)
+        : heldPast(t, nums, RAW) && !heldPast(t, nums, JUDGE);
     if (rescued) reasons.push({ kind: 'gapSlip' });
   }
   if (t.exit.reason === 'fearEarly') reasons.push({ kind: 'earlyExit' });

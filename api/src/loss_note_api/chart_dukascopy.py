@@ -7,6 +7,11 @@
   表に無い物には要求を送らない
 - 費用は使う人の AWS アカウントに付く。送る前に ``plan_files`` が 1 回の上限を、``reserve`` が 1 日の上限を見る。
   予約はファイルの種類ごとの大きさの上界で数え、実際の大きさに直さない（多めに数える側）
+- 一度取ったファイルは ``FileCache``（プロセスの記憶の中・大きさの上限つき）に置き、続けて作る同じ物・近い日の取引で
+  使い回す。上限に数えるのは実際に取った分だけ。置くのは配り終わった日・月の、形を確かめたファイルだけ（#441）
+- 平日のファイルが欠けていたら、取引のある日（イン 〜 決済）なら ``missing``、ほかの日は穴のまま作る。
+  ただし足の無い平日が ``MAX_HOLE_DAYS`` 日を超えて続けば ``missing``
+  （一時の理由。保存した足は作り直さないので、大きな穴を残さない。#441）
 - 外へ出すのは記号と日付だけ。接続先は固定の 1 ホスト・転送を追わない・環境のプロキシを使わない・再試行しない
 - 配られたデータは再配布しない（本人の取引の足として保存するだけ）
 """
@@ -19,6 +24,7 @@ import queue
 import struct
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -54,8 +60,13 @@ DAY_READY_MS = 60 * MINUTE_MS
 MONTH_READY_DAYS = 3
 # 月の中で必要な日がこれより多ければ月のファイル（大きさはほぼ同じで、要求の数が減る）
 MONTH_FROM_DAYS = 10
+# 取引の無い所で、足の無い平日が続いてよい日数。祝日で続けて休むのは長くて 3 日（欧州の指数の 12/24〜26 が水〜金の
+# 年。復活祭は金・月の 2 日）。月のファイルの欠け（平日 20 日以上）と、日のファイルのまとまった欠けは必ず超える
+MAX_HOLE_DAYS = 3
 # 解凍の記憶の上限（辞書の大きさを書いたヘッダを信じない）
 LZMA_MEMORY = 64 * 1024 * 1024
+# 取ったファイル（圧縮のまま）を置く記憶の上限。実物の日のファイル 18 KB で約 900 日分・Cloud Run の 1 GiB の 1.6%
+CACHE_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -108,6 +119,35 @@ class File:
         return MONTH_BYTES if self.monthly else DAY_BYTES
 
 
+class FileCache:
+    """取ったファイルの本文の、プロセスの中の入れ物。鍵はパス（記号と日・月）。上限を超えたら使われていない順に捨てる"""
+
+    def __init__(self, max_bytes: int = CACHE_BYTES):
+        self._max = max_bytes
+        self._lock = threading.Lock()
+        self._files: OrderedDict[str, bytes] = OrderedDict()
+        self.size = 0
+
+    def get(self, path: str) -> bytes | None:
+        with self._lock:
+            raw = self._files.get(path)
+            if raw is not None:
+                self._files.move_to_end(path)
+            return raw
+
+    def put(self, path: str, raw: bytes) -> None:
+        with self._lock:
+            self.size -= len(self._files.pop(path, b""))
+            self._files[path] = raw
+            self.size += len(raw)
+            while self.size > self._max:
+                self.size -= len(self._files.popitem(last=False)[1])
+
+
+def _start_of(d: date) -> int:
+    return int(datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp()) * 1000
+
+
 def _day_of(ms: int) -> date:
     return datetime.fromtimestamp(ms // 1000, UTC).date()
 
@@ -116,28 +156,58 @@ def _next_month(d: date) -> date:
     return date(d.year + d.month // 12, d.month % 12 + 1, 1)
 
 
+def _weekdays(first: int, last: int) -> int:
+    """first〜last（epoch からの日数・両端を含む）の平日の数（1970-01-01 は木曜）"""
+    return sum((x + 3) % 7 < 5 for x in range(first, last + 1))
+
+
+def has_hole(times: list[int], files: list[File], last: int) -> bool:
+    """足の無い平日が MAX_HOLE_DAYS 日を超えて続く所があるか。times = 足の始まり（時刻の順）、last = 頼んだ終わり。
+    初めの足より前は、記号の始まりより前なら正しい空きなので穴に数えない。ただし、始まりのファイルが欠けていて、足が次の月の
+    初めからちょうど始まるのは、記号の始まりではなく欠けとみなす"""
+    if not times:
+        return False
+    days = sorted({t // DAY_MS for t in times})
+    begin = _day_of(times[0]).replace(day=1)
+    lead = _start_of(begin) // DAY_MS
+    if files[0].first < begin and _weekdays(lead, days[0] - 1) <= MAX_HOLE_DAYS:
+        start = _start_of(files[0].first) // DAY_MS
+        if _weekdays(start, days[0] - 1) > MAX_HOLE_DAYS:
+            return True
+    days.append(last // DAY_MS + 1)
+    return any(_weekdays(a + 1, b - 1) > MAX_HOLE_DAYS for a, b in zip(days, days[1:], strict=False))
+
+
 def plan_files(coin: str, start: int, last: int, now: int) -> list[File]:
-    """start〜last（epoch ミリ秒・両端を含む）を覆うファイル（古い順）。1 回の上限を超えれば SourceTooWide。
+    """start〜last（epoch ミリ秒・両端を含む）を覆うファイル（古い順）。日のファイルを混ぜて 1 回の上限を超えるときは、
+    端の月も月のファイルで取る（保有 200〜300 日で 48 を少し超えることがある）。それでも超えれば SourceTooWide。
     始まりが土・日・月曜なら前の金曜まで広げる（週末をはさむとエントリーの前の足が足りなくなる）"""
     first, end, today = _day_of(start), _day_of(last), _day_of(now)
     first -= timedelta(days={5: 1, 6: 2, 0: 3}.get(first.weekday(), 0))
     # 月ごとに少なくとも 1 ファイル。広すぎる期間を 1 日ずつ数えない
     if (end - first).days > 31 * MAX_FILES:
         raise SourceTooWide("tooWide")
+    for from_days in (MONTH_FROM_DAYS, 0):
+        out = _files_of(coin, first, end, today, from_days)
+        if len(out) <= MAX_FILES and sum(f.max_bytes for f in out) <= MAX_BYTES:
+            return out
+    raise SourceTooWide("tooWide")
+
+
+def _files_of(coin: str, first: date, end: date, today: date, from_days: int) -> list[File]:
+    """月の中で必要な日が from_days より多い、配り終わった月は月のファイル"""
     out: list[File] = []
     d = first
     while d <= end:
         month, following = d.replace(day=1), _next_month(d)
         stop = min(end + timedelta(days=1), following)
         prefix = f"/{coin}/{d.year:04d}/{d.month - 1:02d}"
-        if (stop - d).days > MONTH_FROM_DAYS and following + timedelta(days=MONTH_READY_DAYS) <= today:
+        if (stop - d).days > from_days and following + timedelta(days=MONTH_READY_DAYS) <= today:
             out.append(File(f"{prefix}_candles_min_1.bi5", month, (following - month).days, True))
         else:
             out += [File(f"{prefix}/{x.day:02d}/BID_candles_min_1.bi5", x, 1, False)
                     for x in (d + timedelta(days=i) for i in range((stop - d).days))]  # fmt: skip
         d = stop
-    if len(out) > MAX_FILES or sum(f.max_bytes for f in out) > MAX_BYTES:
-        raise SourceTooWide("tooWide")
     return out
 
 
@@ -157,7 +227,7 @@ def minutes_of(file: File, raw: bytes) -> Iterator[tuple[int, int, int, int, int
 
     日は 24 バイト × 1440 行（秒・始・終・安・高・出来高）、月は 40 バイト × 月の全分（時刻なし。Ask の 5 つ・Bid の
     5 つ）。値動きの無い分は出来高 0 の行で埋まっている"""
-    t = int(datetime(file.first.year, file.first.month, file.first.day, tzinfo=UTC).timestamp()) * 1000
+    t = _start_of(file.first)
     count = file.days * DAY_MINUTES
     if file.monthly:
         rows = struct.iter_unpack(">20x4If", _unpack(raw, count * 40))
@@ -215,6 +285,7 @@ class DukascopySource:
     name = "Dukascopy"
     # さかのぼれる本数で止めない（記号ごとの始まりより前は、ファイルが無い = 足なし）
     available_bars = 10_000_000
+    bundles = True
 
     def __init__(self, credentials, reserve: Callable[[int, int], bool], *, connect: Callable = _connect,
                  clock: Callable[[], float] = time.time, monotonic: Callable[[], float] = time.monotonic):  # fmt: skip
@@ -225,6 +296,7 @@ class DukascopySource:
         self._connect = connect
         self._clock = clock
         self._now = monotonic
+        self._cache = FileCache()  # session の写しも同じ入れ物を使う
         self._sent: list[int] | None = None  # この 1 回で送ったファイル数・バイト数（session だけが持つ）
 
     def session(self) -> "DukascopySource":
@@ -241,36 +313,51 @@ class DukascopySource:
         ready = now - DAY_READY_MS
         return ready - ready % DAY_MS
 
-    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float) -> list[dict]:
+    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float,
+              need: tuple[int, int] | None = None) -> list[dict]:  # fmt: skip
         step = TIMEFRAME_MS[timeframe]
         if step > DAY_MS:
             raise SourceTooWide("timeframe")
         now = int(self._clock() * 1000)
-        last = min(end + step, self.available_until(now)) - 1
+        until = self.available_until(now)
+        last = min(end + step, until) - 1
         if last < start:
             return []
         files = plan_files(coin, start, last, now)
-        size = sum(f.max_bytes for f in files)
+        have = {f.path: raw for f in files if (raw := self._cache.get(f.path)) is not None}
+        lack = [f for f in files if f.path not in have]
+        size = sum(f.max_bytes for f in lack)
         if self._sent is not None:
-            if self._sent[0] + len(files) > MAX_FILES or self._sent[1] + size > MAX_BYTES:
+            if self._sent[0] + len(lack) > MAX_FILES or self._sent[1] + size > MAX_BYTES:
                 raise SourceTooWide("tooWide")
-            self._sent = [self._sent[0] + len(files), self._sent[1] + size]
+            self._sent = [self._sent[0] + len(lack), self._sent[1] + size]
         left = deadline - self._now()
         if left <= 0:
             raise SourceUnavailable("timeout")
-        bodies = within(left, lambda: self._download(files, deadline))
+        got = within(left, lambda: self._download(lack, deadline)) if lack else []
+        bodies = have | dict(zip((f.path for f in lack), got, strict=True))
         out = Bars(timeframe, _POINTS[coin])
         seen = False
-        for file, raw in zip(files, bodies, strict=True):
+        for file in files:
+            raw = bodies[file.path]
+            begin = _start_of(file.first)
+            finish = begin + file.days * DAY_MS
             if raw is None:
-                # 記号の始まりより前と土日は「足なし」。ほかで欠けていれば、穴のあいたチャートを作らない
-                if seen and (file.monthly or file.first.weekday() < 5):
+                # 記号の始まりより前と土日は「足なし」。取引のある日が欠けていれば作らない。ほかの日は穴のまま
+                # （祝日などで配られない日があっても、ほかの日の足は正しい。#441）
+                inside = need is None or (begin <= need[1] and need[0] < finish)
+                if seen and inside and (file.monthly or file.first.weekday() < 5):
                     raise SourceUnavailable("missing")
                 continue
             seen = out.add(minutes_of(file, raw)) > 0 or seen
+            if file.path not in have and finish <= until:
+                self._cache.put(file.path, raw)
             if self._now() > deadline:
                 raise SourceUnavailable("timeout")
-        return out.rows()
+        rows = out.rows()
+        if has_hole([r["time"] for r in rows], files, last):
+            raise SourceUnavailable("missing")
+        return rows
 
     def _download(self, files: list[File], deadline: float) -> list[bytes | None]:
         try:

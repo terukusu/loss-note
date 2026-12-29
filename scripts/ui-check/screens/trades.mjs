@@ -109,7 +109,7 @@ export async function flows(kit) {
     return '並び L2 → L3 → L1、各行の判定・R・リスク（出ない値は「—」を 1 つ、理由は題の行の「i」のシートに 1 回）が例どおり';
   });
 
-  // T-L6（#439・C130 の AC-8）: 一覧のチャートの印（ある・作成待ち・取引と合わない・作れなかった・なし）と上の件数の 1 行。印で行の高さが変わらない
+  // T-L6（#439・C130 の AC-8）: 一覧のチャートの印（ある・アプリでは作れない・取引と合わない・もう一度作れる・なし）と上の件数の 1 行。印で行の高さが変わらない
   await check('T-L6', async () => {
     const [a, b, d, e, f] = monthTrades(5).map((t) => ({
       ...t,
@@ -121,7 +121,7 @@ export async function flows(kit) {
     const trades = [
       { ...a, bars: { timeframe: '5m', count: 10, firstTime: 1, lastTime: 2 } },
       { ...b, barsRequest: { requestedAt: 1, tried: { reason: 'noSymbol', at: 1 } } },
-      { ...d, barsRequest: { requestedAt: 1, failure: { reason: 'noBars', at: 1 } } },
+      { ...d, barsRequest: { requestedAt: 1, failure: { reason: 'writeRejected', at: 1 } } },
       e,
       { ...f, barsRequest: { requestedAt: 1, tried: { reason: 'priceMismatch', at: 1 } } },
     ];
@@ -142,7 +142,7 @@ export async function flows(kit) {
           expectEq(await p.locator('.traderow__chart').count(), 4, `${tag} 印の数`);
           expectEq(
             await p.locator('.chartline').textContent(),
-            'チャート作成待ち 1 件取引と合わない 1 件作れなかった 1 件',
+            'チャートアプリで作れない 1 件取引と合わない 1 件もう一度作れる 1 件',
             `${tag} 件数の 1 行`,
           );
           await p.locator('#trades-charts-mismatch').click();

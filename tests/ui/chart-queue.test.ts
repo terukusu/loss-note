@@ -160,8 +160,8 @@ function setup(
 }
 
 const tally = (q: ChartQueue) => {
-  const { total, made, waiting, failed, running } = q.getState();
-  return { total, made, waiting, failed, running };
+  const { total, made, cannot, failed, running } = q.getState();
+  return { total, made, cannot, failed, running };
 };
 
 describe('順番と間（AC-1・AC-5）', () => {
@@ -177,7 +177,7 @@ describe('順番と間（AC-1・AC-5）', () => {
       { id: 't3', at: 2 * CHART_QUEUE_GAP_MS },
     ]);
     expect(s.maxInFlight()).toBe(1);
-    expect(tally(s.q)).toEqual({ total: 3, made: 3, waiting: 0, failed: 0, running: false });
+    expect(tally(s.q)).toEqual({ total: 3, made: 3, cannot: 0, failed: 0, running: false });
     expect(s.q.resultOf('t1')?.bars).toEqual(BARS_SUMMARY);
   });
 
@@ -210,7 +210,7 @@ describe('順番と間（AC-1・AC-5）', () => {
     s.q.add(ts);
     await s.run();
     expect(s.puts.map((p) => p.at)).toEqual([0, 0]);
-    expect(tally(s.q)).toMatchObject({ total: 2, waiting: 2 });
+    expect(tally(s.q)).toMatchObject({ total: 2, cannot: 2 });
   });
 
   it('作れない取引は数えない: 時刻の無いエントリーだけ・足がある・取得元の無い環境', async () => {
@@ -348,7 +348,7 @@ describe('待つ・もう一度（AC-5・AC-7）', () => {
       s.q.add(ts);
       await s.run();
       expect(s.puts).toHaveLength(CHART_QUEUE_BUSY_MAX + 1);
-      expect(tally(s.q)).toEqual({ total: 2, made: 0, waiting: 0, failed: 0, running: false });
+      expect(tally(s.q)).toEqual({ total: 2, made: 0, cannot: 0, failed: 0, running: false });
       expect(s.q.getState().halted).toBe(true);
       expect(chartsLeft(s.q.getState())).toBe(2);
       expect([s.q.has('t1'), s.q.unsent('t1')]).toEqual([false, 'left']);
@@ -457,11 +457,11 @@ describe('待つ・もう一度（AC-5・AC-7）', () => {
     u.q.add(ts);
     await u.run();
     expect(u.q.unsent('t2')).toBe('left');
-    u.q.handled('t2', 'waiting');
+    u.q.handled('t2', 'cannot');
     expect(u.q.unsent('t2')).toBeNull();
     expect(chartsLeft(u.q.getState())).toBe(1);
     u.q.handled('t1', 'made');
-    expect(tally(u.q)).toMatchObject({ total: 2, made: 1, waiting: 1 });
+    expect(tally(u.q)).toMatchObject({ total: 2, made: 1, cannot: 1 });
     expect(u.q.getState().halted).toBe(false);
     const n = u.puts.length;
     u.q.nudge();
@@ -588,13 +588,13 @@ describe('待つ・もう一度（AC-5・AC-7）', () => {
 });
 
 describe('終わりの文（AC-2）', () => {
-  const st = (made: number, waiting: number, failed: number, left = 0, mismatch = 0) => ({
+  const st = (made: number, cannot: number, failed: number, left = 0, mismatch = 0) => ({
     running: false,
     halted: left > 0,
     paused: null,
-    total: made + waiting + failed + left + mismatch,
+    total: made + cannot + failed + left + mismatch,
     made,
-    waiting,
+    cannot,
     mismatch,
     failed,
   });
@@ -602,10 +602,10 @@ describe('終わりの文（AC-2）', () => {
     expect(chartResultText(st(20, 0, 0))).toEqual({ title: 'チャート 20 件できました', rest: [] });
     expect(chartResultText(st(16, 3, 1))).toEqual({
       title: 'チャート 16 件できました',
-      rest: ['3 件はいま作れるデータがありません', '1 件は取引を開くと作り直せます'],
+      rest: ['3 件はアプリでは作れません', '1 件は取引を開くと作り直せます'],
     });
     expect(chartResultText(st(1, 2, 0, 0, 3)).rest).toEqual([
-      '2 件はいま作れるデータがありません',
+      '2 件はアプリでは作れません',
       '3 件は取引と合いません（開くと直せます）',
     ]);
     expect(chartResultText(st(0, 3, 0)).title).toBe('チャートは作れませんでした');
@@ -631,7 +631,7 @@ describe('終わりの文（AC-2）', () => {
 });
 
 describe('印（AC-8）', () => {
-  it('待てばよい = 作成待ち / 直すもの = 取引と合わない / 押すもの = 作れなかった / 頼んでいない = なし', () => {
+  it('データが無い = アプリで作れない / 直すもの = 取引と合わない / 押すもの = もう一度作れる / 頼んでいない = なし', () => {
     const t = (reason?: string, over: object = {}) =>
       saved(1, {
         barsRequest: {
@@ -643,13 +643,17 @@ describe('印（AC-8）', () => {
     expect(chartMarkOf(saved(1))).toBeNull();
     expect(chartMarkOf(saved(1, { bars: BARS_SUMMARY }))).toBe('made');
     for (const r of [undefined, 'noSymbol', 'noBars']) {
-      expect(chartMarkOf(t(r)), String(r)).toBe('waiting');
+      expect(chartMarkOf(t(r)), String(r)).toBe('cannot');
     }
     for (const r of ['priceMismatch', 'currencyMismatch', 'noBarAtTime']) {
       expect(chartMarkOf(t(r)), r).toBe('mismatch');
       expect(chartMarkOf(t(undefined, { failure: { reason: r, at: 1 } })), r).toBe('mismatch');
     }
-    for (const r of ['busy', 'unavailable', 'forming']) expect(chartMarkOf(t(r)), r).toBe('failed');
-    expect(chartMarkOf(t(undefined, { failure: { reason: 'noBars', at: 1 } }))).toBe('failed');
+    for (const r of ['busy', 'unavailable', 'forming', 'budget'])
+      expect(chartMarkOf(t(r)), r).toBe('failed');
+    expect(chartMarkOf(t(undefined, { failure: { reason: 'noBars', at: 1 } }))).toBe('cannot');
+    expect(chartMarkOf(t(undefined, { failure: { reason: 'writeRejected', at: 1 } }))).toBe(
+      'failed',
+    );
   });
 });

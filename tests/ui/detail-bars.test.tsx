@@ -308,8 +308,13 @@ describe('AC-4 見るだけ（V7）', () => {
     expect(inputs).toEqual([{ type: 'pick', index: 0 }]);
     let tree = view(c, bc, ui, run);
     const b1 = B[0] as (typeof B)[number];
-    expect(text(all(tree, hasClass('bars__readout'))[0] as El)).toBe(barsReadout(b1, '09:00'));
-    expect(barsReadout(b1, '09:00')).toBe('09:00 O 100 H 100.4 L 99.8 C 100.2');
+    expect(text(all(tree, hasClass('bars__readout'))[0] as El)).toBe('09:00 高 100.4 安 99.8');
+    expect(barsReadout(b1, '09:00').map((x) => x.text)).toEqual([
+      '09:00 O 100',
+      'H 100.4',
+      'L 99.8',
+      'C 100.2',
+    ]);
     expect(all(tree, (e) => e.props['data-selected'] === 0)).toHaveLength(1);
     expect(all(tree, (e) => cls(e).includes('bars__lc')).map((e) => e.props['data-lc'])).toEqual([
       100,
@@ -415,7 +420,7 @@ describe('#415 押しても見出しの行が変わらない（AC-8・AC-9 #4）
     expect(text(headOf(after))).toContain('EXAMPLE:IDX1!');
     expect(text(headOf(after))).toContain('TradingView');
     const r = all(after, hasClass('bars__readout'))[0] as El;
-    expect(text(r)).toBe(barsReadout(B[0] as (typeof B)[number], '09:00'));
+    expect(text(r)).toBe('09:00 高 100.4 安 99.8');
     expect(within(all(after, hasClass('bars__frame'))[0] as El, r)).toBe(true);
     expect(within(headOf(after), r)).toBe(false);
   });
@@ -451,8 +456,8 @@ describe('#415 PR-2 物差しの帯（詳細 = 見るだけでも同じ規則）
     expect(detailBarsBands(p.c.getState())).toBeNull();
   });
 
-  it('LC を越えた答えのある取引（LC 100.4）は越えた帯も（段 = 崩れ）', async () => {
-    const { c } = await open(answeredPlain('v9', { lc: 100.4 }));
+  it('LC を越えた答えのある取引（LC 100.45）は越えた帯も（段 = 崩れ）', async () => {
+    const { c } = await open(answeredPlain('v9', { lc: 100.45 }));
     const b = detailBarsBands(c.getState());
     expect(b?.items.map((x) => x.kind)).toEqual(['plan', 'over']);
     expect(b?.tier).toBe('break');

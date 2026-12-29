@@ -138,8 +138,13 @@ export async function loginViaPopup(page) {
     page.waitForEvent('popup'),
     page.getByRole('button', { name: 'Google でログイン' }).click(),
   ]);
-  await popup.locator('#add-account-button').click({ timeout: 20000 });
-  await popup.locator('#autogen-button').click();
+  // エミュレーターの画面は、ボタンが見えてから処理が付くまでに間がある。早く押すと入力の欄が開かないので、開くまで押し直す（#441）
+  const autogen = popup.locator('#autogen-button');
+  for (let i = 0; i < 10 && !(await autogen.isVisible()); i++) {
+    await popup.locator('#add-account-button').click({ timeout: 20000 });
+    await autogen.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
+  }
+  await autogen.click();
   await popup.locator('#sign-in').click();
   await popup.waitForEvent('close', { timeout: 20000 }).catch(() => {});
 }

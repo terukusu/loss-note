@@ -1,7 +1,7 @@
 // 手順（V1 などの ID つきの確かめ）の共有の道具
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { opts, ROOT } from './base.mjs';
+import { opts, ROOT, settle } from './base.mjs';
 import {
   ACC_B,
   acct,
@@ -334,6 +334,8 @@ export function makeKit({ browser, base, signedIn }) {
     ]) {
       await p.setViewportSize({ width: w, height: h });
       await p.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+      // 幅を替えると形が替わり、判定の中身がシートと右の列の間で移る。描き直しが終わってから指す
+      await settle(p);
       await p.locator(sel).first().scrollIntoViewIfNeeded();
       await p.mouse.move(0, 0);
       await p.screenshot({

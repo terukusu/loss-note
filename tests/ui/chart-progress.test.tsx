@@ -27,7 +27,7 @@ const st = (over: Partial<ChartQueueState>): ChartQueueState => ({
   paused: null,
   total: 20,
   made: 0,
-  waiting: 0,
+  cannot: 0,
   mismatch: 0,
   failed: 0,
   ...over,
@@ -38,7 +38,7 @@ const plain = (id: string, over: Partial<StoredTrade> = {}): StoredTrade => ({
   ...plainPending(id, { summary: null }),
   ...over,
 });
-const waiting = { barsRequest: { requestedAt: 1, tried: { reason: 'noSymbol' as const, at: 1 } } };
+const noData = { barsRequest: { requestedAt: 1, tried: { reason: 'noSymbol' as const, at: 1 } } };
 
 describe('保存の後のカード', () => {
   it('作っている間は進み具合と動く足、終わると件数。0 件なら何も出さない', () => {
@@ -49,7 +49,7 @@ describe('保存の後のカード', () => {
     const live = all(busy, (e) => e.props.role === 'status');
     expect(live).toHaveLength(1);
     expect(text(live[0] as El)).toBe('チャートを作っています');
-    const done = expand(<ChartProgress state={st({ running: false, made: 17, waiting: 3 })} />);
+    const done = expand(<ChartProgress state={st({ running: false, made: 17, cannot: 3 })} />);
     expect(words(done)).toContain('チャート 17 件できました');
     expect(all(done, hasClass('chartprog__candle--moving'))).toHaveLength(0);
     expect(expand(<ChartProgress state={st({ total: 0 })} />)).toEqual([]);
@@ -80,7 +80,7 @@ describe('保存の後のカード', () => {
       [51, 8, 1],
       [0, 0, 1],
     ] as const) {
-      const looks = candleLooks(st({ total: made + wait + failed, made, waiting: wait, failed }));
+      const looks = candleLooks(st({ total: made + wait + failed, made, cannot: wait, failed }));
       expect(looks.length).toBeLessThanOrEqual(PROGRESS_CANDLES);
       expect(looks).not.toContain('moving');
     }
@@ -93,8 +93,8 @@ describe('一覧の印と件数', () => {
   it('印は行の中に出て、読み上げの名前の末尾にも付く。頼んでいない取引の行は変わらない', () => {
     const none = tradeRow(plain('a'), [US30], []);
     expect(withChartMark(none, plain('a'))).toBe(none);
-    const row = rowOf(plain('b', waiting));
-    expect(row.label.endsWith('チャート作成待ち')).toBe(true);
+    const row = rowOf(plain('b', noData));
+    expect(row.label.endsWith('アプリではチャートを作れません')).toBe(true);
     const tree = expand(<TradeRow row={row} />);
     expect(all(tree, hasClass('chartmark'))).toHaveLength(1);
     expect(rowOf(plain('c', { bars: BARS_SUMMARY })).chart).toBe('made');
@@ -102,17 +102,17 @@ describe('一覧の印と件数', () => {
 
   it('件数は 0 を出さず、続きがある間は「以上」', () => {
     const ts = [
-      plain('a', waiting),
-      plain('b', { barsRequest: { requestedAt: 1, failure: { reason: 'noBars', at: 1 } } }),
+      plain('a', noData),
+      plain('b', { barsRequest: { requestedAt: 1, failure: { reason: 'writeRejected', at: 1 } } }),
       plain('c'),
     ];
     const marks = (xs: readonly StoredTrade[]) => xs.map((t) => listMarkOf(t, false) ?? undefined);
     expect(chartCounts(marks(ts), false).map((c) => c.text)).toEqual([
-      '作成待ち 1 件',
-      '作れなかった 1 件',
+      'アプリで作れない 1 件',
+      'もう一度作れる 1 件',
     ]);
     expect(chartCounts(marks(ts.slice(0, 1)), true).map((c) => c.text)).toEqual([
-      '作成待ち 1 件以上',
+      'アプリで作れない 1 件以上',
     ]);
     expect(chartCounts(marks([plain('c')]), false)).toEqual([]);
     expect(expand(<ChartStatusLine queue={null} counts={[]} />)).toEqual([]);
@@ -121,12 +121,12 @@ describe('一覧の印と件数', () => {
     );
   });
 
-  it('作れなかった件数は押せて、作成待ちは押せない。止まった列は残りと ［続きを作る］。作っている間は進み具合の線', () => {
-    const counts = chartCounts(['waiting', 'failed'], false);
+  it('もう一度作れる件数は押せて、アプリで作れない件数は押せない。止まった列は残りと ［続きを作る］。作っている間は進み具合の線', () => {
+    const counts = chartCounts(['cannot', 'failed'], false);
     let hit = 0;
     const line = expand(<ChartStatusLine queue={null} counts={counts} onFailed={() => hit++} />);
     const go = all(line, hasClass('chartline__go'));
-    expect(go.map((e) => text(e))).toEqual(['作れなかった 1 件']);
+    expect(go.map((e) => text(e))).toEqual(['もう一度作れる 1 件']);
     press(go[0])();
     expect(hit).toBe(1);
     const halted = expand(
@@ -134,7 +134,7 @@ describe('一覧の印と件数', () => {
     );
     expect(words(halted)).toContain('17 件はまだ作っていません続きを作る');
     const bar = all(
-      expand(<ChartStatusLine queue={st({ made: 4, waiting: 1 })} counts={counts} />),
+      expand(<ChartStatusLine queue={st({ made: 4, cannot: 1 })} counts={counts} />),
       hasClass('chartline__barfill'),
     );
     expect(bar[0]?.props.width).toBe(25);
@@ -152,12 +152,12 @@ describe('一覧の印と件数', () => {
     });
     expect(rowOf(t).label.endsWith('チャートのデータが取引と合いません')).toBe(true);
     const hit: string[] = [];
-    const counts = chartCounts(['waiting', 'mismatch', 'failed'], false);
+    const counts = chartCounts(['cannot', 'mismatch', 'failed'], false);
     const line = expand(
       <ChartStatusLine queue={null} counts={counts} onFailed={(m) => hit.push(m)} />,
     );
     const go = all(line, hasClass('chartline__go'));
-    expect(go.map((e) => text(e))).toEqual(['取引と合わない 1 件', '作れなかった 1 件']);
+    expect(go.map((e) => text(e))).toEqual(['取引と合わない 1 件', 'もう一度作れる 1 件']);
     for (const e of go) press(e)();
     expect(hit).toEqual(['mismatch', 'failed']);
     expect(candleLooks(st({ total: 2, made: 1, mismatch: 1 }))).toEqual(['made', 'failed']);
@@ -177,18 +177,20 @@ describe('一覧の印と件数', () => {
     }
   });
 
-  it('送れなかった取引の理由の無い作成待ちは、カードと同じ作れなかった。理由があればそのまま（R6）', () => {
+  it('送れなかった取引の理由の無い印は、カードと同じ作れなかった。理由があればそのまま（R6）', () => {
     const bare = plain('a', { barsRequest: { requestedAt: 1 } });
     expect(listMarkOf(bare, true)).toBe('failed');
-    expect(listMarkOf(bare, false)).toBe('waiting');
-    expect(listMarkOf(plain('b', waiting), true)).toBe('waiting');
+    // 一覧の応答は、作れるか（chartNow）を返さない = 理由の無い印を「作れない」と言わない（#441 のレビュー B1）
+    expect(listMarkOf(bare, false)).toBeNull();
+    expect(chartCounts([listMarkOf(bare, false) ?? undefined], false)).toEqual([]);
+    expect(listMarkOf(plain('b', noData), true)).toBe('cannot');
   });
 
   it('画面で押した応答から印を決める（R4）', () => {
-    const t = plain('a', waiting);
+    const t = plain('a', noData);
     expect(chartMarkWith(t, null, null)).toBeNull();
     expect(chartMarkWith(t, null, BARS_SUMMARY)).toBe('made');
-    expect(chartMarkWith(plain('b'), waiting.barsRequest, null)).toBe('waiting');
+    expect(chartMarkWith(plain('b'), noData.barsRequest, null)).toBe('cannot');
   });
 
   it('裏で作った結果を写す。読み直した新しい取引には写さない', () => {

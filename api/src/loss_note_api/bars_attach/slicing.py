@@ -1,7 +1,8 @@
 """R4 切り出し（#366）。純関数。時刻は epoch ミリ秒・足の並びは開始の昇順。
 
 - エントリーの足 = 開始がエントリーの時刻以前で最も遅い足。決済の足も同じ
-- エントリーの足の前 200 本から、決済の足の後 50 本まで（取れた分だけ）。5,000 本（足の入口の上限）を超えたら後ろを切る
+- エントリーの足の前 200 本から、決済の足の後 50 本までを頼む。取れた足が前に多くあれば KEEP_BEFORE 本まで残す（指標の
+  助走に使う。#441）。5,000 本（足の入口の上限）を超えたら後ろを切る
 - 形成中の足（開始 + 時間足の長さが、その足を出したページを取った時刻より後）は入れない
 - 複数のページを重ねたら、同じ開始の足は取った時刻の新しいページの値
 """
@@ -11,6 +12,7 @@ from bisect import bisect_right
 from loss_note_api.bars import MAX_BARS, TIMEFRAME_MS
 
 BEFORE = 200
+KEEP_BEFORE = 450
 AFTER = 50
 MIN_BEFORE = 50
 
@@ -51,13 +53,13 @@ def drop_forming(rows: list[dict], tf: str, fetched_at: int) -> list[dict]:
 
 
 def slice_for(rows: list[dict], entry_ms: int, exit_ms: int, tf: str) -> list[dict]:
-    """エントリーの足の前 200 本 〜 決済の足の後 50 本。エントリーの足が無ければ空"""
+    """エントリーの足の前 KEEP_BEFORE 本 〜 決済の足の後 50 本（取れた分だけ）。エントリーの足が無ければ空"""
     i = index_at_or_before(rows, entry_ms)
     if i is None:
         return []
     j = index_at_or_before(rows, exit_ms)
     j = i if j is None or j < i else j
-    start = max(0, i - BEFORE)
+    start = max(0, i - KEEP_BEFORE)
     end = min(len(rows), j + AFTER + 1)
     end = min(end, start + MAX_BARS)
     return [dict(r) for r in rows[start:end]]

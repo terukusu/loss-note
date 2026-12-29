@@ -101,6 +101,9 @@ export interface IconButtonProps {
   readonly disabled?: boolean | undefined;
   readonly onClick?: (() => void) | undefined;
   readonly class?: string | undefined;
+  /** 開け閉めするものがあるとき: 開いているかと、その id */
+  readonly expanded?: boolean;
+  readonly controls?: string;
 }
 
 /** 3 番目の重さ: アイコンだけのボタン（当たり 44px。帯の端・カードの右上） */
@@ -119,6 +122,8 @@ export function IconButton(p: IconButtonProps) {
       id={p.id}
       class={cls}
       aria-label={p.label}
+      aria-expanded={p.expanded === undefined ? undefined : p.expanded}
+      aria-controls={p.controls}
       disabled={p.disabled}
       onClick={p.onClick}
     >

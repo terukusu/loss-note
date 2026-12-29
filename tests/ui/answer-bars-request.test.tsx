@@ -13,9 +13,9 @@ import type { BarsRequestViewProps } from '../../ui/src/components/BarsRequest';
 import { focusFixField } from '../../ui/src/components/RecordParts';
 import {
   answerBarsRequestState,
-  BARS_REQUEST_SEP,
   BARS_REQUEST_TEXT,
   barsRequestIds,
+  cannotText,
   failureFixOf,
   TIMES_SAVED_TEXT,
 } from '../../ui/src/lib/bars-request';
@@ -182,8 +182,8 @@ function view(
 
 const action = (tree: Node[]) => byId(tree, IDS.action) as El | undefined;
 const line = (tree: Node[]) => text(byId(tree, IDS.line) as El);
-/** 依頼中の状態の行（頭の札 + 文。#417 R2） */
-const REQUESTED_LINE = `${BARS_REQUEST_TEXT.requestedBadge}${BARS_REQUEST_SEP}${BARS_REQUEST_TEXT.requested}`;
+/** 出どころの設定の無い API で押した後（アプリでは作れない。#441） */
+const CANNOT_LINE = `${BARS_REQUEST_TEXT.cannot}${cannotText('noSource', 'other')}`;
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const reqCalls = (fake: { calls: readonly { path: string; method: string }[] }) =>
   fake.calls.filter((x) => x.path.endsWith('/bars-request')).map((x) => x.method);
@@ -222,7 +222,7 @@ describe('E3・E4 日付だけの取引', () => {
     expect(text(action(back) as El)).toBe('時刻を入れる');
   });
 
-  it('E4: ［時刻だけ先に保存］ の後は ［チャートを作る］。押すと PUT 1 本 → 依頼中。下書きは残る', async () => {
+  it('E4: ［時刻だけ先に保存］ の後は ［チャートを作る］。押すと PUT 1 本 → アプリでは作れない。下書きは残る', async () => {
     const { c, rc, fake } = await open(DAY);
     c.update({ type: 'fill', values: { lc: '980', lcMove: 'none' } });
     c.update(set('entryClocks', ['10:15']));
@@ -233,14 +233,14 @@ describe('E3・E4 日付だけの取引', () => {
     await settle();
     expect(reqCalls(fake)).toEqual(['PUT']);
     tree = view(c, rc);
-    expect(line(tree)).toBe(REQUESTED_LINE);
+    expect(line(tree)).toBe(CANNOT_LINE);
     const s = c.getState();
     expect(s.draft.lc).toBe('980');
     expect(s.phase).toBe('editing');
     expect(s.trade?.barsRequest?.requestedAt).toBeTypeOf('number');
   });
 
-  // R4 が決めるのは依頼する前の時点（依頼中になった後は上の段が替わったので今の文 = コードレビュー 2）
+  // R4 が決めるのは依頼する前の時点（押した後は上の段が替わったので今の文 = コードレビュー 2）
   it('4-1（AC-6・依頼する前）: エントリー 10:15 を ［時刻だけ先に保存］ → 上の依頼の段を指す 1 行・［チャートを作る］', async () => {
     const { c, rc } = await open(DAY);
     expect(timesNote(view(c, rc))).toBe('');

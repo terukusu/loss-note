@@ -1,9 +1,9 @@
 // 取り込んだ取引のチャートを裏で作っている間と結果（#439・設計書 C130・ui-guidelines 10.7）。hook を持たない。
-// - ChartProgress: 取り込みの保存の後のカード。足の列が左から 1 件ずつ埋まり（できた = 塗り・作成待ち = 輪郭・作れなかった =
+// - ChartProgress: 取り込みの保存の後のカード。足の列が左から 1 件ずつ埋まり（できた = 塗り・アプリで作れない = 輪郭・作れなかった =
 //   斜線。一覧の印と同じ形）、残りは薄い波。文は「チャートを作っています 3 / 20 件」→「チャート 17 件できました」と状態ごとの 1 行。
 //   止まったら残りの件数と ［続きを作る］
-// - ChartStatusLine: 取引の一覧の上の 1 行。作っている間 = 進み具合と細い線 / 止まった = 残りと ［続きを作る］ / ほか = 作成待ちの件数と、押すと
-//   該当の行へ移る、取引と合わない・作れなかった件数。何も無ければ出さない
+// - ChartStatusLine: 取引の一覧の上の 1 行。作っている間 = 進み具合と細い線 / 止まった = 残りと ［続きを作る］ / ほか = アプリで作れない件数と、押すと
+//   該当の行へ移る、取引と合わない・もう一度作れる件数。何も無ければ出さない
 // 読み上げは始まりと終わりだけ（件数が替わるたびに読まない）
 import '../styles/chart-progress.css';
 import {
@@ -25,7 +25,7 @@ import { WaitDots, WaitSpin } from './Waiting';
 
 export const CHART_MARK_ICON: Readonly<Record<ChartMark, IconName>> = {
   made: 'candle',
-  waiting: 'candleWait',
+  cannot: 'candleWait',
   mismatch: 'candleNone',
   failed: 'candleNone',
 };
@@ -57,10 +57,10 @@ export function candleLooks(
   const n = Math.min(Math.max(s.total, 1), PROGRESS_CANDLES);
   const at = (k: number) => Math.round((k / Math.max(s.total, 1)) * n);
   const made = at(s.made);
-  const waiting = at(s.made + s.waiting);
-  const failed = at(s.made + s.waiting + s.mismatch + s.failed);
+  const cannot = at(s.made + s.cannot);
+  const failed = at(s.made + s.cannot + s.mismatch + s.failed);
   return Array.from({ length: n }, (_, i) =>
-    i < made ? 'made' : i < waiting ? 'waiting' : i < failed ? 'failed' : 'moving',
+    i < made ? 'made' : i < cannot ? 'cannot' : i < failed ? 'failed' : 'moving',
   );
 }
 
@@ -200,7 +200,7 @@ export function ChartStatusLine({
         </span>
       ) : null}
       {counts.map((c) =>
-        c.mark !== 'waiting' && onFailed ? (
+        c.mark !== 'cannot' && onFailed ? (
           <button
             key={c.mark}
             type="button"

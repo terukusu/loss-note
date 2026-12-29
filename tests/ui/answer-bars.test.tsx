@@ -1026,7 +1026,8 @@ describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC
 
   it('越えた帯: 決済が決めた LC を越えた（持ち続けた = B）→ 計画の帯と越えた帯（崩れの塗り）。足・印より下に描く', async () => {
     const { c, bc } = await open(M1());
-    answer(c, '100.4');
+    // 越えた幅 0.15 は幅の 10%・価格の 0.1% のどちらより大きい（C132）
+    answer(c, '100.45');
     expect(c.getState().preview.judgment?.grade).toBe('B');
     const tree = view(c, bc, { bars: withBands(c, bc) });
     const rects = bands(tree);
@@ -1035,15 +1036,15 @@ describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC
       ['over', 'bars__band bars__band--over bars__band--break'],
     ]);
     expect(rects.map((r) => [r.props['data-lo'], r.props['data-hi']])).toEqual([
-      [100.4, 100.6],
-      [100.3, 100.4],
+      [100.45, 100.6],
+      [100.3, 100.45],
     ]);
-    // 札: 計画の帯 = 「−1R」・越えた帯 = 物差しと同じ「0.5R 超え」（決済 −1.5R）
+    // 札: 計画の帯 = 「−1R」・越えた帯 = 物差しと同じ「1.0R 超え」（決済 −2.0R）
     const wide = view(c, bc, { bars: widened(withBands(c, bc)) });
-    expect(bandTags(wide)).toEqual(['−1R', '0.5R 超え']);
-    // 越えた足の印（LC 100.4 を初めて越えた足 = 安値が 100.4 より下の最初の足）
+    expect(bandTags(wide)).toEqual(['−1R', '1.0R 超え']);
+    // 越えた足の印（LC 100.45 を初めて越えた足 = 安値が 100.45 より下の最初の足）
     const mark = all(tree, (e) => cls(e).includes('bars__bandmark'))[0];
-    const k = B.findIndex((x, i) => i >= 2 && x.low < 100.4);
+    const k = B.findIndex((x, i) => i >= 2 && x.low < 100.45);
     expect(mark?.props['data-band-mark']).toBe(k);
     expect(rects[1]?.props.x).toBe(k * 8);
     // 描く順: 帯 → 選んだ足の柱 → 印の縦の点線 → 足 → 帯の札（同じ svg の子の並び）

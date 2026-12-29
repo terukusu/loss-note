@@ -3,6 +3,7 @@ import { describe, it } from 'vitest';
 import { evaluateTrade } from '../../core/evaluate';
 import { slipAllowance } from '../../core/judge';
 import { optionOneR, positionExitOrderType, positionNetYen } from '../../core/option';
+import { lossPct } from '../../core/pnl';
 import type { ExitOrderType, ExitReason, Leg, LegSide, TradeInput } from '../../core/trade';
 import { forAll, type Rng } from './helpers/prng';
 
@@ -125,6 +126,19 @@ function scale(t: TradeInput, k: number): TradeInput {
   };
 }
 
+function allowance(t: TradeInput): number {
+  const loss = lossPct(t);
+  return slipAllowance(t, loss === undefined ? {} : { lossPct: loss });
+}
+
+/** L の取引で、決済したときの原資産が最後の LC を越えた幅が 2 つの許す幅の間か */
+function betweenAllowances(t: TradeInput, x: number, y: number): boolean {
+  const ref = t.lcMove.kind === 'widened' ? t.lcMove.after : t.lc;
+  if (ref === undefined || t.exit === undefined) return false;
+  const beyond = ref - t.exit.price;
+  return beyond > Math.min(x, y) && beyond <= Math.max(x, y) + 1e-9;
+}
+
 describe('オプションのポジションの性質', () => {
   it('作った入力は検査を通る', () => {
     forAll(11301, N, genLongPosition, (t) => {
@@ -133,16 +147,19 @@ describe('オプションのポジションの性質', () => {
     });
   });
 
+  // 許す滑りの「LC の価格の 0.1%」（C132）は価格そのものに付くので、折り返すと変わる。2 つの許す幅の間だけは判定が分かれてよい
   it('L / S の対称: 原資産の価格を折り返した S のポジションは、損益・1R・R・判定・理由が同じ', () => {
     forAll(11302, N, genLongPosition, (t) => {
       const a = evaluateTrade(t);
-      const b = evaluateTrade(mirror(t, 50_000));
+      const m = mirror(t, 50_000);
+      const b = evaluateTrade(m);
       assert(a.ok && b.ok, '検査で落ちた');
       if (!a.ok || !b.ok) return;
       assert(close(a.pnlYen, b.pnlYen), `損益 ${a.pnlYen} ≠ ${b.pnlYen}`);
       assert(close(a.oneRYen, b.oneRYen), `1R ${a.oneRYen} ≠ ${b.oneRYen}`);
       assert(close(a.r, b.r), `R ${a.r} ≠ ${b.r}`);
       assert(a.oneRSource === b.oneRSource, '1R の出どころ');
+      if (betweenAllowances(t, allowance(t), allowance(m))) return;
       assert(
         a.judgment?.grade === b.judgment?.grade,
         `判定 ${a.judgment?.grade} ≠ ${b.judgment?.grade}`,
@@ -243,7 +260,7 @@ describe('オプションのポジションの性質', () => {
     });
   });
 
-  it('原資産が LC を 0.1R までの滑りを越えて越え、逆指値でも窓・滑りでもなく、広げていなければ持ち続けた（C71）', () => {
+  it('原資産が LC を許す滑りより大きく越え、逆指値でも窓・滑りでもなく、広げていなければ持ち続けた（C71・C132）', () => {
     forAll(11306, N, genLongPosition, (t) => {
       const ev = evaluateTrade(t);
       if (!ev.ok || t.exit === undefined || t.lc === undefined) return;
@@ -252,7 +269,7 @@ describe('オプションのポジションの性質', () => {
         positionExitOrderType(t.option?.legs ?? [], t.exit.orderType) === 'stop' ||
         t.exit.reason === 'gapSlip' ||
         t.gapSlipAnswer === true;
-      const beyond = t.lc - t.exit.price > slipAllowance(t) + 1e-9;
+      const beyond = t.lc - t.exit.price > allowance(t) + 1e-9;
       const held = (ev.judgment?.reasons ?? []).some((x) => x.kind === 'heldPastLc');
       assert(
         held === (beyond && !rescued),

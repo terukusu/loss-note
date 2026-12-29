@@ -143,6 +143,43 @@ export function riskPct(t: TradeInput): number | undefined {
   return (oneR / t.capitalYen) * 100;
 }
 
+/**
+ * 手数料を除いた損益（口座の通貨）。明細の損益（手数料込み）なら手数料を戻す。計算した損益は手数料を含まないのでそのまま。
+ * 1R の逆算（C32）と同じ基準なので、過剰リスクの境と比べられる
+ */
+export function netPnlYen(t: TradeInput): number | undefined {
+  if (t.option !== undefined) return positionNetYen(t);
+  const pnl = pnlYen(t);
+  if (pnl === undefined || t.statementPnlYen === undefined) return pnl;
+  return pnl + (t.feesTotalYen ?? 0);
+}
+
+/**
+ * 決済の損失（資金の %。勝ちは負の数。C132）= −手数料を除いた損益 ÷ 資金 × 100。
+ * 損益が出ないときだけ −R × リスク（%）。どちらも出なければ無し
+ */
+export function lossPctFrom(x: {
+  readonly netPnlYen?: number | undefined;
+  readonly capitalYen?: number | undefined;
+  readonly r?: number | undefined;
+  readonly riskPct?: number | undefined;
+}): number | undefined {
+  if (x.netPnlYen !== undefined && x.capitalYen !== undefined && x.capitalYen > 0) {
+    return (-x.netPnlYen / x.capitalYen) * 100;
+  }
+  return x.r === undefined || x.riskPct === undefined ? undefined : -x.r * x.riskPct;
+}
+
+/** 取引の決済の損失（資金の %。C132） */
+export function lossPct(t: TradeInput): number | undefined {
+  return lossPctFrom({
+    netPnlYen: netPnlYen(t),
+    capitalYen: t.capitalYen,
+    r: rMultiple(t),
+    riskPct: riskPct(t),
+  });
+}
+
 /** 過剰リスクの境（%。口座によらず固定。5.3・C8） */
 export const OVER_RISK_PCT = 2;
 

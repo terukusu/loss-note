@@ -453,6 +453,22 @@ describe('持ち続けた（C48）', () => {
     expect(kinds(37_099, widened)).toContain('heldPastLc');
   });
 
+  it('狭い LC では原資産の LC の価格の 0.1% まで許す（C132）。損失が資金の 2% を超えたら使わない', () => {
+    // イン 38,500・LC 38,400（幅 100 → 10% = 10・価格の 0.1% = 38.4）。資金 10,000,000 円。P 売り 150 → 200 = −50,000 円 = 0.5%。
+    // 1R は LC での損失の見込み 40,000 円（0.4%）
+    const run = (x: number, exitPrice = 200) => {
+      const t = position([leg('P', 37_000, 'sell', 1, 150, exitPrice)], x, { lc: 38_400 });
+      if (t.option === undefined) throw new Error('ポジションでない');
+      return ok(evaluateTrade({ ...t, option: { ...t.option, lcLossPlanYen: 40_000 } }));
+    };
+    const kinds = (ev: ReturnType<typeof run>) => ev.judgment?.reasons.map((r) => r.kind) ?? [];
+    expect(run(38_362).judgment?.grade).toBe('A');
+    expect(kinds(run(38_362))).toContain('gapSlip');
+    expect(kinds(run(38_361))).toContain('heldPastLc');
+    expect(kinds(run(38_362, 350))).not.toContain('heldPastLc'); // −200,000 円 = 2.0%
+    expect(kinds(run(38_362, 351))).toContain('heldPastLc'); // −201,000 円 = 2.01%
+  });
+
   it('広げて値が無ければ持ち続けたを出さない（C30）', () => {
     const t = position([leg('P', 37_000, 'sell', 1, 150, 600)], 36_800, {
       lcMove: { kind: 'widened' },

@@ -4,7 +4,7 @@
 // 量 = 数量 × 乗数（銘柄の snapshot。為替・通貨は掛けない。C76）。価格は銘柄の価格の通貨、金額は口座の通貨、時点はエポックからのミリ秒
 import { CALM, type EmotionTagId, normalizeEmotions } from './emotion-tags';
 import { type Judgment, judge, REASON_ORDER, type Reason } from './judge';
-import { isOverRisk, oneRYen, pnlYen, rMultiple } from './pnl';
+import { isOverRisk, lossPctFrom, netPnlYen, oneRYen, pnlYen, rMultiple } from './pnl';
 import {
   type AnsweredTrade,
   accountCurrencyOf,
@@ -384,6 +384,17 @@ interface RiskResult {
   readonly capitalYen?: number;
 }
 
+/** 本玉の口座の資金の小さいほう（1 つでも資金が無ければ無し。C132 の決済の損失の分母） */
+function minCapitalOf(mains: readonly Resolved[]): number | undefined {
+  const capitals: number[] = [];
+  for (const m of mains) {
+    const c = m.trade.snapshot.capitalYen;
+    if (c === null || !(c > 0)) return undefined;
+    capitals.push(c);
+  }
+  return capitals.length === 0 ? undefined : Math.min(...capitals);
+}
+
 /**
  * 1R（本玉の合計）とリスク（口座ごとの大きいほう）。5.8 の 8。
  * 同じ口座の本玉の snapshot の資金が違う（記録の間に資金を変えた）ときは小さいほう（リスクを大きく見る側）を使い、
@@ -584,7 +595,16 @@ export function evaluatePositionGroup(group: PositionGroupInput): GroupEvaluatio
   };
   // 判定に渡す 1R は「出たか」だけを見る（口座の通貨が違えば額は出さないが、リスクが出れば確かめてある）
   const judgeOneR = risk.oneRYen ?? (risk.riskPct === undefined ? undefined : 1);
+  // 決済の損失（資金の %。C132）: 決済の代わりも含めた合計 ÷ 本玉の口座の資金の小さいほう。通貨が混ざる・損益が出なければ R × リスク
+  const loss = lossPctFrom({
+    netPnlYen:
+      singlePnl === undefined ? undefined : sum(resolved.map((m) => netPnlYen(m.input) ?? 0)),
+    capitalYen: minCapitalOf(mains),
+    r,
+    riskPct: risk.riskPct,
+  });
   const nums = {
+    ...(loss === undefined ? {} : { lossPct: loss }),
     ...(r === undefined ? {} : { r }),
     ...(singlePnl === undefined ? {} : { pnlYen: singlePnl }),
     ...(judgeOneR === undefined ? {} : { oneRYen: judgeOneR }),

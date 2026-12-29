@@ -56,6 +56,7 @@ class SourceOverBudget(SourceUnavailable):
 class ChartSource(Protocol):
     name: str  # 足の文書の source（画面の見出しに出る）
     available_bars: int  # 今からさかのぼって取れる本数
+    bundles: bool  # 1 回の取得から短い足〜長い足を組めるか（1 分足のファイル。#441）
 
     def symbol_for(self, trade: dict, instrument: dict | None) -> Symbol | None: ...
 
@@ -145,6 +146,7 @@ class HyperliquidSource:
     name = "Hyperliquid"
     # 公開 API が返すのは直近 5,000 本（境目の足の分だけ控えめに見る）
     available_bars = 4_990
+    bundles = False
 
     def __init__(self, *, open_fn: Callable | None = None, monotonic: Callable[[], float] = time.monotonic):
         """open_fn はテスト用（urllib の opener.open と同じ形）"""

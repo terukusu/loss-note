@@ -15,7 +15,7 @@ schemaVersion・心理のタグ・Good / More・逆参照は変えない）。�
 
 from collections.abc import Callable
 
-from loss_note_api import bars, bars_request
+from loss_note_api import bar_frames, bars, bars_request
 from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
 
 
@@ -33,11 +33,15 @@ class NotTarget(Exception):
 
 
 def put(store: Store, uid: str, trade_id: str, value: dict, clock: Callable[[], int],
-        expect: Callable[[dict], str | None] | None = None) -> dict | None:  # fmt: skip
+        expect: Callable[[dict], str | None] | None = None, frames: list[dict] | None = None,
+        failures: dict[str, str] | None = None) -> dict | None:  # fmt: skip
     """足を付ける（付け直すと置き換わる）。戻り値は書いた取引の文書（取引が無ければ None）。
     expect（管理用の道具だけ。API の入口は渡さない）: トランザクションの中で読んだ文書を受け、理由を返せば NotTarget で
-    何も書かない（読んだ後に答えが入った・別の回が付けた取引を上書きしない。#366）"""
-    bars_doc = bars.stored_doc(value, clock())
+    何も書かない（読んだ後に答えが入った・別の回が付けた取引を上書きしない。#366）。
+    frames・failures = 同じ 1 回の取得から組めた、ほかの時間足と組めなかった理由（#441）"""
+    now = clock()
+    bars_doc = bars.stored_doc(value, now)
+    frame_docs = {v["timeframe"]: bars.stored_doc(v, now) for v in frames or []}
     summary = bars.summary_of(value)
 
     def mutate(doc: dict) -> dict:
@@ -48,15 +52,35 @@ def put(store: Store, uid: str, trade_id: str, value: dict, clock: Callable[[], 
         if issues:
             raise InvalidRecord(issues)
         # 足の依頼の印（#404・C120）は同じトランザクションで外す（印の無い文書は今と同じ）
-        return {**bars_request.without(doc), bars.KEY: summary,
-                "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}  # fmt: skip
+        new = {**bars_request.without(doc), bars.KEY: summary,
+               "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}  # fmt: skip
+        return bar_frames.with_marks(new, frames or [], failures or {}, (value.get("source") or "",), now)
 
-    return store.put_bars(uid, trade_id, bars_doc, mutate)
+    return store.put_bars(uid, trade_id, bars_doc, mutate, frame_docs)
+
+
+def put_frames(store: Store, uid: str, trade_id: str, read: dict, values: list[dict], failures: dict[str, str],
+               sources: tuple[str, ...], clock: Callable[[], int]) -> dict | None:  # fmt: skip
+    """チャートのある取引に、ほかの時間足を足す（#441・C131）。書くのは時間足の文書と取引の最上位の ``barFrames`` だけ
+    （取引の応答に出ないので ``updatedAt`` も進めない）。取っている間に記録・足が変わっていれば何も書かずに今の文書を
+    返す。戻り値は今の取引の文書（無ければ None）"""
+    now = clock()
+    docs = {v["timeframe"]: bars.stored_doc(v, now) for v in values}
+
+    def mutate(doc: dict) -> dict:
+        if doc.get("record") != read.get("record") or doc.get(bars.KEY) != read.get(bars.KEY):
+            raise NotTarget("changedSinceRead")
+        return bar_frames.with_marks(doc, values, failures, sources, now)
+
+    try:
+        return store.put_bars(uid, trade_id, None, mutate, docs)
+    except (NotTarget, UnknownSchemaVersion):
+        return store.get_trade(uid, trade_id)
 
 
 def remove(store: Store, uid: str, trade_id: str, expected: dict, clock: Callable[[], int],
            restore: dict | None = None) -> str:  # fmt: skip
-    """管理用の道具の切り戻し（#366）: 取引の要約が expected と同じときだけ、足の文書を消し要約の鍵を外す。
+    """管理用の道具の切り戻し（#366）: 取引の要約が expected と同じときだけ、足の文書（ほかの時間足も）と要約を消す。
     戻り値 ``"removed"`` / ``"changed"``（要約が違う = 触らない）/ ``"missing"``（取引が無い）。
     restore（#404 の PR-C）: 付ける前にあった依頼の印（``{requestedAt}``）。外すときに取引に印が無ければ同じ
     トランザクションで戻す（既定 None = 今と同じ。理由は戻さない）。API の入口は無い（ADR-0034）"""
@@ -66,7 +90,7 @@ def remove(store: Store, uid: str, trade_id: str, expected: dict, clock: Callabl
         if doc.get(bars.KEY) != expected:
             state["result"] = "changed"
             return None
-        new = {k: v for k, v in doc.items() if k != bars.KEY}
+        new = {k: v for k, v in doc.items() if k not in (bars.KEY, bar_frames.KEY)}
         if restore is not None and bars_request.KEY not in new:
             new[bars_request.KEY] = {"requestedAt": restore["requestedAt"]}
         new["updatedAt"] = next_updated_at(clock(), doc.get("updatedAt"))

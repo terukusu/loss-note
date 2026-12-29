@@ -1,6 +1,7 @@
 // 足の依頼（#404・設計書 C121・C120）の純関数。DOM・通信なし。
 // - 依頼の段の状態は保存した取引だけで決める（下書きのエントリーの時刻は見ない = API の bars_request.issue_of と同じ見方:
-//   要約 bars の鍵があれば段ごと出さない・時刻のあるエントリーが無ければ「出せない」・印の有無と理由で 出せる / 依頼中 / 付けられなかった）
+//   要約 bars の鍵があれば段ごと出さない・時刻のあるエントリーが無ければ「出せない」・印の理由で 作れる / アプリでは作れない /
+//   もう一度作れる / データが合わない / 付けられなかった）。「待てばできる」と読める状態は置かない（#441）
 // - 印（barsRequest）は判定・R・集計に入らない（toTradeInput に写さない）。応答の理由の文字は画面に出さず、決まった文だけを選ぶ
 import {
   type BarsRequestFailureReason,
@@ -38,35 +39,34 @@ export const FAILURE_NEXT: Readonly<Partial<Record<BarsRequestFailureReason, str
   noBarAtTime: '時刻を確認してから、もう一度作れます',
 };
 
-/**
- * その場で作れなかった理由の文（#431・C128。API の bars_request.TRY_REASONS と同じ鍵。共有の fixture で突き合わせる）。理由 → この後
- * どうなるか（待てばよい = BARS_REQUEST_TEXT.requested / 押す = TRY_PRESS）の順に 2 行で言う。1 行は幅 360px に収まる長さ
- */
-export const TRY_TEXT: Readonly<Record<BarsTryReason, string>> = {
-  noSymbol: 'この銘柄のチャートは、すぐには作れません',
-  noBars: 'この時期のチャートは、すぐには作れません',
+/** アプリで作れない理由（銘柄に対応する相場データが無い・時期のデータが無い・アプリに相場データの取得元が無い。#441） */
+export type CannotReason = 'noSymbol' | 'noBars' | 'noSource';
+/** 作れない取引の商品の形（理由の言い方だけに使う） */
+export type CannotProduct = 'option' | 'future' | 'other';
+
+/** 作れなかった理由のうち、アプリでは作れないと言い切るもの以外の文（#431・#441。鍵は API の bars_request.TRY_REASONS） */
+export const TRY_TEXT: Readonly<Record<Exclude<BarsTryReason, 'noSymbol' | 'noBars'>, string>> = {
   priceMismatch: 'このデータの価格は、イン・決済と合いません',
   currencyMismatch: 'データの通貨が、価格の通貨と合いません',
   noBarAtTime: '取引の時刻のデータが見つかりません',
   forming: '決済の足が確定していないため、作れません',
   unavailable: 'データを取得できず、作れませんでした',
   busy: '続けて押されたため、作れませんでした',
+  budget: '今日のデータの上限に達しました',
 };
 
-/**
- * 待たずに本人が押せばよい理由と、次にすること（#431 のデザインレビュー 2）: 待つのか押すのかを 1 つに決める。作成待ちの札と
- * ［取り消す］ は出さない（印は残るので、手元の道具が先に作ればチャートに替わる）
- */
+/** もう一度作れる理由（一時の失敗）と、次にすること */
 export const TRY_PRESS: Readonly<Partial<Record<BarsTryReason, string>>> = {
   forming: '足が確定した後に押すと、その場で作ります',
   unavailable: '［もう一度作る］で、すぐに試せます',
   busy: '1 分ほど待って押すと、その場で作ります',
+  budget: '明日以降に押すと、その場で作ります',
 };
 
 /**
- * 待つ理由のうち、取ったデータが取引と合わなかったもの（#431 の再レビュー A）: 手元の道具が別の取得元で作るので待てばよく、記録・設定の
- * 間違いなら直す。主の操作は直す場所（FAILURE_FIX）。同じ値で押し直しても同じ結果なので ［もう一度作る］ は出さない（取引を直すと
- * API が理由を外し、chartNow で ［今すぐ作る］ になる）。通貨だけは銘柄の設定で直り、取引に跡が残らないので ［もう一度作る］ も出す
+ * 取ったデータが取引と合わなかった理由（#431 の再レビュー A）: 記録・設定の間違いなら直すと作れる。主の操作は直す場所（FAILURE_FIX）。
+ * 同じ値で押し直しても同じ結果なので ［もう一度作る］ は出さない（取引を直すと API が理由を外して作れるに戻る）。通貨だけは銘柄の
+ * 設定で直り、取引に跡が残らないので ［もう一度作る］ も出す
  */
 const TRY_FIX: ReadonlySet<BarsTryReason> = new Set([
   'priceMismatch',
@@ -102,13 +102,13 @@ export function failureFixOf(
   ways: {
     readonly hrefs?: Readonly<Partial<Record<FailureFixTarget, string | null>>>;
     readonly onTime?: () => void;
-    /** 答えの画面の取引の欄のシート（作成待ちだけ。#431 の再レビュー A） */
+    /** 答えの画面の取引の欄のシート（データが合わないだけ。#431 の再レビュー A） */
     readonly onRecord?: () => void;
   },
 ): FailureFix | null {
-  const waits = state.kind === 'requested';
-  const reason = waits ? state.tried : state.kind === 'failed' ? state.reason : null;
-  if (!reason || (waits && !TRY_FIX.has(reason as BarsTryReason))) return null;
+  const waits = state.kind === 'mismatch';
+  const reason = waits || state.kind === 'failed' ? state.reason : null;
+  if (!reason) return null;
   const fix = FAILURE_FIX[reason as BarsRequestFailureReason];
   if (fix === undefined) return null;
   const href = ways.hrefs?.[fix.target];
@@ -134,28 +134,27 @@ export function failureFixHrefs(
 }
 
 const REASONS = Object.keys(FAILURE_TEXT) as readonly BarsRequestFailureReason[];
-const TRIES = Object.keys(TRY_TEXT) as readonly BarsTryReason[];
+/** 理由の一覧（API の bars_request.TRY_REASONS と fixture で突き合わせる） */
+export const TRY_REASONS = [
+  'noSymbol',
+  'noBars',
+  ...Object.keys(TRY_TEXT),
+] as readonly BarsTryReason[];
 
 export const BARS_REQUEST_TEXT = {
   title: '当時のチャート',
   request: 'チャートを作る',
-  /** 依頼中の状態の行の文（頭に札「依頼中」が付くので「依頼中」を重ねない。#417 R2。当時の足のチャートは「作る」と言う。#428） */
-  requested: 'チャートができたら、ここに表示します',
-  /** 取ったデータが取引と合わなかったとき（TRY_FIX）のこの後 */
-  requestedOther: '別のデータで作り、できたらここに表示します',
-  /** 同じく、直す場所があるとき */
+  /** アプリでは作れない（結果として言い切る。待てばできるように読ませない。#441） */
+  cannot: 'この取引のチャートは、アプリでは作れません',
+  /** 代わりにできること（詳細 = 編集の画面のチャート・答えの画面 = 上のチャートの枠） */
+  shot: 'スクショを入れる',
+  /** データが合わないとき、直す場所の上に */
   fixHint: '入力違いなら、直すとすぐ試せます',
-  /** 依頼中の札（振り返り待ちと同じ破線の中立の札。押した ［チャートを作る］ と言葉をそろえる。#428） */
-  requestedBadge: '作成待ち',
   /** 作っている間（押した瞬間から。#431） */
   making: 'チャートを作っています',
   /** 作り始めて BARS_REQUEST_SLOW_MS を過ぎた */
   makingSlow: '時間がかかっています。お待ちください',
-  cancel: '取り消す',
-  cancelName: 'チャートの作成を取り消す',
   retry: 'もう一度作る',
-  /** その場で試していない（か、試した後に取得元が増えた）作成待ちで、今その場で作れる銘柄（取引の chartNow） */
-  now: '今すぐ作る',
   /** 幅 360 で「ます」だけが折れない短さ（見出しの行の ［時刻を入れる］ と言葉をそろえる。#428 のデザインレビュー 7） */
   noTime: '時刻を入れるとチャートを作れます',
   /** 答えの画面で日付だけのエントリーに時・分を入れて、まだ保存していない間（#417 のデザインレビュー 1） */
@@ -164,8 +163,14 @@ export const BARS_REQUEST_TEXT = {
   enterTime: '時刻を入れる',
 } as const;
 
-/** 依頼中の札と文の間の見えない区切り（読み上げだけ。#417 のコードレビュー 1） */
-export const BARS_REQUEST_SEP = '、';
+/** 作れない理由の 1 行（幅 360px の状態の行で 1〜2 行） */
+export function cannotText(reason: CannotReason, product: CannotProduct): string {
+  if (reason === 'noSource') return 'アプリから使える相場データがありません';
+  if (reason === 'noBars') return 'この時期の相場データが残っていません';
+  if (product === 'option') return 'オプションに対応する相場データがありません';
+  if (product === 'future') return '限月つきの先物に対応する相場データがありません';
+  return 'この銘柄に対応する相場データがありません';
+}
 
 /** 状態が替わった直後に押しても無視する間（ミリ秒）。依頼の直後の 2 度押しで取り消さない（#404 のデザインレビュー 1） */
 export const BARS_REQUEST_GUARD_MS = 700;
@@ -174,9 +179,9 @@ export const BARS_REQUEST_GUARD_MS = 700;
 export const BARS_REQUEST_SLOW_MS = 4_000;
 /** ［チャートを作る］ の要求の時間の上限（ミリ秒）。API は足を取る時間を 12 秒までに収める（chart_make.py） */
 export const BARS_REQUEST_LIMIT_MS = 25_000;
-/** 作成待ちの間に取引を読み直す間隔（ミリ秒。画面が見えている間だけ） */
+/** 作れなかった取引を開いている間に読み直す間隔（ミリ秒。画面が見えている間だけ。手元の道具が付けたら替わる） */
 export const BARS_REQUEST_POLL_MS = 60_000;
-/** 作成待ちの間の読み直しの回数の上限（取引を開いてから。戻ってきたときの分も数える） */
+/** その読み直しの回数の上限（取引を開いてから。戻ってきたときの分も数える） */
 export const BARS_REQUEST_POLL_MAX = 60;
 /** 画面に戻ったときの読み直しの、前の読み直しからの最短の間（ミリ秒） */
 export const BARS_REQUEST_POLL_GAP_MS = 5_000;
@@ -184,7 +189,7 @@ export const BARS_REQUEST_POLL_GAP_MS = 5_000;
 /** 「i」（4 つの状態すべて。常に出すのは状態の 1 行だけ = ui-guidelines P1・C70） */
 export const BARS_REQUEST_INFO = {
   label: '当時のチャート',
-  body: '公開されている相場のデータから、この取引のチャートを作ります。約定の履歴から取り込んだ取引は自動で作り、ほかの取引は［チャートを作る］を押すと作ります。すぐに作れない銘柄や時期のときは「作成待ち」になり、あとで作って、ここに表示します。作れなかったときは理由と、次にすることを表示します。',
+  body: '公開されている相場のデータから、この取引のチャートを作ります。約定の履歴から取り込んだ取引は自動で作り、ほかの取引は［チャートを作る］を押すと作ります。オプション・限月つきの先物・日本の株や、データの残っていない時期の取引は、アプリでは作れません。代わりにスクショを入れて振り返れます。通信の失敗などで作れなかったときは、もう一度作れます。',
 } as const;
 
 /** 送れなかったときの文（状態の文の下の赤の 1 行。ボタンは残す） */
@@ -208,7 +213,7 @@ export function barsRequestIds(prefix: BarsRequestPrefix) {
     title: `${base}-title`,
     line: `${base}-line`,
     action: `${base}-action`,
-    second: `${base}-second`,
+    shot: `${base}-shot`,
     error: `${base}-error`,
     fix: `${base}-fix`,
     info: `info-${base}`,
@@ -219,7 +224,7 @@ export function barsRequestIds(prefix: BarsRequestPrefix) {
 export type ParsedBarsRequest = {
   readonly requestedAt: number;
   readonly failure?: { readonly reason: BarsRequestFailureReason | null; readonly at: number };
-  /** その場で作れなかった理由（#431。知らない理由・崩れた形は捨てる = 理由なしの作成待ち） */
+  /** その場で作れなかった理由（#431。知らない理由・崩れた形は捨てる = 理由なし） */
   readonly tried?: BarsTryReason;
 };
 
@@ -229,7 +234,7 @@ export function parseBarsRequest(v: unknown): ParsedBarsRequest | null {
   if (typeof o.requestedAt !== 'number' || !Number.isFinite(o.requestedAt)) return null;
   if (o.failure === undefined) {
     const t = (v as { tried?: { reason?: unknown } | null }).tried?.reason;
-    const tried = TRIES.find((r) => r === t);
+    const tried = TRY_REASONS.find((r) => r === t);
     return { requestedAt: o.requestedAt, ...(tried ? { tried } : {}) };
   }
   const f = o.failure as { reason?: unknown; at?: unknown } | null;
@@ -253,8 +258,12 @@ export type BarsRequestState =
   /** 答えの画面だけ: 出せないの取引の日付だけのエントリーに時・分を入れて、保存する前（文だけ・操作なし） */
   | { readonly kind: 'unsavedTime' }
   | { readonly kind: 'ready' }
-  /** 作成待ち（手元の道具の番）。tried = その場で作れなかった理由・now = 今の取得元でまだ試していず、今その場で作れる（#431・#432） */
-  | { readonly kind: 'requested'; readonly tried?: BarsTryReason; readonly now?: true }
+  /** アプリでは作れない（待っても替わらない。印は手元の道具の対象として残る = 画面では言わない） */
+  | { readonly kind: 'cannot'; readonly reason: CannotReason; readonly product: CannotProduct }
+  /** 一時の失敗。もう一度作れる */
+  | { readonly kind: 'again'; readonly reason: BarsTryReason }
+  /** 取ったデータが取引と合わない。入力違いなら直すと作れる */
+  | { readonly kind: 'mismatch'; readonly reason: BarsTryReason }
   | { readonly kind: 'failed'; readonly reason: BarsRequestFailureReason | null };
 
 /**
@@ -266,13 +275,27 @@ export function barsRequestState(trade: StoredTrade | null): BarsRequestState | 
   if (!hasEntryTime(trade.record)) return { kind: 'noTime' };
   const req = parseBarsRequest((trade as { barsRequest?: unknown }).barsRequest);
   if (req === null) return { kind: 'ready' };
-  if (req.failure === undefined) {
-    // 試した後に取得元が増えて作れるようになった（#432。API が noSymbol・noBars だけに chartNow を付ける）: 前の理由は古い
-    const stale = trade.chartNow === true && (req.tried === 'noSymbol' || req.tried === 'noBars');
-    if (req.tried && !stale) return { kind: 'requested', tried: req.tried };
-    return { kind: 'requested', ...(trade.chartNow === true ? { now: true as const } : {}) };
+  const now = trade.chartNow === true;
+  const failed = req.failure?.reason;
+  if (req.failure !== undefined && failed !== 'noSymbol' && failed !== 'noBars') {
+    return { kind: 'failed', reason: req.failure.reason };
   }
-  return { kind: 'failed', reason: req.failure.reason };
+  const tried: BarsTryReason | undefined =
+    failed === 'noSymbol' || failed === 'noBars' ? failed : req.tried;
+  if (tried === undefined || tried === 'noSymbol' || tried === 'noBars') {
+    // まだその場で試していない・試した後に取得元が増えた（#432。API が chartNow を付ける）なら、作れるに戻す
+    if (now) return { kind: 'ready' };
+    return { kind: 'cannot', reason: tried ?? 'noSource', product: productOf(trade) };
+  }
+  return TRY_FIX.has(tried)
+    ? { kind: 'mismatch', reason: tried }
+    : { kind: 'again', reason: tried };
+}
+
+function productOf(t: StoredTrade): CannotProduct {
+  const form = t.snapshot?.instrument?.productForm;
+  if (form === 'option' || t.record.legs !== undefined) return 'option';
+  return form === 'future' ? 'future' : 'other';
 }
 
 /**
@@ -293,17 +316,13 @@ export function answerBarsRequestState(
   return entryTyped ? { kind: 'unsavedTime' } : s;
 }
 
-export type BarsRequestOp = 'request' | 'cancel';
+export type BarsRequestOp = 'request';
 
 export interface BarsRequestAction {
   readonly label: string;
-  /** 読み上げの名前（文字と違うときだけ） */
-  readonly name?: string;
   readonly op: BarsRequestOp;
   /** 送っている間（押せない形） */
   readonly busy: boolean;
-  /** 1 段軽い重さ（取り消し） */
-  readonly quiet?: true;
 }
 
 export interface BarsRequestView {
@@ -311,14 +330,12 @@ export interface BarsRequestView {
   readonly line: string | null;
   /** 状態の文の見え方: hint = 注記 / failed = 付けられなかった（誤りの 1 行の形） */
   readonly tone: 'hint' | 'failed';
-  /** 状態の行の頭の札（依頼中だけ。#417 R2 で見出しの行から状態の行へ移した） */
-  readonly badge: string | null;
-  /** 付けられなかった理由の下の次にすること（注記の形。FAILURE_NEXT の 3 つの理由だけ。ほかは null） */
+  /** 付けられなかった理由の下の次にすること（注記の形。無ければ null） */
   readonly next: string | null;
   /** ボタン（出せない・作っている間は null） */
   readonly action: BarsRequestAction | null;
-  /** 状態の文の下のボタン（作成待ちで、今その場で作れる・作り直せるとき。#431）。［取り消す］ は見出しの行の右端のまま */
-  readonly second?: BarsRequestAction;
+  /** 代わりにスクショを入れる道を出すか（アプリでは作れない取引。#441） */
+  readonly shot: boolean;
   /** 送れなかったときの文 */
   readonly error: string | null;
 }
@@ -335,80 +352,49 @@ export function barsRequestView(
 ): BarsRequestView {
   const busy = ctl.busy !== null;
   const T = BARS_REQUEST_TEXT;
-  if (ctl.making) {
-    return {
-      line: ctl.slow ? T.makingSlow : T.making,
-      tone: 'hint',
-      badge: null,
-      next: null,
-      action: null,
-      error: null,
-    };
-  }
+  const none = { tone: 'hint', next: null, action: null, shot: false, error: null } as const;
+  const press = (label: string): BarsRequestAction => ({ label, op: 'request', busy });
+  if (ctl.making) return { ...none, line: ctl.slow ? T.makingSlow : T.making };
   switch (state.kind) {
     case 'noTime':
-      return { line: T.noTime, tone: 'hint', badge: null, next: null, action: null, error: null };
+      return { ...none, line: T.noTime };
     case 'unsavedTime':
-      return {
-        line: T.unsavedTime,
-        tone: 'hint',
-        badge: null,
-        next: null,
-        action: null,
-        error: null,
-      };
+      return { ...none, line: T.unsavedTime };
     case 'ready':
+      return { ...none, line: null, action: press(T.request), error: ctl.error };
+    case 'cannot':
       return {
-        line: null,
-        tone: 'hint',
-        badge: null,
-        next: null,
-        action: { label: T.request, op: 'request', busy },
+        ...none,
+        line: T.cannot,
+        next: cannotText(state.reason, state.product),
+        shot: true,
         error: ctl.error,
       };
-    case 'requested': {
-      const cancel = {
-        label: T.cancel,
-        name: T.cancelName,
-        op: 'cancel',
-        busy,
-        quiet: true,
-      } as const;
-      const press = state.tried === undefined ? undefined : TRY_PRESS[state.tried];
-      if (state.tried !== undefined && press !== undefined) {
-        return {
-          line: TRY_TEXT[state.tried],
-          tone: 'failed',
-          badge: null,
-          next: press,
-          action: { label: T.retry, op: 'request', busy },
-          error: ctl.error,
-        };
-      }
-      const again =
-        state.now === true ? T.now : state.tried === 'currencyMismatch' ? T.retry : null;
+    case 'again':
       return {
-        line: state.tried === undefined ? T.requested : TRY_TEXT[state.tried],
-        tone: 'hint',
-        badge: T.requestedBadge,
-        next:
-          state.tried === undefined
-            ? null
-            : TRY_FIX.has(state.tried)
-              ? T.requestedOther
-              : T.requested,
-        action: cancel,
-        ...(again === null ? {} : { second: { label: again, op: 'request', busy } as const }),
+        ...none,
+        line: TRY_TEXT[state.reason as keyof typeof TRY_TEXT],
+        tone: 'failed',
+        next: TRY_PRESS[state.reason] ?? null,
+        action: press(T.retry),
         error: ctl.error,
       };
-    }
+    case 'mismatch':
+      return {
+        ...none,
+        line: TRY_TEXT[state.reason as keyof typeof TRY_TEXT],
+        tone: 'failed',
+        next: T.fixHint,
+        action: state.reason === 'currencyMismatch' ? press(T.retry) : null,
+        error: ctl.error,
+      };
     case 'failed':
       return {
+        ...none,
         line: state.reason === null ? FAILURE_UNKNOWN : FAILURE_TEXT[state.reason],
         tone: 'failed',
-        badge: null,
         next: state.reason === null ? null : (FAILURE_NEXT[state.reason] ?? null),
-        action: { label: T.retry, op: 'request', busy },
+        action: press(T.retry),
         error: ctl.error,
       };
   }
@@ -447,4 +433,15 @@ export function enterTimeHref(trade: StoredTrade, editable: boolean): string | n
     return hasDay ? answerHref(trade.id) : null;
   }
   return editable ? `/trades/${encodeURIComponent(trade.id)}/edit` : null;
+}
+
+/** 取引にスクショが 1 枚も無いか */
+export const hasNoShots = (trade: StoredTrade): boolean =>
+  Object.keys(trade.charts ?? {}).length === 0;
+
+/** 詳細の ［スクショを入れる］ の行き先（振り返り待ち = 答えの画面・答えのある取引 = 編集の画面のチャート。入れてあれば無し） */
+export function shotHref(trade: StoredTrade, editable: boolean): { readonly href: string } | null {
+  if (!hasNoShots(trade)) return null;
+  if (isPendingReview(trade.record)) return { href: answerHref(trade.id) };
+  return editable ? { href: `/trades/${encodeURIComponent(trade.id)}/edit?part=charts` } : null;
 }

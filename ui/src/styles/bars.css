@@ -12,6 +12,8 @@
   --bars-time: 28px;
   /* 図の下の「足を押すと…」の行（押して LC の画面だけ）の分の高さ */
   --bars-foot: 0px;
+  /* 時間足の切り替えの行（#441）の分の高さ。幅の広い列では見出しの行に並ぶので 0 */
+  --bars-tabs: calc(var(--sp-2) + var(--tap));
   display: grid;
   gap: var(--sp-1);
   min-width: 0;
@@ -27,7 +29,13 @@
 
 /* 横の形（高さの低い窓）: 見出しの行・押せる 1 行と一緒に 1 画面に入る高さまで低く（下限 120px。#415 のデザインレビュー 6） */
 :root[data-form="landscape"] .bars {
-  --bars-h: clamp(120px, calc(100dvh - 200px), 200px);
+  --bars-h: clamp(120px, calc(100dvh - 200px - var(--bars-tabs)), 200px);
+}
+
+@container col (min-width: 640px) {
+  .bars {
+    --bars-tabs: 0px;
+  }
 }
 
 /* 図のカード: 見出しの行（題・時間足・出どころ）と図を 1 枚の面に（ほかの部分のカードと同じ組み。#387 のデザインレビュー） */
@@ -154,6 +162,9 @@
   touch-action: pan-x pan-y;
   scrollbar-width: thin;
   cursor: pointer;
+  /* 見る面なので文字を選ばない・長押しの吹き出しを出さない（2 本の指で広げる。#441） */
+  user-select: none;
+  -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -167,8 +178,162 @@
   cursor: default;
 }
 
+/* ピンチの間はブラウザの横のスクロールを止める（位置は部品が決める。lib/bars-gesture.ts） */
+.bars__scroll--pinch {
+  overflow-x: hidden;
+}
+
+/* 触れた・押したのは入れ物が受ける（描き直しで足の要素が消えても、指の動きが届き続ける） */
 .bars__plot {
   display: block;
+  pointer-events: none;
+}
+
+/* 時間足の切り替えと「時間の範囲」（#441・C131）: 図の下の 1 行。当たりは 44px */
+.bars__tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.bars__frames {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bars__frametab {
+  position: relative;
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 5 つをつなぐ溝（2〜3 択の部品と同じ見え方。押せる形と分かるように。当たりは 44px のまま、見た目は低く） */
+.bars__frametab::before {
+  position: absolute;
+  inset: 6px 0;
+  background: var(--s2);
+  content: "";
+}
+
+.bars__frametab:first-of-type::before {
+  border-start-start-radius: var(--radius-sm);
+  border-end-start-radius: var(--radius-sm);
+}
+
+.bars__frametab:last-of-type::before {
+  border-start-end-radius: var(--radius-sm);
+  border-end-end-radius: var(--radius-sm);
+}
+
+.bars__frametab span {
+  position: relative;
+  padding: var(--sp-1) 6px;
+  border-radius: var(--radius-sm);
+}
+
+/* 取れない時間足: 薄く、打ち消し線（色だけで分けない）。押すと理由 */
+.bars__frametab--off span {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.bars__frametab[aria-pressed="true"] span {
+  background: var(--s3);
+  color: var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.bars__frametab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.bars__zoombtn {
+  flex: none;
+}
+
+.bars__zoombtn[aria-expanded="true"] {
+  color: var(--accent);
+}
+
+/* 幅の広い列: 見出しの行の右に並べる（図の高さを削らない）。見出しの行は出どころを左へ寄せて場所を空ける */
+@container col (min-width: 640px) {
+  .bars__card:has(> .bars__tools) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .bars__card:has(> .bars__tools) > * {
+    grid-column: 1 / -1;
+  }
+
+  .bars__card:has(> .bars__tools) > .bars__head {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .bars__card > .bars__tools {
+    grid-column: 2;
+    grid-row: 1;
+    margin-block: calc((var(--fs-md) * var(--lh-body) - var(--tap)) / 2);
+  }
+
+  .bars__frametab {
+    flex: none;
+    padding-inline: 4px;
+  }
+}
+
+/* − ＋ と初めの範囲に戻す: 図の右下（時刻の帯の上・価格の帯の手前）に重ねる。開いている間だけ */
+.bars__zoompad {
+  position: absolute;
+  right: calc(var(--bars-axis) + var(--sp-3));
+  bottom: var(--bars-time);
+  z-index: 2;
+  display: flex;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--s2);
+  box-shadow: var(--shadow-card);
+}
+
+/* 選べない・取れなかった時間足の理由: 図の下の端に重ねる（高さを変えない） */
+.bars__note {
+  position: absolute;
+  inset-inline: var(--sp-1);
+  bottom: var(--sp-1);
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.bars__note > * {
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--s2);
+  word-break: auto-phrase;
+  text-wrap: balance;
 }
 
 /* 重ね（LC の線・価格の目盛り）は押す面の上に置き、押すのは下の入れ物へ通す */
@@ -396,7 +561,7 @@
 }
 
 /* 足の依頼の段（#404・C121・#417 の C125。components/BarsRequest.tsx）: 当時の足と同じカードの面に、見出しの行（題・「i」・右端の
-   操作 1 つ。札は置かない = 幅 360px で 1 行に収まる）と状態の行（依頼中の札と文 / 理由と次にすること / 出せないの文。文字の拡大
+   操作 1 つ。札は置かない = 幅 360px で 1 行に収まる）と状態の行（アプリでは作れないと理由 / 理由と次にすること / 出せないの文。文字の拡大
    などで見出しの行に入らなければ、ボタンは次の行の右端へ折る）。行の間は詰める（状態の行が空のときは高さ 0 = 出せるの状態はカードが見出しの行だけ） */
 .bars__reqcard {
   gap: 0;
@@ -407,7 +572,7 @@
    その差の半分だけ上へ寄せる（依頼が付いて当時の足に替わっても題が跳ねない。#417 のデザインレビュー 5） */
 .bars__reqhead {
   align-items: center;
-  /* 題・「i」・札「作成待ち」・［取り消す］ が幅 360px で 1 行に入る間隔 */
+  /* 題・「i」・［スクショを入れる］ が幅 360px で 1 行に入る間隔 */
   column-gap: var(--sp-1);
   min-height: var(--tap);
   margin-block-start: calc(var(--sp-2) - (var(--tap) - var(--fs-md) * var(--lh-body)) / 2);
@@ -446,28 +611,9 @@
   padding-block-end: var(--sp-2);
 }
 
-/* 依頼中の札（振り返り待ちと同じ破線の中立の札 = components.css の .badge--pending）。題の横に小さく（枠でも行だけの形でも同じ位置） */
-.badge.bars__reqbadge {
-  flex: none;
-  gap: var(--sp-1);
-  padding: 1px 6px;
-  font-size: var(--fs-xs);
-}
-
-/* 取り消しは 1 段軽い重さ（#404 のデザインレビュー 1）: 枠の線だけで面を敷かない・文字は 2 番目の色。依頼を残すことがこの段の
-   目的なので、逆の操作を ［チャートを作る］ と同じ重さにしない（藍の面は「足す」操作だけ = ui-guidelines 9.12） */
-.btn--secondary.btn--sm.bars__reqact--quiet {
-  color: var(--ink-2);
-}
-
-.btn--secondary.btn--sm.bars__reqact--quiet::before {
-  background: transparent;
-}
-
-@media (hover: hover) {
-  .btn--secondary.btn--sm.bars__reqact--quiet:hover:not(:disabled)::before {
-    background: var(--s3);
-  }
+/* アプリでは作れない（結果）: 注記より濃く、誤りの色は使わない（#441） */
+.bars__reqsaid {
+  color: var(--ink);
 }
 
 /* 付けられなかった理由は誤りの 1 行の形（.field__error。状態の行の中の 1 行）、その下に次にすること（注記の形 = 状態の行の色のまま。#417 R5） */
@@ -500,7 +646,12 @@
 .bars__frame--wait {
   display: flex;
   flex-direction: column;
-  block-size: calc(var(--bars-h) + var(--bars-foot));
+  block-size: calc(var(--bars-h) + var(--bars-tabs) + var(--bars-foot));
+}
+
+/* 切り替えの行が下に並ぶ読み込み中: 図の分だけ（押せる 1 行の場所は空の行が取る） */
+.bars__frame--tabbed {
+  block-size: var(--bars-h);
 }
 
 .bars__frame--wait .wait__candles {
@@ -508,7 +659,7 @@
   block-size: calc(var(--bars-h) - var(--bars-time));
 }
 
-/* 結果・順番待ちの文は 2 行とボタンになるので、影のほうを縮める */
+/* 結果の文は 2 行とボタンになるので、影のほうを縮める */
 .bars__frame--said {
   gap: var(--sp-2);
 }
@@ -529,6 +680,12 @@
 
 .bars__frame--said .bars__waitbody {
   flex: none;
+}
+
+/* 作っている間の文は時刻の帯の高さに置く（足を読む間・ほかの時間足を取る間と同じ所） */
+.bars__frame--wait:not(.bars__frame--said) .bars__waitbody {
+  flex: none;
+  min-block-size: var(--bars-time);
 }
 
 .bars__waitbody .bars__reqline,

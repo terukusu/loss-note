@@ -1,29 +1,34 @@
 // 取引のチャート（足のデータから描くもの。C110）の状態の印と、裏で作る列の文（#439・設計書 C130）の純関数。DOM・通信なし。
-// 印は 4 つ: made = ある / waiting = 作成待ち（いま作れるデータが無い）/ mismatch = 取ったデータが取引と合わない（価格・通貨・時刻。
-// 入力違いなら直せば作れる）/ failed = 作れなかった（取引を開くと理由と次にすることが分かる）。
+// 印は 4 つ: made = ある / cannot = アプリでは作れない（対応するデータが無い）/ mismatch = 取ったデータが取引と合わない（価格・通貨・時刻。
+// 入力違いなら直せば作れる）/ failed = 作れなかった（一時の失敗など。取引を開くともう一度作れる）。
 // 頼んでいない取引・作れない取引（エントリーの時刻が無い）は印なし。判定・R・集計に入らない
-import type { BarsRequest, BarsRequestFailureReason, StoredTrade } from '../../../core/record';
-import { barsRequestState, FAILURE_FIX, TRY_PRESS } from './bars-request';
+import type { BarsRequest, StoredTrade } from '../../../core/record';
+import { barsRequestState, FAILURE_FIX } from './bars-request';
 import { type ChartQueueState, chartsLeft } from './chart-queue';
 
-export type ChartMark = 'made' | 'waiting' | 'mismatch' | 'failed';
+export type ChartMark = 'made' | 'cannot' | 'mismatch' | 'failed';
 
 export function chartMarkOf(t: StoredTrade): ChartMark | null {
   if (t.bars !== undefined) return 'made';
   const s = barsRequestState(t);
-  if (s?.kind !== 'failed' && s?.kind !== 'requested') return null;
-  const reason = s.kind === 'failed' ? s.reason : s.tried;
-  // 直す場所のある理由（bars-request.ts の FAILURE_FIX）は、データが無いものとも作れなかったものとも分ける
-  if (reason && FAILURE_FIX[reason as BarsRequestFailureReason] !== undefined) return 'mismatch';
-  if (s.kind === 'failed') return 'failed';
-  // 待っても替わらず、本人が押せば作れるもの（取得の失敗・決済の足が確定していない・歯止め）は作れなかったに数える
-  return s.tried !== undefined && TRY_PRESS[s.tried] !== undefined ? 'failed' : 'waiting';
+  switch (s?.kind) {
+    case 'cannot':
+    case 'mismatch':
+      return s.kind;
+    case 'again':
+      return 'failed';
+    case 'failed':
+      // 直す場所のある理由（bars-request.ts の FAILURE_FIX）は、作れなかったものと分ける
+      return s.reason && FAILURE_FIX[s.reason] !== undefined ? 'mismatch' : 'failed';
+    default:
+      return null;
+  }
 }
 
 /** 行の読み上げの名前に足す文字 */
 export const CHART_MARK_NAME: Readonly<Record<ChartMark, string>> = {
   made: 'チャートあり',
-  waiting: 'チャート作成待ち',
+  cannot: 'アプリではチャートを作れません',
   mismatch: 'チャートのデータが取引と合いません',
   failed: 'チャートを作れませんでした',
 };
@@ -55,10 +60,10 @@ export function chartMarkWith(
   });
 }
 
-/** 一覧の印。送れないまま終わった取引は、印が無くても、理由の無い作成待ちでも、作れなかった（カードの件数と同じ） */
+/** 一覧の印。送れないまま終わった取引は、印が無くても、理由の無い印でも、作れなかった（カードの件数と同じ） */
 export function listMarkOf(t: StoredTrade, unsent: boolean): ChartMark | null {
   const mark = chartMarkOf(t);
-  const open = mark === null || (mark === 'waiting' && t.barsRequest?.tried?.reason === undefined);
+  const open = mark === null || (mark === 'cannot' && t.barsRequest?.tried?.reason === undefined);
   return unsent && open ? 'failed' : mark;
 }
 
@@ -67,7 +72,7 @@ export interface ChartCount {
   readonly text: string;
 }
 
-/** 一覧の上の件数（作成待ち・取引と合わない・作れなかった。0 件は出さない）。more = 続きがある（読み込んだ分だけの数なので「以上」） */
+/** 一覧の上の件数（アプリで作れない・取引と合わない・もう一度作れる。0 件は出さない）。more = 続きがある（読み込んだ分だけの数なので「以上」） */
 export function chartCounts(
   marks: readonly (ChartMark | undefined)[],
   more: boolean,
@@ -77,9 +82,9 @@ export function chartCounts(
     return n === 0 ? [] : [{ mark, text: `${name} ${n} 件${more ? '以上' : ''}` }];
   };
   return [
-    ...item('waiting', '作成待ち'),
+    ...item('cannot', 'アプリで作れない'),
     ...item('mismatch', '取引と合わない'),
-    ...item('failed', '作れなかった'),
+    ...item('failed', 'もう一度作れる'),
   ];
 }
 
@@ -107,7 +112,7 @@ export const CHART_PROGRESS_INFO = {
   body: [
     'アプリを開いている間、答えを入れる順に 1 件ずつ作ります。ほかの画面へ移っても続き、開いた取引は先に作ります。',
     'アプリを閉じると止まります。残りは、取引を開くと作れます。',
-    '「いま作れるデータがありません」は、対応するデータの無い銘柄や時期の取引です。取引を開くと理由が分かります。',
+    '「アプリでは作れません」は、対応する相場データの無い取引です（オプション・限月つきの先物・日本の株や、データの残っていない時期）。代わりにスクショを入れられます。',
     '「取引と合いません」は、取ったデータの価格・通貨・時刻がその取引と違うものです。入力や銘柄の設定の違いなら、開いて直すと作れます。',
   ],
 } as const;
@@ -118,8 +123,8 @@ export const CHART_MARKS_INFO = {
   label: 'チャートの印',
   body: [
     '塗ったローソク足: チャートがあります。',
-    '輪郭だけのローソク足: 作成待ちです。いま作れるデータがありません。',
-    '斜線の入ったローソク足: 作れなかったか、データの価格・通貨・時刻が取引と合いません。取引を開くと理由と、次にすることが分かります。',
+    '輪郭だけのローソク足: アプリでは作れません。対応する相場データがありません。',
+    '斜線の入ったローソク足: データを取得できなかったか、データの価格・通貨・時刻が取引と合いません。取引を開くと、もう一度作るか、直せます。',
   ],
 } as const;
 
@@ -137,7 +142,7 @@ export function chartResultText(s: ChartQueueState): {
           ? 'チャートの作成が止まりました'
           : 'チャートは作れませんでした',
     rest: [
-      ...(s.waiting > 0 ? [`${s.waiting} 件はいま作れるデータがありません`] : []),
+      ...(s.cannot > 0 ? [`${s.cannot} 件はアプリでは作れません`] : []),
       ...(s.mismatch > 0 ? [`${s.mismatch} 件は取引と合いません（開くと直せます）`] : []),
       ...(s.failed > 0 ? [`${s.failed} 件は取引を開くと作り直せます`] : []),
       ...(left > 0 ? [chartsLeftText(left)] : []),

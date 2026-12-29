@@ -29,7 +29,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Protocol
 
-from loss_note_api import accounts, bars, notes, pending_queue, position_groups, trade_pages, trade_version
+from loss_note_api import accounts, bar_frames, bars, notes, pending_queue, position_groups, trade_pages, trade_version
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID, BuildDefault
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
@@ -204,7 +204,12 @@ class Store(Protocol):
     # mutate（範囲の InvalidRecord を投げれば何も書かない）の後に足の文書を置き換え（set）・取引を書く。
     # 取引が無ければ None
     def get_bars(self, uid: str, trade_id: str) -> Doc | None: ...
-    def put_bars(self, uid: str, trade_id: str, bars_doc: Doc, mutate: Mutate) -> Doc | None: ...
+    # frames（時間足 → 文書。#441・ADR-0038）は同じトランザクションで barFrames に置く。bars_doc が None なら初めの
+    # 1 枚はそのまま。取引の削除と remove_bars は、取引の文書の barFrames にある時間足の文書も消す
+    def put_bars(self, uid: str, trade_id: str, bars_doc: Doc | None, mutate: Mutate,
+                 frames: dict[str, Doc] | None = None) -> Doc | None: ...  # fmt: skip
+    # ほかの時間足の足の文書（取引の文書が指しているかは呼ぶ側が bar_frames.place_of で見る）
+    def get_bar_frame(self, uid: str, trade_id: str, timeframe: str) -> Doc | None: ...
     # 管理用の道具の切り戻しだけ（#366・ADR-0035。API の入口は無い）: 取引を読み、知らない版なら UnknownSchemaVersion、
     # mutate が None を返せば何も書かずに今の文書を返し、文書を返せば足の文書を消して取引を書く（1 トランザクション）。
     # 取引が無ければ None
@@ -384,6 +389,9 @@ class FirestoreStore:
     def _bars_ref(self, uid, trade_id):
         return self._user(uid).collection(bars.COLLECTION).document(trade_id)
 
+    def _frame_ref(self, uid, trade_id, timeframe):
+        return self._user(uid).collection(bar_frames.COLLECTION).document(bar_frames.doc_id(trade_id, timeframe))
+
     @_guard
     def create_trade(self, uid, instrument_id, account_id, build, charts=None,
                      build_default=accounts.build_default_now):  # fmt: skip
@@ -476,6 +484,8 @@ class FirestoreStore:
                 tx.delete(self._chart_ref(uid, trade_id, slot))
             # 足のデータ（#365）も同じトランザクションで消す（無くても消す。チャートと同じ）
             tx.delete(self._bars_ref(uid, trade_id))
+            for tf in bar_frames.saved_timeframes(snap.to_dict()):
+                tx.delete(self._frame_ref(uid, trade_id, tf))
             return True
 
         return self._transaction(body)
@@ -702,7 +712,12 @@ class FirestoreStore:
         return found.to_dict() if found.exists else None
 
     @_guard
-    def put_bars(self, uid, trade_id, bars_doc, mutate):
+    def get_bar_frame(self, uid, trade_id, timeframe):
+        found = self._frame_ref(uid, trade_id, timeframe).get()
+        return found.to_dict() if found.exists else None
+
+    @_guard
+    def put_bars(self, uid, trade_id, bars_doc, mutate, frames=None):
         ref = self._user(uid).collection("trades").document(trade_id)
         bars_ref = self._bars_ref(uid, trade_id)
 
@@ -713,7 +728,10 @@ class FirestoreStore:
             doc = snap.to_dict()
             check_known_version(doc)  # #115
             new = mutate(doc)
-            tx.set(bars_ref, bars_doc)
+            if bars_doc is not None:
+                tx.set(bars_ref, bars_doc)
+            for tf, frame in (frames or {}).items():
+                tx.set(self._frame_ref(uid, trade_id, tf), frame)
             tx.set(ref, new)
             return new
 
@@ -734,6 +752,8 @@ class FirestoreStore:
             if new is None:
                 return doc
             tx.delete(bars_ref)
+            for tf in bar_frames.saved_timeframes(doc):
+                tx.delete(self._frame_ref(uid, trade_id, tf))
             tx.set(ref, new)
             return new
 

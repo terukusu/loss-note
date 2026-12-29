@@ -1,13 +1,13 @@
 // 足の依頼（#404・設計書 C121）の通信と状態。DOM を持たない・端末の保存先に触れない。
-// - send(tradeId, 'request') = PUT /api/trades/{id}/bars-request（出す・出し直す）、'cancel' = DELETE（取り消す）。1 本ずつ
+// - send(tradeId, 'request') = PUT /api/trades/{id}/bars-request（作る・作り直す）。1 本ずつ
 //   （送っている間の send は何もしない = 二度押しで 1 本）。開くだけでは要求しない
 // - 印の値は持たない（持ち主は画面の controller 1 つ）: 200 の応答の barsRequest と updatedAt を onSaved で画面の controller に写す
 //   その場でチャートができたとき（#431）は応答の足の要約 bars も写す
 // - 送れなかったときは決まった文だけ（404・409 hasBars・通信の失敗・ログイン切れ・ほか）。409 hasBars と通信の失敗（時間切れを含む。
 //   API の側でできていることがある）と 5xx（印を書いた後に落ちたことがある）の後は、取引を 1 回だけ読み直して印と要約だけを写す（下書きは変えない）
-// - refresh(tradeId) = 作成待ちの間の読み直し（GET /api/trades/{id}）。失敗は知らせない・送っている間は何もしない。
+// - refresh(tradeId) = 作れなかった取引を開いている間の読み直し（GET /api/trades/{id}）。失敗は知らせない・送っている間は何もしない。
 //   印・要約・chartNow が今の画面（deps.current）と同じなら onSaved を呼ばない。404・401・403 は 'stop'（続けて読んでも変わらない）
-// - 送れた直後（BARS_REQUEST_GUARD_MS の間）の押下は無視する（依頼の直後の 2 度押しで取り消さない。#404 のデザインレビュー 1）
+// - 送れた直後（BARS_REQUEST_GUARD_MS の間）の押下は無視する（2 度押しで 2 本送らない。#404 のデザインレビュー 1）
 // - dispose の後・別の取引を送り始めた後に届いた応答は捨てる
 import type { BarsRequest, BarsSummary, StoredTrade } from '../../../core/record';
 import { parseBarsSummary } from './bars-chart';
@@ -42,7 +42,7 @@ export interface BarsRequestController {
   send(tradeId: string, op: BarsRequestOp): Promise<void>;
   /** 今 send を呼んだら送るか（送っている間・送れた直後の BARS_REQUEST_GUARD_MS の間は送らない） */
   canSend(): boolean;
-  /** 作成待ちの読み直し（印か要約が替わっていれば onSaved。失敗は黙って次の回へ）。'stop' = もう読まない */
+  /** 読み直し（印か要約が替わっていれば onSaved。失敗は黙って次の回へ）。'stop' = もう読まない */
   refresh(tradeId: string): Promise<'ok' | 'stop'>;
   /** 誤りの文を消す（別の取引を開いた） */
   clearError(): void;
@@ -142,8 +142,8 @@ export function createBarsRequestController(deps: {
       try {
         const res = await deps.request(
           barsRequestPath(tradeId),
-          { method: op === 'request' ? 'PUT' : 'DELETE' },
-          op === 'request' ? { ms: BARS_REQUEST_LIMIT_MS } : {},
+          { method: 'PUT' },
+          { ms: BARS_REQUEST_LIMIT_MS },
         );
         if (res.status === 200) {
           const json = await getJson<Record<string, unknown>>(res, 200);
@@ -161,7 +161,7 @@ export function createBarsRequestController(deps: {
         }
         if (disposed || my !== gen) return;
         set({ busy: null, error, tradeId, errorKind: 'other' });
-        if (error === BARS_REQUEST_FAILED.hasBars || (res.status >= 500 && op === 'request')) {
+        if (error === BARS_REQUEST_FAILED.hasBars || res.status >= 500) {
           await refresh(tradeId);
         }
       } catch (e) {
@@ -178,7 +178,7 @@ export function createBarsRequestController(deps: {
           tradeId,
           errorKind: kind,
         });
-        if (kind === 'network' && op === 'request') await refresh(tradeId);
+        if (kind === 'network') await refresh(tradeId);
       }
     },
     clearError() {
@@ -201,7 +201,7 @@ interface PollPage {
 }
 
 /**
- * 作成待ちの間の読み直し: 画面に戻ったときと BARS_REQUEST_POLL_MS ごと。見えている間だけ・文字を入れている間は枠を割り込ませない・
+ * 作れなかった取引を開いている間の読み直し: 画面に戻ったときと BARS_REQUEST_POLL_MS ごと。見えている間だけ・文字を入れている間は枠を割り込ませない・
  * 前の回から BARS_REQUEST_POLL_GAP_MS は空ける。count は取引ごとに画面が持ち、BARS_REQUEST_POLL_MAX 回か 'stop' で終わる。
  * 戻り値で止める（画面を離れた・状態が替わった）
  */

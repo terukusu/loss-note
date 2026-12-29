@@ -741,7 +741,7 @@ describe('デザインレビューの直し（純関数）', () => {
     const y = (t: number) => t;
     expect(shownPriceTicks([10, 30, 50], y, [26])).toEqual([10, 50]);
     expect(shownPriceTicks([10, 30, 50], y, [])).toEqual([10, 30, 50]);
-    expect(shownTimeTicks({ from: 0, to: 39 }, 0, 308, [21])).toEqual([10, 30]);
+    expect(shownTimeTicks({ from: 0, to: 39 }, 0, 308, [{ lo: 150, hi: 180 }])).toEqual([10, 30]);
   });
 
   it('図の高さ → 足を描く高さ（200 → 164・280 → 244）', () => {

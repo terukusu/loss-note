@@ -1,7 +1,7 @@
-// 待ちの見せ方の部品（#431・ui-guidelines 10.7）。今まさに処理している間だけ動かす（順番待ち・終わった後は動かさない）。
+// 待ちの見せ方の部品（#431・ui-guidelines 10.7）。今まさに処理している間だけ動かす（終わった後・何もしていない間は動かさない）。
 // - CandleShadow: チャートの枠の中のローソク足の影（無彩色）。moving = 左から右へ波のように高さと濃さがゆらぐ / still = 止まった一定の濃さ（作れなかった・
 //   できたチャートが上に現れる間）/ outline = 塗らない破線の輪郭（順番待ち = まだ描いていない場所。静止画でも作成中と見分けられる）
-// - WaitDots: 文の後ろの、1 つずつゆらぐ点 3 つ / WaitSpin: 押した所に出す小さな回る印 / QueueDot: 順番待ちのゆっくり明滅する点 1 つ
+// - WaitDots: 文の後ろの、1 つずつゆらぐ点 3 つ / WaitSpin: 押した所に出す小さな回る印
 // どれも飾り（aria-hidden。意味は隣の文が持つ）。動きは transform と opacity だけ・色は文字の色の段だけ・動きを減らす設定では
 // 止まる（styles/waiting.css）。位置は SVG の属性で決める（style 属性を使わない = CSP）。hook を持たない
 import '../styles/waiting.css';
@@ -30,7 +30,7 @@ const BODY = 9;
 /** 影の本数（幅の広い窓でも端まで届く。幅 360 の枠には 18〜20 本見える） */
 const COUNT = SHAPE.length * 5;
 
-export function CandleShadow({ look }: { readonly look: 'moving' | 'still' | 'outline' }) {
+export function CandleShadow({ look }: { readonly look: 'moving' | 'still' }) {
   return (
     <span class={`wait__candles wait__candles--${look}`} aria-hidden="true">
       <svg
@@ -74,8 +74,4 @@ export function WaitDots() {
 
 export function WaitSpin() {
   return <span class="wait__spin" aria-hidden="true" />;
-}
-
-export function QueueDot() {
-  return <span class="wait__queue" aria-hidden="true" />;
 }

@@ -22,7 +22,7 @@
   ``chartAutoOff: true`` を残し（``cancelled``）、自動では二度と作らない（［チャートを作る］ を押すか足が付くと外れる）
 """
 
-from loss_note_api import bars
+from loss_note_api import bar_frames, bars
 
 KEY = "barsRequest"
 # 振り返り待ちの作成待ちを本人が取り消した印（取引の最上位。応答・書き出しには出さない。#439）
@@ -34,9 +34,9 @@ NO_ENTRY_TIME = "noEntryTime"
 # 管理用の道具が付けられなかった理由（#404 の R6。書く口は道具の側 = PR-C）
 FAILURE_REASONS = ("noSymbol", "noBars", "priceMismatch", "currencyMismatch", "noBarAtTime", "writeRejected")
 # その場で作れなかった理由（#431・C128。書く口は chart_make だけ）: 上と同じ語の 5 つと、決済の足がまだ途中（forming）・
-# 取り出し元から取れなかった（unavailable）・続けて押しすぎ（busy）
+# 取り出し元から取れなかった（unavailable）・続けて押しすぎ（busy）・1 日の費用の上限（budget。#441）
 TRY_REASONS = ("noSymbol", "noBars", "priceMismatch", "currencyMismatch", "noBarAtTime", "forming", "unavailable",
-               "busy")  # fmt: skip
+               "busy", "budget")  # fmt: skip
 
 
 def issue_of(doc: dict) -> str | None:
@@ -86,11 +86,12 @@ _TRIED_FACTS = ("instrumentId", "entries", "exit", "timeframe", "contractMonth")
 
 def after_record_change(doc: dict, old_record: dict) -> dict:
     """取引を直した後の文書: 事実（銘柄・エントリー・決済・時間足）が変わったら ``tried`` を外す（依頼は残す）。
-    直した値でもう一度その場で作れるようにする（#431 の再レビュー A）"""
+    直した値でもう一度その場で作れるようにする（#431 の再レビュー A）。時間足ごとの取れなかった理由も同じ（#441）"""
+    if all(doc["record"].get(k) == old_record.get(k) for k in _TRIED_FACTS):
+        return doc
+    doc = bar_frames.without_failures(doc)
     req = doc.get(KEY)
     if not isinstance(req, dict) or "tried" not in req:
-        return doc
-    if all(doc["record"].get(k) == old_record.get(k) for k in _TRIED_FACTS):
         return doc
     return {**doc, KEY: {k: v for k, v in req.items() if k != "tried"}}
 

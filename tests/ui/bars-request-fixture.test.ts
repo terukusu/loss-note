@@ -2,7 +2,7 @@
 // 同じ fixture を Python の一覧（loss_note_api.bars_request.FAILURE_REASONS）と印の形（request_of）に突き合わせ、画面の型・文の鍵と
 // API の列挙のずれを塞ぐ。変わったら `UPDATE_FIXTURES=1 npx vitest run tests/ui/bars-request-fixture.test.ts` で書き直す。値は架空
 import { describe, expect, it } from 'vitest';
-import { FAILURE_TEXT, parseBarsRequest, TRY_TEXT } from '../../ui/src/lib/bars-request';
+import { FAILURE_TEXT, parseBarsRequest, TRY_REASONS } from '../../ui/src/lib/bars-request';
 import { CHART_FREE_TRIES } from '../../ui/src/lib/chart-queue';
 
 const node = (
@@ -26,7 +26,7 @@ describe('足の依頼の fixture', () => {
     const built = {
       failureReasons: Object.keys(FAILURE_TEXT),
       // その場で作れなかった理由（#431・C128。API の bars_request.TRY_REASONS）
-      tryReasons: Object.keys(TRY_TEXT),
+      tryReasons: [...TRY_REASONS],
       // API が歯止めに数えない理由（#439。chart_make が歯止めの前に返すもの）
       freeTries: [...CHART_FREE_TRIES],
       responses: {

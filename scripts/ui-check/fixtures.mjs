@@ -550,6 +550,59 @@ export const PENDING_WITH_BARS = (() => {
     },
   };
 })();
+/** GET …/bars?timeframe= の本文（形は routes.py の get_bars。初めの 1 枚に base と、5 つの時間足の状態を添える） */
+function frameBody(api, id, tf) {
+  const base = api.bars[id];
+  const f = api.frames[id] ?? { docs: {}, none: {}, lone: true };
+  const frames = Object.fromEntries(
+    ['5m', '15m', '1h', '4h', '1d'].map((t) => {
+      if (t === base.timeframe || f.docs?.[t]) return [t, { state: 'saved' }];
+      if (f.none?.[t] || f.lone) return [t, { state: 'none', reason: f.none?.[t] ?? 'noBars' }];
+      return [t, { state: 'ready' }];
+    }),
+  );
+  return { ...(f.docs?.[tf] ?? base), base: base.timeframe, frames };
+}
+const FRAME_MS = { '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000, '1d': 86400000 };
+/**
+ * PENDING_WITH_BARS のイン・決済に合う時間足の足（#441。前 200 本 + 後ろ 50 本。1 本の線の値を時間足ごとに区切る = どの時間足でも同じ
+ * 動き。架空の値で、実際の相場を写さない）
+ */
+export function frameDocOf(tf, { source = 'Hyperliquid' } = {}) {
+  const { entries, exit } = PENDING_WITH_BARS.record;
+  const ms = FRAME_MS[tf];
+  const wave = (t) => {
+    const h = (t - entries[0].time) / 3600000;
+    const at = (x) =>
+      0.35 * Math.sin(x * 3.1) +
+      0.9 * Math.sin(x / 2.7) +
+      2.2 * Math.sin(x / 19) +
+      5 * Math.sin(x / 170);
+    return entries[0].price + at(h) - at(0);
+  };
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const from = Math.floor(entries[0].time / ms) * ms - 200 * ms;
+  const to = Math.floor(exit.time / ms) * ms + 50 * ms;
+  const bars = [];
+  for (let t = from; t <= to; t += ms) {
+    const pts = Array.from({ length: 13 }, (_, k) => wave(t + (k * ms) / 12));
+    bars.push({
+      time: t,
+      open: r2(pts[0]),
+      high: r2(Math.max(...pts) + 0.03),
+      low: r2(Math.min(...pts) - 0.03),
+      close: r2(pts[12]),
+    });
+  }
+  return { timeframe: tf, symbol: 'xyz:EXAMPLE', source, bars };
+}
+/** 上の足に合わせた要約 */
+export const frameSummaryOf = (doc) => ({
+  timeframe: doc.timeframe,
+  count: doc.bars.length,
+  firstTime: doc.bars[0].time,
+  lastTime: doc.bars.at(-1).time,
+});
 /**
  * 足のデータを付けた答えのある取引（#387・設計書 C113 の T-D4・T-E11）: PENDING_WITH_BARS と同じ足の時刻・同じイン・決済で、
  * LC はエントリーの足の前 20 本の安値の最小 − 0.05（崩れと見た足の安値の少し下。架空の値）。詳細・編集の単位の文脈だけに入れる
@@ -1524,9 +1577,15 @@ export async function installFakeApi(context, opts = {}) {
     bars: { ...(opts.bars ?? {}) },
     barsGets: [],
     barsWrites: [],
+    /**
+     * 時間足ごとの足（#441・C131。取引の ID → { docs, none, make }）。docs = 保存してある / none = 理由 / make(tf) = PUT …/bars-frames の
+     * 結果 { wait, doc } か { wait, reason }。無い取引は、初めの 1 枚だけがあって、ほかの時間足のデータが無い形
+     */
+    frames: { ...(opts.frames ?? {}) },
+    framePuts: [],
     /** 足の依頼（#404・C121）: 届いた要求（{ method, id }） */
     barsRequests: [],
-    /** その場で作る（#431・C128。取引の ID → { wait, bars, doc } か { wait, reason }。無ければ出どころの設定なし = 作成待ちだけ） */
+    /** その場で作る（#431・C128。取引の ID → { wait, bars, doc } か { wait, reason }。無ければ出どころの設定なし = アプリでは作れない） */
     chartMake: {},
     /** 取得元のある環境か（#439・C130）: 作った応答の chartSources・1 件の chartAuto・?auto=true。chartMakeFor = ID ごとの既定の結果 */
     chartSources: false,
@@ -1944,7 +2003,22 @@ export async function installFakeApi(context, opts = {}) {
       const doc = api.bars[id];
       if (!doc || !api.trades.some((x) => x.id === id))
         return json(route, 404, { error: 'not_found' });
-      return json(route, 200, doc);
+      const tf = new URL(req.url()).searchParams.get('timeframe');
+      return json(route, 200, tf === null ? doc : frameBody(api, id, tf));
+    }
+    const frameM = /^\/api\/trades\/([^/]+)\/bars-frames$/.exec(path);
+    if (frameM && req.method() === 'PUT') {
+      const id = decodeURIComponent(frameM[1]);
+      const tf = new URL(req.url()).searchParams.get('timeframe');
+      api.framePuts.push({ id, tf });
+      const f = api.frames[id];
+      if (!f || !api.bars[id]) return json(route, 404, { error: 'not_found' });
+      const made = (await f.make?.(tf)) ?? { reason: 'unavailable' };
+      if (made.doc) f.docs = { ...f.docs, [tf]: made.doc };
+      else if (['forming', 'unavailable', 'busy', 'budget'].includes(made.reason)) {
+        return json(route, 200, { ...frameBody(api, id, tf), tried: made.reason });
+      } else f.none = { ...f.none, [tf]: made.reason };
+      return json(route, 200, frameBody(api, id, tf));
     }
     const chartM = /^\/api\/trades\/([^/]+)\/charts\/([^/]+)$/.exec(path);
     if (chartM && req.method() === 'GET') {

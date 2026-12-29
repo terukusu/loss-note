@@ -215,6 +215,7 @@ class DukascopySource:
     name = "Dukascopy"
     # さかのぼれる本数で止めない（記号ごとの始まりより前は、ファイルが無い = 足なし）
     available_bars = 10_000_000
+    bundles = True
 
     def __init__(self, credentials, reserve: Callable[[int, int], bool], *, connect: Callable = _connect,
                  clock: Callable[[], float] = time.time, monotonic: Callable[[], float] = time.monotonic):  # fmt: skip

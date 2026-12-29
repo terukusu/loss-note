@@ -160,6 +160,7 @@ class Hyper:
 
     name = "Hyperliquid"
     available_bars = 4_990
+    bundles = False
     symbol_for = staticmethod(HyperliquidSource().symbol_for)
 
     def __init__(self):
@@ -219,8 +220,9 @@ class World:
         assert res.status_code == 200, res.get_json()
         return res.get_json()
 
-    def bars(self) -> dict:
-        return self.api.get(f"/api/trades/{self.tid}/bars", A).get_json()
+    def bars(self, tf=None) -> dict:
+        q = f"?timeframe={tf}" if tf else ""
+        return self.api.get(f"/api/trades/{self.tid}/bars{q}", A).get_json()
 
 
 def reason(res: dict) -> str:
@@ -236,21 +238,26 @@ def dow(env):
 # ── 足が付く（AC-1）──
 
 
-def test_dow_five_minutes(dow):
+def test_dow_makes_every_timeframe_at_once(dow):
+    """1 回の取得（4 時間足の範囲の 1 分足）から 5 つの時間足を組む（#441・C131）"""
     entry = utc(2027, 1, 14, 14, 2)  # 木曜
     res = dow.press("NYダウ", entry, 2 * HOUR, 40_000.0)
-    assert res["bars"]["timeframe"] == "5m" and "barsRequest" not in res
+    assert res["bars"]["timeframe"] == "4h" and "barsRequest" not in res
     got = dow.bars()
     assert (got["symbol"], got["source"]) == ("USA30IDXUSD", "Dukascopy")
-    i = max(k for k, r in enumerate(got["bars"]) if r["time"] <= entry)
-    assert i == 200 and len(got["bars"]) == 200 + 1 + 24 + 50
-    assert got["bars"][i] == {"time": utc(2027, 1, 14, 14, 0), "open": 40_000.0, "high": 40_000.02,
-                              "low": 39_999.98, "close": 40_000.0, "volume": 2.5}  # fmt: skip
-    # 14:00 の 201 本前（前日の 21:15）から、18:20 まで
-    assert sorted(dow.s3.paths) == ["/USA30IDXUSD/2027/00/13/BID_candles_min_1.bi5",
-                                    "/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"]  # fmt: skip
-    assert dow.hyper.calls == [] and dow.s3.closed > 0
-    assert dow.store.chart_spend == {"2027-01-29": {"files": 2, "bytes": 2 * d.DAY_BYTES}}
+    assert max(k for k, r in enumerate(got["bars"]) if r["time"] <= entry) >= 100  # 週末の足は無い
+    sent = list(dow.s3.paths)
+    assert len(sent) == len(set(sent)) <= d.MAX_FILES
+    five = dow.bars("5m")
+    assert five["timeframe"] == "5m" and {f["state"] for f in five["frames"].values()} == {"saved"}
+    i = max(k for k, r in enumerate(five["bars"]) if r["time"] <= entry)
+    assert i == 200 and len(five["bars"]) == 200 + 1 + 24 + 50
+    assert five["bars"][i] == {"time": utc(2027, 1, 14, 14, 0), "open": 40_000.0, "high": 40_000.02,
+                               "low": 39_999.98, "close": 40_000.0, "volume": 2.5}  # fmt: skip
+    for tf in ("15m", "1h", "1d"):
+        assert dow.bars(tf)["timeframe"] == tf
+    assert dow.s3.paths == sent and dow.hyper.calls == [] and dow.s3.closed > 0
+    assert dow.store.chart_spend["2027-01-29"]["files"] == len(sent)
 
 
 def test_vix_four_hours(env):
@@ -264,10 +271,10 @@ def test_vix_four_hours(env):
 
 
 def test_old_trade_keeps_its_timeframe(env):
-    """R2: 直近だけの取り出し元の 1 時間足で妥協しない"""
+    """R2: 直近だけの取り出し元の日足で妥協しない"""
     w = World(env, 150_000)
-    res = w.press("ドル円", utc(2026, 10, 28, 5), 2 * HOUR, 150.0, currency="JPY")
-    assert res["bars"]["timeframe"] == "5m" and w.bars()["source"] == "Dukascopy"
+    res = w.press("ドル円", OLD, 2 * HOUR, 150.0, currency="JPY")
+    assert res["bars"]["timeframe"] == "4h" and w.bars()["source"] == "Dukascopy"
     assert w.hyper.calls == []
 
 
@@ -280,10 +287,10 @@ def test_recent_trade_uses_the_first_source(env):
 
 def test_monday_reaches_back_to_friday(dow):
     res = dow.press("米国30", utc(2027, 1, 18, 0, 30), HOUR, 40_000.0)
-    assert res["bars"]["timeframe"] == "5m"
+    assert res["bars"]["timeframe"] == "4h"
     assert "/USA30IDXUSD/2027/00/15/BID_candles_min_1.bi5" in dow.s3.paths
-    times = [r["time"] for r in dow.bars()["bars"]]
-    assert not any(utc(2027, 1, 16) <= t < utc(2027, 1, 17, 23) for t in times)  # 閉まっている間の足は無い
+    times = [r["time"] for tf in ("5m", "4h") for r in dow.bars(tf)["bars"]]
+    assert not any(utc(2027, 1, 16) <= t < utc(2027, 1, 17, 20) for t in times)  # 閉まっている間の足は無い
 
 
 def test_date_only_exit_waits_for_the_whole_day(dow):
@@ -301,14 +308,14 @@ def test_date_only_exit_waits_for_the_whole_day(dow):
 
 # ── 一時の失敗で長い足に妥協しない（B2）──
 
-OLD = utc(2026, 10, 28, 5)  # 直近だけの取り出し元には 5 分足が無い
+OLD = utc(2024, 9, 25, 5)  # 直近だけの取り出し元には 4 時間足が無い（日足はある）
 
 
 @pytest.mark.parametrize("reply,cred,spend,want", [
     (None, "sts", None, "unavailable"), (None, "identityToken", None, "unavailable"),
     (lambda: Res(403), None, None, "unavailable"), (lambda: Res(503), None, None, "unavailable"),
     (TimeoutError(), None, None, "unavailable"), (lambda: Res(200, b"x"), None, None, "unavailable"),
-    (None, None, {"files": d.DAILY_FILES, "bytes": 0}, "noBars"),
+    (None, None, {"files": d.DAILY_FILES, "bytes": 0}, "budget"),
 ])  # fmt: skip
 def test_temporary_failure_never_settles_for_longer_bars(env, reply, cred, spend, want):
     w = World(env, 150_000)
@@ -319,7 +326,7 @@ def test_temporary_failure_never_settles_for_longer_bars(env, reply, cred, spend
     assert w.hyper.calls == []
     w.s3.reply = w.creds.fail = None  # 直った後は合う時間足で付く
     w.store.chart_spend.clear()
-    assert w.api.put(f"/api/trades/{w.tid}/bars-request", A).get_json()["bars"]["timeframe"] == "5m"
+    assert w.api.put(f"/api/trades/{w.tid}/bars-request", A).get_json()["bars"]["timeframe"] == "4h"
 
 
 @pytest.mark.parametrize("why", ["busy", "missing", "timeout"])
@@ -343,7 +350,7 @@ def test_permanent_failure_goes_on_to_the_next_source(env, name, reply, price):
     w.s3.reply = reply
     currency = "USD" if name == "ビットコイン" else "JPY"
     res = w.press(name, OLD, 2 * HOUR, 150.0, currency=currency)
-    assert res["bars"]["timeframe"] == "1h" and w.bars()["source"] == "Hyperliquid"
+    assert res["bars"]["timeframe"] == "1d" and w.bars()["source"] == "Hyperliquid"
 
 
 def test_temporary_failure_of_the_first_source_may_use_the_same_timeframe(env):
@@ -354,13 +361,13 @@ def test_temporary_failure_of_the_first_source_may_use_the_same_timeframe(env):
 
     w.hyper.fetch = down
     res = w.press("ドル円", utc(2027, 1, 26, 5), 2 * HOUR, 150.0, currency="JPY")
-    assert res["bars"]["timeframe"] == "5m" and w.bars()["source"] == "Dukascopy"
+    assert res["bars"]["timeframe"] == "4h" and w.bars()["source"] == "Dukascopy"
 
 
 def test_every_reason_is_either_temporary_or_permanent():
-    later = set(chart_make.TEMPORARY.values()) - {"noBars"}  # noBars は 1 日の上限だけが一時
+    later = set(chart_make.TEMPORARY.values())
     permanent = {"noSymbol", "noBars", "noBarAtTime", "priceMismatch", "currencyMismatch"}
-    assert later == {"unavailable", "forming"}
+    assert later == {"unavailable", "forming", "budget"}
     assert later | permanent | {"busy"} == set(bars_request.TRY_REASONS)  # busy は取り出し元に行く前の連打の歯止め
     assert set(chart_make.TEMPORARY) == {"unavailable", "budget", "forming"}
 
@@ -433,27 +440,23 @@ def test_yesterday_is_not_ready_until_one_o_clock(dow):
     assert reason(dow.press("ダウ", entry, HOUR, 40_000.0)) == "forming"
     dow.now = utc(2027, 1, 29, 1, 0)
     res = dow.api.put(f"/api/trades/{dow.tid}/bars-request", A).get_json()
-    assert res["bars"]["timeframe"] == "5m"
+    assert res["bars"]["timeframe"] == "4h"
 
 
 def test_daily_budget(dow):
     entry = utc(2027, 1, 14, 14)
-    size = 2 * d.DAY_BYTES
-    dow.store.chart_spend["2027-01-29"] = {"files": d.DAILY_FILES - 2, "bytes": d.DAILY_BYTES - size}
-    assert "bars" in dow.press("ダウ", entry, HOUR, 40_000.0)  # ちょうどは送る
+    assert "bars" in dow.press("ダウ", entry, HOUR, 40_000.0)
+    used = dict(dow.store.chart_spend["2027-01-29"])
     sent = len(dow.s3.paths)
-    assert reason(dow.press("US30", entry, HOUR, 40_000.0)) == "noBars"
+    room = {"files": d.DAILY_FILES - used["files"], "bytes": d.DAILY_BYTES - used["bytes"]}
+    for name, key in (("US30", "files"), ("米国30", "bytes")):
+        over = {**room, key: room[key] + 1}
+        dow.store.chart_spend["2027-01-29"] = dict(over)
+        assert reason(dow.press(name, entry, HOUR, 40_000.0)) == "budget"
+        assert dow.store.chart_spend["2027-01-29"] == over
     assert len(dow.s3.paths) == sent
-    dow.now += DAY_MS  # 次の日は 0 から
+    dow.store.chart_spend["2027-01-29"] = dict(room)  # ちょうどは送る
     assert "bars" in dow.api.put(f"/api/trades/{dow.tid}/bars-request", A).get_json()
-
-
-@pytest.mark.parametrize("over", [{"files": d.DAILY_FILES - 1, "bytes": 0},
-                                  {"files": 0, "bytes": d.DAILY_BYTES - d.DAY_BYTES}])  # fmt: skip
-def test_budget_one_over(dow, over):
-    dow.store.chart_spend["2027-01-29"] = over
-    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) == "noBars"
-    assert dow.s3.paths == [] and dow.store.chart_spend["2027-01-29"] == over
 
 
 def test_budget_store_down_sends_nothing(dow):
@@ -507,7 +510,7 @@ def test_failures_leave_the_request(dow, capsys, reply, why):
     dow.s3.reply = reply
     res = dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)
     assert reason(res) == "unavailable"
-    assert len(dow.s3.paths) <= 2  # 再試行なし
+    assert len(dow.s3.paths) == len(set(dow.s3.paths))  # 再試行なし
     assert (dow.creds.forgotten > 0) is (why == "denied")
     doc = dow.store.get_trade(A, dow.tid)
     assert bars_request.kind_of(doc) == "open"
@@ -667,9 +670,9 @@ def test_month_file_is_used_three_days_after_the_month():
     assert plan_files("X", *span, utc(2027, 2, 4))[-1] == month
 
 
-def test_weekly_and_monthly_bars_are_not_made(dow):
-    assert reason(dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0, timeframe="1w")) == "noBars"
-    assert dow.s3.paths == []
+def test_weekly_trade_gets_four_hours(dow):
+    """記録の時間足が週足でも、開いたときの 4 時間足で作る（#441）"""
+    assert dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0, timeframe="1w")["bars"]["timeframe"] == "4h"
 
 
 # ── 1 分足 → 時間足（AC-3）──
@@ -782,4 +785,5 @@ def test_sources_from_env(monkeypatch, capsys, value, arn, names):
 
 def test_covers_prefers_the_source_that_reaches(dow):
     doc = {"record": {"entries": [{"time": NOW - 90 * DAY_MS}], "exit": {"time": NOW - 90 * DAY_MS + HOUR}}}
-    assert not chart_make.covers(dow.hyper, doc, NOW) and chart_make.covers(dow.duka, doc, NOW)
+    assert not chart_make.covers(dow.hyper, doc, NOW, "5m") and chart_make.covers(dow.duka, doc, NOW, "5m")
+    assert chart_make.covers(dow.hyper, doc, NOW)  # 4 時間足は約 830 日さかのぼれる

@@ -1,10 +1,10 @@
 // ［チャートを作る］ の待ちの見せ方の手順（#431・設計書 C128・ui-guidelines 10.7）。取引の詳細（T-D6）と答えの画面（T-A14）が同じものを使う。
-// 状態: 作っている間（押した瞬間から波・点・回る印）→ 4 秒超え →（できた: 覆いが外れて現れる・知らせ / 作れない: 影を止めて理由と操作 /
-// 作成待ち: 明滅の点だけ）。どの替わりでも下の欄の上端が動かない。開き直した作成待ちは行だけの形で、画面に戻ると読み直して
-// チャートに替わる。動きを減らす設定では何も動かず、文は同じ。360×780・844×390・1440×900 × ダーク / ライト。
-// 現れる途中は影が動かず（左 = 本物・右 = 影）、何も無いコマが無い。その場で試していない作成待ち（chartNow）は ［今すぐ作る］ 1 回で作れる。
-// --shots は <画面>-bars-making / -slow / -made / -after / -unavailable / -mismatch / -waiting / -waiting-row / -now / -polled / -cancelled と、
-// 連続の数枚 -press-1〜4（押す前・直後）・-wave-1〜4・-reveal-0〜480（ミリ秒）、動きを減らす設定の -still-making / -still-made / -still-waiting
+// 状態: 作っている間（押した瞬間から波・点・回る印）→ 4 秒超え →（できた: 覆いが外れて現れる・知らせ / 一時の失敗: 影を止めて理由と
+// ［もう一度作る］ / アプリでは作れない: 言い切る文・理由・［スクショを入れる］。動く表示なし。#441）。どの替わりでも下の欄の上端が
+// 動かない。開き直した作れない取引は行だけの形で、画面に戻ると読み直してチャートに替わる。動きを減らす設定では何も動かず、文は同じ。360×780・844×390・1440×900 × ダーク / ライト。
+// 現れる途中は影が動かず（左 = 本物・右 = 影）、何も無いコマが無い。印はあるがその場で試していない取引（chartNow）は ［チャートを作る］ 1 回で作れる。
+// --shots は <画面>-bars-making / -slow / -made / -after / -unavailable / -mismatch / -cannot / -cannot-row / -now / -polled と、
+// 連続の数枚 -press-1〜4（押す前・直後）・-wave-1〜4・-reveal-0〜480（ミリ秒）、動きを減らす設定の -still-making / -still-made / -still-cannot
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import { installFakeApi, PENDING_BARS_DOC, REVIEW_S1 } from './fixtures.mjs';
@@ -225,7 +225,7 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
         expectEq(await topOf(p), top, `${tag} 知らせが消えた後の下の欄の上端`);
         await shot('after');
 
-        // 作れない（つながらない）: 影が止まり、理由と ［もう一度作る］・［取り消す］
+        // 作れない（つながらない）: 影が止まり、理由と ［もう一度作る］
         fake.chartMake[id('fail')] = { reason: 'unavailable' };
         await goto('fail');
         await p.locator(ACT).click();
@@ -240,17 +240,17 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
         await look(`${tag} 作れない`);
         await shot('unavailable');
 
-        // 作れないと確定した（価格が合わない）: 作成待ちの札・理由・［イン・決済を直す］、［取り消す］ は見出しの行。取り消すと行だけに戻る
+        // 取ったデータの価格が合わない: 理由・［イン・決済を直す］。押し直しても同じ結果なので ［もう一度作る］ は無い
         fake.chartMake[id('miss')] = { reason: 'priceMismatch' };
         await goto('miss');
         await p.locator(ACT).click();
         await lineIs(
           p,
-          '作成待ち、このデータの価格は、イン・決済と合いません別のデータで作り、できたらここに表示します入力違いなら、直すとすぐ試せます',
+          'このデータの価格は、イン・決済と合いません入力違いなら、直すとすぐ試せます',
           `${tag} 価格が合わない`,
         );
         expectEq(await text(p, `${SEC}-fix`), 'イン・決済を直す', `${tag} 直す操作`);
-        expectEq(await p.locator(`${SEC}-second`).count(), 0, `${tag} もう一度作るは無い`);
+        expectEq(await p.locator(ACT).count(), 0, `${tag} もう一度作るは無い`);
         expectEq(await topOf(p), top, `${tag} 価格が合わないの下の欄の上端`);
         await look(`${tag} 価格が合わない`);
         await shot('mismatch');
@@ -260,50 +260,40 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
           await p.keyboard.press('Escape');
           await until(p, () => !document.querySelector('dialog[open]'), null, `${tag} シート`);
         }
-        await p.waitForTimeout(750);
-        await p.locator(ACT).click();
-        await until(
-          p,
-          (q) => document.querySelector(q)?.textContent === 'チャートを作る',
-          ACT,
-          `${tag} 取り消した`,
-        );
-        await look(`${tag} 取り消した`);
-        await shot('cancelled');
 
-        // 作成待ち（すぐに作れない銘柄）: 開き直すと行だけ → 画面に戻ると読み直してチャートに
+        // アプリでは作れない: 開き直すと行だけ → 画面に戻ると読み直してチャートに
         fake.chartMake[id('wait')] = { reason: 'noSymbol' };
         await goto('wait');
         const idleTop = await topOf(p);
         await p.locator(ACT).click();
-        await lineIs(
-          p,
-          '作成待ち、この銘柄のチャートは、すぐには作れませんチャートができたら、ここに表示します',
-          `${tag} 作成待ち`,
-        );
-        expectEq((await moving(p)).join(','), 'wait-queue', `${tag} 作成待ちの動き`);
-        expectEq(await topOf(p), top, `${tag} 作成待ちの下の欄の上端`);
-        await look(`${tag} 作成待ち`);
-        await shot('waiting');
-        /** 見出しの行の中の、札と ［取り消す］ の位置（枠と行だけの形で同じ） */
-        const headAt = () =>
-          p.evaluate(
-            ([q, a]) => {
-              const sec = document.querySelector(q);
-              const o = sec.getBoundingClientRect();
-              return [sec.querySelector('.bars__reqbadge'), document.querySelector(a)]
-                .map((e) => e.getBoundingClientRect())
-                .map((r) => `${Math.round(r.left - o.left)},${Math.round(r.top - o.top)}`)
-                .join(' / ');
-            },
-            [SEC, ACT],
-          );
-        const framedHead = await headAt();
-        await goto('wait');
-        expectEq(await headAt(), framedHead, `${tag} 札と ［取り消す］ の位置（枠 = 行だけ）`);
-        if ((await topOf(p)) - idleTop > 60) throw new Error(`${tag} 開き直した作成待ちが高い`);
-        await look(`${tag} 作成待ちの行`);
-        await shot('waiting-row');
+        const CANNOT =
+          'この取引のチャートは、アプリでは作れませんこの銘柄に対応する相場データがありません';
+        await lineIs(p, CANNOT, `${tag} 作れない取引`);
+        expectEq((await moving(p)).join(','), '', `${tag} 作れない取引の動き`);
+        expectEq(await topOf(p), top, `${tag} 作れない取引の下の欄の上端`);
+        expectEq(await text(p, `${SEC}-shot`), 'スクショを入れる', `${tag} 代わりの道`);
+        expectEq(await p.locator(ACT).count(), 0, `${tag} もう一度作るは無い`);
+        expectEq(await p.locator(`${SEC} .badge--pending`).count(), 0, `${tag} 札は無い`);
+        await look(`${tag} 作れない取引`);
+        await shot('cannot');
+        await p.goto(`${base}${url(id('wait'))}`);
+        await p.locator(`${SEC}-shot`).waitFor({ timeout: 15000 });
+        await settle(p);
+        expectEq(await text(p, LINE), CANNOT, `${tag} 開き直しても同じ文`);
+        if ((await topOf(p)) - idleTop > 60) throw new Error(`${tag} 開き直した段が高い`);
+        await look(`${tag} 作れない取引の行`);
+        await shot('cannot-row');
+        if (prefix === 'answer' && theme === THEMES[0]) {
+          // ［スクショを入れる］ は空の枠のファイル選びを開く。選ぶ画面を開いたままのページは次へ移れないことがあるので別のページで
+          const q = await c.newPage();
+          await q.goto(`${base}${url(id('wait'))}`);
+          await q.locator(`${SEC}-shot`).waitFor({ timeout: 15000 });
+          await Promise.all([
+            q.waitForEvent('filechooser', { timeout: 5000 }),
+            q.locator(`${SEC}-shot`).click(),
+          ]);
+          await q.close();
+        }
         if (theme === THEMES[0]) {
           const i = fake.trades.findIndex((t) => t.id === id('wait'));
           const { barsRequest: _r, ...rest } = fake.trades[i];
@@ -316,13 +306,13 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
           await shot('polled');
         }
 
-        // その場で試していない作成待ち: ［今すぐ作る］ 1 回でできる（取り消さなくてよい）
+        // 印はあるが、その場で試していない取引: ［チャートを作る］ 1 回でできる
         fake.chartMake[id('now')] = { bars: summary, doc };
         await goto('now');
-        expectEq(await text(p, `${SEC}-second`), '今すぐ作る', `${tag} 今すぐ作る`);
-        await look(`${tag} 今すぐ作れる作成待ち`);
+        expectEq(await text(p, ACT), 'チャートを作る', `${tag} 試していない取引`);
+        await look(`${tag} 試していない取引`);
         await shot('now');
-        await p.locator(`${SEC}-second`).click();
+        await p.locator(ACT).click();
         await p.locator(`#${prefix}-bars .bars__arrived`).waitFor({ timeout: 8000 });
         expectEq(
           fake.barsRequests
@@ -330,7 +320,7 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
             .map((x) => x.method)
             .join(','),
           'PUT',
-          `${tag} 今すぐ作るの要求`,
+          `${tag} 試していない取引の要求`,
         );
         expectEq(errors.length, 0, `${tag} ページのエラー`);
       } finally {
@@ -379,12 +369,12 @@ export async function barsMakingStep(kit, { prefix, trade, withBars, url, below 
       fake.chartMake[id('wait')] = { reason: 'noSymbol' };
       await goto('wait');
       await p.locator(ACT).click();
-      await p.locator(`${SEC} .wait__candles--outline`).waitFor({ timeout: 8000 });
-      expectEq((await moving(p)).join(','), '', '動きを減らす設定の作成待ち');
-      await still('waiting');
+      await p.locator(`${SEC}-shot`).waitFor({ timeout: 8000 });
+      expectEq((await moving(p)).join(','), '', '動きを減らす設定の作れない取引');
+      await still('cannot');
     } finally {
       await c.close();
     }
   }
-  return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。作成中 → 4 秒超え → できた で下の欄の上端が動かない・現れる途中も影が動かず空のコマなし・知らせは消える・作れないは動きなし・作成待ちは点 1 つ・札と ［取り消す］ は枠と行で同じ位置・［今すぐ作る］ は PUT 1 本・画面に戻ると読み直してチャートに・動きを減らす設定で動き 0`;
+  return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。作成中 → 4 秒超え → できた で下の欄の上端が動かない・現れる途中も影が動かず空のコマなし・知らせは消える・一時の失敗と、アプリでは作れない取引は動き 0・札 0・試していない取引は PUT 1 本・画面に戻ると読み直してチャートに・動きを減らす設定で動き 0`;
 }

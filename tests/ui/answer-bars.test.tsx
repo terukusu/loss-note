@@ -216,7 +216,7 @@ describe('AC-1 表示の条件（D1〜D6）', () => {
     const tree = view(c, bc);
     expect(chartDrawn(tree)).toBe(true);
     expect(hasShots(tree)).toBe(true);
-    expect(fake.calls.filter((x) => x.path.endsWith('/bars')).map((x) => x.method)).toEqual([
+    expect(fake.calls.filter((x) => x.path.includes('/bars?')).map((x) => x.method)).toEqual([
       'GET',
     ]);
   });
@@ -307,7 +307,8 @@ describe('AC-1 表示の条件（D1〜D6）', () => {
     expect(all(tree, (e) => cls(e).includes('bars__frame--wait'))).toHaveLength(1);
     // 枠は「足を押すと…」の行の分も含めた高さ（読み終わっても下の LC の欄が動かない。#431）
     expect(all(tree, (e) => cls(e).includes('bars--pick'))).toHaveLength(1);
-    expect(all(tree, (e) => cls(e).includes('bars__pickrow'))).toEqual([]);
+    // 「足を押すと…」の行は空のまま場所を取る（時間足の行と順番が替わらない。#441）
+    expect(all(tree, (e) => cls(e).includes('bars__pickrow')).map(text)).toEqual(['']);
     expect(text(tree)).toContain('足のデータを読み込んでいます…');
     fake.release();
     await p;
@@ -782,12 +783,12 @@ describe('デザインレビューの直し（押せることの 1 行・‹ ›
     expect(c.getState().draft.lc).toBe(String(B[B.length - 1]?.low));
   });
 
-  it('印: エントリー・決済の時刻に縦の点線と札「イン」「決済」、価格に三角（L のイン ▲・決済 ▼。S は逆）。価格の帯に「イン 100.6」', async () => {
+  it('印: エントリー・決済の時刻に縦の点線と札（近いので 1 枚「イン・決済」）、価格に三角（L のイン ▲・決済 ▼。S は逆）。価格の帯に「イン 100.6」', async () => {
     const { c, bc } = await open(D1);
     const tree = view(c, bc);
     const vlines = all(tree, (e) => cls(e).includes('bars__vline'));
     expect(vlines.map((e) => e.props.x1)).toEqual([2 * 8 + 4, 4 * 8 + 4]);
-    expect(text(all(tree, (e) => cls(e).includes('bars__mtag')))).toBe('イン決済');
+    expect(text(all(tree, (e) => cls(e).includes('bars__mtag')))).toBe('イン・決済');
     const dirs = all(tree, (e) => e.props['data-dir'] !== undefined).map((e) => [
       e.props['data-mark'],
       e.props['data-dir'],

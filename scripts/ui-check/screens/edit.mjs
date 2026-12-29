@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { barsFramesStep } from '../bars-frames.mjs';
 import {
   expectPollAsync,
   measure,
@@ -673,6 +674,17 @@ export async function flows(kit) {
       await c.close();
     }
   });
+
+  // T-E12（#441・C131）: 当時のチャートの時間足の切り替えと時間の範囲（本物の 2 本指まで。中身は bars-frames.mjs）
+  await check('T-E12', () =>
+    barsFramesStep(kit, {
+      prefix: 'edit',
+      trade: ANSWERED_WITH_BARS,
+      url: (id) => `/trades/${id}/edit?part=plan`,
+      below: '#record-lc',
+      pick: true,
+    }),
+  );
 
   // T-E11（#387・設計書 C113・AC-8 の自動の部分・KEEP-7）: 足のデータを付けた答えのある取引（tx-bars）の編集を「計画と実行を編集」
   // （?part=plan）で開く。計画の見出し → 当時の足（押せることの 1 行つき）→ LC の欄の順、足を押すと LC の欄にその安値、押す面に

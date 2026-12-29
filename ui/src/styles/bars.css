@@ -7,10 +7,13 @@
   /* 図の高さ（部品が入れ物の高さを測って描く）。広い形は幅に合わせて高く */
   --bars-price: 200px;
   /* 指標（#446）の分の高さ: 移動平均の名前の行（価格の図の上の端）と、段（--bars-panes = 段の数）。段 1 つ = 足を描く高さ（--bars-price −
-     上の端と時刻の帯の 36px）の 1/3、下限 54px（bars-chart.ts の barsLayout・PANE_MIN と同じ式。足を描く高さは指標の有無で変わらない） */
+     上の端と時刻の帯の 36px）の 1/3（4 つなら 1/4）、下限 54px（bars-chart.ts の barsLayout・PANE_MIN と同じ式。足を描く高さは指標の有無で変わらない） */
   --bars-legend: 0px;
   --bars-panes: 0;
-  --bars-under: calc(var(--bars-panes) * max(54px, (var(--bars-price) - 36px) / 3));
+  --bars-under: calc(
+    var(--bars-panes) *
+    max(54px, (var(--bars-price) - 36px) / max(3, var(--bars-panes)))
+  );
   --bars-h: calc(var(--bars-price) + var(--bars-legend) + var(--bars-under));
   /* 右の価格の目盛りの帯の幅（bars-chart.ts の AXIS_W と同じ値。図の中の読み出しを帯に掛けない） */
   --bars-axis: 52px;
@@ -43,6 +46,10 @@
 
 .bars--panes3 {
   --bars-panes: 3;
+}
+
+.bars--panes4 {
+  --bars-panes: 4;
 }
 
 :root[data-form="wide"] .bars {
@@ -1062,7 +1069,7 @@
   block-size: calc(
     100% -
     var(--bars-panes) *
-    max(54px, (100% - 8px - var(--bars-legend)) / (var(--bars-panes) + 3))
+    max(54px, (100% - 8px - var(--bars-legend)) / max(var(--bars-panes) + 3, 2 * var(--bars-panes)))
   );
 }
 
@@ -1113,4 +1120,106 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+/* 保有中の含み損益（#445・設計書 C138。部品 components/OpenPnl.tsx）。損益に色を付けない（ui-guidelines P2）: 線は本文の文字の色、
+   足ごとの幅は 3 番目の文字の色を薄く、−1R は破線 */
+.pnl__line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.pnl__range {
+  fill: var(--ink-3);
+  opacity: 0.45;
+}
+
+.pnl__zero {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+}
+
+.pnl__risk {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.pnl__dot {
+  fill: var(--ink);
+  stroke: var(--s1);
+  stroke-width: 1.5;
+}
+
+.pnl {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding-block-start: var(--sp-2);
+  border-block-start: 1px solid var(--line);
+}
+
+.pnl__hold {
+  grid-column: 1 / -1;
+  visibility: hidden;
+}
+
+.pnl__hold .wait__dot {
+  animation: none;
+}
+
+.pnl__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.pnl__title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--ink-2);
+}
+
+/* 計算の前後で高さを変えない（名前・R・金額・時刻・「おおよそ」の 5 行 + 数字の書体で行が伸びる分） */
+.pnl__list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  min-block-size: calc((4 * var(--fs-xs) + var(--fs-md)) * var(--lh-body) + var(--sp-1));
+}
+
+.pnl__item {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+.pnl__item dt,
+.pnl__sub {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+
+.pnl__value {
+  margin: 0;
+  font-weight: var(--fw-medium);
+  color: var(--ink);
+}
+
+.pnl__value--money {
+  font-size: var(--fs-sm);
+}
+
+.pnl__whole {
+  white-space: nowrap;
+}
+
+.pnl__reason {
+  margin: 0;
 }

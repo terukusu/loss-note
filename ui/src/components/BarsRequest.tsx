@@ -54,10 +54,12 @@ import {
 import { chartMarkWith, withChartResult } from '../lib/chart-mark';
 import { useChartQueue } from '../lib/chart-queue-context';
 import { useChartSettings } from '../lib/chart-settings-context';
+import { type OpenPnlView, openPnlId, withPnlPane } from '../lib/open-pnl-view';
 import { type ApiFn, createRequest } from '../lib/request';
 import { isEditableTarget } from '../lib/shortcuts';
 import { Button, buttonClass } from './Button';
 import { InfoTip } from './InfoTip';
+import { OpenPnlRow } from './OpenPnl';
 import { CandleShadow, WaitDots, WaitSpin } from './Waiting';
 
 export type ShotWay = { readonly href: string } | { readonly press: () => void };
@@ -86,6 +88,8 @@ export interface BarsRequestViewProps {
   readonly shot?: ShotWay | null;
   /** できるチャートの指標の段（#446。枠の高さを合わせる） */
   readonly shape?: BarsShape;
+  /** できるチャートの保有中の含み損益（#445。作っている間も同じ場所に置く） */
+  readonly pnl?: OpenPnlView | null;
   readonly onPress: (op: BarsRequestOp) => void;
 }
 
@@ -223,6 +227,12 @@ export function BarsRequestView(p: BarsRequestViewProps) {
             {error}
           </>
         )}
+        {/* 作れなかったときも、その場では場所だけ残す（下の欄が動かない。見えず、読み上げず、押せない） */}
+        {p.framed && p.pnl ? (
+          <div class={p.making ? undefined : 'pnl__hold'}>
+            <OpenPnlRow view={p.pnl} id={openPnlId(p.prefix)} />
+          </div>
+        ) : null}
       </div>
     </section>
   );
@@ -244,6 +254,8 @@ export function useBarsRequest(
       chartNow?: boolean,
       prices?: ChartPrices | null,
     ) => void;
+    /** できるチャートの保有中の含み損益（#445。詳細だけ） */
+    readonly pnl?: OpenPnlView | null;
     /** 出せないときに時刻を入れに行く先（詳細だけ） */
     readonly timeHref?: string | null;
     /** 出せないときに同じ画面の時・分の欄へ移る（答えの画面だけ。付けられなかった noBarAtTime の直す道にも使う） */
@@ -386,6 +398,7 @@ export function useBarsRequest(
   }, [controller, waiting, tradeId]);
 
   if (state === null || tradeId === null) return null;
+  const pnl = deps.pnl ?? null;
   return {
     prefix,
     state,
@@ -403,7 +416,8 @@ export function useBarsRequest(
     ...(deps.timeHref ? { timeHref: deps.timeHref } : {}),
     ...(deps.onEnterTime ? { onEnterTime: deps.onEnterTime } : {}),
     shot: deps.shot ?? null,
-    ...(chart ? { shape: shapeOf(chart.settings) } : {}),
+    ...(chart ? { shape: withPnlPane(shapeOf(chart.settings), pnl) } : {}),
+    pnl,
     fix: failureFixOf(state, {
       ...(deps.fixHrefs ? { hrefs: deps.fixHrefs } : {}),
       ...(deps.onEnterTime ? { onTime: deps.onEnterTime } : {}),

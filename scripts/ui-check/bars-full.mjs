@@ -448,7 +448,9 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         wait = new Promise((ok) => {
           release = ok;
         });
-        await tab(FULL, '15m').click();
+        // 取引の詳細は、開いたときに含み損益の計算で短い時間足まで作り終えている（#445）ので、日足で見る
+        const late = pick ? '15m' : '1d';
+        await tab(FULL, late).click();
         await p.locator(`${FULL} .wait__candles--moving`).waitFor();
         await look('作っている間');
         await shot('making');
@@ -460,7 +462,7 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
           `${tag} 元の図も待ち`,
         );
         release();
-        await shown('15m');
+        await shown(late);
         expectEq((await geo()).count, 1, `${tag} できた図`);
 
         // 安全域: 押すものが内側

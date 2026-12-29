@@ -5,6 +5,7 @@ import { barsFullStep } from '../bars-full.mjs';
 import { barsIndexStep } from '../bars-index.mjs';
 import { barsIndicatorsStep } from '../bars-indicators.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
+import { barsOpenPnlStep } from '../bars-open-pnl.mjs';
 import {
   expectPollAsync,
   measure,
@@ -338,7 +339,9 @@ export async function flows(kit) {
         throw new Error('360 でエントリーの時刻が見える');
       await p.setViewportSize({ width: 1440, height: 900 });
       // 1440 は取引のタブの分割（#135）で詳細を描き直すので、読み込み終わるまで待つ
-      await p.locator('.detail__entry').waitFor({ state: 'visible', timeout: 15000 });
+      await p
+        .locator('.split__detail .detail__entry')
+        .waitFor({ state: 'visible', timeout: 15000 });
       const wide = (await p.locator('.detail__entry').textContent()) ?? '';
       if (!(await p.locator('.detail__entry').isVisible()) || !wide.startsWith('エントリー 2026/'))
         throw new Error(`1440 のエントリーの時刻: ${wide}`);
@@ -1979,6 +1982,9 @@ export async function flows(kit) {
 
   // T-D9（#446・C136）: 当時のチャートの指標（中身は bars-indicators.mjs）
   await check('T-D9', () => barsIndicatorsStep(kit, { trade: ANSWERED_WITH_BARS }));
+
+  // T-D10（#445・C138）: 保有中の含み損益（中身は bars-open-pnl.mjs）
+  await check('T-D10', () => barsOpenPnlStep(kit, { trade: ANSWERED_WITH_BARS }));
 
   // D443（#443・C137）: 先物・オプションの取引を日経225 の値で描いたチャート（中身は bars-index.mjs）
   await check('D443', () =>

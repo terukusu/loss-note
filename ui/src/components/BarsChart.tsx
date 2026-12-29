@@ -916,6 +916,24 @@ function BarsSurface(
   const valueAt = hover ?? (p.ui.announce !== '' ? sel : null);
   const ids = barsIds(p.prefix ?? 'answer');
   const viewOnly = p.mode === 'view';
+  // 含み損益の段を外した低い窓の全画面（#445）: 移動平均の名前の行の右の空きに 1 行
+  const note =
+    drawnPnl && !pnl && ind && ind.emas.length > 0 && layout.legendY !== null
+      ? {
+          view: drawnPnl,
+          pane: pnlPane,
+          index: valueAt,
+          y: layout.legendY,
+          from: indicatorRow('EMA', ind.emas, {
+            count: ind.count,
+            range,
+            index: valueAt,
+            width: bandX - 2,
+            scale,
+          }).width,
+          to: bandX,
+        }
+      : null;
   return (
     <div class="bars__frame">
       {p.readout !== null ? (
@@ -1071,6 +1089,7 @@ function BarsSurface(
           </text>
         ))}
         {/* 指標の名前の行: 指した足、無ければ選んだ足の値（#446） */}
+        {note ? <OpenPnlNote part="ground" {...note} /> : null}
         {ind ? (
           <IndicatorOver
             ind={ind}
@@ -1093,25 +1112,7 @@ function BarsSurface(
             bandX={bandX}
           />
         ) : null}
-        {drawnPnl && !pnl && ind && ind.emas.length > 0 && layout.legendY !== null ? (
-          // 段を外した低い窓の全画面: 移動平均の名前の行の右の空きに 1 行
-          <OpenPnlNote
-            view={drawnPnl}
-            pane={pnlPane}
-            index={valueAt}
-            y={layout.legendY}
-            from={
-              indicatorRow('EMA', ind.emas, {
-                count: ind.count,
-                range,
-                index: valueAt,
-                width: bandX - 2,
-                scale,
-              }).width
-            }
-            to={bandX}
-          />
-        ) : null}
+        {note ? <OpenPnlNote part="text" {...note} /> : null}
         {entryTagY !== null && entryText !== null
           ? axisTag('bars__tag--entry', entryTagY, 'entry', entryText)
           : null}

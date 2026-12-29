@@ -17,6 +17,7 @@ import {
   openPnlReasonText,
   type PnlPane,
   pnlRow,
+  SURE,
 } from '../lib/open-pnl-view';
 import { InfoTip } from './InfoTip';
 import { TierNum } from './Num';
@@ -146,8 +147,12 @@ export function OpenPnlOver(p: {
   );
 }
 
-/** 段の無い図の 1 行（名前の行と同じ中身）。from（左の行の右の端）から to までに入らなければ出さない */
+/**
+ * 段の無い図の 1 行（名前の行と同じ中身）。地（ground）は LC の線より先・文字（text）は後に描く = 線を隠さない。from（左の行の右の端）から to までに
+ * 入らなければ出さない
+ */
 export function OpenPnlNote(p: {
+  readonly part: 'ground' | 'text';
   readonly view: Extract<OpenPnlView, { readonly trade: unknown }>;
   readonly pane: PnlPane | null;
   readonly index: number | null;
@@ -160,9 +165,10 @@ export function OpenPnlNote(p: {
   const nameW = textW(OPEN_PNL_PANE);
   const w = 12 + nameW + textW(row);
   const x = p.to - w - 4;
-  return (
+  return p.part === 'ground' ? (
+    <rect class="ind__ground" x={x} y={p.y - 8} width={w} height={16} rx={4} />
+  ) : (
     <g data-pnl-note="">
-      <rect class="ind__ground" x={x} y={p.y - 8} width={w} height={16} rx={4} />
       <text class="ind__text ind__text--name" x={x + 4} y={p.y} dy="0.35em">
         {OPEN_PNL_PANE}
       </text>
@@ -199,7 +205,18 @@ export function OpenPnlRow({ view, id }: { readonly view: OpenPnlView; readonly 
                 <>
                   <dd class={`pnl__value${value.isMoney ? ' pnl__value--money' : ''}`}>
                     {value.isMoney ? (
-                      <span class="num">{value.main}</span>
+                      <span class="num">
+                        {/* 狭い列では「確かな」の後ろで折る */}
+                        {value.main.startsWith(SURE) ? (
+                          <>
+                            {SURE}
+                            <wbr />
+                            <span class="pnl__whole">{value.main.slice(SURE.length)}</span>
+                          </>
+                        ) : (
+                          value.main
+                        )}
+                      </span>
                     ) : (
                       <TierNum text={value.main} />
                     )}

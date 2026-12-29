@@ -243,6 +243,9 @@ export function whenText(time: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
+/** 確かな最大が 0 でも、約定の足ではあったかもしれないとき（大きさは分からないので「ほぼ」とは言わない） */
+export const SURE = '確かな';
+
 const NAMES = { loss: '最大の含み損', profit: '最大の含み益', exit: '決済' } as const;
 
 export function openPnlItems(v: Extract<OpenPnlView, Source>): readonly PnlItem[] {
@@ -265,7 +268,7 @@ export function openPnlItems(v: Extract<OpenPnlView, Source>): readonly PnlItem[
       p.move === 0
         ? {
             // 約定の足ではあったかもしれないとき（おおよそ）は、無いと言い切らない
-            main: p.approx ? 'ほぼなし' : key === 'loss' ? '含み損なし' : '含み益なし',
+            main: `${p.approx ? SURE : ''}${key === 'loss' ? '含み損なし' : '含み益なし'}`,
             isMoney: true,
             money: null,
             time: null,
@@ -411,17 +414,19 @@ export function pnlRow(
   index: number | null,
   width: number,
 ): string {
-  if (v.phase === 'wait') return OPEN_PNL_WAIT;
-  if (v.phase === 'none') return OPEN_PNL_NONE;
   const room = width - 12 - textW(OPEN_PNL_PANE);
   const longest = (texts: readonly string[]) => texts.find((t) => textW(t) <= room) ?? '';
+  if (v.phase === 'wait') return longest([OPEN_PNL_WAIT]);
+  if (v.phase === 'none') return longest([OPEN_PNL_NONE]);
   if (index !== null) {
     const parts = pointText(v, pane, index);
     const about = isRough(v) && pane?.points[index] ? ABOUT : '';
     return longest([about + parts.join(' '), about + (parts[0] as string)]);
   }
   const { loss, profit } = v.result;
-  const text = (p: OpenPnlPeak) => (p.approx ? ABOUT : '') + mainText(pnlText(v, p.move));
+  // 確かな最大が 0 で、約定の足ではあったかもしれないとき: 「約 ±0.0R」は小さいと読めるので、数を出さない（下の行と「i」に書く）
+  const text = (p: OpenPnlPeak) =>
+    p.approx && p.move === 0 ? '–' : (p.approx ? ABOUT : '') + mainText(pnlText(v, p.move));
   const [a, b] = [text(loss), text(profit)];
   return longest([`最大 ${a} / ${b}`, `${a} / ${b}`]);
 }

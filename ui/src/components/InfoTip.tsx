@@ -71,7 +71,8 @@ export function GradeName({
 function sourceKey(p: InfoSource): string {
   if ('term' in p) return `term\u0000${p.term}`;
   const body = typeof p.body === 'string' ? p.body : p.body.join('\n');
-  return `text\u0000${p.label}\u0000${body}`;
+  const items = (p.items ?? []).map((i) => `${i.name}\n${i.text}`).join('\n');
+  return `text\u0000${p.label}\u0000${body}\u0000${items}`;
 }
 
 export function InfoTip(p: InfoTipProps) {

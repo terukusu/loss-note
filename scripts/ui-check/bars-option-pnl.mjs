@@ -1,5 +1,5 @@
 // オプションのポジションの保有中の含み損益（#445・設計書 C138・AC-7〜AC-9）の手順。取引の詳細の単位の T-D11 が使う。値は架空。
-// - API の印 optionPrices のある取引だけに段と行が出る。気配を頼むのは 1 回。値はいつも「おおよそ」・名前の行は「約」
+// - API の印 optionPrices のある取引だけに段と行が出る。気配を頼むのは 1 回。おおよその印は付けず「i」で言う（#479）
 // - 計算の前後・時間足の切り替えで、カードの高さと最大が変わらない
 // - 取得元の無い環境・対象外の銘柄（#463）は、段なしで理由の 1 行だけ・要求 0 回。1 日の上限・週次の限月も理由の 1 行
 // - 足ごとのプレミアムの推移（#464・C142）: 足 2 本・4 本（限月 2 つ）・同じ契約 5 本で、はみ出しと札の重なり 0・押す / ← → で値・読む前後で高さが同じ・
@@ -215,15 +215,15 @@ export async function barsOptionPnlStep(kit, { trade }) {
       release();
       await p.locator(`${ROW} [data-pnl="loss"] .num`).first().waitFor({ timeout: 10000 });
       await look('読んだ後');
-      // 読む前は値の下の行（金額・時刻・おおよそ）が無くても、場所を取ってある
+      // 読む前は値の下の行（金額・時刻）が無くても、場所を取ってある
       expectEq(await cardH(), before, `${tag} 高さ`);
       const text = await rowText();
-      if (!/最大の含み損.*R.*おおよそ.*最大の含み益.*おおよそ.*決済.*−0\.4R/.test(text))
+      if (!/最大の含み損.*R.*最大の含み益.*決済.*−0\.4R/.test(text))
         throw new Error(`${tag}: 値の行（${text}）`);
       const name = await p.evaluate(
         () => document.querySelector('[data-pnl-row]')?.textContent ?? '',
       );
-      if (!name.includes('含み損益（プレミアム）') || !name.includes('約'))
+      if (!name.includes('含み損益（プレミアム）') || /約|おおよそ/.test(name))
         throw new Error(`${tag}: 名前の行（${name}）`);
       if (!text.includes('保有中の含み損益（プレミアムから計算）'))
         throw new Error(`${tag}: 題（${text}）`);
@@ -254,7 +254,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
       const boxNow = await p.locator(`${PREM}-surface`).boundingBox();
       await p.locator(`${PREM}-surface`).click({ position: { x: boxNow.width * 0.6, y: 40 } });
       await premium('プレミアムを押した', 2);
-      if (!/^約 [\d.,]+,約 [\d.,]+$/.test(await rows()))
+      if (!/^[\d.,]+,[\d.,]+$/.test(await rows()))
         throw new Error(`${tag}: 押した値（${await rows()}）`);
       await shot('premium-picked');
       const said = () => p.locator(`${PREM}-status`).textContent();
@@ -265,7 +265,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
         [`${PREM}-status`, first],
         { timeout: 3000 },
       );
-      if (!(await said()).includes('買い 1 · P 37,000 約 '))
+      if (!(await said()).includes('買い 1 · P 37,000 '))
         throw new Error(`${tag}: 読み上げ（${await said()}）`);
       expectEq(await cardH(), before, `${tag} 選んだ後の高さ`);
       // 時間足を替えても最大は同じ・頼み直さない。1 時間足では気配の無い所で線が切れる
@@ -292,7 +292,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
         t: document.querySelector('.bars--full :is([data-pnl-note], [data-pnl-row])')?.textContent,
       }));
       expectEq(full.panes, h < 500 ? 0 : 1, `${tag} 全画面の段`);
-      if (!full.t?.includes('含み損益（プレミアム）') || !full.t.includes('約'))
+      if (!full.t?.includes('含み損益（プレミアム）') || /約|おおよそ/.test(full.t))
         throw new Error(`${tag}: 全画面の 1 行（${full.t}）`);
       await shot('full');
       await p.keyboard.press('Escape');
@@ -354,5 +354,5 @@ export async function barsOptionPnlStep(kit, { trade }) {
       await c.close();
     }
   }
-  return `オプションの含み損益（4 通り・${states} 状態）: 気配の要求 1 取引 1 回・プレミアム 2 本・4 本・同じ契約 5 本・取得元なしと対象外は 0 回・約 / おおよそ・線の切れ目・理由の 1 行`;
+  return `オプションの含み損益（4 通り・${states} 状態）: 気配の要求 1 取引 1 回・プレミアム 2 本・4 本・同じ契約 5 本・取得元なしと対象外は 0 回・約 / おおよその印なし・線の切れ目・理由の 1 行`;
 }

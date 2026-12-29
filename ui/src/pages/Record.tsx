@@ -65,14 +65,7 @@ import {
   TradeMoreBody,
 } from '../components/TradeFields';
 import { VERDICT_TITLE_ID, Verdict } from '../components/Verdict';
-import {
-  accountChoiceKind,
-  findAccount,
-  hasManyAccounts,
-  savedText,
-  selectedAccountId,
-  verdictAsideText,
-} from '../lib/accounts';
+import { accountChoiceKind, findAccount, savedText, selectedAccountId } from '../lib/accounts';
 import { backLayers } from '../lib/back-layers';
 import { BATCH_SHEET_ID } from '../lib/batch-read';
 import { BULK_SWAP_TEXT, bulkDroppedText, bulkSwapLabel, swapTargetOf } from '../lib/bulk-pick';
@@ -1394,15 +1387,9 @@ function RecordForm(p: RecordViewProps) {
         ? `${ASIDE_VERDICT_TITLE_ID}-hint`
         : VERDICT_HINT_ID
       : undefined;
-  // 口座（#47）: 選んでいる口座と、2 つ以上のときの判定の枠の 1 行（U10）
+  // 口座（#47）: 選んでいる口座
   const accountId = selectedAccountId(d.accountId);
   const account = findAccount(accountId, state.accounts);
-  const accountLine =
-    hasManyAccounts(state.accounts) && account
-      ? verdictAsideText(account.name, account.capitalYen, {
-          ...(account.currency ? { currency: account.currency } : {}),
-        })
-      : undefined;
   // 通貨と為替（#47 PR-2）: 明細の損益の通貨が口座と合わない・読めないときは、損益・手数料の下に理由（#66・R6・C3・C5・C6）
   const accountCurrency = read.currency?.account ?? 'JPY';
   const st = state.statement;
@@ -1496,7 +1483,6 @@ function RecordForm(p: RecordViewProps) {
   const verdictProps = {
     summary: read.preview,
     side: read.option?.autoSide ?? side ?? 'L',
-    ...(accountLine === undefined ? {} : { account: accountLine }),
     pending: read.preview.judgment === undefined,
     hasErrors: errorFields.length > 0,
     hint: reason,

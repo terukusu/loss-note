@@ -39,18 +39,15 @@ function Term({ t, current }: { readonly t: GlossaryTerm; readonly current: bool
         {t.term}
       </h3>
       <p class="glossary__lead">{text(t.summary)}</p>
-      {t.body.length > 0 ? (
-        <p>
-          {t.body.map((b) => (
-            <span key={b}>{text(b)}</span>
-          ))}
-        </p>
-      ) : null}
+      {t.body.map((b) => (
+        <p key={b}>{text(b)}</p>
+      ))}
       {t.items && t.items.length > 0 ? (
         <ul class="glossary__items">
           {t.items.map((i) => (
             <li key={i.name}>
-              <GradeName name={i.name} grade={i.grade} /> {text(i.text)}
+              <GradeName name={i.name} grade={i.grade} />
+              <span class="info__text">{text(i.text)}</span>
             </li>
           ))}
         </ul>

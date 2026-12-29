@@ -2,7 +2,7 @@
 // - 対象でない取引（両建てのまとまりのメンバー・足の無いオプション）は null = 段も行も無い
 // - オプションのポジションは、API が気配を読める印（optionPrices）を付けた取引だけ計算する。アプリに取得元が無い・対応していない
 //   銘柄は、段を作らず理由の 1 行だけ（#463・C141。取引の記録の不備より先に言う = 直しても使えるようにならない）。計算は core/option-open-pnl.ts で、値はすべて
-//   「おおよそ」（1 時間ごとの気配の仲値なので、時間の途中の値が入らない）
+//   おおよそ（印は付けず「i」で言う。#479。1 時間ごとの気配の仲値なので、時間の途中の値が入らない）
 // - 取引の記録だけで計算できないと分かる取引は、段を作らず理由の 1 行だけ。足を見て分かった理由は、段の場所を保ったまま理由を出す
 // - 日経平均VI の先物を日経225 の足で描いた取引（#469・C143）は、足から計算しない。理由の 1 行だけ・足も頼まない
 // - 値は R と金額。1R の無い取引（LC なし・振り返り待ち）は金額だけ、為替の分からない取引は R だけ
@@ -67,9 +67,6 @@ export const PREMIUM_NOTE = '（プレミアムから計算）';
 export const OPTION_PNL_PANE = `${OPEN_PNL_PANE}（プレミアム）`;
 export const OPEN_PNL_WAIT = '計算しています';
 export const OPEN_PNL_NONE = '計算できません';
-export const APPROX = 'おおよそ';
-/** 段の名前の行の短い形 */
-const ABOUT = '約 ';
 
 /** 気配を読めなかった理由（option-prices.ts）。budget = 1 日の上限 */
 export type PricesFailure = 'budget' | 'pricesUnread';
@@ -214,10 +211,6 @@ export function openPnlTitle(v: OpenPnlView): string {
 export const openPnlPaneName = (v: Extract<OpenPnlView, Source>): string =>
   v.position !== undefined ? OPTION_PNL_PANE : OPEN_PNL_PANE;
 
-/** 選んだ足の値もおおよそか（指数の値で描いた先物・オプションの仲値） */
-const isRough = (v: Extract<OpenPnlView, Source>): boolean =>
-  v.position !== undefined || (v.phase === 'ready' && v.index !== null);
-
 /**
  * 足が決まった後の形（bars-controller.ts の finest の結果）。短い足を今は読めなかったせいで計算できないときは、「足が無い」
  * 「保有が短い」と言わない
@@ -296,7 +289,6 @@ export interface PnlItem {
     readonly isMoney: boolean;
     readonly money: string | null;
     readonly time: string | null;
-    readonly approx: boolean;
   } | null;
 }
 
@@ -315,14 +307,13 @@ const NAMES = { loss: '最大の含み損', profit: '最大の含み益', exit: 
 export function openPnlItems(v: Extract<OpenPnlView, Source>): readonly PnlItem[] {
   const keys = ['loss', 'profit', 'exit'] as const;
   if (v.phase !== 'ready') return keys.map((key) => ({ key, name: NAMES[key], value: null }));
-  const value = (move: number, time: number, approx: boolean) => {
+  const value = (move: number, time: number) => {
     const t = pnlText(v, move);
     return {
       main: mainText(t),
       isMoney: t.r === null,
       money: t.r === null ? null : t.money,
       time: whenText(time),
-      approx,
     };
   };
   const peak = (key: 'loss' | 'profit', p: OpenPnlPeak): PnlItem => ({
@@ -336,18 +327,17 @@ export function openPnlItems(v: Extract<OpenPnlView, Source>): readonly PnlItem[
             isMoney: true,
             money: null,
             time: null,
-            approx: p.approx,
           }
-        : value(p.move, p.time, p.approx),
+        : value(p.move, p.time),
   });
   return [
     peak('loss', v.result.loss),
     peak('profit', v.result.profit),
-    { key: 'exit', name: NAMES.exit, value: value(v.result.exit, v.trade.exit.time, false) },
+    { key: 'exit', name: NAMES.exit, value: value(v.result.exit, v.trade.exit.time) },
   ];
 }
 
-const OPTION_INFO = `プレミアム（オプション価格）から計算した、ポジションの損益です。上のチャートは原資産の値動きで、含み損益はそこからは計算していません。使うのは 1 時間ごとの気配の仲値（売値と買値の真ん中）です。手数料は入りません。すべての足に気配のあった時間だけで計算します。1 時間の途中の値と、時ちょうどをまたがずに決済した足の途中の含み損は入らないので、値は「${APPROX}」です。買い手のいない時間は、ごく安い足だけ、買いの足は 0・売りの足は直前の値で数えます。気配の無い平日は、1 日までは休みの日とみなします。決済の値だけは記録した損益です。判定と集計には使いません。`;
+const OPTION_INFO = `プレミアム（オプション価格）から計算した、ポジションの損益です。上のチャートは原資産の値動きで、含み損益はそこからは計算していません。\n使うのは 1 時間ごとの気配の仲値（売値と買値の真ん中）です。手数料は入りません。すべての足に気配のあった時間だけで計算します。1 時間の途中の値と、時ちょうどをまたがずに決済した足の途中の含み損は入らないので、値はおおよそです。\n買い手のいない時間は、ごく安い足だけ、買いの足は 0・売りの足は直前の値で数えます。気配の無い平日は、1 日までは休みの日とみなします。\n決済の値だけは記録した損益です。判定と集計には使いません。`;
 
 /** 「i」の文 */
 export function openPnlInfo(v: OpenPnlView): string {
@@ -357,7 +347,7 @@ export function openPnlInfo(v: OpenPnlView): string {
   if (v.phase === 'blocked' ? v.option : v.position !== undefined) return OPTION_INFO;
   const head = '当時の足の高値・安値から計算した、保有中の損益です。手数料とスワップは入りません。';
   const tail = '判定と集計には使いません。';
-  if (v.phase !== 'ready' || v.position !== undefined) return `${head}${tail}`;
+  if (v.phase !== 'ready' || v.position !== undefined) return `${head}\n${tail}`;
   const { loss, profit, shifts } = v.result;
   const parts = [
     head,
@@ -366,7 +356,7 @@ export function openPnlInfo(v: OpenPnlView): string {
   if (v.trade.entries.length > 1) parts.push('買い増しの前後で、そのときの数量で数えます。');
   if (v.index !== null) {
     parts.push(
-      `足は${v.index} の値で、取引した先物そのものの値ではありません。記録したイン・決済との差を直していますが、間の値は「${APPROX}」です。`,
+      `足は${v.index} の値で、取引した先物そのものの値ではありません。記録したイン・決済との差を直していますが、間の値はおおよそです。`,
     );
   } else if (shifts.some((s) => s.shift !== 0)) {
     parts.push('足の値と記録した価格の差は、イン・決済に合わせて直しています。');
@@ -386,7 +376,10 @@ export function openPnlInfo(v: OpenPnlView): string {
       `約定の時刻を含む足には、入る前や出た後の値も混ざるので使っていません。入れると、${may.join('、')} です。`,
     );
   }
-  return [...parts, tail].join('');
+  if (v.index === null && may.length === 0 && (loss.approx || profit.approx)) {
+    parts.push('最大はおおよその値です。');
+  }
+  return [...parts, tail].join('\n');
 }
 
 // ── 段 ──
@@ -472,8 +465,8 @@ function pointText(v: Extract<OpenPnlView, Source>, pane: PnlPane | null, index:
 }
 
 /**
- * 段の名前の行の値: 足を選んでいればその足の終わりの値、いなければ最大。幅に入る所まで。おおよその値には「約」を付ける（全画面では
- * カードの下の行が見えないので、ここだけが印。どの幅でも省かない）。指数の値で描いた先物は、選んだ足の値もおおよそ
+ * 段の名前の行の値: 足を選んでいればその足の終わりの値、いなければ最大。幅に入る所まで。おおよその値でも印は付けず、
+ * 「i」で言う（#479）
  */
 export function pnlRow(
   v: Extract<OpenPnlView, Source>,
@@ -487,13 +480,11 @@ export function pnlRow(
   if (v.phase === 'none') return longest([OPEN_PNL_NONE]);
   if (index !== null) {
     const parts = pointText(v, pane, index);
-    const about = isRough(v) && pane?.points[index] ? ABOUT : '';
-    return longest([about + parts.join(' '), about + (parts[0] as string)]);
+    return longest([parts.join(' '), parts[0] as string]);
   }
   const { loss, profit } = v.result;
-  // 確かな最大が 0 で、約定の足ではあったかもしれないとき: 「約 ±0.0R」は小さいと読めるので、数を出さない（下の行と「i」に書く）
-  const text = (p: OpenPnlPeak) =>
-    p.approx && p.move === 0 ? '–' : (p.approx ? ABOUT : '') + mainText(pnlText(v, p.move));
+  // 確かな最大が 0 で、約定の足ではあったかもしれないとき: 「±0.0R」は無いと読めるので、数を出さない（下の行と「i」に書く）
+  const text = (p: OpenPnlPeak) => (p.approx && p.move === 0 ? '–' : mainText(pnlText(v, p.move)));
   const [a, b] = [text(loss), text(profit)];
   // オプションは段の名前が長いので、金額が並ばない幅では含み損だけにする（空にしない。両方はカードの下の行にある）
   const lossOnly = v.position !== undefined ? [`含み損 ${a}`, a] : [];
@@ -508,6 +499,6 @@ export function pnlSpeech(
 ): string {
   if (v?.phase !== 'ready' || index === null) return '';
   return pane?.points[index]
-    ? `足の終わりの含み損益${v.position !== undefined ? PREMIUM_NOTE : ''} ${isRough(v) ? `${APPROX} ` : ''}${pointText(v, pane, index).join('、')}`
+    ? `足の終わりの含み損益${v.position !== undefined ? PREMIUM_NOTE : ''} ${pointText(v, pane, index).join('、')}`
     : 'この足では保有していません';
 }

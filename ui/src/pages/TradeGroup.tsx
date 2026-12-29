@@ -357,7 +357,7 @@ export function TradeGroupView(p: TradeGroupViewProps) {
           side={side}
           titleId="group-verdict-title"
           rulerFirst
-          {...(pnlList === null ? {} : { account: `損益 ${pnlList}（通貨ごと・換算しません）` })}
+          {...(pnlList === null ? {} : { pnlLine: `損益 ${pnlList}（通貨ごと・換算しません）` })}
           {...(ask
             ? {
                 gapSlip: (

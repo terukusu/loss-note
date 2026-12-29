@@ -27,7 +27,6 @@ import {
   switchHint,
   tradeAccountName,
   UNKNOWN_ACCOUNT,
-  verdictAsideText,
 } from '../../ui/src/lib/accounts';
 import { SETTINGS_MSG } from '../../ui/src/lib/settings-form';
 import { mulberry32 as rng } from '../core/helpers/prng';
@@ -126,13 +125,6 @@ describe('名前・文言', () => {
     expect(selectedAccountId('')).toBe('default');
     expect(selectedAccountId('', 'accB')).toBe('accB');
     expect(selectedAccountId('accA', 'accB')).toBe('accA');
-  });
-  it('U10・U17: 判定の枠の 1 行', () => {
-    expect(verdictAsideText('口座 A', 1_000_000)).toBe('口座 A の資金 1,000,000円 に対して');
-    expect(verdictAsideText('口座 A', 1_000_000, { recorded: true })).toBe(
-      '口座 A の資金 1,000,000円（記録したとき）に対して',
-    );
-    expect(verdictAsideText('口座 B', null)).toBe('口座 B（資金は未設定）');
   });
   it('U11: 保存の後の知らせ', () => {
     expect(savedText(2, '口座 A')).toBe('口座 A に記録しました');

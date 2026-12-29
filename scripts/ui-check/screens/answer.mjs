@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
 import { barsIndexStep } from '../bars-index.mjs';
+import { barsTuneStep } from '../bars-indicators.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
   expectPollAsync,
@@ -1003,7 +1004,12 @@ export async function flows(kit) {
           // 120〜200px に（#415 のデザインレビュー 6）
           const wantH =
             w >= 1024 ? 280 : h < 500 && w >= 600 ? Math.min(200, Math.max(120, h - 252)) : 200;
-          expectEq(Math.round(frameH), wantH, `${tag} 図の高さ`);
+          // 指標（#446）の分: 移動平均の名前の行 20px と 3 つの段（1 つ = 足を描く高さ wantH − 36px の 1/3・下限 54px。足を描く高さは変わらない）
+          expectEq(
+            Math.round(frameH),
+            Math.round(wantH + 20 + 3 * Math.max(54, (wantH - 36) / 3)),
+            `${tag} 図の高さ`,
+          );
           // 並び: スクショの 2 枠 → 当時の足 → LC の枠（見てから選ぶ順）
           const order = await p.evaluate(() =>
             [...document.querySelectorAll('.rcharts, .record__lc, #answer-bars')]
@@ -1477,6 +1483,15 @@ export async function flows(kit) {
       trade: PENDING_WITH_BARS,
       url: (id) => `/trades/${id}/answer`,
       pick: true,
+    }),
+  );
+
+  // T-A18（#446・C136）: 全画面から開く「指標の設定」で Enter を押しても取引を保存しない（中身は bars-indicators.mjs）
+  await check('T-A18', () =>
+    barsTuneStep(kit, {
+      prefix: 'answer',
+      trade: PENDING_WITH_BARS,
+      url: (id) => `/trades/${id}/answer`,
     }),
   );
 

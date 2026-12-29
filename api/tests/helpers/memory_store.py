@@ -25,12 +25,13 @@ import secrets
 import string
 import threading
 
-from loss_note_api import accounts, bar_frames, notes, position_groups, trade_pages, trade_range
+from loss_note_api import accounts, bar_frames, chart_settings, notes, position_groups, trade_pages, trade_range
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
 from loss_note_api.read_limits import USAGE_MAX_DAYS, effective_user_micro
 from loss_note_api.store import (
+    CHART_SETTINGS_DOC,
     CHAT_SETTINGS_DOC,
     EMOTION_SETTINGS_DOC,
     Conflict,
@@ -624,6 +625,20 @@ class MemoryStore:
     def put_emotion_settings(self, uid, doc):
         with self._lock:
             self._col(uid, "settings")[EMOTION_SETTINGS_DOC] = copy.deepcopy(doc)
+
+    # ── 当時のチャートの指標の設定（#446）──
+    def get_chart_settings(self, uid):
+        with self._lock:
+            return copy.deepcopy(self._col(uid, "settings").get(CHART_SETTINGS_DOC))
+
+    def put_chart_settings(self, uid, doc, base):
+        with self._lock:
+            col = self._col(uid, "settings")
+            now = col.get(CHART_SETTINGS_DOC)
+            if chart_settings.settings_of(now) not in (base, doc["settings"]):
+                return False, copy.deepcopy(now)
+            col[CHART_SETTINGS_DOC] = copy.deepcopy(doc)
+            return True, copy.deepcopy(doc)
 
     # ── 会話の同意（#302）──
     def get_chat_settings(self, uid):

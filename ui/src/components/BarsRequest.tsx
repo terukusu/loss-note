@@ -27,6 +27,8 @@
 import '../styles/bars.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BarsRequest, BarsSummary, StoredTrade } from '../../../core/record';
+import type { BarsShape } from '../lib/bars-chart';
+import { shapeClass, shapeOf } from '../lib/bars-indicators';
 import {
   answerBarsRequestState,
   BARS_REQUEST_FAILED,
@@ -51,6 +53,7 @@ import {
 } from '../lib/bars-request-controller';
 import { chartMarkWith, withChartResult } from '../lib/chart-mark';
 import { useChartQueue } from '../lib/chart-queue-context';
+import { useChartSettings } from '../lib/chart-settings-context';
 import { type ApiFn, createRequest } from '../lib/request';
 import { isEditableTarget } from '../lib/shortcuts';
 import { Button, buttonClass } from './Button';
@@ -81,6 +84,8 @@ export interface BarsRequestViewProps {
   readonly fix?: FailureFix | null;
   /** 代わりにスクショを入れる道（スクショの無い取引だけ。詳細 = 編集の画面のチャート・答えの画面 = 上の空の枠） */
   readonly shot?: ShotWay | null;
+  /** できるチャートの指標の段（#446。枠の高さを合わせる） */
+  readonly shape?: BarsShape;
   readonly onPress: (op: BarsRequestOp) => void;
 }
 
@@ -180,7 +185,7 @@ export function BarsRequestView(p: BarsRequestViewProps) {
       class={
         // 答えの画面のチャートはカードの中の下に「足を押すと…」の行を持つ。待ちの枠はその分も含めた高さ（bars--pick）
         p.framed
-          ? `bars bars--request bars--framed${p.prefix === 'answer' ? ' bars--pick' : ''}`
+          ? `bars bars--request bars--framed${p.prefix === 'answer' ? ' bars--pick' : ''}${shapeClass(p.shape)}`
           : 'bars bars--request'
       }
       id={ids.section}
@@ -291,6 +296,7 @@ export function useBarsRequest(
       ? answerBarsRequestState(trade, deps.entryTyped === true)
       : barsRequestState(trade);
   const mine = ctl.tradeId === tradeId;
+  const chart = useChartSettings(state !== null).state;
 
   // 裏で作る列（#439）
   const failedOnce =
@@ -395,6 +401,7 @@ export function useBarsRequest(
     ...(deps.timeHref ? { timeHref: deps.timeHref } : {}),
     ...(deps.onEnterTime ? { onEnterTime: deps.onEnterTime } : {}),
     shot: deps.shot ?? null,
+    ...(chart ? { shape: shapeOf(chart.settings) } : {}),
     fix: failureFixOf(state, {
       ...(deps.fixHrefs ? { hrefs: deps.fixHrefs } : {}),
       ...(deps.onEnterTime ? { onTime: deps.onEnterTime } : {}),

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
 import { barsIndexStep } from '../bars-index.mjs';
+import { barsIndicatorsStep } from '../bars-indicators.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
   expectPollAsync,
@@ -1975,6 +1976,9 @@ export async function flows(kit) {
       pick: false,
     }),
   );
+
+  // T-D9（#446・C136）: 当時のチャートの指標（中身は bars-indicators.mjs）
+  await check('T-D9', () => barsIndicatorsStep(kit, { trade: ANSWERED_WITH_BARS }));
 
   // D443（#443・C137）: 先物・オプションの取引を日経225 の値で描いたチャート（中身は bars-index.mjs）
   await check('D443', () =>

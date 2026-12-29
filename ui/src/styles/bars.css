@@ -5,7 +5,13 @@
 
 .bars {
   /* 図の高さ（部品が入れ物の高さを測って描く）。広い形は幅に合わせて高く */
-  --bars-h: 200px;
+  --bars-price: 200px;
+  /* 指標（#446）の分の高さ: 移動平均の名前の行（価格の図の上の端）と、段（--bars-panes = 段の数）。段 1 つ = 足を描く高さ（--bars-price −
+     上の端と時刻の帯の 36px）の 1/3、下限 54px（bars-chart.ts の barsLayout・PANE_MIN と同じ式。足を描く高さは指標の有無で変わらない） */
+  --bars-legend: 0px;
+  --bars-panes: 0;
+  --bars-under: calc(var(--bars-panes) * max(54px, (var(--bars-price) - 36px) / 3));
+  --bars-h: calc(var(--bars-price) + var(--bars-legend) + var(--bars-under));
   /* 右の価格の目盛りの帯の幅（bars-chart.ts の AXIS_W と同じ値。図の中の読み出しを帯に掛けない） */
   --bars-axis: 52px;
   /* 図の下の時刻の目盛りの帯（bars-chart.ts の TIME_BAND と同じ値。待ちの影と本物の足の図の高さをそろえる） */
@@ -23,13 +29,29 @@
   --bars-foot: calc(var(--sp-2) + var(--tap));
 }
 
+.bars--legend {
+  --bars-legend: 20px;
+}
+
+.bars--panes1 {
+  --bars-panes: 1;
+}
+
+.bars--panes2 {
+  --bars-panes: 2;
+}
+
+.bars--panes3 {
+  --bars-panes: 3;
+}
+
 :root[data-form="wide"] .bars {
-  --bars-h: 280px;
+  --bars-price: 280px;
 }
 
 /* 横の形（高さの低い窓）: 見出しの行・押せる 1 行と一緒に 1 画面に入る高さまで低く（下限 120px。#415 のデザインレビュー 6） */
 :root[data-form="landscape"] .bars {
-  --bars-h: clamp(120px, calc(100dvh - 200px - var(--bars-tabs)), 200px);
+  --bars-price: clamp(120px, calc(100dvh - 200px - var(--bars-tabs)), 200px);
 }
 
 @container col (min-width: 640px) {
@@ -619,8 +641,8 @@
 
 .bars__lc {
   stroke: var(--accent);
-  stroke-width: 1.5;
-  stroke-dasharray: 4 3;
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
 }
 
 .bars__axisbg {
@@ -636,6 +658,87 @@
 
 .bars__price,
 .bars__time {
+  fill: var(--ink-3);
+}
+
+/* 指標（#446・C136・ADR-0039）: 線の色は指標だけに許した例外。文字・棒・横の線は無彩色 */
+.ind {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.ind--dash {
+  stroke-dasharray: 3 2.5;
+}
+
+.ind--swatch {
+  stroke-width: 2.5;
+}
+
+.ind--dash.ind--swatch {
+  stroke-dasharray: 3 1.5;
+}
+
+.ind--sky {
+  stroke: var(--ind-sky);
+}
+
+.ind--blue {
+  stroke: var(--ind-blue);
+}
+
+.ind--purple {
+  stroke: var(--ind-purple);
+}
+
+.ind--magenta {
+  stroke: var(--ind-magenta);
+}
+
+.ind--pink {
+  stroke: var(--ind-pink);
+}
+
+.ind--gray {
+  stroke: var(--ind-gray);
+}
+
+.ind__edge {
+  stroke: var(--line-2);
+}
+
+.ind__guide {
+  stroke: var(--line-2);
+  stroke-dasharray: 2 3;
+}
+
+.ind__hist {
+  fill: var(--ink-3);
+  opacity: 0.45;
+}
+
+/* 名前の行は面の色の地の上（足・線・縦の点線が字を貫かない）。文字の大きさは固定（決まった幅の図の中に、線の見本と幅の見積もり
+   （bars-indicators.ts の textW）で並べるため。ページの拡大では図ごと大きくなる。C136） */
+.ind__ground {
+  fill: var(--s1);
+}
+
+.ind__tick {
+  font-size: var(--bars-label);
+}
+
+.ind__text {
+  font-size: var(--bars-label);
+  fill: var(--ink-2);
+}
+
+.ind__text--value {
+  fill: var(--ink);
+  font-weight: var(--fw-medium);
+}
+
+.ind__text--note {
   fill: var(--ink-3);
 }
 
@@ -779,7 +882,9 @@
 
 .bars__frame--wait .wait__candles {
   flex: none;
-  block-size: calc(var(--bars-h) - var(--bars-time));
+  block-size: calc(var(--bars-price) + var(--bars-legend) - var(--bars-time));
+  /* 指標の段の分は空ける（影は価格の図の所だけ。文は時刻の帯の高さ） */
+  margin-block-end: var(--bars-under);
 }
 
 /* 結果の文は 2 行とボタンになるので、影のほうを縮める */
@@ -790,6 +895,7 @@
 .bars__frame--said .wait__candles {
   flex: 1 1 0;
   block-size: auto;
+  margin-block-end: 0;
 }
 
 .bars__waitbody {
@@ -859,7 +965,7 @@
 }
 
 .bars__reveal .wait__candles {
-  block-size: 100%;
+  block-size: calc(100% - var(--bars-under));
   animation: bars-reveal-in calc(var(--dur-sheet) * 1.5) var(--ease-wipe) forwards;
 }
 
@@ -943,6 +1049,7 @@
 .bars--full .wait__candles {
   flex: 1 1 0;
   block-size: auto;
+  margin-block-end: 0;
 }
 
 .bars--full .bars__reveal {
@@ -950,8 +1057,13 @@
   block-size: auto;
 }
 
+/* 全画面の段の高さは窓から決まる（barsLayout と同じ式。8px = 図の上の余白） */
 .bars--full .bars__reveal .wait__candles {
-  block-size: 100%;
+  block-size: calc(
+    100% -
+    var(--bars-panes) *
+    max(54px, (100% - 8px - var(--bars-legend)) / (var(--bars-panes) + 3))
+  );
 }
 
 .bars--full .bars__message {
@@ -973,7 +1085,7 @@
 }
 
 /* 横の形の答え・編集: 押した後の 1 行も題の行の左に置き、題と出どころは読み上げだけにする（高さを図に使う）。幅の狭い横の窓では図の下 */
-@media (min-width: 720px) {
+@media (min-width: 800px) {
   :root[data-form="landscape"] .bars--full.bars--pick .bars__pickrow {
     position: absolute;
     inset-block-start: calc(var(--safe-top) + var(--sp-1));

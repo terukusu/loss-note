@@ -148,6 +148,18 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
             k === 'far',
             `${tag} 離れた価格の 1 行`,
           );
+          // 指標は足から計算するので、時刻だけの図・離れた価格の図にも出る（#446）
+          for (const name of ['RSI', 'ストキャス', 'MACD'])
+            expectEq(
+              (
+                (await p
+                  .locator(`${SEC}-surface`)
+                  .locator('xpath=ancestor-or-self::*[contains(@class,"bars__frame")]')
+                  .textContent()) ?? ''
+              ).includes(name),
+              true,
+              `${tag} 指標の段 ${name}`,
+            );
           // 足がつぶれない: 足の上端から下端までの広がり
           const spread = await p.locator(`${SEC} .bars__wick`).evaluateAll((els) => {
             const r = els.map((e) => e.getBoundingClientRect());

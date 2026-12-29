@@ -281,11 +281,17 @@ function TradeDetailScreen({
     }
     setSheet(next);
   };
+  // 取引が読めたら、タブ・履歴の名前も見出しと同じにする
+  const heading =
+    state.phase === 'ready'
+      ? detailHeading(state.trade, state.instrumentName, state.accounts)
+      : null;
   // 当時の足（#387・C113）: 足の要約のある取引だけ読み、見るだけ（onLc なし）。描く事実は保存した記録
   const shown = detailBarsTrade(state);
   const bars = useBarsChart(shown, shown ? storedFacts(shown) : NO_FACTS, {
     api,
     prefix: 'detail',
+    ...(heading ? { name: heading.title } : {}),
     // 物差しの帯（#415 R5）: 単独の判定のカード（物差し）を出す取引だけ（振り返り待ち・両建てのまとまりのメンバーは出さない）
     bands: detailBarsBands(state),
   });
@@ -308,11 +314,6 @@ function TradeDetailScreen({
   });
   // AI に聞くの会話のシート（#305 の ［この取引を振り返る］。殻に 1 つ。無い = テスト・部品だけの描画）
   const chatHost = useContext(ChatContext);
-  // 取引が読めたら、タブ・履歴の名前も見出しと同じにする
-  const heading =
-    state.phase === 'ready'
-      ? detailHeading(state.trade, state.instrumentName, state.accounts)
-      : null;
   useEffect(() => {
     // 分割の右で `/trades` に出している先頭の取引（#135）は、タブの名前を一覧のまま（URL の画面と合わせる）
     if (pane && nav?.current.route.name !== 'trade') return;

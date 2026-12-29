@@ -25,6 +25,8 @@
   --fs-md: 16px;
   --fs-sm: 14px;
   --fs-xs: 12px;
+  /* 図の中の指標の名前の行（#446。幅の見積もりと対の固定の大きさ） */
+  --bars-label: 12px;
   /* 数字の 4 段（#236・設計書 C62・ui-guidelines 9.9）。大きい数字 = 計画どおりに出た数（C59）:
      display = 振り返りの規律コストだけ（1 画面に 1 つ・+ の値は出さない）/ hero = 1 件の取引の判定の枠の R /
      title = ホームの今月の規律・振り返りの計画どおり率・下の帯の R / row = 行の R・判定の枠のリスクと損益・入力欄の主の数字。
@@ -176,6 +178,18 @@
   --c-red-507: #b01c3b;
   --c-red-600: #7a2536;
   --c-red-750: #3a121b;
+  --c-sky-200: #54cff5;
+  --c-sky-350: #1e9dc8;
+  --c-blue-360: #2f8def;
+  --c-blue-500: #00649c;
+  --c-purple-440: #874cdc;
+  --c-purple-600: #8f2ade;
+  --c-magenta-330: #dc5bc5;
+  --c-magenta-450: #b53199;
+  --c-pink-170: #edb2df;
+  --c-pink-340: #d066b1;
+  --c-ash-240: #b1b1b1;
+  --c-ash-500: #636363;
   --c-white: #ffffff;
   --c-white-a00: #ffffff00;
   --c-white-a03: #ffffff08;
@@ -235,6 +249,15 @@
   --warn-ink: var(--c-amber-161);
   --warn-bg: var(--c-amber-736);
   --warn-line: var(--c-amber-559);
+
+  /* 当時のチャートの指標の線だけに使う色（#446・C136・ADR-0039。オーナーの求めによる例外）。判定の段（緑・橙・赤）と取り違える
+     色相は置かない。既定の 3 色（sky・magenta・purple）は明るさにも差をつけ、色覚の違いでも見分けられる */
+  --ind-sky: var(--c-sky-200);
+  --ind-blue: var(--c-blue-360);
+  --ind-purple: var(--c-purple-440);
+  --ind-magenta: var(--c-magenta-330);
+  --ind-pink: var(--c-pink-170);
+  --ind-gray: var(--c-ash-240);
 
   /* Google でログインするボタン（Sign in with Google のブランドガイドラインのダークの配色。Issue #52）。値を変えない */
   --gsi-bg: var(--c-gray-813);
@@ -308,6 +331,13 @@
   --warn-ink: var(--c-amber-511);
   --warn-bg: var(--c-amber-44);
   --warn-line: var(--c-amber-154);
+
+  --ind-sky: var(--c-sky-350);
+  --ind-blue: var(--c-blue-500);
+  --ind-purple: var(--c-purple-600);
+  --ind-magenta: var(--c-magenta-450);
+  --ind-pink: var(--c-pink-340);
+  --ind-gray: var(--c-ash-500);
 
   /* Google でログインするボタン（ガイドラインのライトの配色。Issue #52）。値を変えない */
   --gsi-bg: var(--c-white);

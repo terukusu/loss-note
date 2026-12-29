@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   AUTH_EMULATOR,
   expectPollAsync,
+  measure,
+  opts,
+  settle,
   settleLayers,
+  setupContext,
+  TAP,
+  THEMES,
   waitLayerPushed,
   waitReady,
 } from '../base.mjs';
@@ -13,7 +20,7 @@ import { openSettings, waitSettingsSheet } from '../settings-states.mjs';
 
 /**
  * 画面の検査の単位「設定」: 設定の根・AI の利用状況・心理のタグ・データの書き出しの状態と、データの書き出し EX1・
- * 設定 SET1〜SET6
+ * 設定 SET1〜SET7
  */
 export const id = 'settings';
 export const title = '設定';
@@ -30,7 +37,7 @@ export async function zoom(vp) {
   await zoomSettingsGroup(vp, id);
 }
 
-/** 手順（EX1・SET1・SET2・SET3・SET4・SET5・SET6） */
+/** 手順（EX1・SET1・SET2・SET3・SET4・SET5・SET6・SET7） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq, recordContext } = kit;
   // データの書き出し（#167 の AC-7・ADR-0025）: 書き出しの画面の文書に本番の CSP（api の BASE_CSP）を付けて開き、JSON・CSV の
@@ -456,6 +463,7 @@ export async function flows(kit) {
         ['accounts', '/settings/accounts', '口座'],
         ['instruments', '/settings/instruments', '銘柄'],
         ['aiUsage', '/settings/ai-usage', 'AI の利用状況'],
+        ['chart', '/settings/chart', 'チャート'],
         ['glossary', '/glossary', '用語集'],
       ]) {
         await p.locator(`#settings-link-${id}`).click();
@@ -558,5 +566,120 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
+  });
+  // SET7（#446・C136・AC-7・AC-8）: 設定「チャート」。期間・色・表示を変えると見本がその場で変わって保存され、開き直しても同じ値。
+  // 短期 ≥ 長期は欄の下に理由・保存しない。初期値に戻す。縦の形はスクロールしても見本が上に残り、欄に被らない。
+  // --shots は chart-set / -error / -colors / -scrolled
+  await check('SET7', async () => {
+    const S = '.chartsample__svg';
+    const done = [];
+    for (const [w, h] of [
+      [360, 780],
+      [844, 390],
+      [1440, 900],
+    ])
+      for (const theme of THEMES) {
+        const tag = `チャートの設定 ${w}×${h} ${theme}`;
+        const c = await browser.newContext({
+          viewport: { width: w, height: h },
+          storageState: signedIn,
+        });
+        await setupContext(c, theme);
+        const fake = await installFakeApi(c);
+        const p = await c.newPage();
+        const errors = [];
+        p.on('pageerror', (e) => errors.push(e.message));
+        const puts = () => fake.writes.filter((x) => x.key === 'PUT /api/settings/chart');
+        const look = async (slug) => {
+          await settle(p);
+          const m = await measure(p, w <= 390, TAP);
+          const bad = [
+            ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+            ...m.small.map((x) => `当たり<44 ${x}`),
+            ...m.clipped.map((x) => `はみ出し ${x}`),
+          ];
+          if (bad.length > 0) throw new Error(`${tag} ${slug}: ${bad.join(' / ')}`);
+          if (opts.shots)
+            await p.screenshot({ path: join(opts.shots, `${w}x${h}-${theme}-chart-${slug}.png`) });
+          done.push(slug);
+        };
+        const path = (k) => p.locator(`${S} [data-ind="${k}"]`).getAttribute('d');
+        try {
+          await p.goto(`${base}/settings/chart`);
+          await p.locator(S).waitFor({ timeout: 15000 });
+          await look('set');
+          const d0 = await path('ema1');
+          await p.locator('#settings-chart-ema1').fill('15');
+          await expectPollAsync(async () => (await path('ema1')) !== d0, `${tag} 見本が変わる`);
+          await p.locator('#settings-chart-color-ema1').click();
+          await p.locator('#settings-chart-colors[open]').waitFor({ timeout: 5000 });
+          await look('colors');
+          await p.locator('#settings-chart-colors [data-color="gray"]').click();
+          await expectPollAsync(
+            async () => (await p.locator(`${S} [data-ind="ema1"].ind--gray`).count()) === 1,
+            `${tag} 見本の色`,
+          );
+          await expectPollAsync(
+            async () =>
+              (await p.evaluate(() => document.activeElement?.id)) === 'settings-chart-color-ema1',
+            `${tag} 色のボタンへフォーカスが戻る`,
+          );
+          await p
+            .locator('section[aria-labelledby="settings-chart-rsi-title"] label', {
+              hasText: 'オフ',
+            })
+            .click();
+          await expectPollAsync(
+            async () => (await p.locator(`${S} [data-ind="rsi"]`).count()) === 0,
+            `${tag} 見本の段が消える`,
+          );
+          await expectPollAsync(async () => {
+            const s = fake.chartSettings;
+            return s?.periods.ema1 === 15 && s.colors.ema1 === 'gray' && s.show.rsi === false;
+          }, `${tag} 保存`);
+          // 誤り
+          const n = puts().length;
+          await p.locator('#settings-chart-macdFast').fill('26');
+          await p.getByText('長期より小さく').waitFor({ timeout: 5000 });
+          await look('error');
+          await p.waitForTimeout(800);
+          expectEq(puts().length, n, `${tag} 誤りの間は保存しない`);
+          // 欄が見本の下に隠れない（縦の形で見本が上に残る）
+          const over = await p.evaluate(() => {
+            const a = document.querySelector('.chartsample').getBoundingClientRect();
+            const b = document.querySelector('#settings-chart-macdFast').getBoundingClientRect();
+            return {
+              shown: a.bottom > 60 && a.top >= 0,
+              hidden: b.top < a.bottom && a.top < b.bottom && b.left < a.right,
+            };
+          });
+          expectEq(over.hidden, false, `${tag} 欄が見本に隠れない`);
+          if (w === 360) expectEq(over.shown, true, `${tag} 見本が上に残る`);
+          // 開き直す
+          await p.reload();
+          await p.locator(S).waitFor({ timeout: 15000 });
+          expectEq(
+            await p.locator('#settings-chart-ema1').inputValue(),
+            '15',
+            `${tag} 開き直した値`,
+          );
+          expectEq(
+            await p.locator('#settings-chart-macdFast').inputValue(),
+            '12',
+            `${tag} 誤りの値は残らない`,
+          );
+          await p.locator('#settings-chart-defaults').click();
+          expectEq(await p.locator('#settings-chart-ema1').inputValue(), '5', `${tag} 初期値`);
+          await expectPollAsync(
+            async () => fake.chartSettings.periods.ema1 === 5,
+            `${tag} 初期値の保存`,
+          );
+          await look('scrolled');
+          expectEq(errors.join(), '', `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${done.length} 状態で横 0・当たり 0・はみ出し 0。期間・色・表示が見本と保存に・開き直しても同じ・誤りは保存しない・初期値に戻す`;
   });
 }

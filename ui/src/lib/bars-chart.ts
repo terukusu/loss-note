@@ -1071,23 +1071,63 @@ export function tradeAway(
 /** 押せる高さ（図の下の端 = 時刻の目盛りの帯の上まで。帯を押しても足を選ばない） */
 export const PICK_BOTTOM = PLOT_TOP + PLOT_H;
 
+/** 図に足すもの（#446・C136）: 移動平均の名前の行と、指標の段の数 */
+export interface BarsShape {
+  readonly legend: boolean;
+  readonly panes: number;
+}
+export const NO_SHAPE: BarsShape = { legend: false, panes: 0 };
+/** 移動平均の名前の行の高さ（px。価格の図の上の端、読み出し「時刻 O H L C」の行の下。bars.css の --bars-legend と同じ値） */
+export const LEGEND_H = 20;
+/** 段 1 つの高さの下限（px。名前の行 18px + 線を描く所 36px。bars.css の --bars-under と同じ値） */
+export const PANE_MIN = 54;
+/**
+ * ページの中の図のいちばん低い形（足を描く高さ 84px = bars.css の --bars-price 120px）より低い入れ物 = 幅の狭いスマホを横にした全画面では、
+ * 段の下限より価格の図を優先する: 段は合わせてここまで
+ */
+const PAGE_MIN = 84;
+const PANES_MAX = 0.6;
+
 /** 図の縦の割り付け（px。上の端から） */
 export interface BarsLayout {
   /** 価格の図の高さと、その下の端 */
   readonly plotH: number;
   readonly priceY: number;
+  /** 価格の図の上の端で、足を描かずに空ける高さ（読み出しの行 + 移動平均の名前の行） */
+  readonly topRoom: number;
+  /** 移動平均の名前の行の文字の中心（無ければ null） */
+  readonly legendY: number | null;
+  /** 指標の段（上から） */
+  readonly panes: readonly { readonly y: number; readonly h: number }[];
   /** 図の下の端 = 時刻の帯の上（縦の点線・保有の面・選んだ足・十字線・押せる範囲はここまで） */
   readonly baseY: number;
   /** 時刻の文字の中心 */
   readonly timeY: number;
 }
 
-/** 図の高さ → 縦の割り付け（ページの中の図も全画面もここだけで決める） */
-export function barsLayout(chartH: number): BarsLayout {
-  const plotH = plotHOf(chartH);
+/**
+ * 図の高さ → 縦の割り付け（ページの中の図も全画面も・段の有無もここだけで決める）。段 1 つ = 足を描く高さの 1/3（下限 PANE_MIN）で、
+ * 段の種類がいくつでも同じ式（bars.css の --bars-under がページの中の図の高さを同じ式で足すので、足を描く高さは指標の有無で変わらない）
+ */
+export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLayout {
+  const legendH = shape.legend ? LEGEND_H : 0;
+  const n = shape.panes;
+  const room = plotHOf(chartH - legendH);
+  const low = room < PAGE_MIN + n * PANE_MIN - 1;
+  const paneH = n === 0 ? 0 : low ? (room * PANES_MAX) / n : Math.max(PANE_MIN, room / (n + 3));
+  const plotH = Math.max(40, room - n * paneH) + legendH;
   const priceY = PLOT_TOP + plotH;
-  const baseY = priceY;
-  return { plotH, priceY, baseY, timeY: baseY + (chartH - baseY) / 2 };
+  const baseY = n === 0 ? priceY : Math.max(priceY, chartH - TIME_BAND);
+  const h = n === 0 ? 0 : (baseY - priceY) / n;
+  return {
+    plotH,
+    priceY,
+    topRoom: TOP_ROOM + legendH,
+    legendY: shape.legend ? PLOT_TOP + TOP_ROOM + 1 : null,
+    panes: Array.from({ length: n }, (_, i) => ({ y: priceY + i * h, h })),
+    baseY,
+    timeY: baseY + (chartH - baseY) / 2,
+  };
 }
 
 /** 押した x（入れ物の中身の左端からの px）→ 足の位置 */

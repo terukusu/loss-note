@@ -1514,6 +1514,8 @@ export async function installFakeApi(context, opts = {}) {
     notes: [...(opts.notes ?? FAKE_NOTES)],
     /** 心理のタグの選択肢に出さないタグ（#163） */
     emotionHidden: [],
+    /** 当時のチャートの指標の設定（#446。null = 未保存） */
+    chartSettings: null,
     instruments: [FAKE_US30],
     trades: opts.trades
       ? [...opts.trades]
@@ -2246,6 +2248,18 @@ export async function installFakeApi(context, opts = {}) {
       return json(route, prev ? 200 : 201, note);
     }
     if (key === 'GET /api/settings') return json(route, 200, settings());
+    // 当時のチャートの指標の設定（#446。形は routes.py の get / put_chart_settings。丸ごと置き換え）
+    if (key === 'GET /api/settings/chart') {
+      return json(route, 200, { settings: api.chartSettings });
+    }
+    if (key === 'PUT /api/settings/chart') {
+      api.writes.push({ key, body });
+      if (JSON.stringify(body?.base ?? null) !== JSON.stringify(api.chartSettings)) {
+        return json(route, 409, { error: 'conflict', settings: api.chartSettings });
+      }
+      api.chartSettings = body?.settings ?? null;
+      return json(route, 200, { settings: api.chartSettings });
+    }
     // 心理のタグの選択肢の設定（#163。形は routes.py の get / put_emotion_settings。丸ごと置き換え）
     if (key === 'GET /api/settings/emotion-tags') {
       return json(route, 200, { hidden: api.emotionHidden });
@@ -2397,6 +2411,7 @@ export async function installFakeApi(context, opts = {}) {
         exportedAt: clock,
         settings: settings(),
         emotionTagSettings: { hidden: [...(api.emotionHidden ?? [])] },
+        chartSettings: api.chartSettings ?? null,
         accounts: sortedAccounts().map(withCurrency),
         instruments: api.instruments,
         trades: [...api.trades].sort(

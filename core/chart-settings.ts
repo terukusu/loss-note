@@ -1,0 +1,151 @@
+/**
+ * 当時のチャートの指標の設定（#446・設計書 C136・ADR-0039）: 期間・線の色・表示するか。既定はここだけが持つ（API は保存された値を返すだけ）。
+ * 色は色の ID で持ち、値はテーマごとのトークン（--ind-<ID>）で引く。API の検査（schema.py の validate_chart_settings）と
+ * 範囲・色・大小の規則が同じことは共有の fixture chart-settings.json で突き合わせる
+ */
+
+export const INDICATORS = ['ema', 'rsi', 'stoch', 'macd'] as const;
+export type Indicator = (typeof INDICATORS)[number];
+
+/** 選べる色。判定の段（緑・橙・赤）と、それに近い黄・青緑・茶は置かない */
+export const IND_COLORS = ['sky', 'blue', 'purple', 'magenta', 'pink', 'gray'] as const;
+export type IndColor = (typeof IND_COLORS)[number];
+
+export const PERIOD_KEYS = [
+  'ema1',
+  'ema2',
+  'ema3',
+  'rsi',
+  'stochK',
+  'stochSmooth',
+  'stochD',
+  'macdFast',
+  'macdSlow',
+  'macdSignal',
+] as const;
+export type PeriodKey = (typeof PERIOD_KEYS)[number];
+
+export const COLOR_KEYS = [
+  'ema1',
+  'ema2',
+  'ema3',
+  'rsi',
+  'stochK',
+  'stochD',
+  'macd',
+  'macdSignal',
+] as const;
+export type ColorKey = (typeof COLOR_KEYS)[number];
+
+export interface ChartSettings {
+  readonly show: Readonly<Record<Indicator, boolean>>;
+  readonly periods: Readonly<Record<PeriodKey, number>>;
+  readonly colors: Readonly<Record<ColorKey, IndColor>>;
+}
+
+export const DEFAULT_CHART_SETTINGS: ChartSettings = {
+  show: { ema: true, rsi: true, stoch: true, macd: true },
+  periods: {
+    ema1: 5,
+    ema2: 25,
+    ema3: 75,
+    rsi: 14,
+    stochK: 14,
+    stochSmooth: 3,
+    stochD: 3,
+    macdFast: 12,
+    macdSlow: 26,
+    macdSignal: 9,
+  },
+  colors: {
+    ema1: 'sky',
+    ema2: 'magenta',
+    ema3: 'purple',
+    rsi: 'purple',
+    stochK: 'sky',
+    stochD: 'magenta',
+    macd: 'sky',
+    macdSignal: 'magenta',
+  },
+};
+
+/** 期間の範囲（両端を含む整数） */
+export function periodRange(key: PeriodKey): readonly [number, number] {
+  return key === 'stochSmooth' || key === 'stochD' ? [1, 20] : [2, 100];
+}
+
+export type PeriodErrorKind = 'range' | 'order';
+
+/** 期間の誤り（範囲の外・整数でない = range、MACD の 短期 ≥ 長期 = order。order は短期の欄に付ける） */
+export function periodErrors(
+  periods: Readonly<Record<PeriodKey, number | null>>,
+): Partial<Record<PeriodKey, PeriodErrorKind>> {
+  const out: Partial<Record<PeriodKey, PeriodErrorKind>> = {};
+  for (const key of PERIOD_KEYS) {
+    const v = periods[key];
+    const [lo, hi] = periodRange(key);
+    if (v === null || !Number.isInteger(v) || v < lo || v > hi) out[key] = 'range';
+  }
+  const { macdFast, macdSlow } = periods;
+  if (!out.macdFast && !out.macdSlow && (macdFast as number) >= (macdSlow as number)) {
+    out.macdFast = 'order';
+  }
+  return out;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** 保存された値を読む（形が違えば null = 既定で描く。知らない鍵は落とす） */
+export function parseChartSettings(v: unknown): ChartSettings | null {
+  if (!isObject(v) || !isObject(v.show) || !isObject(v.periods) || !isObject(v.colors)) return null;
+  const { show, periods, colors } = v;
+  if (!INDICATORS.every((k) => typeof show[k] === 'boolean')) return null;
+  if (!COLOR_KEYS.every((k) => (IND_COLORS as readonly unknown[]).includes(colors[k]))) return null;
+  if (!PERIOD_KEYS.every((k) => typeof periods[k] === 'number')) return null;
+  const pick = <K extends string, V>(keys: readonly K[], from: Record<string, unknown>) =>
+    Object.fromEntries(keys.map((k) => [k, from[k]])) as Record<K, V>;
+  const p = pick<PeriodKey, number>(PERIOD_KEYS, periods);
+  if (Object.keys(periodErrors(p)).length > 0) return null;
+  return {
+    show: pick<Indicator, boolean>(INDICATORS, show),
+    periods: p,
+    colors: pick<ColorKey, IndColor>(COLOR_KEYS, colors),
+  };
+}
+
+export const sameChartSettings = (a: ChartSettings, b: ChartSettings): boolean =>
+  INDICATORS.every((k) => a.show[k] === b.show[k]) &&
+  PERIOD_KEYS.every((k) => a.periods[k] === b.periods[k]) &&
+  COLOR_KEYS.every((k) => a.colors[k] === b.colors[k]);
+
+/**
+ * ほかの端末の変更と合わせる: base（こちらが最後に読んだ設定）から mine で変えた項目だけを theirs に載せる。MACD の短期と長期は大小の
+ * 決まりがあるので、どちらかを変えていれば両方をこちらの値にする
+ */
+export function mergeChartSettings(
+  base: ChartSettings,
+  mine: ChartSettings,
+  theirs: ChartSettings,
+): ChartSettings {
+  const over = <K extends string, V>(
+    b: Readonly<Record<K, V>>,
+    m: Readonly<Record<K, V>>,
+    t: Readonly<Record<K, V>>,
+  ): Record<K, V> => {
+    const out: Record<K, V> = { ...t };
+    for (const k of Object.keys(m) as K[]) if (m[k] !== b[k]) out[k] = m[k];
+    return out;
+  };
+  const periods = over(base.periods, mine.periods, theirs.periods);
+  const { macdFast, macdSlow } = mine.periods;
+  if (macdFast !== base.periods.macdFast || macdSlow !== base.periods.macdSlow) {
+    periods.macdFast = macdFast;
+    periods.macdSlow = macdSlow;
+  }
+  return {
+    show: over(base.show, mine.show, theirs.show),
+    periods,
+    colors: over(base.colors, mine.colors, theirs.colors),
+  };
+}

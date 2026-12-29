@@ -96,6 +96,7 @@ describe('parseRoute / hrefOf', () => {
     ['/settings/instruments', { name: 'settingsInstruments' }],
     ['/settings/ai-usage', { name: 'settingsAiUsage' }],
     ['/settings/emotions', { name: 'settingsEmotions' }],
+    ['/settings/chart', { name: 'settingsChart' }],
     ['/settings/export', { name: 'settingsExport' }],
     ['/settings/accounts/', { name: 'settingsAccounts' }],
     ['/trades/', { name: 'trades' }],
@@ -141,6 +142,7 @@ describe('parseRoute / hrefOf', () => {
       { name: 'settingsInstruments' },
       { name: 'settingsAiUsage' },
       { name: 'settingsEmotions' },
+      { name: 'settingsChart' },
       { name: 'settingsExport' },
       { name: 'parts' },
     ];
@@ -432,6 +434,7 @@ describe('画面の種類・タブ・前の画面の名前（#127）', () => {
       [{ name: 'settingsInstruments' }, 'settings'],
       [{ name: 'settingsAiUsage' }, 'settings'],
       [{ name: 'settingsEmotions' }, 'settings'],
+      [{ name: 'settingsChart' }, 'settings'],
       [{ name: 'settingsExport' }, 'settings'],
       [{ name: 'parts' }, 'home'],
     ];

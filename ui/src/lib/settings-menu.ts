@@ -42,6 +42,8 @@ export interface SettingsMenuInput {
 
 /** 表示・アカウントの区切りの見出し（中身は画面の部品: テーマの切り替え・ログアウト） */
 export const DISPLAY_GROUP_TITLE = '表示';
+/** 「表示」の区切りの行「チャート」（当時のチャートの指標の期間と色。#446） */
+export const CHART_ROW = { id: 'chart', label: 'チャート', href: '/settings/chart' } as const;
 /** 表示とアカウントの間の区切り（ホーム画面のアプリとして入れる。#121。中身は components/InstallApp.tsx） */
 export const APP_GROUP_TITLE = 'アプリ';
 export const ACCOUNT_GROUP_TITLE = 'アカウント';

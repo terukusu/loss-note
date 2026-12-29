@@ -1,7 +1,7 @@
 // 設定のタブの根（#3 = テーマの切り替えとログアウト、#133 = まとめた一覧。設計書 9.2 の設定の行・K16・ui-guidelines 9.3・
-// 9.9・9.12）と、次の画面「AI の利用状況」（#62・#133）・「心理のタグ」（#163）。
+// 9.9・9.12）と、次の画面「AI の利用状況」（#62・#133）・「心理のタグ」（#163）・「チャート」（#446）。
 // - 根: 大きな題「設定」（題の下に説明の文は置かない）→ 区切り「口座」（口座 ›）・「記録」（銘柄 › / 心理のタグ › /
-//   AI の利用状況 › / 用語集 ›）・「表示」（テーマ）・「アプリ」（ホーム画面のアプリとして入れる。#121。
+//   AI の利用状況 › / 用語集 ›）・「表示」（テーマ・チャート ›）・「アプリ」（ホーム画面のアプリとして入れる。#121。
 //   components/InstallApp.tsx）・「アカウント」（ログイン中のアカウント・
 //   データの書き出し ›・ログアウト。#167）。押せる行の右に数の添え（lib/settings-menu.ts）
 // - 口座・銘柄の一覧と編集は次の画面（pages/SettingsAccounts.tsx・pages/SettingsInstruments.tsx）、用語集は pages/Glossary.tsx
@@ -13,10 +13,12 @@ import { api } from '../auth/session';
 import { AiUsageCard, useAiUsage } from '../components/AiUsage';
 import { type BackTarget, TopBar } from '../components/AppBar';
 import { Button, RowLink } from '../components/Button';
+import { ChartSettingsPanel } from '../components/ChartSettings';
 import { EmotionChoicesView, useEmotionChoices } from '../components/EmotionChoices';
 import { SettingsInstall } from '../components/InstallApp';
 import { PageHeader } from '../components/PageHeader';
 import { Segment } from '../components/Segment';
+import { CHART_SETTINGS_TITLE } from '../lib/chart-settings-view';
 import { type EmotionChoicesState, hiddenOf } from '../lib/emotion-choices-controller';
 import { EMOTION_CHOICES_TITLE, emotionChoicesMeta } from '../lib/emotion-tags';
 import { InPaneContext, SettingsChangedContext, SettingsVersionContext } from '../lib/form-context';
@@ -29,6 +31,7 @@ import {
 } from '../lib/settings-controller';
 import {
   ACCOUNT_GROUP_TITLE,
+  CHART_ROW,
   DISPLAY_GROUP_TITLE,
   EXPORT_ROW,
   type SettingsLinkGroup,
@@ -108,6 +111,17 @@ export function Settings({
             ]}
           />
         </div>
+        <ul class="setlist">
+          <li class="setlist__item">
+            <RowLink
+              href={CHART_ROW.href}
+              id={`settings-link-${CHART_ROW.id}`}
+              {...rowPaneProps(CHART_ROW.href, pane)}
+            >
+              {CHART_ROW.label}
+            </RowLink>
+          </li>
+        </ul>
         {displayExtra ?? null}
       </section>
       <SettingsInstall />
@@ -317,6 +331,17 @@ export function SettingsEmotionsView(
         onReload={p.onReload}
         onRelogin={p.onRelogin}
       />
+    </>
+  );
+}
+
+/** 設定の次の画面「チャート」（#446。当時のチャートの指標の期間・色・表示。変えた時点で保存） */
+export function SettingsChart() {
+  const back = useSettingsBack();
+  return (
+    <>
+      <TopBar back={settingsBackOf(back)} title={CHART_SETTINGS_TITLE} />
+      <ChartSettingsPanel />
     </>
   );
 }

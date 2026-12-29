@@ -1,0 +1,134 @@
+/* 設定の次の画面「チャート」（#446。部品 components/ChartSettings.tsx が読み込む） */
+.chartset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* 見本: スクロールしても上に残る（下の欄を変えながら見られる）。横の形と、高さ 700px 未満の窓では残さない（欄の場所が足りない） */
+.chartsample {
+  position: sticky;
+  top: var(--above);
+  z-index: 5;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-card);
+  outline: 4px solid var(--bg);
+}
+
+.split__detail .chartsample,
+.sheet .chartsample {
+  top: 0;
+}
+
+@media (max-height: 699px) {
+  .chartsample {
+    position: static;
+  }
+}
+
+/* キーボードが出ている間も残さない（打っている欄が見本の下に隠れない） */
+:root[data-form="landscape"] .chartsample,
+:root[data-keyboard] .chartsample {
+  position: static;
+}
+
+.chartsample__name {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.chartsample__box {
+  /* 移動平均の名前の行と足 90px + 段 3 つ × 54px + 端（components/ChartSettings.tsx の SAMPLE_H と同じ値） */
+  height: 254px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chartsample__svg {
+  display: block;
+}
+
+.chartset__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.chartset__title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.chartset__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--sp-2);
+}
+
+.chartset__grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.chartset__field {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.chartset__color {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: var(--sp-1);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+/* 開く印（下向き） */
+.chartset__open {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--ink-3);
+  rotate: 90deg;
+}
+
+.chartset__color:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.chartset__color[aria-pressed="true"] {
+  border: 2px solid var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.indswatch {
+  flex: none;
+}
+
+.chartset__colors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

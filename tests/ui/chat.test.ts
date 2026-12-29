@@ -232,6 +232,7 @@ describe('chatPresets（AC-11）', () => {
     'settingsInstruments',
     'settingsAiUsage',
     'settingsEmotions',
+    'settingsChart',
     'settingsExport',
     'glossary',
   ];

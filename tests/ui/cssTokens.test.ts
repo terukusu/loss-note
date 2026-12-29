@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AXIS_W } from '../../ui/src/lib/bars-chart';
+import { DEFAULT_CHART_SETTINGS, IND_COLORS } from '../../core/chart-settings';
+import { AXIS_W, LEGEND_H, PANE_MIN, PLOT_TOP, TIME_BAND } from '../../ui/src/lib/bars-chart';
 import { PRIMITIVE_NAME, readTokens } from './helpers/css-tokens';
 
 /**
@@ -1032,12 +1033,110 @@ const SOLID_FILLS: readonly (readonly [string, string, string])[] = [
   ['home.css', '.minicurve__gap', 'var(--tier-break-solid)'],
 ];
 
+describe('指標の線の色（#446・ADR-0039）', () => {
+  const lin = (hex: string) =>
+    [1, 3, 5].map((i) => {
+      const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+  /** 1 型・2 型の色覚の見え方（Machado 2009。強さ 1） */
+  const CVD = {
+    protan: [
+      0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998,
+    ],
+    deutan: [
+      0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881,
+    ],
+  } as const;
+  const lab = ([r, g, b]: readonly [number, number, number]) => {
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ] as const;
+  };
+  /** 色の差（OKLab × 100） */
+  const diff = (a: string, b: string, see?: keyof typeof CVD) => {
+    const [x, y] = [a, b].map((h) => {
+      const v = lin(h);
+      if (!see) return lab(v);
+      const m = CVD[see];
+      const at = (i: number) => {
+        const [r = 0, g = 0, b = 0] = m.slice(i, i + 3);
+        return Math.min(1, Math.max(0, r * v[0] + g * v[1] + b * v[2]));
+      };
+      return lab([at(0), at(3), at(6)]);
+    }) as unknown as [readonly number[], readonly number[]];
+    return 100 * Math.hypot(...x.map((v, i) => v - (y[i] as number)));
+  };
+  const D = DEFAULT_CHART_SETTINGS.colors;
+
+  it('AC-9: どの色も面に 3:1 以上・判定の段の文字と塗りの色から 10 以上離れる', () => {
+    const bad: string[] = [];
+    for (const [theme, d] of THEMES)
+      for (const c of IND_COLORS) {
+        const v = d.get(`--ind-${c}`) ?? '';
+        const r = contrast(v, d.get('--s1') ?? '');
+        if (!(r >= 3)) bad.push(`${theme} ${c} = ${r.toFixed(2)}:1`);
+        for (const t of ['plan', 'break', 'worst'])
+          for (const part of ['ink', 'solid']) {
+            const e = diff(v, d.get(`--tier-${t}-${part}`) ?? '');
+            if (!(e >= 10)) bad.push(`${theme} ${c} / ${t}-${part} = ${e.toFixed(1)}`);
+          }
+      }
+    expect(bad).toEqual([]);
+  });
+
+  it('どの色も LC の線の色（--accent）から 10 以上離れる（同じ図に並ぶ）', () => {
+    const bad: string[] = [];
+    for (const [theme, d] of THEMES)
+      for (const c of IND_COLORS) {
+        const e = diff(d.get(`--ind-${c}`) ?? '', d.get('--accent') ?? '');
+        if (!(e >= 10)) bad.push(`${theme} ${c} = ${e.toFixed(1)}`);
+      }
+    expect(bad).toEqual([]);
+  });
+
+  it('AC-9: 初めの色は、同じ所に並ぶどの 2 本も、色覚の違いでも 8 以上離れる', () => {
+    const together = [
+      [D.ema1, D.ema2, D.ema3],
+      [D.stochK, D.stochD],
+      [D.macd, D.macdSignal],
+    ];
+    const bad: string[] = [];
+    for (const [theme, d] of THEMES)
+      for (const set of together)
+        set.forEach((a, i) => {
+          for (const b of set.slice(i + 1))
+            for (const see of [undefined, 'protan', 'deutan'] as const) {
+              const e = diff(d.get(`--ind-${a}`) ?? '', d.get(`--ind-${b}`) ?? '', see);
+              if (!(e >= 8)) bad.push(`${theme} ${a} / ${b} ${see ?? ''} = ${e.toFixed(1)}`);
+            }
+        });
+    expect(bad).toEqual([]);
+  });
+
+  it('指標の色は指標の線のクラスだけが使う', () => {
+    const bad: string[] = [];
+    for (const [path, raw] of Object.entries(files)) {
+      if (path === TOKENS) continue;
+      for (const b of blocks(stripComments(raw)))
+        if (/--ind-/.test(b.body) && !/^\.ind--[a-z]+$/.test(b.selector))
+          bad.push(`${path}: ${b.selector}`);
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
 describe('トークンの 2 層と判定の段の 4 つの役割（#229・設計書 C61）', () => {
   it('AC-2: 役割の値は 2 層にする前と同じ（両テーマ・全部の役割。-solid だけ新しい）', () => {
     for (const [theme, d] of THEMES) {
       const before = ROLE_VALUES_BEFORE_229[theme];
       const now = Object.fromEntries(
-        [...d].filter(([k]) => k.startsWith('--') && !/^--tier-[a-z]+-solid$/.test(k)),
+        [...d].filter(([k]) => k.startsWith('--') && !/^--(tier-[a-z]+-solid|ind-[a-z]+)$/.test(k)),
       );
       expect(now, theme).toEqual(before);
     }
@@ -1205,5 +1304,14 @@ describe('#415 当時の足の足（設計書 C123）', () => {
   it('図の中の読み出しが避ける価格の帯の幅 --bars-axis は AXIS_W と同じ', () => {
     const bars = blocks(barsCss).find((b) => b.selector === '.bars');
     expect(decls(bars?.body ?? '').get('--bars-axis')).toBe(`${AXIS_W}px`);
+  });
+
+  it('指標の段の高さは barsLayout と同じ式（#446。足を描く高さが指標の有無で変わらない）', () => {
+    const of = (sel: string, name: string) =>
+      decls(blocks(barsCss).find((b) => b.selector === sel)?.body ?? '').get(name) ?? '';
+    expect(of('.bars--legend', '--bars-legend')).toBe(`${LEGEND_H}px`);
+    expect(of('.bars', '--bars-under')).toContain(`${PLOT_TOP + TIME_BAND}px`);
+    expect(of('.bars', '--bars-under')).toContain(`${PANE_MIN}px`);
+    for (let n = 1; n <= 3; n++) expect(of(`.bars--panes${n}`, '--bars-panes')).toBe(String(n));
   });
 });

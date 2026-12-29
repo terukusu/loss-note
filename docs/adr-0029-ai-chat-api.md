@@ -130,4 +130,4 @@ CLI は資格情報によって prompt caching の TTL を変える（`oauth_tok
 
 ## 追記（2026-12-19・#369 振り返り待ちの印）
 
-- 読むだけの道具の結果に振り返り待ちの印（`find_trades`・`trade_detail` の行の `review_pending: true`・`review_period` の `review_pending_count`）と、`find_trades` の判定の絞り `pending` を足した。結果の許可リストは任意の鍵と決まった値を受ける形に広げた（必須の鍵は今のまま・知らない鍵は今どおり 400 `toolResult`）。道具の説明と指示の分だけ本文の上限を 21 → 20 KiB に下げ、上限いっぱいの予約額を約 495,600 µUSD（0.5 USD の内側）に保った。詳しくは ADR-0032 の #369 の追記
+- 読むだけの道具の結果に振り返り待ちの印（`find_trades`・`trade_detail` の行の `review_pending: true`・`review_period` の `review_pending_count`）と、`find_trades` の判定の絞り `pending` を足した。結果の許可リストは任意の鍵と決まった値を受ける形に広げた（必須の鍵は今のまま・知らない鍵は今どおり 400 `toolResult`）。道具の説明と指示の分だけ本文の上限を 21 → 20 KiB に下げ、上限いっぱいの予約額を約 495,600 µUSD（0.5 USD の内側）に保った（#446 の画面の名前と使い方の分で今は約 497,400 µUSD）。詳しくは ADR-0032 の #369 の追記

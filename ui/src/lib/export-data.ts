@@ -31,6 +31,8 @@ export interface ExportData {
   readonly settings: Readonly<Record<string, unknown>>;
   /** 心理のタグの選択肢の設定（#163。出さないタグの ID） */
   readonly emotionTagSettings: { readonly hidden: readonly string[] };
+  /** 当時のチャートの指標の設定（#446。未保存は null・前の版の書き出しには無い） */
+  readonly chartSettings?: Readonly<Record<string, unknown>> | null;
   readonly accounts: readonly AccountRecord[];
   readonly instruments: readonly InstrumentRecord[];
   readonly trades: readonly StoredTrade[];

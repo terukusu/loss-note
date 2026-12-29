@@ -33,6 +33,8 @@ const ALLOWED: Readonly<Record<string, string>> = {
   '.dwhy__preview':
     '詳細の「なぜ」のカードの総評の添え（利用者が書いた文の先頭の 1 行。2 行を超える分。全文は次の画面「総評」。#248）',
   '.appbar__title': '上の帯の題（全文は画面の中の題）',
+  ':root dialog.sheet--chart .sheet__title':
+    '当時のチャートの全画面の題 = どの取引か（全文は閉じた画面の題と読み上げ。#446）',
   '.appbar__backlabel': '上の帯の「‹ 前の画面の名前」（全文は前の画面）',
   '.record__status': '保険: 下の帯の状態の文（実際の省略は ui:check が外れとして測る）',
   '.gsi__text': '保険: Google でログインするボタンの文字（ブランドの決まった形）',

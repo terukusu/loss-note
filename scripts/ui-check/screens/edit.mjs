@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
+import { barsTuneStep } from '../bars-indicators.mjs';
 import {
   expectPollAsync,
   measure,
@@ -698,6 +699,15 @@ export async function flows(kit) {
       trade: ANSWERED_WITH_BARS,
       url: (id) => `/trades/${id}/edit?part=plan`,
       pick: true,
+    }),
+  );
+
+  // T-E14（#446・C136）: 全画面から開く「指標の設定」で Enter を押しても取引を保存しない（中身は bars-indicators.mjs）
+  await check('T-E14', () =>
+    barsTuneStep(kit, {
+      prefix: 'edit',
+      trade: ANSWERED_WITH_BARS,
+      url: (id) => `/trades/${id}/edit?part=plan`,
     }),
   );
 

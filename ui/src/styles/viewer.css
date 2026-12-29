@@ -77,7 +77,7 @@
    同じ）。題の行は 44px + 上下 4px まで詰め、出どころは題のすぐ右 */
 :root dialog.sheet.sheet--viewer.sheet--chart {
   /* 横・広いの形で題の行の右に置く時間足の行の幅（bars.css の .bars--full も使う） */
-  --bars-tools-w: 340px;
+  --bars-tools-w: 392px;
   background: var(--s1);
   color: var(--ink);
 }
@@ -88,7 +88,7 @@
 
 :root dialog.sheet--chart .sheet__head,
 :root dialog.sheet--chart .sheet__head:has(.sheet__actions) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   padding: var(--sp-1) 0;
 }
 
@@ -99,7 +99,25 @@
 }
 
 :root dialog.sheet--chart .sheet__title {
+  /* 題は「どの取引か」（#446）。長い名前は 1 行で切る（全体は詳細の題と読み上げにある） */
+  max-inline-size: 60vw;
+  overflow: hidden;
   color: var(--ink);
+  font-size: var(--fs-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root:is([data-form="landscape"], [data-form="wide"]) dialog.sheet--chart .sheet__title {
+  max-inline-size: calc(
+    100vw -
+    var(--bars-tools-w) -
+    var(--tap) -
+    6 *
+    var(--sp-3) -
+    var(--safe-left) -
+    var(--safe-right)
+  );
 }
 
 :root dialog.sheet--chart .sheet__body {
@@ -126,9 +144,9 @@
   white-space: normal;
 }
 
-/* 幅の狭い横の窓（600px から 720px 未満。左右に安全域のある端末も）: 時間足の行を当たり 44px × 5 と時間の範囲のボタンまで詰め、出どころの場所を残す */
+/* 幅の狭い横の窓（600px から 720px 未満。左右に安全域のある端末も）: 時間足の行を当たり 44px × 5 と時間の範囲・指標の設定のボタンまで詰め、出どころの場所を残す */
 @media (max-width: 719.98px) {
   :root dialog.sheet.sheet--viewer.sheet--chart {
-    --bars-tools-w: 272px;
+    --bars-tools-w: 324px;
   }
 }

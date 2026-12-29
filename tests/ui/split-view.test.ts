@@ -190,6 +190,7 @@ describe('設定の分割（#353 の R4・例 7〜10）', () => {
     expect(isSettingsPaneHref('/glossary')).toBe(false);
     expect(isSettingsPaneHref('/settings/export')).toBe(true);
     expect(isSettingsPaneHref('/settings/ai-usage')).toBe(true);
+    expect(isSettingsPaneHref('/settings/chart')).toBe(true);
     expect(settingsSplitOf('wide', LIST, ['/trades'])).toBeNull();
   });
   it('isSettingsPaneChange: 前後とも設定の分割のときだけ（積み重ねが分からなければ違う）', () => {

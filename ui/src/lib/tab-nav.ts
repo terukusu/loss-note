@@ -138,6 +138,7 @@ export function bootStack(href: string, opts: RouteOptions): string[] {
     case 'settingsInstruments':
     case 'settingsAiUsage':
     case 'settingsEmotions':
+    case 'settingsChart':
     case 'settingsExport':
       return ['/', '/settings', href];
     case 'planHold':

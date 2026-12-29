@@ -1,6 +1,6 @@
 // 先物・オプションの取引を日経225 の値で描いた当時のチャートの手順（#443・設計書 C137）。取引の詳細（D443）と答えの画面（A443）が
 // 同じものを使う。先物（価格に印）・足つきのオプションで原資産の価格あり / なし（なし = 時刻の縦線だけ）・足を持たないオプション
-// （縦線だけ・LC の線と LC に入れる操作なし）で、見出しに値の出どころを出さず（#462）、「i」が取引そのものの値ではないと言い、横 0・当たり 0・
+// （縦線だけ・LC の線と LC に入れる操作なし）で、見出しに値の出どころを出さず（#462。日経平均VI の先物だけは題で「日経225」と言う）、「i」が取引そのものの値ではないと言い、横 0・当たり 0・
 // はみ出し 0。日経平均VI の先物（#469・C143）: 縦線だけ・LC に入れる操作なし・含み損益は値も段も出さず理由の 1 行・短い足を頼まない。
 // 値は架空。--shots は <画面>-index-future / -future-picked / -option / -nounder / -far / -premium / -vi / -vi-1h と -info
 import { join } from 'node:path';
@@ -103,6 +103,7 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
 
   for (const [w, h] of [
     [360, 780],
+    [390, 844],
     [844, 390],
     [1440, 900],
   ])
@@ -134,16 +135,26 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
           });
       };
       try {
-        for (const k of Object.keys(records)) {
+        // 390 は題の長い日経平均VI だけ
+        for (const k of Object.keys(records).filter((x) => w !== 390 || x === 'vi')) {
           const tag = `${prefix} ${w}×${h} ${theme} ${k}`;
           await p.goto(`${base}${url(`ix-${k}`)}`);
           await p.locator(`${SEC}-surface`).waitFor({ timeout: 15000 });
           await settle(p);
           expectEq(
             ((await p.locator(`${SEC} .bars__head`).textContent()) ?? '').trim(),
-            '当時のチャート',
+            k === 'vi' ? 'チャート（日経225）' : '当時のチャート',
             `${tag} 見出し`,
           );
+          if (k === 'vi') {
+            const row = await p.locator(`${SEC} .bars__head`).evaluate((e) => ({
+              over: e.scrollWidth - e.clientWidth,
+              title: e.querySelector('.bars__title').getClientRects().length,
+              h: e.querySelector('.bars__title').getBoundingClientRect().height,
+            }));
+            if (row.over > 0 || row.h > 30)
+              throw new Error(`${tag} 見出しの行: ${JSON.stringify(row)}`);
+          }
           const priced = k === 'future' || k === 'option';
           expectEq((await p.locator(`${SEC} .bars__tri`).count()) > 0, priced, `${tag} 価格の印`);
           expectEq((await p.locator(`${SEC} .bars__vline`).count()) > 0, true, `${tag} 縦線`);
@@ -245,6 +256,9 @@ export async function barsIndexStep(kit, { prefix, trade, url }) {
             await p.locator(`${SEC}-full`).click();
             await p.locator(`${SEC}-fullsheet[open]`).waitFor({ timeout: 5000 });
             await settle(p);
+            const full = (await p.locator(`${SEC}-fullsheet .sheet__title`).textContent()) ?? '';
+            expectEq(full.startsWith('チャート（日経225） · '), true, `${tag} 全画面の題 ${full}`);
+            await shot('vi-full');
             expectEq(
               await p
                 .locator(

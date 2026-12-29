@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES, waitReady } from '../base.mjs';
-import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../fixtures.mjs';
+import {
+  ACCOUNTS_3_LONG,
+  FAKE_OPT_QRV,
+  installFakeApi,
+  PENDING_NO_UNDERLYING,
+  setAccounts,
+} from '../fixtures.mjs';
 
 /**
  * 画面の検査の単位「約定の履歴から取り込む」（#364・設計書 7.5・9.2・C107）: 記録する画面の 1 段目の ［約定の履歴から取り込む］ →
@@ -17,6 +23,8 @@ import { ACCOUNTS_3_LONG, FAKE_OPT_QRV, installFakeApi, setAccounts } from '../f
  * ポジション → 乗数を入れて ［取り込む］ で銘柄を先に追加してから取引を保存。11 銘柄のシート（IM9）。
  * 株の約定履歴の CSV（#393・C117。IM10）: 時刻の無い CSV → 行の時刻の欄は日付だけ「11/2 → 11/5」（時・分なし・同じ日は 1 つ・月の束）・追加する銘柄の
  * シートの価格の通貨の JPY（#428 で選ぶ欄）→ ［取り込む］ で日付だけの振り返り待ちを保存。
+ * 記録済みと重なるポジション（#450・C134。IM14・IM15）: 足の一部だけ保存済み → 札「一部記録済み」・要約の 1 行・足の札「記録済み」と
+ * ［分ける］・分けた後 / 足がすべて保存済み → 取り込む 0 件。
  * CSV は合成の UTF-8 の文字（銘柄 US30・架空先物Z・架空先物W・架空指数QRV・架空指数VQ・架空株X）。PDF は合成のファイル tests/fixtures/pdf/ui-check-*.pdf
  * （tests/ui/ui-check-pdf-fixture.test.ts が作る。パスワード fake-ui-pw）。値はすべて架空
  */
@@ -129,9 +137,9 @@ const optName = (strike, pc = 'プット', month = '01') =>
 const optRow = (kind, h, price, qty, strike, over = {}) =>
   row(kind, h, price, qty, { ...over, symbol: optName(strike, over.pc, over.month) });
 /** 2 ファイル: 1 つ目 = 先物 2 件とポジション（足 3 本: P36000 売り・P35000 買い・C38000 売りの調整）、2 つ目 = 後のポジション（足 2 本） */
-const FILES_OPT = () => [
+const FILES_OPT = (futures = 2) => [
   csv('mixed.csv', [
-    ...pairs(2, 0),
+    ...pairs(futures, 0),
     optRow('新規売', 10, 120, 2, 36000),
     optRow('新規買', 10, 60, 2, 35000),
     optRow('新規売', 34, 80, 1, 38000, { pc: 'コール' }),
@@ -146,6 +154,44 @@ const FILES_OPT = () => [
     optRow('決済売', 130, 10, 1, 34500, { lot: { h: 106, price: 40 }, pnl: -30000 }),
   ]),
 ];
+/** 2026-12-01 の日本時間 h 時の時刻（ms） */
+const msAt = (h) => Date.UTC(2026, 11, 1, h - 9);
+/** FILES_OPT の足（保存済みの形。[P / C, 行使価格, 向き, 枚数, 新規の時, 価格, 決済の時, 価格]） */
+const OPT_LEGS = {
+  p36000: ['P', 36000, 'sell', 2, 10, 120, 82, 50],
+  p35000: ['P', 35000, 'buy', 2, 10, 60, 82, 20],
+  c38000: ['C', 38000, 'sell', 1, 34, 80, 82, 30],
+  p35500: ['P', 35500, 'sell', 1, 106, 90, 130, 30],
+  p34500: ['P', 34500, 'buy', 1, 106, 40, 130, 10],
+};
+/** 先に取り込んで保存したポジション（#450。振り返り待ち・足は OPT_LEGS の名前で選ぶ） */
+const savedPosition = (id, names) => {
+  const legs = names.map((n, i) => {
+    const [optionType, strike, side, quantity, h0, p0, h1, p1] = OPT_LEGS[n];
+    return {
+      id: `l${i + 1}`,
+      optionType,
+      contractMonth: '2027-01',
+      strike,
+      side,
+      quantity,
+      entry: { price: p0, time: msAt(h0) },
+      exit: { price: p1, time: msAt(h1), kind: 'closed' },
+    };
+  });
+  const { record } = PENDING_NO_UNDERLYING;
+  return {
+    ...PENDING_NO_UNDERLYING,
+    id,
+    record: {
+      ...record,
+      entries: [{ quantity: 1, time: Math.min(...legs.map((l) => l.entry.time)) }],
+      exit: { ...record.exit, time: Math.max(...legs.map((l) => l.exit.time)) },
+      legs,
+    },
+  };
+};
+
 /**
  * 25 件（3 ファイル）+ 取り込まない理由 5 種類（保有中・新規の約定が見つからない決済・新規か決済か読めない行・オプションの限月・
  * P / C・行使価格が読めない行・一覧に無い銘柄）+ 読めなかったファイル 1 件（画像）
@@ -257,7 +303,7 @@ const stockCsvFile = () => ({
   ),
 });
 
-/** 手順（IM1〜IM11） */
+/** 手順（IM1〜IM15） */
 export async function flows(kit) {
   const { browser, base, signedIn, check, expectEq } = kit;
 
@@ -1531,5 +1577,212 @@ export async function flows(kit) {
       await c.close();
     }
     return '作っている間に答えの画面へ進める・4 件目を開くと作っている枠が出て 1 → 4 の順に作る';
+  });
+
+  /** 足のシートの知らせと ［元に戻す］ が、スクロールせずに下の帯より上に見えるか（#450） */
+  const undoInWindow = async (p, tag) => {
+    const g = await p.evaluate(() => {
+      const sheet = document.querySelector('dialog#import-legs-sheet[open]');
+      const undo = sheet?.querySelector('.fimport__legnote button')?.getBoundingClientRect();
+      const bar = sheet?.querySelector('.fimport__legactions')?.getBoundingClientRect();
+      return undo
+        ? { top: undo.top, bottom: undo.bottom, limit: Math.min(bar?.top ?? Infinity, innerHeight) }
+        : null;
+    });
+    if (!g || g.top < 0 || g.bottom > g.limit + 0.5)
+      throw new Error(`${tag}: ［元に戻す］ が見えない（${JSON.stringify(g)}）`);
+  };
+
+  // IM14（#450 の AC-4・E13）: 先に売りの足 2 本だけ保存したポジションの CSV → 札「一部記録済み」・最初は選んでいない・要約の 1 行 →
+  // 足の札「記録済み」と ［分ける］ → 記録済みの足を分ける / 元に戻す / 記録の無い足を分けると、その足だけが選んだ状態で残る → 保存
+  await check('IM14', async () => {
+    const seen = [];
+    const rows = new Set();
+    const focus = new Set();
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {
+          trades: [savedPosition('saved-sells', ['p36000', 'c38000'])],
+        });
+        const tag = `${w} ${theme}`;
+        const submitText = async () => ((await p.locator(SUBMIT).textContent()) ?? '').trim();
+        try {
+          fake.instruments.push(FAKE_OPT_QRV);
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          await pickFiles(p, FILES_OPT());
+          // 記録済みの取引を読み終えるまでは、重なりがまだ分からない（主のボタンは押せない）
+          await p.locator(`${SUBMIT}:not([disabled])`).waitFor({ timeout: 20000 });
+          await p.locator('.fimport__summary .fimport__note').waitFor({ timeout: 20000 });
+          expectEq(await submitText(), '取り込む（3 件）', `${tag} 主のボタン`);
+          expectEq(
+            ((await p.locator('.fimport__summary .fimport__note').textContent()) ?? '').trim(),
+            '一部の足が記録済み 1 件 · 最初は選んでいません',
+            `${tag} 要約の 1 行`,
+          );
+          const off = p.locator('.fimport__pos--off');
+          expectEq(await off.count(), 1, `${tag} 選んでいないポジション`);
+          expectEq(await off.locator('.fimport__check').isChecked(), false, `${tag} 選んだ印`);
+          expectEq(
+            (await p.locator('.fimport__pos .fimport__tag').allTextContents()).join(','),
+            '一部記録済み',
+            `${tag} 札`,
+          );
+          await look(p, `${tag} 一部記録済み`, w, seen);
+          await buttonInWindow(p, tag);
+          // 札は 1 行のまま行の中に収まり、名前・損益に重ならない（名前と同じ行か、次の行へ折れる）
+          const g = await p.evaluate(() => {
+            const row = document.querySelector('.fimport__pos--off');
+            const box = (sel) => {
+              const b = row.querySelector(sel).getBoundingClientRect();
+              return { l: b.left, r: b.right, t: b.top, b: b.bottom };
+            };
+            const tagEl = row.querySelector('.fimport__tag');
+            return {
+              tag: box('.fimport__tag'),
+              tagLines: tagEl.getClientRects().length,
+              tagHeight: tagEl.getBoundingClientRect().height,
+              line: Number.parseFloat(getComputedStyle(tagEl).lineHeight),
+              name: box('.fimport__name'),
+              pnl: box('.fimport__pnl'),
+            };
+          });
+          const hit = (a, b) =>
+            a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+          if (hit(g.tag, g.name) || hit(g.tag, g.pnl) || hit(g.name, g.pnl))
+            throw new Error(`${tag}: 札・名前・損益が重なる（${JSON.stringify(g)}）`);
+          if (g.tagLines !== 1 || g.tagHeight > g.line * 1.8)
+            throw new Error(`${tag}: 札が中で折れる（${JSON.stringify(g)}）`);
+          rows.add(`${w} ${g.tag.t < g.name.b ? '名前の横' : '名前の下'}`);
+          await shot(p, 'import-overlap', w, h, theme);
+          // 足のシート: 記録済みの札は売りの 2 本だけ・［分ける］ は 2 本目から
+          await off.locator('.fimport__legs').click();
+          const sheet = p.locator('dialog#import-legs-sheet[open]');
+          await sheet.waitFor({ timeout: 10000 });
+          expectEq(await sheet.locator('.fimport__leg').count(), 3, `${tag} 足の行`);
+          const marks = () =>
+            sheet
+              .locator('.fimport__leg')
+              .evaluateAll((els) =>
+                els.map((e) => e.querySelector('.fimport__tag')?.textContent ?? '-').join(','),
+              );
+          expectEq(await marks(), '記録済み,-,記録済み', `${tag} 足の札`);
+          expectEq(await sheet.locator('.fimport__split').count(), 2, `${tag} ［分ける］ の数`);
+          await look(p, `${tag} 足のシート（記録済み）`, w, seen);
+          await shot(p, 'import-overlap-legs', w, h, theme);
+          // 記録済みの足を分ける → その足は記録済みで外れ、残りは一部記録済みのまま
+          await sheet.getByRole('button', { name: /C 38,000 .*別のポジションに分ける/ }).click();
+          await sheet
+            .getByText('足 1 本を分けました。記録済みなので取り込みません')
+            .waitFor({ timeout: 10000 });
+          expectEq(await marks(), '記録済み,-', `${tag} 分けた後の足の札`);
+          expectEq(await submitText(), '取り込む（3 件）', `${tag} 分けた後の主のボタン`);
+          await undoInWindow(p, tag);
+          await look(p, `${tag} 記録済みの足を分けた後`, w, seen);
+          await shot(p, 'import-overlap-split', w, h, theme);
+          await sheet.getByRole('button', { name: '元に戻す' }).click();
+          await p.waitForFunction(
+            () =>
+              document.querySelectorAll('dialog#import-legs-sheet[open] .fimport__leg').length ===
+              3,
+            null,
+            { timeout: 10000 },
+          );
+          // 記録の無い足を分ける → 残りの 2 本は記録済みで外れ、分けた足だけが選んだ状態で残る
+          await sheet.getByRole('button', { name: /P 35,000 .*別のポジションに分ける/ }).click();
+          await p.getByText('取り込む（4 件）').first().waitFor({ timeout: 10000 });
+          await settle(p);
+          // シートは分けた側を見せ、知らせと ［元に戻す］ が残る。フォーカスは見出し
+          const note = '足 1 本を分けました。残りの足は記録済みなので取り込みません';
+          const kept = async (what) => {
+            expectEq(await sheet.locator('.fimport__leg').count(), 1, `${tag} ${what}の足の行`);
+            expectEq(
+              ((await sheet.locator('[role="status"]').textContent()) ?? '').trim(),
+              note,
+              `${tag} ${what}の知らせ`,
+            );
+            expectEq(
+              await p.evaluate(() => document.activeElement?.id ?? ''),
+              'import-legs-sheet-title',
+              `${tag} ${what}のフォーカス`,
+            );
+          };
+          await kept('残りが記録済み');
+          await undoInWindow(p, tag);
+          await look(p, `${tag} 残りが記録済みの足のシート`, w, seen);
+          await shot(p, 'import-overlap-rest', w, h, theme);
+          // ［元に戻す］ → 元のポジション（足 3 本）のシートに戻る。もう一度分けて閉じる
+          await sheet.getByRole('button', { name: '元に戻す' }).click();
+          await p.getByText('取り込む（3 件）').first().waitFor({ timeout: 10000 });
+          await settle(p);
+          expectEq(await marks(), '記録済み,-,記録済み', `${tag} 元に戻した後の足の札`);
+          await sheet.getByRole('button', { name: /P 35,000 .*別のポジションに分ける/ }).click();
+          await p.getByText('取り込む（4 件）').first().waitFor({ timeout: 10000 });
+          await settle(p);
+          await kept('もう一度分けた後');
+          await p.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'detached', timeout: 10000 });
+          await settle(p);
+          expectEq(await p.locator('.fimport__pos .fimport__tag').count(), 0, `${tag} 札なし`);
+          expectEq(await p.locator('.fimport__pos--off').count(), 0, `${tag} すべて選んだ状態`);
+          focus.add(
+            await p.evaluate(() => {
+              const a = document.activeElement;
+              return a?.classList.contains('fimport__legs') ? '足のボタン' : a?.tagName;
+            }),
+          );
+          expectEq([...focus].join(), '足のボタン', `${tag} シートを閉じた後のフォーカス`);
+          await look(p, `${tag} 記録の無い足を分けた後`, w, seen);
+          await shot(p, 'import-overlap-kept', w, h, theme);
+          await p.locator(SUBMIT).click();
+          await p
+            .locator('#import-saved-title', { hasText: /4\s*件を振り返り待ちに保存しました/ })
+            .waitFor({ timeout: 20000 });
+          expectEq(
+            fake.trades
+              .filter((t) => t.id !== 'saved-sells' && Array.isArray(t.record.legs))
+              .map((t) => t.record.legs.map((l) => l.strike).join('+'))
+              .sort()
+              .join(','),
+            '35000,35500+34500',
+            `${tag} 保存した足`,
+          );
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一部記録済みの行・足のシート・分けた後）。札は ${[...rows].join(' / ')}。記録の無い足を分けた後もシート・知らせ・［元に戻す］ が残り、閉じると足のボタンへ`;
+  });
+
+  // IM15（#450）: 前のまとめ方（足 5 本を 1 件）で保存済みの CSV をもう一度選ぶ → すべて記録済みで取り込む 0 件
+  await check('IM15', async () => {
+    const seen = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {
+          trades: [savedPosition('saved-all', Object.keys(OPT_LEGS))],
+        });
+        const tag = `${w} ${theme}`;
+        try {
+          fake.instruments.push(FAKE_OPT_QRV);
+          await p.goto(`${base}/record/import`);
+          await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+          const [mixed, later] = FILES_OPT(0);
+          await pickFiles(p, [mixed, later]);
+          await p.locator('.fimport__done').waitFor({ timeout: 20000 });
+          await p.getByText('取り込める取引はありません').first().waitFor();
+          const text = (await p.locator('.fimport__done').textContent()) ?? '';
+          if (!text.includes('記録済み')) throw new Error(`${tag}: 0 件の理由「${text}」`);
+          expectEq(await p.locator('.fimport__pos').count(), 0, `${tag} ポジションの行`);
+          await buttonInWindow(p, tag);
+          await look(p, `${tag} すべて記録済み`, w, seen);
+          await shot(p, 'import-all-recorded', w, h, theme);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（すべて記録済みの 0 件）`;
   });
 }

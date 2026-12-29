@@ -10,9 +10,6 @@ import {
   buildImport,
   type ImportModel,
   isAwaiting,
-  recordedCounts,
-  recordedKeyOf,
-  recordedKeysOf,
   selectedCandidates,
 } from '../../ui/src/lib/fill-import';
 import {
@@ -22,6 +19,7 @@ import {
   readAddition,
 } from '../../ui/src/lib/fill-import-additions';
 import type { FillRow } from '../../ui/src/lib/fill-read';
+import { recordedCounts, recordedKeyOf, recordedKeysOf } from '../../ui/src/lib/fill-recorded';
 import { snapshotOf } from '../../ui/src/lib/record-form';
 import { account, defaultAccount } from './helpers/accounts';
 import { csvText, picked, specRows, utf8 } from './helpers/fill-csv';

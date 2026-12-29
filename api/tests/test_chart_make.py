@@ -202,8 +202,11 @@ def test_exit_date_only_is_not_forming(chart_api, clock, up):
 
 
 @pytest.mark.parametrize("name,inst,over", [
-    ("日経225mini", {"productForm": "future"}, {"contractMonth": "2027-03"}),
-    ("日経225", {"productForm": "future"}, {}),
+    ("TOPIX先物", {"productForm": "future"}, {"contractMonth": "2027-03"}),
+    ("日経平均VI先物", {"productForm": "future", "underlying": "日経平均VI"}, {}),
+    ("S&P500先物", {"productForm": "future"}, {}),
+    ("TOPIX先物", {"productForm": "future", "underlying": "日経225"}, {}),
+    ("日経225先物", {}, {}),
     ("NYダウ", {}, {}),
     ("VIX", {}, {}),
     ("架空指数X", {}, {}),
@@ -216,16 +219,156 @@ def test_unsupported_symbol_sends_nothing(chart_api, clock, up, name, inst, over
     assert up.requests == []
 
 
-def test_option_position_sends_nothing(chart_api, clock, up):
-    """E4: オプションのポジションは入口を通しても要求を送らない"""
-    iid = chart_api.instrument(A, "日経225オプション", priceCurrency="JPY", productForm="option",
-                               underlying="日経225")["id"]  # fmt: skip
-    record = {**load_fixture("option-legs.json")["items"][0]["record"], "instrumentId": iid}
-    res = chart_api.post("/api/trades", A, record)
+# ── 日経 225 の先物・オプション（#443・設計書 C137）──
+
+
+def option_position(api, now: int, *, name="日経225オプション", underlying="日経225", price=None, pending=False) -> str:
+    """足を持つポジション。price = 原資産の価格（None なら無し = C108 の振り返り待ち）"""
+    iid = api.instrument(A, name, priceCurrency="JPY", productForm="option", underlying=underlying)["id"]
+    entry, exit_t = now - 3 * DAY, now - 2 * DAY
+    record = load_fixture("option-legs.json")["items"][0]["record"]
+    legs = [{**leg, "entry": {**leg["entry"], "time": entry}, "exit": {**leg["exit"], "time": exit_t}}
+            for leg in record["legs"]]  # fmt: skip
+    record = {**record, "instrumentId": iid, "legs": legs, "exit": {**record["exit"], "time": exit_t, "price": price},
+              "entries": [{"time": entry, "price": price, "quantity": 1}]}  # fmt: skip
+    if price is not None:
+        record |= {"lc": price - 500, "tp": price + 500}
+    if pending:
+        record = {k: v for k, v in record.items() if k not in PENDING_ANSWER_FIELDS} | {"pendingReview": True}
+        record["exit"] = {"time": exit_t, "orderType": "market", "reason": "other", "gapSlip": "unanswered"}
+    if price is None:
+        record.pop("side", None)
+        record["entries"] = [{"time": entry, "quantity": 1}]
+    res = api.post("/api/trades", A, record)
     assert res.status_code == 201, res.get_json()
-    tid = res.get_json()["id"]
-    assert_tried(chart_api, tid, press(chart_api, tid), "noSymbol")
+    return res.get_json()["id"]
+
+
+FUTURE = {"productForm": "future"}
+
+
+@pytest.mark.parametrize("name,inst,over", [
+    ("日経225mini 27/03", {"underlying": "日経225"}, {"contractMonth": "2027-03"}),
+    ("日経225先物", {}, {}),
+    ("日経225マイクロ先物", {"underlying": "日経225"}, {}),
+    ("日経225", {}, {}),
+])  # fmt: skip
+def test_nikkei_futures_use_the_index(chart_api, clock, up, name, inst, over):
+    tid, _ = make(chart_api, clock(), name=name, inst={**FUTURE, **inst}, **over)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "4h"
+    assert chart_api.get(f"/api/trades/{tid}/bars", A).get_json()["symbol"] == "xyz:JP225"
+
+
+@pytest.mark.parametrize("price,ok", [(50_300.0, True), (50_770.0, True), (50_790.0, False), (49_250.0, True),
+                                      (49_220.0, False)])  # fmt: skip
+def test_nikkei_future_tolerance(chart_api, clock, price, ok):
+    """E1・E2。高値 50,020・安値 49,980 からの外れ: 750 / 50,770 = 1.48%・770 / 50,790 = 1.52%・730 / 49,250 = 1.48%・
+    760 / 49,220 = 1.54%"""
+    tid, _ = make(chart_api, clock(), price=price, name="日経225先物", inst=FUTURE)
+    res = press(chart_api, tid)
+    assert ("bars" in res) is ok
+    if not ok:
+        assert res["barsRequest"]["tried"]["reason"] == "priceMismatch"
+
+
+def test_nikkei_future_other_frames_keep_the_tolerance(chart_api, clock):
+    tid, _ = make(chart_api, clock(), price=50_500.0, name="日経225先物", inst=FUTURE)
+    press(chart_api, tid)
+    got = chart_api.put(f"/api/trades/{tid}/bars-frames?timeframe=5m", A).get_json()
+    assert got["timeframe"] == "5m"
+
+
+@pytest.mark.parametrize("price,pending", [(50_000.0, False), (45_000.0, False), (None, True)])
+def test_option_position_uses_the_index_without_price_check(chart_api, clock, price, pending):
+    """E4・E5: 足を持つポジション。原資産の価格があってもなくても、時刻の足があれば付く"""
+    tid = option_position(chart_api, clock(), price=price, pending=pending)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "4h"
+    got = chart_api.put(f"/api/trades/{tid}/bars-frames?timeframe=5m", A).get_json()
+    assert got["timeframe"] == "5m"
+
+
+def test_option_premium_is_not_compared(chart_api, clock):
+    """E6: 足を持たないオプション。値はプレミアム"""
+    tid, _ = make(chart_api, clock(), price=150.0, name="日経225オプション", inst={"productForm": "option"})
+    assert "bars" in press(chart_api, tid)
+
+
+def test_option_without_underlying_price_needs_the_entry_bar(chart_api, clock, up):
+    """価格が無くても、エントリーの時刻を含む足が無ければ付けない"""
+    now = mid_bar(clock)
+    tid = option_position(chart_api, now, pending=True)
+    entry = now - 3 * DAY
+    up.gaps = {t for tf in bars.TIMEFRAME_MS if tf not in ("1w", "1M") for t in [entry - entry % bars.TIMEFRAME_MS[tf]]}
+    res = press(chart_api, tid)
+    assert res["barsRequest"]["tried"]["reason"] == "noBarAtTime"
+
+
+@pytest.mark.parametrize("price,pending", [(50_000.0, False), (None, True)])
+def test_option_exit_without_a_bar_is_still_made(chart_api, clock, up, price, pending):
+    """満期など、決済の時刻が取引時間の外: 原資産の価格の有無によらず作る（先物は今のまま）"""
+    now = mid_bar(clock)
+    exit_t = now - 2 * DAY
+    up.gaps = {exit_t - exit_t % (4 * HOUR)}
+    tid = option_position(chart_api, now, price=price, pending=pending)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "4h"
+    future, _ = make(chart_api, now, hold=DAY, name="日経225先物", inst=FUTURE)
+    assert press(chart_api, future)["bars"]["timeframe"] != "4h"
+
+
+def listed(api, tid: str) -> dict:
+    (item,) = [t for t in api.get("/api/trades?limit=20", A).get_json()["items"] if t["id"] == tid]
+    return item
+
+
+def old_mark(api, tid: str, reason: str, **over) -> None:
+    """対象になる前に試した印を置く"""
+    api.store.users[A]["trades"][tid]["barsRequest"] = {"requestedAt": 1, "tried": {"reason": reason, "at": 2, **over}}
+
+
+@pytest.mark.parametrize("mark,again", [
+    ({"reason": "noSymbol"}, True),
+    ({"reason": "noBars", "sources": ["Dukascopy"]}, True),
+    ({"reason": "noBars", "sources": ["Hyperliquid"]}, False),
+    ({"reason": "priceMismatch"}, False),
+    ({"reason": "upstream"}, False),
+])  # fmt: skip
+def test_old_marks_are_renewed(chart_api, clock, up, mark, again):
+    """E10: 一覧の印・1 件の応答・自動（1 回だけ）"""
+    tid = option_position(chart_api, clock(), pending=True)
+    old_mark(chart_api, tid, **mark)
+    assert listed(chart_api, tid).get("chartNow") is (True if again else None)
+    assert view(chart_api, tid).get("chartAuto") is (True if again else None)
+    assert view(chart_api, tid).get("chartNow") is (True if again else None)
+    res = auto(chart_api, tid)
+    assert res.status_code == 200
+    assert ("bars" in res.get_json()) is again and bool(up.requests) is again
+
+
+def test_old_mark_is_tried_only_once_automatically(chart_api, clock, up):
+    up.price = 40_000.0
+    tid = make_pending(chart_api, clock(), "日経225先物", inst=FUTURE)
+    old_mark(chart_api, tid, "noSymbol")
+    assert view(chart_api, tid)["chartAuto"] is True
+    assert auto(chart_api, tid).get_json()["barsRequest"]["tried"]["reason"] == "priceMismatch"
+    sent = len(up.requests)
+    assert "chartAuto" not in view(chart_api, tid) and "chartNow" not in listed(chart_api, tid)
+    auto(chart_api, tid)
+    assert len(up.requests) == sent
+
+
+def test_old_mark_of_a_cancelled_trade_is_not_retried(chart_api, clock, up):
+    tid = option_position(chart_api, clock(), pending=True)
+    old_mark(chart_api, tid, "noSymbol")
+    chart_api.store.users[A]["trades"][tid]["chartAutoOff"] = True
+    assert "chartAuto" not in view(chart_api, tid) and view(chart_api, tid)["chartNow"] is True
+    auto(chart_api, tid)
     assert up.requests == []
+
+
+def test_other_products_keep_the_old_mark(chart_api, clock, up):
+    tid = option_position(chart_api, clock(), name="架空指数Xオプション", underlying="架空指数X", pending=True)
+    old_mark(chart_api, tid, "noSymbol")
+    assert "chartNow" not in listed(chart_api, tid) and "chartNow" not in view(chart_api, tid)
 
 
 def test_price_mismatch(chart_api, clock, up):
@@ -635,8 +778,8 @@ def test_redirect_and_proxy_are_not_followed(monkeypatch):
 # ── 自動で作る（#439・C130）──
 
 
-def make_pending(api, now: int, name: str = "日本225", **over) -> str:
-    iid = api.instrument(A, name, priceCurrency="JPY", productForm="spotCfd")["id"]
+def make_pending(api, now: int, name: str = "日本225", inst: dict | None = None, **over) -> str:
+    iid = api.instrument(A, name, **{"priceCurrency": "JPY", "productForm": "spotCfd", **(inst or {})})["id"]
     body = pending_body(iid, now - 2 * DAY - HOUR, now - 2 * DAY, 50_000.0)
     res = api.post("/api/trades", A, {**body, **over})
     assert res.status_code == 201, res.get_json()

@@ -9,10 +9,10 @@ import {
   buildImport,
   type ImportModel,
   importList,
-  recordedKeyOf,
   selectedCandidates,
 } from '../../ui/src/lib/fill-import';
 import type { PositionCandidate, PositionEdit } from '../../ui/src/lib/fill-import-option';
+import { recordedCounts } from '../../ui/src/lib/fill-recorded';
 import { account, defaultAccount } from './helpers/accounts';
 import {
   type FillSpec,
@@ -407,7 +407,7 @@ describe('AC-4: 取り込まないポジション（例 E9〜E15）', () => {
     ]);
   });
 
-  it('E15: 同じ足の集合の取引が保存済み → 記録済み 1。保存済みの足に時刻が無ければ比べない', () => {
+  it('E15: 同じ足の集合の取引が保存済み → 記録済み 1。保存済みの足にエントリーの時刻が無くても、ほかが同じなら記録済み（#450）', () => {
     const first = only(build(OPT_E1));
     const saved = [{ record: first.body }] as unknown as Pick<StoredTrade, 'record'>[];
     const again = build(OPT_E1, { saved });
@@ -419,9 +419,9 @@ describe('AC-4: 取り込まないポジション（例 E9〜E15）', () => {
         legs: first.body.legs?.map((l) => ({ ...l, entry: { price: l.entry.price } })),
       },
     } as unknown as Pick<StoredTrade, 'record'>;
-    expect(build(OPT_E1, { saved: [noTime] }).positions).toHaveLength(1);
-    // 足を持つ取引の鍵は先物の鍵と形が違う（混ざらない）
-    expect(recordedKeyOf(first.body as never)?.startsWith('["option"')).toBe(true);
+    expect(skipOf(build(OPT_E1, { saved: [noTime] }))).toEqual({ recorded: 1 });
+    // 足の鍵は足を持たない取引の鍵と形が違う（混ざらない）
+    expect([...recordedCounts([noTime]).keys()].every((k) => k.startsWith('leg:'))).toBe(true);
   });
 
   it('取引の欄の誤り: 足の価格が読めない → 取引の欄の誤り（足）1', () => {

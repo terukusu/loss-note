@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
+import { barsIndexStep } from '../bars-index.mjs';
 import { barsTuneStep } from '../bars-indicators.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
@@ -1488,6 +1489,15 @@ export async function flows(kit) {
   // T-A18（#446・C136）: 全画面から開く「指標の設定」で Enter を押しても取引を保存しない（中身は bars-indicators.mjs）
   await check('T-A18', () =>
     barsTuneStep(kit, {
+      prefix: 'answer',
+      trade: PENDING_WITH_BARS,
+      url: (id) => `/trades/${id}/answer`,
+    }),
+  );
+
+  // A443（#443・C137）: 先物・オプションの取引を日経225 の値で描いたチャート（中身は bars-index.mjs）
+  await check('A443', () =>
+    barsIndexStep(kit, {
       prefix: 'answer',
       trade: PENDING_WITH_BARS,
       url: (id) => `/trades/${id}/answer`,

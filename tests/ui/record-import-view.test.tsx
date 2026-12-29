@@ -2,7 +2,7 @@
 // DOM のライブラリを使わず、hook を持たない View を要素の木に展開して見る。値はすべて架空
 import type { VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
-import { buildImport } from '../../ui/src/lib/fill-import';
+import { type BuildInput, buildImport } from '../../ui/src/lib/fill-import';
 import { ADDITION_MSG, additionValuesOf } from '../../ui/src/lib/fill-import-additions';
 import type { ImportState } from '../../ui/src/lib/fill-import-controller';
 import { passwordDismiss, restoredText } from '../../ui/src/lib/fill-import-view';
@@ -435,6 +435,31 @@ describe('オプションのポジションの行と足のシート', () => {
       labels.some((l) => all(l.children, (e) => e.props.class === 'fimport__legs').length > 0),
     ).toBe(false);
     expect(text(tree)).not.toMatch(/XYZオプション · [LS]/);
+  });
+
+  it('足の一部だけ記録済み: 行に札・読み上げの添え・要約の 1 行・足のシートの重なる足に「記録済み」（#450）', () => {
+    const input = (rows: readonly OptSpec[], saved: BuildInput['saved']) =>
+      buildImport({
+        images: [{ rows: rows.map((r) => fill(optSpec(r))) }],
+        zone: 'jst',
+        instruments: OPT_INSTRUMENTS,
+        accounts: ACC,
+        accountId: 'default',
+        saved,
+      });
+    const call = E2.slice(-2);
+    const saved = input(call, []).positions.map((p) => ({
+      record: p.body,
+    })) as unknown as BuildInput['saved'];
+    const model = input(E2, saved);
+    const id = model.positions[0]?.id as string;
+    const state = { ...optState(E2), model, excluded: new Set([id]) };
+    const tree = view(state, { legsOpen: id });
+    const tags = all(tree, (e) => e.props.class === 'fimport__tag').map(text);
+    expect(tags).toEqual(['一部記録済み', '記録済み']);
+    expect(text(tree)).toContain('一部の足が記録済み 1 件 · 最初は選んでいません');
+    const desc = all(tree, (e) => e.props.id === `${id}-detail`)[0] as El;
+    expect(text(desc)).toMatch(/ · 一部記録済み$/);
   });
 
   it('足を押すと足の一覧のシート: 足の 2 行・足ごとの ［別のポジションにする］・入れる先が無ければ帯なし', () => {

@@ -402,11 +402,15 @@ export function splitLabel(l: PositionLegView): string {
   return `${v.head} · ${v.prices} の足を別のポジションに${POSITION_ACTIONS.split}`;
 }
 
-/** 分けた・入れた後の知らせ（足のシートの一覧の下。［元に戻す］ と並べる） */
+/** 分けた・入れた後の知らせ（足のシートの一覧の上。［元に戻す］ と並べる） */
 export function positionEditText(e: {
   readonly kind: 'split' | 'merge';
   readonly legs: number;
+  readonly recorded?: 'rest' | 'piece';
 }): string {
+  if (e.recorded === 'rest')
+    return `足 ${e.legs} 本を分けました。残りの足は記録済みなので取り込みません`;
+  if (e.recorded === 'piece') return `足 ${e.legs} 本を分けました。記録済みなので取り込みません`;
   return e.kind === 'split'
     ? `足 ${e.legs} 本を別のポジションにしました`
     : `次のポジションの足 ${e.legs} 本を入れました`;
@@ -710,13 +714,14 @@ export function savedPartText(n: number): string {
 /**
  * 保存できなかった理由（request.ts の失敗の種類と、ログイン切れで送らなかった分・使う銘柄を足せなかった分 instrument。#390）
  */
-export type SaveFailure = 'auth' | 'network' | 'other' | 'stopped' | 'instrument';
+export type SaveFailure = 'auth' | 'network' | 'other' | 'stopped' | 'instrument' | 'changed';
 export const SAVE_FAILURE_TEXT: Readonly<Record<SaveFailure, string>> = {
   auth: 'ログインが切れました',
   network: '通信できませんでした',
   other: '保存を受け付けませんでした',
   stopped: 'ログインが切れたため送っていません',
   instrument: '銘柄を追加できませんでした',
+  changed: '取り込む内容が変わりました。ファイルをもう一度選んでください',
 };
 
 export function failedText(n: number): string {
@@ -911,6 +916,16 @@ export function pnlUnreadText(candidates: readonly { readonly pnlUnread?: true }
   // 数えるのは呼ぶ側が渡した候補（確認の画面は選んでいる候補だけ = 取り込む件数と合わせる。レビュー N6）
   const n = candidates.filter((c) => c.pnlUnread).length;
   return n === 0 ? null : `差損益を読めなかった取引 ${n} 件 · 明細の損益なしで取り込みます`;
+}
+
+/** 足の一部だけが記録済みのポジションの札と読み上げ・足の印（C134） */
+export const OVERLAP_BADGE = '一部記録済み';
+export const LEG_RECORDED = '記録済み';
+
+/** 足の一部だけが記録済みのポジションの 1 行（無ければ null。「一部の足が記録済み 1 件 · 最初は選んでいません」） */
+export function overlapText(positions: readonly { readonly overlap?: true }[]): string | null {
+  const n = positions.filter((c) => c.overlap).length;
+  return n === 0 ? null : `一部の足が記録済み ${n} 件 · 最初は選んでいません`;
 }
 
 /**

@@ -320,7 +320,7 @@ export const CHANGE_RULES = [
   [/TradeAnswer|answer-queue/, () => ['answer', 'home', 'detail', 'forms']],
   // 足のデータから描いたチャート（#386・C112）: 答えの画面の LC の枠の後ろ（T-A11）と横・広いの 2 列
   [
-    /BarsChart|BarsIndicators|bars-(chart|controller|frames|zoom|gesture|indicators)\.ts$|bars-(frames|full|indicators)\.mjs$|bars\.css$|^core\/technicals\.ts$/,
+    /BarsChart|BarsIndicators|bars-(chart|controller|frames|zoom|gesture|indicators)\.ts$|bars-(frames|full|index|indicators)\.mjs$|bars\.css$|^core\/technicals\.ts$/,
     () => ['answer', 'detail', 'edit', 'forms'],
   ],
   // 指標の設定（#446・C136）: 設定の画面と、それで描く当時のチャート

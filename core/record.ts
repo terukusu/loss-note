@@ -314,7 +314,7 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly bars?: BarsSummary;
   /** 足の依頼の印（#404。依頼の出ている取引だけ鍵がある） */
   readonly barsRequest?: BarsRequest;
-  /** 印のある取引のうち、今その場で作れるもの（#431。1 件の取引を読んだ応答だけ・保存しない） */
+  /** 印のある取引のうち、今その場で作れるもの（#431。1 件の取引を読んだ応答と、一覧のページ（#443）だけ・保存しない） */
   readonly chartNow?: boolean;
   /** 答えの画面を開いたら、押さなくてもチャートを作り始めてよい振り返り待ち（#439。chartNow と同じく 1 件の応答だけ・保存しない） */
   readonly chartAuto?: boolean;

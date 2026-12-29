@@ -1,0 +1,265 @@
+// 先物・オプションの取引を日経225 の値で描いた当時のチャート（#443・設計書 C137）: 見出し・「i」・価格を重ねない取引。値はすべて架空
+import { describe, expect, it } from 'vitest';
+import type { StoredTrade } from '../../core/record';
+import {
+  BARS_UI_START,
+  type BarsBands,
+  barsLook,
+  barsSourceBody,
+  barsStep,
+  barsSubLine,
+  barsViewOf,
+  type Derivative,
+  derivativeOf,
+  markPricesIn,
+  parseBarsResponse,
+  parseBarsSummary,
+  priceScale,
+  storedFacts,
+} from '../../ui/src/lib/bars-chart';
+import { chartMarkOf, listMarkOf } from '../../ui/src/lib/chart-mark';
+import {
+  answeredPlain,
+  at,
+  BARS_DOC,
+  optionAnswered,
+  optionPending,
+} from './helpers/bars-examples';
+
+const HL = { symbol: 'xyz:JP225', source: 'Hyperliquid' };
+const DUKA = { symbol: 'JPNIDXJPY', source: 'Dukascopy' };
+
+const formOf = (t: StoredTrade, productForm: string): StoredTrade =>
+  ({
+    ...t,
+    snapshot: { ...t.snapshot, instrument: { ...t.snapshot.instrument, productForm } },
+  }) as StoredTrade;
+
+function chart(t: StoredTrade, doc: object = { ...BARS_DOC, ...HL }) {
+  const data = parseBarsResponse(doc);
+  if (!data) throw new Error('足の形');
+  const v = barsViewOf(
+    parseBarsSummary(t),
+    { phase: 'ready', id: t.id, data },
+    storedFacts(t),
+    derivativeOf(t),
+  );
+  if (v?.kind !== 'chart') throw new Error('描けない');
+  return v;
+}
+
+describe('取引の種類（derivativeOf）', () => {
+  const plain = answeredPlain('a');
+  it('先物・足つき・足なしのオプション・現物を見分ける', () => {
+    expect(derivativeOf(null)).toBeNull();
+    expect(derivativeOf(formOf(plain, 'spotCfd'))).toBeNull();
+    expect(derivativeOf(formOf(plain, 'future'))).toBe('future');
+    expect(derivativeOf(formOf(plain, 'option'))).toBe('premium');
+    expect(derivativeOf(optionAnswered('b'))).toBe('option');
+    const month = { ...plain, record: { ...plain.record, contractMonth: '2027-03' } };
+    expect(derivativeOf(formOf(month as StoredTrade, 'spotCfd'))).toBe('future');
+  });
+});
+
+describe('見出しと「i」', () => {
+  it('先物・オプションは「日経225 の値」。現物・手元の道具の足・ほかの記号は今のまま', () => {
+    for (const d of ['future', 'option', 'premium'] as const) {
+      expect(barsSubLine('4h', HL, d)).toEqual(['4 時間足', '日経225 の値']);
+      expect(barsSubLine('4h', DUKA, d)).toEqual(['4 時間足', '日経225 の値']);
+    }
+    expect(barsSubLine('4h', HL, null)).toEqual(['4 時間足', 'Hyperliquid']);
+    expect(barsSubLine('4h', { symbol: 'xyz:EXAMPLE', source: 'Hyperliquid' }, 'future')).toEqual([
+      '4 時間足',
+      'Hyperliquid',
+    ]);
+    expect(barsSubLine('5m', { symbol: 'EXAMPLE:IDX1!', source: 'TradingView' }, 'future')).toEqual(
+      ['5 分足', 'EXAMPLE:IDX1!', 'TradingView'],
+    );
+  });
+
+  it('「i」は取引そのものの値ではないことを先に言い、出どころと記号も言う', () => {
+    const body = (d: Derivative | null) => barsSourceBody(DUKA, d) ?? '';
+    expect(body('future')).toMatch(/^日経225 の値で、取引した先物そのものの値ではない/);
+    expect(body('option')).toMatch(/^日経225 の値で、オプションの価格ではありません。原資産の価格/);
+    expect(body('premium')).toMatch(
+      /^日経225 の値で、オプションの価格ではありません。記録した価格/,
+    );
+    for (const d of ['future', 'option', 'premium'] as const) {
+      expect(body(d)).toContain('Dukascopy');
+      expect(body(d)).toContain('JPNIDXJPY');
+    }
+    expect(body(null)).not.toContain('日経225');
+  });
+});
+
+describe('重ねるもの', () => {
+  it('E1 先物: イン・決済の価格と LC の線を重ねる', () => {
+    const v = chart(formOf(answeredPlain('f'), 'future'));
+    expect(v.facts).toMatchObject({ entries: [{ price: 100.6 }], exit: { price: 100.3 }, lc: 100 });
+    expect(v.timesOnly).toBeUndefined();
+  });
+
+  it('E4 足つきで原資産の価格あり: その価格に印', () => {
+    const v = chart(optionAnswered('o'));
+    expect(v.facts.entries[0]?.price).toBe(100.4);
+    expect(v.model.exit?.price).toBe(100.3);
+    expect(v.timesOnly).toBeUndefined();
+  });
+
+  it('E5 原資産の価格の無い振り返り待ち: 時刻だけ', () => {
+    const v = chart(optionPending('p'));
+    expect(v.model.entries).toHaveLength(1);
+    expect(v.model.entries[0]?.price).toBeUndefined();
+    expect(v.model.exit?.price).toBeUndefined();
+  });
+
+  it('E6 足を持たないオプション: 価格（プレミアム）と LC を落とし、時刻だけ。値幅も変えない', () => {
+    const t = formOf(
+      answeredPlain('q', { lc: 3, entries: [{ price: 5, quantity: 1, time: at(9, 12) }] }),
+      'option',
+    );
+    const v = chart(t);
+    expect(v.timesOnly).toBe(true);
+    expect(v.facts).toEqual({
+      entries: [{ time: at(9, 12) }],
+      exit: { time: at(9, 22) },
+      side: 'L',
+      option: false,
+      lc: null,
+    });
+    expect(v.model.entries[0]?.price).toBeUndefined();
+    // 手元の道具が価格を照らして付けた足には、今までどおり重ねる
+    expect(chart(t, BARS_DOC).timesOnly).toBeUndefined();
+    expect(chart(t, BARS_DOC).facts.lc).toBe(3);
+  });
+});
+
+describe('古い「作れない」の印（E10）', () => {
+  const { bars: _b, ...base } = optionPending('m');
+  const old = (reason: string, over: object = {}) =>
+    ({
+      ...base,
+      barsRequest: { requestedAt: 1, tried: { reason, at: 2 } },
+      ...over,
+    }) as StoredTrade;
+  it('いま作れる取引（chartNow）は一覧の印を出さない。価格が合わない印は変わらない', () => {
+    expect(listMarkOf(old('noSymbol'), false)).toBe('cannot');
+    expect(listMarkOf(old('noSymbol', { chartNow: true }), false)).toBeNull();
+    expect(listMarkOf(old('noBars', { chartNow: true }), false)).toBeNull();
+    expect(chartMarkOf(old('noSymbol', { chartNow: true }))).toBeNull();
+    expect(listMarkOf(old('priceMismatch', { chartNow: true }), false)).toBe('mismatch');
+  });
+});
+
+describe('原資産の価格が日経225 の値と離れている取引（レビュー 3）', () => {
+  /** 足つきのオプションのイン・決済（原資産）と LC を替える */
+  const legs = (entry: number, exit: number, lc?: number) => {
+    const t = optionAnswered('far');
+    const { riskPlan: _r, ...rest } = t.record as unknown as Record<string, unknown>;
+    return {
+      ...t,
+      record: {
+        ...rest,
+        ...(lc === undefined ? {} : { lc }),
+        entries: t.record.entries.map((e) => ({ ...e, price: entry })),
+        exit: { ...t.record.exit, price: exit },
+      },
+    } as unknown as StoredTrade;
+  };
+  const heightOf = (v: ReturnType<typeof chart>) => {
+    const range = { from: 0, to: v.data.bars.length - 1 };
+    const s = priceScale(v.data.bars, range, markPricesIn(v.model, range));
+    return s.max - s.min;
+  };
+  const bare = heightOf(chart(optionPending('bare')));
+
+  it('桁違いの価格は値幅に入れず、足をつぶさない。時刻の縦線と 1 行を出す', () => {
+    for (const [e, x] of [
+      [10, 100.3],
+      [1000, 100.3],
+      [100.4, 10],
+      [5, 3],
+    ] as const) {
+      const v = chart(legs(e, x));
+      expect(v.farPrice).toBe('記録した原資産の価格が日経225 の値と離れています');
+      expect(heightOf(v)).toBeLessThanOrEqual(bare * 1.05);
+      expect(v.model.entries).toHaveLength(1);
+      expect(v.model.exit).not.toBeNull();
+    }
+    expect(chart(legs(100.4, 10)).model.entries[0]?.price).toBe(100.4);
+    expect(chart(legs(100.4, 10)).model.exit?.price).toBeUndefined();
+  });
+
+  it('境は 5%。近い価格は今までどおり描く', () => {
+    // エントリーの足（09:10）は高値 100.9・終値 100.7 → 100.9 + 5.035 まで
+    expect(chart(legs(105.9, 100.3)).farPrice).toBeUndefined();
+    expect(chart(legs(106, 100.3)).farPrice).toBeDefined();
+  });
+
+  it('LC は離れているときだけ落とす（足を押して入れた LC は残る）', () => {
+    expect(chart(legs(1000, 1003, 995)).model.lc).toBeNull();
+    expect(chart(legs(1000, 1003, 100)).model.lc).toBe(100);
+  });
+
+  it('先物・手元の道具の足では働かない', () => {
+    expect(chart(legs(1000, 1003), BARS_DOC).farPrice).toBeUndefined();
+    const f = formOf(answeredPlain('f2'), 'future');
+    expect(chart(f).farPrice).toBeUndefined();
+  });
+});
+
+describe('決済の時刻に足が無いオプション（レビュー 2）', () => {
+  const at0 = (t: StoredTrade, time: number) =>
+    ({ ...t, record: { ...t.record, exit: { ...t.record.exit, time } } }) as StoredTrade;
+  const rows = BARS_DOC.bars.length;
+  it('直前の足に印を付ける（足の間・最後の足の後）', () => {
+    const gap = {
+      ...BARS_DOC,
+      ...HL,
+      bars: BARS_DOC.bars.filter((b) => b.time !== at(9, 20)),
+    };
+    expect(chart(optionPending('g'), gap).model.exit?.index).toBe(3);
+    for (const t of [optionPending('n'), optionAnswered('o')]) {
+      expect(chart(at0(t, at(18, 0))).model.exit?.index).toBe(rows - 1);
+      // 足の範囲から遠い決済は、最後の足に付けない
+      expect(chart(at0(t, at(18, 0) + 10 * 86_400_000)).model.exit).toBeNull();
+    }
+    const future = formOf(answeredPlain('f3'), 'future');
+    expect(chart(at0(future, at(18, 0))).model.exit).toBeNull();
+  });
+});
+
+describe('画面の形（barsLook。レビュー 8）', () => {
+  const bands: BarsBands = { items: [], tier: 'good' as BarsBands['tier'] };
+  const loading = { kind: 'loading', sub: [] } as const;
+  it('足を持たないオプションは、LC に入れられる画面でも見るだけ・帯なし（読み込み中も）', () => {
+    const v = chart(formOf(answeredPlain('q2'), 'option'));
+    expect(barsLook(v, 'premium', true, bands)).toEqual({ mode: 'view', bands: null });
+    expect(barsLook(loading, 'premium', true, bands)).toEqual({ mode: 'view', bands: null });
+  });
+  it('先物・足つきは押せて帯あり。詳細は見るだけ。価格の離れた取引は押せて帯なし', () => {
+    const v = chart(optionAnswered('o2'));
+    expect(barsLook(v, 'option', true, bands)).toEqual({ mode: 'pick', bands });
+    expect(barsLook(v, 'option', false, bands)).toEqual({ mode: 'view', bands });
+    expect(barsLook(loading, 'future', true, bands)).toEqual({ mode: 'pick', bands });
+    const far = { ...v, farPrice: 'x' };
+    expect(barsLook(far, 'option', true, bands)).toEqual({ mode: 'pick', bands: null });
+  });
+});
+
+describe('LC に入るのは日経225 の値だと言う（レビュー 1）', () => {
+  it('「i」は押せる画面だけ・足を選んだ文に「（日経225 の値）」', () => {
+    expect(barsSourceBody(HL, 'future', true)).toContain('LC に入る値も日経225 の値です');
+    expect(barsSourceBody(HL, 'option', true)).toContain('取引した価格に合わせて直せます');
+    expect(barsSourceBody(HL, 'future')).not.toContain('LC に入る');
+    expect(barsSourceBody(HL, null, true)).not.toContain('LC に入る');
+    const v = chart(formOf(answeredPlain('f4'), 'future'));
+    const r = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, v);
+    expect(r.ui.announce).toMatch(/の安値 99\.8（日経225 の値）を LC に入れました$/);
+    expect(r.action).toMatchObject({ field: 'lc', value: '99.8' });
+    const cfd = chart(answeredPlain('c4'));
+    expect(barsStep(BARS_UI_START, { type: 'pick', index: 0 }, cfd).ui.announce).toMatch(
+      /の足の安値 99\.8 を LC に入れました$/,
+    );
+  });
+});

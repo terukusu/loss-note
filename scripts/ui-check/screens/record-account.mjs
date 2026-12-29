@@ -40,9 +40,7 @@ export async function flows(kit) {
       await openRecord(p, base);
       await fillRecord(p, EX_E1);
       await openVerdict(p);
-      await p
-        .locator('.verdict__account', { hasText: '口座 1 の資金 1,000,000円 に対して' })
-        .waitFor();
+      await p.locator('.verdict__stat', { hasText: '0.5%' }).waitFor();
       const riskOf = () =>
         p.locator('.verdict__stat', { hasText: 'リスク' }).locator('.num').textContent();
       expectEq(await riskOf(), '0.5%', '口座 1 のリスク');
@@ -52,9 +50,7 @@ export async function flows(kit) {
       // 幅 360・390 の帯ではリスクを見せない（判定の札・R を 1 行に。#370）。値はその場で変わる
       await p.locator('.vline__risk', { hasText: '2.5%' }).waitFor({ state: 'attached' });
       await openVerdict(p);
-      await p
-        .locator('.verdict__account', { hasText: '口座 B の資金 200,000円 に対して' })
-        .waitFor();
+      await p.locator('.verdict__stat', { hasText: '2.5%' }).waitFor();
       expectEq(await riskOf(), '2.5%', '口座 B のリスク');
       await p.locator('.reasons__item', { hasText: '過剰リスク（2.5%）' }).waitFor();
       const h = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

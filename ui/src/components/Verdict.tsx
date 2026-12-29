@@ -68,10 +68,8 @@ export interface VerdictProps {
     /** 札の後ろの操作（取引の詳細の ［編集］ 1 つ。読み上げ「計画と実行を編集」。札と同じ流れで折り返す。#283。省けば出さない） */
     readonly edit?: ComponentChildren;
   };
-  /**
-   * どの口座の資金で割ったかの 1 行（#47 U10・U17。口座が 2 つ以上のときだけ画面が渡す）。数の段のすぐ下に無色で出す
-   */
-  readonly account?: string;
+  /** 通貨が違う両建てのまとまりの、通貨ごとの損益の 1 行（#267）。数の段のすぐ下に無色で出す */
+  readonly pnlLine?: string;
   /**
    * 「見ていないもの」の注記のすぐ後に置く操作（編集の画面だけ。写した資金が空で今の口座の資金があるときの
    * [今の値で計算し直す]。#31）。注記が無ければ出さない
@@ -310,7 +308,7 @@ export function Verdict(v: VerdictProps) {
           ))}
         </p>
       ) : null}
-      {v.account ? <p class="verdict__aside verdict__account">{v.account}</p> : null}
+      {v.pnlLine ? <p class="verdict__aside verdict__pnl">{v.pnlLine}</p> : null}
       {/* オプションのポジション（#117。5.7・C47・C49・C50）: 1R の出どころ・最大損失の行と、向きの食い違い・足を編集した警告 */}
       {pending
         ? null

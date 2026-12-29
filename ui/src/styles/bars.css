@@ -1178,13 +1178,13 @@
   color: var(--ink-2);
 }
 
-/* 計算の前後で高さを変えない（名前・R・金額・時刻・「おおよそ」の 5 行 + 数字の書体で行が伸びる分） */
+/* 計算の前後で高さを変えない（名前・R・金額・時刻の 4 行 + 数字の書体で行が伸びる分） */
 .pnl__list {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-2);
   margin: 0;
-  min-block-size: calc((4 * var(--fs-xs) + var(--fs-md)) * var(--lh-body) + var(--sp-1));
+  min-block-size: calc((3 * var(--fs-xs) + var(--fs-md)) * var(--lh-body) + var(--sp-1));
 }
 
 .pnl__item {

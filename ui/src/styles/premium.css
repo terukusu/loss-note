@@ -10,7 +10,7 @@
   border-block-start: 1px solid var(--line);
 }
 
-/* 選んだ時刻。選んでいないときは「おおよそ」 */
+/* 選んだ時刻 */
 .prem__when {
   margin-inline-start: auto;
   font-size: var(--fs-xs);

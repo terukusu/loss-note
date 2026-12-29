@@ -1183,7 +1183,6 @@ export async function flows(kit) {
               '.taps__picto',
               '.dwhy',
               '.verdict__stats:not(.pendingcard__facts)',
-              '.verdict__account',
             ])
               expectEq(await p.locator(`main ${sel}`).count(), 0, `${tag} ${tid} ${sel}`);
             // 事実の段の最後に損益（#370・C106。明細の損益か事実の計算の値。オーナーの指示で損益を出す）

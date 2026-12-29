@@ -100,7 +100,6 @@ const draw = (v: PremiumView, picked: number | null = null, on: object = {}) =>
       id: 'x',
       entry: IN,
       exit: OUT,
-      approx: 'おおよそ',
       picked,
       hover: null,
       ...on,
@@ -113,7 +112,7 @@ describe('行（凡例）', () => {
   it('ふだんは建てた価格 → 決済の価格。選ぶとその時刻の値（E2）', () => {
     const v = premium(trade());
     expect(rowTexts(v)).toEqual(['買い 1 · P 37,000 260 → 210', '売り 1 · P 36,000 130 → 100']);
-    expect(rowTexts(v, 1)).toEqual(['買い 1 · P 37,000 約 220', '売り 1 · P 36,000 気配なし']);
+    expect(rowTexts(v, 1)).toEqual(['買い 1 · P 37,000 220', '売り 1 · P 36,000 気配なし']);
   });
 
   it('先に決済した足は「決済済み」、まだ建てていない足は「未約定」（E3）', () => {
@@ -263,7 +262,7 @@ describe('選ぶ（AC-3）', () => {
 
   it('選んだ時刻の値を、行と同じ文で読み上げる', () => {
     const status = all(draw(v, 1), (e) => e.props.role === 'status')[0] as El;
-    expect(text(status)).toMatch(/:59、買い 1 · P 37,000 約 220、売り 1 · P 36,000 気配なし$/);
+    expect(text(status)).toMatch(/:59、買い 1 · P 37,000 220、売り 1 · P 36,000 気配なし$/);
     expect(text(all(draw(v), (e) => e.props.role === 'status')[0] as El)).toBe('');
   });
 });

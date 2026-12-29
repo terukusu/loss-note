@@ -807,9 +807,7 @@ export const RECORD_STATES = [
       await fillRecord(p, EX_E1);
       await seg(p, '口座', '口座 B').click();
       await openVerdict(p);
-      await p
-        .locator('.verdict__account', { hasText: '口座 B の資金 200,000円 に対して' })
-        .waitFor();
+      await p.locator('.verdict__stat', { hasText: '2.5%' }).waitFor();
     },
   },
   {
@@ -878,7 +876,7 @@ export const RECORD_STATES = [
       await fillRecord(p, EX_E1);
       await p.locator('.rsum__account', { hasText: '口座 C' }).waitFor();
       await openVerdict(p);
-      await p.locator('.verdict__account', { hasText: '口座 C（資金は未設定）' }).waitFor();
+      await p.locator('.verdict__aside', { hasText: '資金が未設定のため' }).waitFor();
     },
   },
   {

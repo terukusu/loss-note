@@ -134,6 +134,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
     label: 'リスク',
     summary: '[[oneR]] が[[capital|資金]]の何 % にあたるかです。',
     body: [
+      '記録した口座の、記録したときの資金で計算します。',
       '[[riskTolerance]]（初期値 1%）に収まっているかを見ます。',
       '2% を超えると、負けなら B 悪い損失（過剰リスク）になります。',
     ],

@@ -330,9 +330,9 @@ export async function accountsGroup(vp, unit) {
     ['/trades', '取引', ACCOUNT_ROW, 'trades-accounts'],
     // ホームの詰めた行は 2 行目に口座の名前（#128）
     ['/', 'ホーム', '.homerow__sub:has-text(" · 口座")', 'home-accounts'],
-    ['/trades/x-d1', 'US30 · L', '.verdict__account', 'trade-x-d1-accounts'],
+    ['/trades/x-d1', 'US30 · L', '.verdict__stats', 'trade-x-d1-accounts'],
     // 保有時間と口座が並ぶ見出しの下の行（#58 デザインレビュー: 360 で 1 行に収まるか）
-    ['/trades/x-r3', 'US30 · S', '.verdict__account', 'trade-x-r3-accounts'],
+    ['/trades/x-r3', 'US30 · S', '.verdict__stats', 'trade-x-r3-accounts'],
     [
       '/trades/x-d1/edit',
       '取引を編集',

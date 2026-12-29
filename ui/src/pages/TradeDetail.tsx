@@ -18,7 +18,7 @@ import '../styles/detail.css';
 import { Fragment, type JSX } from 'preact';
 import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { type EmotionTagId, normalizeEmotions } from '../../../core/emotion-tags';
-import { accountCurrencyOf, isPendingReview } from '../../../core/record';
+import { isPendingReview } from '../../../core/record';
 import {
   normalizeReflection,
   type ReflectionSide,
@@ -45,7 +45,7 @@ import { ReflectionCard, ReflectionSheetBody } from '../components/Reflection';
 import { ResnapshotSummary } from '../components/Resnapshot';
 import { Sheet } from '../components/Sheet';
 import { Verdict } from '../components/Verdict';
-import { hasManyAccounts, tradeAccountName, verdictAsideText } from '../lib/accounts';
+import { hasManyAccounts, tradeAccountName } from '../lib/accounts';
 import { answerHref } from '../lib/answer-queue';
 import { APP_NAME } from '../lib/app-name';
 import { type DraftFacts, detailBarsTrade, storedFacts } from '../lib/bars-chart';
@@ -601,13 +601,6 @@ function DetailBody(p: TradeDetailViewProps) {
   if (state.phase !== 'ready') return null;
   const t = state.trade;
   const block = editBlock(t);
-  // 口座が 2 つ以上のときだけ、どの口座の資金（記録したとき）で割ったかの 1 行（U17）
-  const accountLine = hasManyAccounts(state.accounts)
-    ? verdictAsideText(tradeAccountName(t, state.accounts), t.snapshot.capitalYen, {
-        recorded: true,
-        currency: accountCurrencyOf(t.snapshot),
-      })
-    : undefined;
   const g = state.group ?? { phase: 'none' as const };
   // 振り返り待ち（#369・C105）: 判定のカードの代わりに「振り返り待ち」のカード（判定・物差し・R・リスク・損益・口座の 1 行・
   // 答えの札を出さない）。振り返り待ちを説明する文はカードの 1 行だけ（編集できない理由の 1 行を重ねない）
@@ -635,7 +628,6 @@ function DetailBody(p: TradeDetailViewProps) {
       side={t.record.side}
       titleId="detail-verdict-title"
       rulerFirst
-      {...(accountLine === undefined ? {} : { account: accountLine })}
       taps={{
         items: tapAnswers(t, state.summary.judgment),
         note: timeframeNote(t),

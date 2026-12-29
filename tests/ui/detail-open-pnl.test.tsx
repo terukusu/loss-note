@@ -112,7 +112,7 @@ describe('段とカードの下の行', () => {
     const tree = chart(READY);
     expect(all(tree, (e) => e.props['data-pnl-pane'] !== undefined)).toHaveLength(1);
     // 含み損 = 決済 (100.3 − 100.6) ÷ 0.6 = −0.5R（決済の足の安値 100.1 を入れると −0.8R なので「約」）、含み益 = (101.2 − 100.6) ÷ 0.6 = +1.0R
-    expect(row(tree)).toContain('最大 約 −0.5R / +1.0R');
+    expect(row(tree)).toContain('最大 −0.5R / +1.0R');
     const list = byId(tree, IDS.pnl) as El;
     const names = all([list], (e) => e.type === 'dt').map((e) => text(e));
     expect(names).toEqual(['最大の含み損', '最大の含み益', '決済']);
@@ -182,7 +182,7 @@ describe('段とカードの下の行', () => {
     const low = at(844, 345);
     expect([count(low, 'data-pnl-pane'), count(low, 'data-pane')]).toEqual([0, 3]);
     expect(text(all(low, (e) => e.props['data-pnl-note'] !== undefined))).toBe(
-      '含み損益最大 約 −0.5R / +1.0R',
+      '含み損益最大 −0.5R / +1.0R',
     );
     expect(count(at(300, 345), 'data-pnl-note')).toBe(0);
     // 設定で外していれば、段の代わりの 1 行も無い（#462）

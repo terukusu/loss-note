@@ -2112,7 +2112,6 @@ describe('口座の欄（#47 U1〜U4・U10）', () => {
     const tree = view(stateFor(E11, ONE_1M));
     expect(all(tree, (e) => e.props['aria-label'] === '口座')).toEqual([]);
     expect(all(tree, (e) => e.props.id === 'record-account')).toEqual([]);
-    expect(all(tree, hasClass('verdict__account'))).toEqual([]);
     const add = all(tree, (e) => e.props.id === 'record-account-add')[0];
     expect(text(add ? [add] : [])).toBe('＋ 口座を追加');
     expect(add?.props['aria-expanded']).toBe('false');
@@ -2211,23 +2210,13 @@ describe('口座の欄（#47 U1〜U4・U10）', () => {
     expect(all(tree, hasClass('seg--truncate'))).toHaveLength(1);
   });
 
-  it('U10: 口座 2 つ以上 → 判定の枠の数の段の下に「口座 B の資金 200,000円 に対して」。未設定は「口座 C（資金は未設定）」', () => {
-    const b = view(
-      stateFor(
-        applyDraft(E11, { type: 'set', field: 'accountId', value: 'accB' }),
-        withAccounts(3),
-      ),
-    );
-    expect(all(b, hasClass('verdict__account')).map(text)).toEqual([
-      '口座 B の資金 200,000円 に対して',
-    ]);
-    const c = view(
-      stateFor(
-        applyDraft(E11, { type: 'set', field: 'accountId', value: 'accC' }),
-        withAccounts(3),
-      ),
-    );
-    expect(all(c, hasClass('verdict__account')).map(text)).toEqual(['口座 C（資金は未設定）']);
+  it('U10: 口座 2 つ以上でも、判定の枠に口座の資金の 1 行を出さない（#479）', () => {
+    for (const value of ['accB', 'accC']) {
+      const tree = view(
+        stateFor(applyDraft(E11, { type: 'set', field: 'accountId', value }), withAccounts(3)),
+      );
+      expect(text(all(tree, hasClass('verdict')))).not.toMatch(/に対して|資金は未設定/);
+    }
   });
 
   it('口座の 1 タップで onUpdate に口座が届く（AC-11 の自動の側）', () => {
@@ -2429,16 +2418,6 @@ describe('判定の枠の数量の 1 行（#67）', () => {
     expect(cls(line[0] as El)).toBe('verdict__aside verdict__sizing');
     const o = order(tree);
     expect(o[o.indexOf('verdict__stats') + 1]).toBe('verdict__sizing');
-  });
-
-  it('口座 2 つ: 数量の 1 行は口座の 1 行の前', () => {
-    const ctx = {
-      ...CAPITAL_1M,
-      accounts: [defaultAccount(200_000), account('accB', '口座 B', 1_000_000)],
-    };
-    const o = order(view(stateFor(E2, ctx)));
-    expect(o.indexOf('verdict__sizing')).toBe(o.indexOf('verdict__stats') + 1);
-    expect(o.indexOf('verdict__account')).toBe(o.indexOf('verdict__sizing') + 1);
   });
 
   it('判定を待つ間（開いた直後）・資金が未設定・LC なしでは出さない', () => {

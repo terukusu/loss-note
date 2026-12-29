@@ -139,20 +139,6 @@ export function tradeAccountName(
   return accountNameOf(accountIdOf(t.record), accounts);
 }
 
-/**
- * 判定の枠の 1 行（U10・U17。口座が 2 つ以上のときだけ画面が出す）。資金あり「口座 A の資金 1,000,000円 に対して」
- * （recorded = 詳細: 「口座 A の資金 1,000,000円（記録したとき）に対して」）、資金なし「口座 B（資金は未設定）」
- */
-export function verdictAsideText(
-  name: string,
-  capitalYen: number | null,
-  opts: { readonly recorded?: boolean; readonly currency?: string } = {},
-): string {
-  if (capitalYen === null) return `${name}（資金は未設定）`;
-  const when = opts.recorded ? '（記録したとき）' : ' ';
-  return `${name} の資金 ${formatAmount(capitalYen, opts.currency ?? DEFAULT_CURRENCY)}${when}に対して`;
-}
-
 /** 口座の通貨（API はいつも返す。古い応答・テストの口座で無ければ JPY） */
 export function currencyOfAccount(a: { readonly currency?: string }): string {
   return a.currency || DEFAULT_CURRENCY;

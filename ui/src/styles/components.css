@@ -1693,6 +1693,14 @@ a.chip.chip--selected:active,
 }
 
 .verdict__hint,
+/* 通貨が違う両建てのまとまりの、通貨ごとの損益の 1 行（#267。数の段のすぐ下。無色） */
+.verdict__pnl {
+  margin-top: calc(var(--sp-2) * -1);
+  overflow-wrap: break-word;
+  word-break: auto-phrase;
+  text-wrap: balance;
+}
+
 .verdict__caption {
   font-size: var(--fs-sm);
   color: var(--ink-2);
@@ -1732,11 +1740,9 @@ a.chip.chip--selected:active,
   overflow-wrap: anywhere;
 }
 
-/* どの口座の資金で割ったかの 1 行（#47 U10・U17。数の段のすぐ下。無色） */
-.verdict__account {
+/* 通貨が違う両建てのまとまりの、通貨ごとの損益の 1 行（#267。数の段のすぐ下。無色） */
+.verdict__pnl {
   margin-top: calc(var(--sp-2) * -1);
-  /* 語の途中・1 語だけを次の行へ落とさない。2 行になるときは 2 行に均す（「に対して」だけが落ちない。
-     長い名前はそれでも折る。#47 Phase 4b 指摘 7・再レビュー 7） */
   overflow-wrap: break-word;
   word-break: auto-phrase;
   text-wrap: balance;

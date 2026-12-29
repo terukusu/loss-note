@@ -32,8 +32,6 @@ export interface PremiumChartProps {
   /** 最初に建てた時刻と、最後に決済した時刻 */
   readonly entry: number;
   readonly exit: number;
-  /** おおよそ（含み損益と同じ言葉） */
-  readonly approx: string;
 }
 
 /** 選んだ時刻を持つ部品（押した所 = 残る・マウスで指した所 = 離れると戻る） */
@@ -79,7 +77,7 @@ export function PremiumChartView(
           {PREMIUM_TITLE}
         </h3>
         <InfoTip label={PREMIUM_TITLE} body={PREMIUM_INFO} id={`info-${id}`} />
-        <span class="prem__when num">{hour ? whenText(hour.time) : p.approx}</span>
+        {hour ? <span class="prem__when num">{whenText(hour.time)}</span> : null}
       </div>
       <div class={`prem__box${isWideTag(lines) ? ' prem__box--wide' : ''}`}>
         <svg class="prem__axis" width="100%" height={height} aria-hidden="true" focusable="false">

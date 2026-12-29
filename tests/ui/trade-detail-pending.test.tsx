@@ -183,7 +183,6 @@ describe.each([
     for (const p of ['gpicto', 'ruler', 'reasons', 'dwhy', 'numu'])
       expect(all(outside, classPrefix(p)), p).toEqual([]);
     for (const c of [
-      'verdict__account',
       'verdict__option',
       'verdict__greeks',
       'verdict__lead',

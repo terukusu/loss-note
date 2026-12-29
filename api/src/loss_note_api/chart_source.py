@@ -115,10 +115,10 @@ def _default_open(req: urllib.request.Request, timeout: float):
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(req, timeout=timeout)
 
 
-def within[T](seconds: float, fn: Callable[[], T]) -> T:
+def within[T](seconds: float, fn: Callable[[], T], slots: threading.BoundedSemaphore = _RUNNING) -> T:
     """fn を別のスレッドで動かし、seconds 秒で見切る。ソケットの時間切れは 1 回の待ちごとなので、少しずつ届く
-    ヘッダでは終わらない。見切ったスレッドは相手が切れるまで残るので、数を ``MAX_RUNNING`` で抑える"""
-    if not _RUNNING.acquire(blocking=False):
+    ヘッダでは終わらない。見切ったスレッドは相手が切れるまで残るので、数を ``slots`` で抑える"""
+    if not slots.acquire(blocking=False):
         raise SourceUnavailable("busy")
     out: queue.SimpleQueue = queue.SimpleQueue()
 
@@ -128,12 +128,12 @@ def within[T](seconds: float, fn: Callable[[], T]) -> T:
         except BaseException as e:
             out.put((None, e))
         finally:
-            _RUNNING.release()
+            slots.release()
 
     try:
         threading.Thread(target=run, name="chart-source", daemon=True).start()
     except RuntimeError:
-        _RUNNING.release()
+        slots.release()
         raise SourceUnavailable("busy") from None
     try:
         value, failed = out.get(timeout=seconds)

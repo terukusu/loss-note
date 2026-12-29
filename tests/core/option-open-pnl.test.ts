@@ -1,11 +1,12 @@
 // オプションのポジションの保有中の含み損益（#445 の E14・E16・設計書 C138）。1 時間ごとの気配の仲値から。値はすべて架空
 import { describe, expect, it } from 'vitest';
 import {
-  type LegQuotes,
   type OptionPosition,
+  type OptionQuotes,
   optionOpenPnl,
   optionOpenPnlLine,
   optionPositionOf,
+  THIN_MID,
 } from '../../core/option-open-pnl';
 import type { StoredTrade } from '../../core/record';
 import { mulberry32 } from './helpers/prng';
@@ -92,11 +93,18 @@ const SPREAD = stored([
   { in: [260, IN], out: [210, OUT] },
   { side: 'sell', in: [130, IN], out: [100, OUT] },
 ]);
-const quotes = (...series: readonly (readonly (number | null)[])[]): LegQuotes[] =>
-  series.map((mids, i) => ({
-    id: `l${i + 1}`,
-    points: mids.flatMap((mid, k) => (mid === null ? [] : [{ time: T0 + (k + 1) * H, mid }])),
-  }));
+/** 9 時台を 0 とした k 番目の 1 時間の、最後の気配の時刻（10 秒前） */
+const at = (k: number) => T0 + (k + 1) * H - 10_000;
+const series = (mids: readonly (number | null | undefined)[]) =>
+  mids.flatMap((mid, k) => (mid === undefined ? [] : [{ time: at(k), mid }]));
+/** 足ごとの仲値（null = 買い手がいない / undefined = 行が無い）。どの時間も、ほかの行使価格の気配はある */
+const quotes = (...legs: readonly (readonly (number | null | undefined)[])[]): OptionQuotes => ({
+  times: Array.from({ length: Math.max(...legs.map((l) => l.length)) }, (_, k) => at(k)),
+  legs: legs.map((mids, i) => ({ id: `l${i + 1}`, points: series(mids) })),
+});
+const fill = (n: number, mid: number | null = 200) => Array.from({ length: n }, () => mid);
+
+const none = (n: number) => Array.from({ length: n }, () => undefined);
 
 function position(t: StoredTrade): OptionPosition {
   const got = optionPositionOf(t);
@@ -116,8 +124,8 @@ describe('最大の含み損・含み益（E14）', () => {
     if (!r.ok) throw new Error(r.reason);
     // 10:00 = −60+30 = −30 / 11:00 = 70−10 = +60 / 12:00 = −80+30 = −50 / 13:00 = −40+10 = −30
     expect(r.points.map((p) => p.money)).toEqual([-30_000, 60_000, -50_000, -30_000]);
-    expect(r.loss).toMatchObject({ move: -50_000, time: T0 + 3 * H, approx: true });
-    expect(r.profit).toMatchObject({ move: 60_000, time: T0 + 2 * H, approx: true });
+    expect(r.loss).toMatchObject({ move: -50_000, time: at(2), approx: true });
+    expect(r.profit).toMatchObject({ move: 60_000, time: at(1), approx: true });
     expect(r.exit).toBe(-20_000);
     // LC での損失の見込み 50,000 円 = 1R
     expect(position(SPREAD).risk).toBe(50_000);
@@ -149,13 +157,13 @@ describe('最大の含み損・含み益（E14）', () => {
 
   it('後から建てた足は建てる前は 0、先に決済した足は決済の値で固定', () => {
     const t = stored([
-      { in: [260, IN], out: [300, T0 + 2 * H] },
+      { in: [260, IN], out: [300, T0 + 1.5 * H] },
       { in: [100, T0 + 2 * H + 1], out: [90, OUT] },
     ]);
-    const q = quotes([240, 999, null, null], [500, 500, 150, 60]);
+    const q = quotes([240, 999, undefined, undefined], [500, 500, 150, 60]);
     const r = optionOpenPnl(position(t), q);
     if (!r.ok) throw new Error(r.reason);
-    // 10 時 = −20 / 11 時 = 決済と同じ時刻 +40（気配 999 は使わない）/ 12 時 = 40 + 50 / 13 時 = 40 − 40
+    // 9 時台 = −20 / 10:30 に決済 = +40（10 時台の気配 999 は使わない）/ 11 時台 = 40 + 50 / 12 時台 = 40 − 40
     expect(r.points.map((p) => p.money)).toEqual([-20_000, 40_000, 90_000, 0]);
   });
 
@@ -163,21 +171,16 @@ describe('最大の含み損・含み益（E14）', () => {
     const t = stored([{ side: 'sell', in: [50, IN], out: 'expired' }]);
     const p = position(t);
     expect(p.exit).toBe(SQ);
-    const q = [
-      {
-        id: 'l1',
-        points: [
-          { time: SQ - H, mid: 5 },
-          { time: SQ, mid: 999 },
-        ],
-      },
-    ];
-    expect(optionOpenPnl(p, q)).toMatchObject({
-      ok: true,
-      points: [{ time: SQ - H, money: 45_000 }],
-      profit: { move: 50_000, time: SQ },
-      exit: 50_000,
-    });
+    // 月曜の 9 時台〜木曜の 15 時台（夜は 17 時〜翌 6 時）。最後の気配は 5
+    const clock = (k: number) => (9 + k) % 24;
+    const mids = Array.from({ length: 79 }, (_, k) =>
+      [6, 7, 16].includes(clock(k)) ? undefined : k === 78 ? 5 : 40,
+    );
+    const points = series(mids);
+    const r = optionOpenPnl(p, { times: points.map((x) => x.time), legs: [{ id: 'l1', points }] });
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.points.at(-1)).toMatchObject({ time: at(78), money: 45_000 });
+    expect(r).toMatchObject({ profit: { move: 50_000, time: SQ }, exit: 50_000 });
   });
 
   it('振り返り待ち・LC の無い取引は 1R なし（金額だけ）', () => {
@@ -204,43 +207,142 @@ describe('最大の含み損・含み益（E14）', () => {
 });
 
 describe('気配の足りないとき（E16）', () => {
-  it('気配のある時間の 8 割以上でそろえば計算し、そろわない時間は除く', () => {
-    const at = (n: number, missing: number) => {
+  const FEW = { ok: false, reason: 'fewQuotes' };
+  const NONE = { ok: false, reason: 'noQuotes' };
+
+  it('足ごとに 8 割以上の時間に気配があれば計算し、そろわない時間は除く', () => {
+    const got = (n: number, missing: number) => {
+      const out = T0 + n * H + 60_000;
       const t = stored([
-        { in: [260, IN], out: [210, T0 + (n + 1) * H] },
-        { side: 'sell', in: [130, IN], out: [100, T0 + (n + 1) * H] },
+        { in: [260, IN], out: [210, out] },
+        { side: 'sell', in: [130, IN], out: [100, out] },
       ]);
-      const mids = Array.from({ length: n }, () => 200);
-      return optionOpenPnl(
-        position(t),
-        quotes(
-          mids,
-          mids.map((m, i) => (i < missing ? null : m)),
-        ),
-      );
+      return optionOpenPnl(position(t), quotes(fill(n), [...none(missing), ...fill(n - missing)]));
     };
-    const ok = at(10, 2);
+    const ok = got(10, 2);
     expect(ok.ok && ok.points.length).toBe(8);
-    expect(at(10, 3)).toEqual({ ok: false, reason: 'fewQuotes' });
+    expect(got(10, 3)).toEqual(FEW);
   });
 
-  it('限月の気配が 1 つも無ければ「この限月は無い」、1 本だけ無ければ「足りない」', () => {
+  it('短く持った売りの足に気配が無ければ、ほかの足が足りていても計算しない（B1 の a）', () => {
+    const t = stored([
+      { in: [260, IN], out: [210, T0 + 80 * H + 60_000] },
+      {
+        side: 'sell',
+        quantity: 5,
+        in: [50, T0 + 20 * H + 60_000],
+        out: [55, T0 + 30 * H + 60_000],
+      },
+    ]);
+    expect(optionOpenPnl(position(t), quotes(fill(80), []))).toEqual(FEW);
+    // 気配があれば、その間の含み損が出る（(150 − 50) × 5 × 1,000 = 500,000 と、買いの足の −60）
+    const r = optionOpenPnl(position(t), quotes(fill(80), fill(80, 150)));
+    expect(r).toMatchObject({ ok: true, loss: { move: -560_000 } });
+  });
+
+  it('足が 1 本でも、保有の間の気配の時間に比べて少なければ計算しない（B1 の b）', () => {
+    const t = stored([{ side: 'sell', in: [100, IN], out: [90, T0 + 80 * H + 60_000] }]);
+    expect(optionOpenPnl(position(t), quotes([101, ...none(79)]))).toEqual(FEW);
+  });
+
+  it('足ごとには足りても、そろう時間が 8 割に満たなければ計算しない', () => {
+    // 3 本の足が 1 割ずつ別の時間に抜ける = そろうのは 7 割
+    const legs = [0, 1, 2].map(
+      (): LegSpec => ({ in: [100, IN], out: [100, T0 + 10 * H + 60_000] }),
+    );
+    const mids = [0, 1, 2].map((i) => fill(10).map((m, k) => (k === i ? undefined : m)));
+    expect(optionOpenPnl(position(stored(legs)), quotes(...mids))).toEqual(FEW);
+  });
+
+  it('表の更新が決済に追い付いていなければ計算しない。夜と昼の間・週末は抜けに数えない', () => {
+    // 月曜 9:10 に売り、火曜の 14:01 に決済
+    const t = stored([{ side: 'sell', in: [100, IN], out: [90, T0 + 29 * H + 60_000] }]);
+    const p = position(t);
+    const closed = (k: number) => [6, 7, 16].includes((9 + k) % 24);
+    const upTo = (n: number) => {
+      const points = series(Array.from({ length: n }, (_, k) => (closed(k) ? undefined : 101)));
+      return optionOpenPnl(p, { times: points.map((x) => x.time), legs: [{ id: 'l1', points }] });
+    };
+    expect(upTo(29).ok).toBe(true);
+    expect(upTo(27).ok).toBe(true); // 直近の 2 時間はまだ無い
+    expect(upTo(15)).toEqual(FEW); // 夜の途中まで
+    // 金曜 15 時台に建て、月曜 9:30 に決済
+    const friday = T0 - 3 * 24 * H;
+    const w = position(
+      stored([{ in: [100, friday + 6 * H + 60_000], out: [90, T0 + 30 * 60_000] }]),
+    );
+    const times = [6, ...Array.from({ length: 13 }, (_, i) => 8 + i)].map(
+      (k) => friday + (k + 1) * H - 10_000,
+    );
+    const points = times.map((time) => ({ time, mid: 101 }));
+    expect(optionOpenPnl(w, { times, legs: [{ id: 'l1', points }] }).ok).toBe(true);
+    // 金曜の夜の分が無い
+    expect(
+      optionOpenPnl(w, {
+        times: times.slice(0, 1),
+        legs: [{ id: 'l1', points: points.slice(0, 1) }],
+      }),
+    ).toEqual(FEW);
+  });
+
+  it('気配が 1 つも無い限月は「この限月は無い」、足だけ無ければ「足りない」', () => {
     const p = position(SPREAD);
-    expect(optionOpenPnl(p, quotes([], []))).toEqual({ ok: false, reason: 'noQuotes' });
-    expect(optionOpenPnl(p, [])).toEqual({ ok: false, reason: 'noQuotes' });
-    expect(optionOpenPnl(p, quotes([200, 200, 200, 200], []))).toEqual({
-      ok: false,
-      reason: 'fewQuotes',
-    });
+    expect(optionOpenPnl(p, { times: [], legs: [] })).toEqual(NONE);
+    expect(optionOpenPnl(p, quotes(fill(4), []))).toEqual(FEW);
+    expect(optionOpenPnl(p, { ...quotes(fill(4)), legs: [] })).toEqual(FEW);
     // 2 つの限月の片方だけ無い
     const cal = stored([
       { in: [260, IN], out: [210, OUT] },
       { side: 'sell', month: '2027-02', in: [130, IN], out: [100, OUT] },
     ]);
-    expect(optionOpenPnl(position(cal), quotes([200, 200, 200, 200], []))).toEqual({
-      ok: false,
-      reason: 'noQuotes',
-    });
+    expect(optionOpenPnl(position(cal), quotes(fill(4), []))).toEqual(NONE);
+  });
+
+  it('建てる前に見た気配は使わない（その 1 時間の最後の気配が、建てた時刻より前）', () => {
+    const t = stored([{ in: [260, T0 + 55 * 60_000], out: [210, OUT] }]);
+    const q = quotes([999, 200, 200, 200]);
+    const early = q.legs[0]?.points.map((x, k) => (k === 0 ? { ...x, time: T0 + 50 * 60_000 } : x));
+    const r = optionOpenPnl(position(t), { ...q, legs: [{ id: 'l1', points: early ?? [] }] });
+    expect(r).toMatchObject({ ok: true, profit: { move: 0 } });
+    expect(r.ok && r.points.length).toBe(3);
+  });
+
+  it('時ちょうどをまたがない足は、気配が無くても数える（建値と決済値だけ）', () => {
+    const t = stored([
+      { in: [260, IN], out: [210, OUT] },
+      { side: 'sell', in: [50, T0 + 70 * 60_000], out: [55, T0 + 80 * 60_000] },
+    ]);
+    const r = optionOpenPnl(position(t), quotes(fill(4), []));
+    // 10 時台から先は −60 と、決済した足の −5
+    expect(r.ok && r.points.map((x) => x.money)).toEqual([-60_000, -65_000, -65_000, -65_000]);
+  });
+});
+
+describe('買い手のいない時間（仲値なし）', () => {
+  /** 買い 1 枚・売り 1 枚。どちらも後ろの半分で買い手がいなくなる。直前の仲値は last */
+  const spread = (last: number) => {
+    const out = T0 + 10 * H + 60_000;
+    const t = stored([
+      { in: [30, IN], out: [1, out] },
+      { side: 'sell', in: [80, IN], out: [2, out] },
+    ]);
+    const mids = [...fill(5, last), ...fill(5, null)];
+    return optionOpenPnl(position(t), quotes(mids, mids));
+  };
+
+  it('直前の仲値が小さければ、買いの足は 0・売りの足は直前の仲値で数える', () => {
+    const r = spread(THIN_MID);
+    if (!r.ok) throw new Error(r.reason);
+    // 前半 (10 − 30) + (80 − 10) = +50 / 後半 (0 − 30) + (80 − 10) = +40
+    expect(r.points.map((x) => x.money)).toEqual([...fill(5, 50_000), ...fill(5, 40_000)]);
+  });
+
+  it('直前の仲値が大きい・直前の気配が無ければ、気配なし', () => {
+    expect(spread(THIN_MID + 0.5)).toEqual({ ok: false, reason: 'fewQuotes' });
+    const t = stored([{ in: [5, IN], out: [1, T0 + 5 * H + 60_000] }]);
+    const got = (mids: (number | null)[]) => optionOpenPnl(position(t), quotes(mids));
+    expect(got([null, null, 5, 5, 5])).toEqual({ ok: false, reason: 'fewQuotes' });
+    expect(got([null, 5, 5, null, 5])).toMatchObject({ ok: true, loss: { move: -5_000 } });
   });
 });
 
@@ -295,7 +397,7 @@ describe('足ごとの線', () => {
   });
 
   it('短い足: 気配のあった時刻から 1 時間だけ同じ値。無い時間はつながない', () => {
-    const gap = r.points.filter((x) => x.time !== T0 + 2 * H);
+    const gap = r.points.filter((x) => x.time !== at(1));
     const m30 = optionOpenPnlLine(p, gap, bars(H / 2, T0, 10), H / 2).map((x) => x?.close ?? null);
     // 9:00〜9:30 の終わりには気配が無い / 9:30〜10:00 と次の 30 分 = −30 / 10:30〜11:30 は無し / 11:30〜
     expect(m30).toEqual([
@@ -328,7 +430,7 @@ describe('性質', () => {
     const rng = mulberry32(445);
     for (let n = 0; n < 200; n++) {
       const hours = 2 + Math.floor(rng() * 20);
-      const out = T0 + (hours + 1) * H;
+      const out = T0 + hours * H + 60_000;
       const legs = Array.from({ length: 1 + Math.floor(rng() * 3) }, (): LegSpec => {
         const open = IN + Math.floor(rng() * hours) * H * 0.5;
         return {
@@ -338,13 +440,9 @@ describe('性質', () => {
           out: [50 + Math.floor(rng() * 200), out],
         };
       });
-      const q = legs.map((_, i) => ({
-        id: `l${i + 1}`,
-        points: Array.from({ length: hours }, (_, k) => ({
-          time: T0 + (k + 1) * H,
-          mid: 40 + Math.floor(rng() * 300),
-        })),
-      }));
+      const q = quotes(
+        ...legs.map(() => Array.from({ length: hours }, () => 40 + Math.floor(rng() * 300))),
+      );
       const p = position(stored(legs));
       const r = optionOpenPnl(p, q);
       if (!r.ok) throw new Error(r.reason);

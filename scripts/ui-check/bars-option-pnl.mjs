@@ -56,11 +56,11 @@ export async function barsOptionPnlStep(kit, { trade }) {
   });
   const first = Math.ceil(entry / HOUR) * HOUR;
   // 10〜13 時間目は片方の気配が無い（線が切れる）
+  const times = Array.from({ length: 30 }, (_, i) => first + i * HOUR - 1000);
   const points = (at, skip = false) =>
-    Array.from({ length: 30 }, (_, i) => ({ time: first + i * HOUR, mid: at(i) })).filter(
-      (_, i) => !(skip && i >= 10 && i < 13),
-    );
+    times.map((time, i) => ({ time, mid: at(i) })).filter((_, i) => !(skip && i >= 10 && i < 13));
   const body = {
+    times,
     legs: [
       { id: 'l1', points: points((i) => 260 + 90 * Math.sin(i / 4)) },
       { id: 'l2', points: points((i) => 130 + 30 * Math.sin(i / 4), true) },

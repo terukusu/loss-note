@@ -5,9 +5,12 @@
 """
 
 import copy
+import http.client
 import io
 import json
 import logging
+import threading
+import time
 import urllib.error
 import urllib.parse
 from datetime import UTC, date, datetime
@@ -18,7 +21,7 @@ from helpers.emulator import PROJECT
 from helpers.memory_store import MemoryStore
 from helpers.records import load_fixture, put_default_account
 
-from loss_note_api import logs
+from loss_note_api import chart_source, logs
 from loss_note_api import option_prices as op
 from loss_note_api.app import create_app
 from loss_note_api.runtime import AUTH_EMULATOR, FIRESTORE_EMULATOR
@@ -31,6 +34,12 @@ HOUR = op.HOUR_MS
 T0 = 1_799_020_800_000  # P1 の建てた時刻（UTC の時ちょうど）
 T1 = 1_799_209_920_000  # P1 の決済
 SPENT = 11 * op.MIB
+SEC = 1000
+
+
+def row(strike, kind, start, mid, at=None, n=1):
+    """表の 1 行（始まり・行使価格・種類・気配を見た時刻・仲値・行の数）。strike が None = ほかの行使価格のまとめ"""
+    return [start, strike, kind, start + HOUR - SEC if at is None else at, mid, n]
 
 
 class Res(io.BytesIO):
@@ -42,21 +51,30 @@ class Upstream:
 
     def __init__(self):
         self.tokens, self.queries, self.timeouts = [], [], []
-        self.rows = [[37_000, 2, T0, 310.0], [37_000, 2, T0 + HOUR, 320.5], [36_000, 2, T0, 125.0]]
+        self.rows = [
+            row(None, None, T0, 9.0, T0 + HOUR - 1, 80), row(36_000, 2, T0, 125.0), row(37_000, 2, T0, 310.0),
+            row(37_000, 2, T0 + HOUR, None), row(None, None, T0 + 2 * HOUR, None, n=70),
+        ]
         self.over: dict = {}
         self.reply = None
+        self.token_reply = None
+        self.gate: threading.Event | None = None
 
     def open(self, req, timeout):
         self.timeouts.append(timeout)
         if req.full_url.startswith("http://metadata.google.internal/"):
             self.tokens.append(req)
+            if self.token_reply is not None:
+                raise self.token_reply
             return Res(json.dumps({"access_token": "EXAMPLE.TOKEN", "expires_in": 60, "token_type": "Bearer"}).encode())
         self.queries.append(req)
+        if self.gate:
+            self.gate.wait(5)
         if isinstance(self.reply, Exception):
             raise self.reply
         if self.reply is not None:
             return Res(self.reply)
-        rows = [{"f": [{"v": str(v)} for v in r]} for r in self.rows]
+        rows = [{"f": [{"v": None if v is None else str(v)} for v in r]} for r in self.rows]
         body = {"jobComplete": True, "rows": rows, "totalBytesBilled": str(SPENT), **self.over}
         return Res(json.dumps(body).encode())
 
@@ -125,10 +143,10 @@ def test_reads_each_leg(api, up):
     res = prices(api, tid)
     assert res.status_code == 200 and res.headers["Cache-Control"] == "no-store"
     assert res.get_json() == {"legs": [
-        {"id": "l1", "points": [{"time": T0 + HOUR, "mid": 310.0}, {"time": T0 + 2 * HOUR, "mid": 320.5}]},
-        {"id": "l2", "points": [{"time": T0 + HOUR, "mid": 125.0}]},
+        {"id": "l1", "points": [{"time": T0 + HOUR - SEC, "mid": 310.0}, {"time": T0 + 2 * HOUR - SEC, "mid": None}]},
+        {"id": "l2", "points": [{"time": T0 + HOUR - SEC, "mid": 125.0}]},
         {"id": "l3", "points": []},
-    ]}  # fmt: skip
+    ], "times": [T0 + HOUR - 1, T0 + 2 * HOUR - SEC, T0 + 3 * HOUR - SEC]}  # fmt: skip
     # 課金された量だけを数える
     assert spent(api) == [{"queries": 1, "bytes": SPENT}]
 
@@ -145,7 +163,7 @@ def test_request_is_bounded_and_parameterized(api, up):
     # 2027 年 1 月の第 2 金曜 = 8 日 → 最終取引日は 1〜7 日の中
     assert params(body) == {
         "first_day": "2027-01-01", "last_day": "2027-01-07", "strikes": ["36000", "37000", "40000"],
-        "kinds": ["1", "2"], "start_at": iso(T0), "end_at": iso(T1 - T1 % HOUR)}  # fmt: skip
+        "kinds": ["1", "2"], "start_at": iso(T0), "end_at": iso(T1 + -T1 % HOUR)}  # fmt: skip
     assert all(0 < t <= op.DEADLINE_SECONDS for t in up.timeouts)
     # 取引の値・利用者は送らない
     sent = req.data.decode()
@@ -159,8 +177,9 @@ def iso(ms: int) -> str:
 def test_sql_always_limits_the_partition():
     sql = " ".join(op.SQL.split())
     assert "WHERE last_trading_day >= @first_day AND last_trading_day <= @last_day AND" in sql
-    assert "*" not in sql and "CURRENT_" not in sql and " OR " not in sql
-    assert sql.count("{table}") == 1
+    assert "*" not in sql.replace("COUNT(*)", "") and "CURRENT_" not in sql and " OR " not in sql
+    # 表は 1 回だけ読む（量が増えない）。約定だけの行は気配を見た時間に数えない
+    assert sql.count("{table}") == sql.count("SELECT") == 1 and "AND snapshots > 0" in sql
 
 
 @pytest.mark.parametrize("month", [f"{y}-{m:02d}" for y in (2024, 2026, 2027) for m in range(1, 13)])
@@ -280,8 +299,6 @@ def http_error(reason: str, code=400):
 
 
 @pytest.mark.parametrize(("reply", "over", "reason"), [
-    (http_error("bytesBilledLimitExceeded"), {}, "bytesBilledLimitExceeded"),
-    (http_error("accessDenied", 403), {}, "accessDenied"),
     (http_error("somethingElse", 500), {}, "status"),
     (TimeoutError(TABLE), {}, "unreachable"),
     (b"<html>", {}, "shape"),
@@ -289,10 +306,15 @@ def http_error(reason: str, code=400):
     (None, {"jobComplete": False}, "incomplete"),
     (None, {"pageToken": "x"}, "partial"),
     (None, {"rows": [{"f": [{"v": "1"}]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in ("37000", "2", str(T0 + 1), "1")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in ("37000", "2", str(T0), "NaN")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in ("99999", "2", str(T0), "1")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in ("37000", "2", str(T0), "1")]}] * 2}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0 + 1), "37000", "2", str(T0 + 2), "1", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "NaN", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "99999", "2", str(T0 + 1), "1", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "1", "1")]}] * 2}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "1", "2")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + HOUR), "1", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", None, "1", "1")]}]}, "shape"),
+    (http.client.IncompleteRead(TABLE.encode()), {}, "unreachable"),
+    (http.client.BadStatusLine(TABLE), {}, "unreachable"),
 ])  # fmt: skip
 def test_failures_are_unavailable_and_keep_the_reservation(api, up, caplog, reply, over, reason):
     tid = add(api)
@@ -306,14 +328,127 @@ def test_failures_are_unavailable_and_keep_the_reservation(api, up, caplog, repl
     assert set(event) == {"event", "ms", "reason"} and event["reason"] == reason
 
 
+@pytest.mark.parametrize("reason", ["bytesBilledLimitExceeded", "accessDenied", "notFound"])
+def test_free_failures_give_the_reservation_back(api, up, reason):
+    """課金されないと決まっている失敗は計上を残さない（権限を付ける前に何度も開いても、その日の分が無くならない）"""
+    tid = add(api)
+    up.reply = http_error(reason, 403)
+    assert prices(api, tid).status_code == 503
+    assert len(up.queries) == 1 and spent(api)[0]["bytes"] == 0
+
+
+def test_failures_before_sending_give_the_reservation_back(api, up, monkeypatch):
+    tid = add(api)
+    up.token_reply = TimeoutError()
+    assert prices(api, tid).status_code == 503
+    up.token_reply = None
+    # 気配の枠が埋まっている
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(op, "_RUNNING", slots)
+    assert prices(api, tid).status_code == 503
+    assert up.queries == [] and spent(api)[0]["bytes"] == 0
+
+
+def test_slots_are_apart_from_the_chart_sources(api, up, monkeypatch):
+    full = threading.BoundedSemaphore(1)
+    full.acquire()
+    monkeypatch.setattr(chart_source, "_RUNNING", full)
+    assert prices(api, add(api)).status_code == 200
+    assert op._RUNNING is not full and op.MAX_RUNNING == 2
+
+
+def test_unexpected_error_is_logged_with_a_reason(api, up, caplog, monkeypatch):
+    tid = add(api)
+
+    def broken(*_a):
+        raise RuntimeError(TABLE)
+
+    monkeypatch.setattr(op, "parse_rows", broken)
+    with caplog.at_level(logging.INFO, logger=logs.logger.name):
+        assert prices(api, tid).status_code == 503
+    assert '"reason":"unexpected"' in caplog.text and TABLE not in caplog.text
+    assert spent(api)[0]["bytes"] == op.JOB_BYTES
+
+
+def test_one_month_that_was_read_is_kept_when_the_other_fails(api, up):
+    tid = add(api, legs=lambda ls: [ls[0], {**ls[2], "contractMonth": "2027-02"}])
+    up.rows = []
+    real, up_open = up.open, []
+
+    def second_fails(req, timeout):
+        if req.full_url.startswith("https://bigquery."):
+            up_open.append(req)
+            if len(up_open) == 2:
+                raise TimeoutError
+        return real(req, timeout)
+
+    up.open = second_fails
+    reader = op.OptionPrices(TABLE, LOCATION, PROJECT, api.store, lambda: T1, open_fn=lambda *a: up.open(*a))
+    trade = api.store.get_trade(A, tid)
+    with pytest.raises(op.PricesUnavailable):
+        reader.read(trade)
+    assert spent(api)[0]["bytes"] == SPENT + op.JOB_BYTES
+    reader.read(trade)
+    # 読めた 1 月は読み直さない
+    assert [params(json.loads(r.data))["first_day"] for r in up_open] == ["2027-01-01", "2027-02-05", "2027-02-05"]
+
+
+def test_same_request_at_the_same_time_is_sent_once(api, up):
+    trade = api.store.get_trade(A, add(api))
+    reader = op.OptionPrices(TABLE, LOCATION, PROJECT, api.store, lambda: T1, open_fn=up.open)
+    up.gate = threading.Event()
+    got: list = []
+
+    def run():
+        try:
+            got.append(reader.read(trade))
+        except op.PricesUnavailable as e:
+            got.append(e.args[0])
+
+    def together():
+        got.clear()
+        threads = [threading.Thread(target=run) for _ in range(3)]
+        for t in threads:
+            t.start()
+        while not up.queries:
+            time.sleep(0.01)
+        time.sleep(0.1)
+        up.gate.set()
+        for t in threads:
+            t.join(5)
+
+    up.reply = TimeoutError()
+    together()
+    assert len(up.queries) == 1 and sorted(got) == ["joined", "joined", "unreachable"]
+    up.reply, up.gate = None, threading.Event()
+    up.queries.clear()
+    together()
+    assert len(up.queries) == 1 and len(got) == 3 and got[0] == got[1] == got[2] != "joined"
+
+
+@pytest.mark.parametrize(("days", "again"), [(1, True), (3, False)])
+def test_recent_holdings_are_kept_shorter(api, up, days, again):
+    """表の最近の行は入れ直される"""
+    trade = api.store.get_trade(A, add(api))
+    now = [0.0]
+    reader = op.OptionPrices(TABLE, LOCATION, PROJECT, api.store, lambda: T1 + days * 86_400_000,
+                             open_fn=up.open, monotonic=lambda: now[0])  # fmt: skip
+    reader.read(trade)
+    now[0] = op.FRESH_SECONDS + 1
+    reader.read(trade)
+    assert len(up.queries) == (2 if again else 1)
+
+
 def test_logs_have_no_names(api, up, caplog):
     tid = add(api)
     with caplog.at_level(logging.INFO, logger=logs.logger.name):
         prices(api, tid)
         up.reply = http_error("notFound", 404)
-        prices(api, add(api, legs=lambda ls: ls[:1], inst={"name": "日経225オプション2"}))
+        assert prices(api, add(api, B, legs=lambda ls: ls[:1]), B).status_code == 503
+    assert '"reason":"notFound"' in caplog.text
     text = caplog.text
-    assert '"rows":3' in text and f'"bytes":{SPENT}' in text
+    assert '"rows":5' in text and f'"bytes":{SPENT}' in text
     for word in ("demo-quotes", "example_set", "example_table", "37000", "2027-01", "TOKEN", tid):
         assert word not in text
 

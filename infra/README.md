@@ -490,8 +490,9 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 | `target_price` | INTEGER | 行使価格 |
 | `type` | INTEGER | 1 = コール / 2 = プット |
 | `started_at` | TIMESTAMP | その 1 時間の始まり |
-| `bid_close`・`ask_close` | INTEGER か FLOAT | その 1 時間の最後の買い気配・売り気配 |
-| `mid_close` | FLOAT | その 1 時間の最後の仲値 |
+| `snapshots` | INTEGER | その 1 時間に気配を見た回数（0 = 約定だけの行。使わない） |
+| `last_at` | TIMESTAMP | その 1 時間に最後に気配を見た時刻 |
+| `mid_close` | FLOAT | その 1 時間の最後の仲値（買い気配か売り気配が無ければ NULL） |
 
 読むのは月次の限月の、乗数 1,000 のオプションだけです。費用はこのプロジェクト（loss-note）に付きます。オンデマンドの料金は、請求先アカウントごとに月 1 TiB まで無料、その後は 1 TiB あたり 6.25 USD から（場所で違います。[公式の料金表](https://cloud.google.com/bigquery/pricing)。2026-12-29 に確かめた値）です。アプリの上限は、1 本の問い合わせに 64 MiB・全利用者の 1 日の合計に 5 GiB です。
 
@@ -499,6 +500,7 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 
 ```sh
 P=<PROJECT_ID>; REPO=<OWNER>/<REPO>
+export CLOUDSDK_ACTIVE_CONFIG_NAME=<gcloud の構成>   # bq は既定の構成のアカウントで動く。アカウントを分けている手元では必ず指定する
 SRC=<表のあるプロジェクトの ID>; DS=<DATASET>; T=<TABLE>
 SA="serviceAccount:sa-loss-note@$P.iam.gserviceaccount.com"
 
@@ -520,7 +522,7 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 
 - **確かめる**: オプションのポジション（当時のチャートがあるもの）の詳細を開き、「保有中の含み損益」が出ること。Cloud Run のログ `option_prices` に `rows`・`bytes`（課金された量）が出ます。失敗は `reason` だけ（`accessDenied` = 1 か 2 の権限・`notFound` = 表の名前か場所・`bytesBilledLimitExceeded` = 1 本の上限・`budget` = 1 日の上限）。表の名前はログに出ません
 - 使った量は Firestore の `option_price_spend/{UTC の日付}`（問い合わせの数・バイト数だけ。文書は消してもよい）
-- **表を作り直したとき**は、表に付けた権限が残っているかを 2 の `get-iam-policy` で確かめます（表ごとの権限なので、消して作り直した表には付いていません）
+- **表を作り直したとき**は、表に付けた権限が残っているかを 2 の `get-iam-policy` で確かめます（表ごとの権限なので、消して作り直した表には付いていません。行の入れ直しでは消えません）
 - **止める**: `gh secret delete OPTION_PRICES_TABLE -R "$REPO"` → deploy を承認（段と行が消えるだけで、記録は変わりません）。急ぐときは 2 の逆 = `bq remove-iam-policy-binding --member="$SA" --role=roles/bigquery.dataViewer --table=true "$SRC:$DS.$T"`
 - **片付ける**: 止めた後に、2 の逆 → `gh variable delete OPTION_PRICES_LOCATION -R "$REPO"` → `local.auto.tfvars` の `option_prices = true` を消して bootstrap を apply（ジョブの権限が消えます。API は有効のまま残ります）
 

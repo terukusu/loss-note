@@ -16,8 +16,8 @@ import {
   shiftsOf,
 } from '../../../core/open-pnl';
 import {
-  type LegQuotes,
   type OptionPosition,
+  type OptionQuotes,
   optionOpenPnl,
   optionOpenPnlLine,
   optionPositionOf,
@@ -149,7 +149,7 @@ function optionStart(trade: StoredTrade): OpenPnlView | null {
 /** 気配を読んだ後の形（got = 足ごとの気配か、読めなかった理由） */
 export function openPnlFromQuotes(
   start: Extract<OpenPnlView, QuotesSource>,
-  got: readonly LegQuotes[] | PricesFailure,
+  got: OptionQuotes | PricesFailure,
 ): OpenPnlView {
   const { position, trade, currency } = start;
   const source = { position, trade, currency };
@@ -283,7 +283,7 @@ export function openPnlItems(v: Extract<OpenPnlView, Source>): readonly PnlItem[
   ];
 }
 
-const OPTION_INFO = `オプションの 1 時間ごとの気配の仲値（売値と買値の真ん中）から計算した、ポジションの損益です。手数料は入りません。すべての足に気配のあった時間だけで計算し、1 時間の途中の値は入らないので、値は「${APPROX}」です。決済の値だけは記録した損益です。判定と集計には使いません。`;
+const OPTION_INFO = `オプションの 1 時間ごとの気配の仲値（売値と買値の真ん中）から計算した、ポジションの損益です。手数料は入りません。すべての足に気配のあった時間だけで計算します。1 時間の途中の値と、時ちょうどをまたがずに決済した足の途中の含み損は入らないので、値は「${APPROX}」です。買い手のいない時間は、ごく安い足だけ、買いの足は 0・売りの足は直前の値で数えます。決済の値だけは記録した損益です。判定と集計には使いません。`;
 
 /** 「i」の文 */
 export function openPnlInfo(v: OpenPnlView): string {

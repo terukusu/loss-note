@@ -1,5 +1,6 @@
 // オプションのポジションの保有中の含み損益の見せ方（#445 の AC-7・AC-8・設計書 C138）。値はすべて架空
 import { describe, expect, it } from 'vitest';
+import type { OptionQuotes } from '../../core/option-open-pnl';
 import type { StoredTrade } from '../../core/record';
 import { BarsChart, barsIds } from '../../ui/src/components/BarsChart';
 import {
@@ -34,7 +35,11 @@ const IN = T0 + 10 * 60_000;
 const OUT = T0 + 4 * H + 30 * 60_000;
 
 /** P 36,000 を 130 で売り・P 37,000 を 260 で買い。13:30 に 100 / 210 で決済 = −20,000 円。見込み 50,000 円 = 1R */
-function spread(base: StoredTrade, over: Record<string, unknown> = {}): StoredTrade {
+function spread(
+  base: StoredTrade,
+  over: Record<string, unknown> = {},
+  out: number = OUT,
+): StoredTrade {
   const leg = (id: string, strike: number, side: string, a: number, b: number) => ({
     id,
     optionType: 'P',
@@ -43,7 +48,7 @@ function spread(base: StoredTrade, over: Record<string, unknown> = {}): StoredTr
     side,
     quantity: 1,
     entry: { price: a, time: IN },
-    exit: { price: b, time: OUT, kind: 'closed' },
+    exit: { price: b, time: out, kind: 'closed' },
   });
   const {
     riskPlan: _r,
@@ -57,7 +62,7 @@ function spread(base: StoredTrade, over: Record<string, unknown> = {}): StoredTr
       ...record,
       fees: [],
       entries: (record.entries as object[]).map((e) => ({ ...e, time: IN })),
-      exit: { ...(record.exit as object), time: OUT },
+      exit: { ...(record.exit as object), time: out },
       legs: [leg('l1', 37_000, 'buy', 260, 210), leg('l2', 36_000, 'sell', 130, 100)],
       ...over,
     },
@@ -66,11 +71,15 @@ function spread(base: StoredTrade, over: Record<string, unknown> = {}): StoredTr
 const ANSWERED = spread(optionAnswered('o1'), { lc: 99, lcLossPlanYen: 50_000 });
 const PENDING = spread(optionPending('o2'));
 
-const quotes = (a: readonly number[], b: readonly number[]) =>
-  [a, b].map((mids, i) => ({
+/** その 1 時間の最後の気配の時刻（1 秒前） */
+const at = (k: number) => T0 + (k + 1) * H - 1000;
+const quotes = (a: readonly number[], b: readonly number[]): OptionQuotes => ({
+  times: Array.from({ length: Math.max(a.length, b.length) }, (_, k) => at(k)),
+  legs: [a, b].map((mids, i) => ({
     id: `l${i + 1}`,
-    points: mids.map((mid, k) => ({ time: T0 + (k + 1) * H, mid })),
-  }));
+    points: mids.map((mid, k) => ({ time: at(k), mid })),
+  })),
+});
 const GOOD = quotes([200, 330, 180, 220], [100, 140, 100, 120]);
 
 type Start = Parameters<typeof openPnlFromQuotes>[0];
@@ -100,7 +109,7 @@ describe('値と印', () => {
     expect(loss?.value).toMatchObject({ main: '−1.0R', money: '−50,000円', approx: true });
     expect(profit?.value).toMatchObject({ main: '+1.2R', money: '+60,000円', approx: true });
     expect(exit?.value).toMatchObject({ main: '−0.4R', money: '−20,000円', approx: false });
-    expect(loss?.value?.time).toMatch(/^1\/4 \d\d:00$/);
+    expect(loss?.value?.time).toMatch(/^1\/4 \d\d:59$/);
   });
 
   it('振り返り待ちは金額だけ', () => {
@@ -138,8 +147,14 @@ describe('値と印', () => {
   });
 
   it('気配の無い時間は線を切る', () => {
-    const gap = GOOD.map((l) => ({ ...l, points: l.points.filter((_, i) => i !== 1) }));
-    const pane = pnlPane(readyOf(ANSWERED, gap), DATA);
+    // 5 時間のうち 1 時間だけ、片方の足の気配が無い（8 割はそろう）
+    const long = spread(optionAnswered('o4'), { lc: 99, lcLossPlanYen: 50_000 }, OUT + H);
+    const five = quotes([200, 330, 180, 220, 220], [100, 140, 100, 120, 120]);
+    const gap = {
+      ...five,
+      legs: five.legs.map((l) => ({ ...l, points: l.points.filter((_, i) => i !== 1) })),
+    };
+    const pane = pnlPane(readyOf(long, gap), DATA);
     expect(pane?.points.map((p) => p !== null)).toEqual([
       false,
       true,
@@ -147,7 +162,7 @@ describe('値と印', () => {
       true,
       true,
       true,
-      false,
+      true,
     ]);
   });
 
@@ -202,7 +217,7 @@ describe('出さない取引（AC-8）', () => {
 });
 
 describe('気配を読む', () => {
-  const BODY = { legs: GOOD };
+  const BODY = GOOD;
   const reply = (status: number, body: unknown = BODY) => {
     const paths: string[] = [];
     const request = createRequest(async (path) => {
@@ -233,9 +248,24 @@ describe('気配を読む', () => {
     expect(paths).toEqual([]);
   });
 
+  it('時間切れは「読めませんでした」。画面を閉じたときだけ null', async () => {
+    const request = createRequest(() => new Promise<Response>(() => {}), 20);
+    expect(await readOptionPrices(request, 'o1', new AbortController(), 0)).toBe('pricesUnread');
+    const ctl = new AbortController();
+    const got = readOptionPrices(request, 'o1', ctl, 0);
+    setTimeout(() => ctl.abort(), 5);
+    expect(await got).toBeNull();
+  });
+
   it('応答の検査', () => {
-    const bad = (point: unknown) => parseOptionPrices({ legs: [{ id: 'l1', points: [point] }] });
-    expect(bad({ time: T0, mid: 1.5 })).toEqual([{ id: 'l1', points: [{ time: T0, mid: 1.5 }] }]);
+    const bad = (point: unknown) =>
+      parseOptionPrices({ times: [T0], legs: [{ id: 'l1', points: [point] }] });
+    for (const mid of [1.5, null]) {
+      const body = { times: [T0], legs: [{ id: 'l1', points: [{ time: T0, mid }] }] };
+      expect(parseOptionPrices(body)).toEqual(body);
+      expect(parseOptionPrices({ legs: body.legs })).toBeNull();
+      expect(parseOptionPrices({ ...body, times: [T0, T0] })).toBeNull();
+    }
     for (const p of [null, {}, { time: 'x', mid: 1 }, { time: T0, mid: 0 }, { time: T0 }])
       expect(bad(p)).toBeNull();
     const twice = {
@@ -245,7 +275,7 @@ describe('気配を読む', () => {
         { time: T0, mid: 2 },
       ],
     };
-    expect(parseOptionPrices({ legs: [twice] })).toBeNull();
+    expect(parseOptionPrices({ times: [T0], legs: [twice] })).toBeNull();
     expect(parseOptionPrices(null)).toBeNull();
   });
 });

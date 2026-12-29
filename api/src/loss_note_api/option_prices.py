@@ -5,10 +5,15 @@
   表の名前・限月・行使価格・問い合わせの文はログに出さない
 - 対象は日経225 のオプション（乗数 1,000・月次の限月・円）の足を持つ取引（``target_of``）
 - 問い合わせは限月ごとに 1 本。区切りの列（最終取引日）を必ず SQ の日の前の 7 日に絞り、値はすべてパラメータで渡す
+- 行は 1 時間ごと。``last_at`` = その時間に最後に気配を見た時刻、``snapshots`` = 見た回数（0 = 約定だけの行）、
+  ``mid_close`` = 最後の仲値（買い気配か売り気配が無ければ NULL）。頼んだ足のほかに、行使価格によらず
+  気配を見ていた時間の一覧も同じ問い合わせで返す（足の気配の抜けを画面が数える）
 - 費用: ジョブごとに ``maximumBytesBilled``、全利用者の 1 日の合計に ``DAILY_BYTES``（保存先の計上
-  ``option_price_spend/{UTC の日付}``）。送る前に上限の量で計上し、読めたら課金された量に直す（読めなければ
-  上限の量のまま）
-- 同じ問い合わせは記憶の中だけに ``CACHE_SECONDS`` 置く（保存しない）
+  ``option_price_spend/{UTC の日付}``）。送る前に上限の量で計上し、読めたら課金された量に直す。
+  送っていない・課金されないと決まっている失敗は計上を戻し、分からない失敗（時間切れ・途中の切断・形の誤り）は
+  上限の量のまま
+- 読めた限月は記憶の中だけに置く（保存しない。表の最近の行は入れ直されるので、保有の終わりが
+  近ければ短く）。同じ問い合わせが走っている間に来た要求は、その結果を待つ
 - BigQuery は REST の ``jobs.query`` を標準の urllib で呼ぶ（依存を足さない）。アクセス トークンは
   メタデータ サーバーから要求ごとに取り、保存しない。転送・プロキシ・再試行なし・全体の締め切り ``DEADLINE_SECONDS``
 """
@@ -50,36 +55,46 @@ MAX_RESPONSE_BYTES = 6 * MIB
 MAX_TOKEN_BYTES = 16 * 1024
 DEADLINE_SECONDS = 12.0
 JOB_SECONDS = 9.0
-CACHE_SECONDS = 600
+FRESH_SECONDS = 600  # 保有の終わりから SETTLED_MS たっていない問い合わせを記憶に置く長さ
+CACHE_SECONDS = 6 * 3600
+SETTLED_MS = 2 * 86_400_000
 CACHE_ENTRIES = 32
 HOUR_MS = 3_600_000
 LARGE_MULTIPLIER = 1000
 TYPES = {"C": 1, "P": 2}
+# 同時に走らせる数（インスタンスごと。足の取り出し元とは別の枠 = 片方が遅くても、もう片方を断らない）
+MAX_RUNNING = 2
+_RUNNING = threading.BoundedSemaphore(MAX_RUNNING)
 
-# 区切りの列 last_trading_day の絞り込みが無いと表が受け付けない。気配の無い時間（0・売りと買いが逆）は返さない
+# 区切りの列 last_trading_day の絞り込みが無いと表が受け付けない。表は 1 回だけ読み、頼んだ足はそのまま、
+# ほかの行使価格は 1 時間に 1 行（行使価格・種類が NULL）にまとめる
 SQL = """
 SELECT
-  target_price AS strike,
-  type AS kind,
-  UNIX_MILLIS(started_at) AS started,
-  mid_close AS mid
+  UNIX_MILLIS(started_at),
+  IF(target_price IN UNNEST(@strikes) AND type IN UNNEST(@kinds), target_price, NULL),
+  IF(target_price IN UNNEST(@strikes) AND type IN UNNEST(@kinds), type, NULL),
+  UNIX_MILLIS(MAX(last_at)),
+  MAX(mid_close),
+  COUNT(*)
 FROM `{table}`
 WHERE last_trading_day >= @first_day
   AND last_trading_day <= @last_day
-  AND target_price IN UNNEST(@strikes)
-  AND type IN UNNEST(@kinds)
   AND started_at >= @start_at
   AND started_at < @end_at
-  AND bid_close > 0
-  AND ask_close >= bid_close
-  AND mid_close > 0
-ORDER BY started_at
+  AND snapshots > 0
+GROUP BY 1, 2, 3
+ORDER BY 1, 2, 3
 """.strip()
 
 # ログに出してよい BigQuery の理由（文書にある決まった語）
 _REASONS = frozenset({
     "accessDenied", "backendError", "billingNotEnabled", "billingTierLimitExceeded", "bytesBilledLimitExceeded",
     "invalid", "invalidQuery", "notFound", "quotaExceeded", "rateLimitExceeded", "responseTooLarge", "timeout",
+})  # fmt: skip
+# 課金されないと公式の料金表にある失敗（誤りを返した問い合わせ）のうち、問い合わせの側の誤りと分かるもの
+_FREE = frozenset({
+    "accessDenied", "billingNotEnabled", "bytesBilledLimitExceeded", "invalid", "invalidQuery", "notFound",
+    "quotaExceeded", "rateLimitExceeded",
 })  # fmt: skip
 
 
@@ -105,7 +120,8 @@ class MonthQuery:
 
 @dataclass(frozen=True)
 class Rows:
-    points: dict[tuple[int, int], list[tuple[int, float]]]  # (種類, 行使価格) → [(時間の始まり, 仲値)]
+    points: dict[tuple[int, int], list[tuple[int, float | None]]]  # (種類, 行使価格) → [(気配の時刻, 仲値)]
+    times: dict[int, int]  # 時間の始まり → 行使価格によらず最後に気配を見た時刻
     count: int
 
 
@@ -145,7 +161,7 @@ def leg_key(leg: dict) -> tuple[date, int, int] | None:
 def queries_of(trade: dict) -> list[MonthQuery]:
     """取引の足 → 限月ごとの問い合わせ（読むものが無い・時刻が足りない・限月が多すぎれば空）。
 
-    時間の範囲は保有の間だけ。表の行は始まりの時刻の 1 時間なので、始まりの 1 時間前からにする
+    時間の範囲は、建てた時刻のある 1 時間から決済の時刻のある 1 時間まで（始まりの時刻で絞る）
     """
     legs = trade["record"]["legs"]
     if _whole(((trade.get("snapshot") or {}).get("instrument") or {}).get("multiplier")) != LARGE_MULTIPLIER:
@@ -168,7 +184,7 @@ def queries_of(trade: dict) -> list[MonthQuery]:
     out = []
     for day, rows in sorted(months.items()):
         first, last = min(r[2] for r in rows), max(r[3] for r in rows)
-        start, end = first - first % HOUR_MS, last - last % HOUR_MS
+        start, end = first - first % HOUR_MS, last + -last % HOUR_MS
         if start < end:
             out.append(MonthQuery(day - timedelta(days=7), day - timedelta(days=1),
                                   tuple(sorted({r[1] for r in rows})), tuple(sorted({r[0] for r in rows})),
@@ -177,14 +193,19 @@ def queries_of(trade: dict) -> list[MonthQuery]:
 
 
 def response_of(trade: dict, found: Mapping[date, Rows]) -> dict:
-    """応答: 足ごとの仲値（time = その 1 時間の終わり = 値が分かる時刻）。気配の無い足は空"""
+    """応答: 足ごとの仲値（1 時間に 1 つ。time = その時間に最後に気配を見た時刻。mid が null = 買い手がいない）と、
+    行使価格によらず気配を見ていた時刻 times"""
     out = []
+    times: dict[int, int] = {}
+    for rows in found.values():
+        for t, at in rows.times.items():
+            times[t] = max(at, times.get(t, at))
     for leg in trade["record"]["legs"]:
         key = leg_key(leg)
         rows = found.get(key[0]) if key else None
         points = rows.points.get(key[1:], []) if rows and key else []
-        out.append({"id": leg["id"], "points": [{"time": t + HOUR_MS, "mid": mid} for t, mid in points]})
-    return {"legs": out}
+        out.append({"id": leg["id"], "points": [{"time": at, "mid": mid} for at, mid in points]})
+    return {"legs": out, "times": [times[t] for t in sorted(times)]}
 
 
 # ── BigQuery ──
@@ -233,20 +254,27 @@ def parse_rows(data: object, q: MonthQuery) -> tuple[Rows, int | None]:
     raw = data.get("rows", [])
     if not isinstance(raw, list) or len(raw) > MAX_ROWS:
         raise PricesUnavailable("shape")
-    points: dict[tuple[int, int], list[tuple[int, float]]] = {}
+    points: dict[tuple[int, int], list[tuple[int, float | None]]] = {}
+    times: dict[int, int] = {}
     try:
         for row in raw:
-            strike, kind, started, mid = (cell["v"] for cell in row["f"])
-            key, t, value = (int(kind), int(strike)), int(started), float(mid)
-            if (key[0] not in q.kinds or key[1] not in q.strikes or not q.start <= t < q.end or t % HOUR_MS
-                    or not (math.isfinite(value) and value > 0)):  # fmt: skip
+            t, strike, kind, at, mid, n = (cell["v"] for cell in row["f"])
+            t, at = int(t), int(at)
+            if not q.start <= t < q.end or t % HOUR_MS or not t <= at < t + HOUR_MS:
+                raise PricesUnavailable("shape")
+            times[t] = max(at, times.get(t, at))
+            if strike is None and kind is None:
+                continue
+            key, value = (int(kind), int(strike)), None if mid is None else float(mid)
+            if (key[0] not in q.kinds or key[1] not in q.strikes or int(n) != 1
+                    or not (value is None or math.isfinite(value) and value > 0)):  # fmt: skip
                 raise PricesUnavailable("shape")
             series = points.setdefault(key, [])
             if series and series[-1][0] >= t:
                 raise PricesUnavailable("shape")
-            series.append((t, value))
+            series.append((at, value))
         billed = data.get("totalBytesBilled")
-        return Rows(points, len(raw)), None if billed is None else max(0, int(billed))
+        return Rows(points, times, len(raw)), None if billed is None else max(0, int(billed))
     except (KeyError, TypeError, ValueError):
         raise PricesUnavailable("shape") from None
 
@@ -270,6 +298,7 @@ class OptionPrices:
         self._open = open_fn or _default_open
         self._now = monotonic
         self._lock = threading.Lock()
+        self._going: dict[MonthQuery, threading.Event] = {}
         self._cache: OrderedDict[MonthQuery, tuple[float, Rows]] = OrderedDict()
 
     def read(self, trade: dict) -> dict:
@@ -278,13 +307,40 @@ class OptionPrices:
         found = {q: rows for q in queries if (rows := self._cached(q)) is not None}
         missing = [q for q in queries if q not in found]
         if missing:
-            found |= self._fetch(missing)
+            with self._lock:
+                others = [self._going[q] for q in missing if q in self._going]
+                mine = [q for q in missing if q not in self._going]
+                done = threading.Event()
+                self._going |= dict.fromkeys(mine, done)
+            try:
+                # 押さえる直前に終わった同じ問い合わせがあれば、その結果を使う
+                found |= {q: rows for q in mine if (rows := self._cached(q)) is not None}
+                if send := [q for q in mine if q not in found]:
+                    found |= self._fetch(send)
+            finally:
+                with self._lock:
+                    for q in mine:
+                        del self._going[q]
+                done.set()
+            found |= self._joined([q for q in missing if q not in mine], others)
         return response_of(trade, {q.last_day + timedelta(days=1): rows for q, rows in found.items()})
+
+    def _joined(self, queries: list[MonthQuery], others: list[threading.Event]) -> dict[MonthQuery, Rows]:
+        """ほかの要求が走らせている同じ問い合わせの結果を待つ（読めなければ、送り直さずに読めなかったとする）"""
+        until = self._now() + DEADLINE_SECONDS
+        for e in others:
+            e.wait(max(0.0, until - self._now()))
+        out = {q: rows for q in queries if (rows := self._cached(q)) is not None}
+        if len(out) < len(queries):
+            log_event(event="option_prices", reason="joined")
+            raise PricesUnavailable("joined")
+        return out
 
     def _cached(self, q: MonthQuery) -> Rows | None:
         with self._lock:
             hit = self._cache.get(q)
-            if hit is None or self._now() - hit[0] > CACHE_SECONDS:
+            keep = CACHE_SECONDS if self._clock() - q.end > SETTLED_MS else FRESH_SECONDS
+            if hit is None or self._now() - hit[0] > keep:
                 self._cache.pop(q, None)
                 return None
             self._cache.move_to_end(q)
@@ -308,39 +364,49 @@ class OptionPrices:
             log_event(event="option_prices", reason="budget")
             raise PricesOverBudget("budget")
         started = self._now()
-        reason, rows, billed = None, 0, 0
+        reason: str | None = "unexpected"
         out: dict[MonthQuery, Rows] = {}
+        charged: dict[MonthQuery, int] = {}  # 送った問い合わせ → 課金された（かもしれない）量
         try:
-            for q, got, size in within(DEADLINE_SECONDS, lambda: self._run(queries, started + DEADLINE_SECONDS)):
-                out[q] = got
-                self._keep(q, got)
-                rows += got.count
-                billed += JOB_BYTES if size is None else size
-        except SourceUnavailable as e:  # within の見切り・混み合い
+            deadline = started + DEADLINE_SECONDS
+            within(DEADLINE_SECONDS, lambda: self._run(queries, deadline, out, charged), _RUNNING)
+            reason = None
+        except (SourceUnavailable, PricesUnavailable) as e:  # SourceUnavailable = within の見切り・混み合い
             reason = e.args[0]
             raise PricesUnavailable(reason) from None
-        except PricesUnavailable as e:
-            reason = e.args[0]
-            raise
+        except Exception:
+            raise PricesUnavailable(reason) from None  # 文言は持ち出さない
         finally:
+            billed = sum(list(charged.values()))
             log_event(event="option_prices", ms=round((self._now() - started) * 1000, 1),
-                      **({"rows": rows, "bytes": billed} if reason is None else {"reason": reason}))  # fmt: skip
-        try:
-            self._store.settle_option_prices(day, billed - reserved)
-        except StoreUnavailable:
-            pass  # 多めの計上のまま
+                      **({"rows": sum(x.count for x in out.values()), "bytes": billed} if reason is None
+                         else {"reason": reason}))  # fmt: skip
+            try:
+                self._store.settle_option_prices(day, billed - reserved)
+            except StoreUnavailable:
+                pass  # 多めの計上のまま
         return out
 
-    def _run(self, queries: list[MonthQuery], deadline: float) -> list[tuple[MonthQuery, Rows, int | None]]:
+    def _run(self, queries: list[MonthQuery], deadline: float, out: dict[MonthQuery, Rows],
+             charged: dict[MonthQuery, int]) -> None:  # fmt: skip
+        """読めたものから out と記憶に入れる。charged は送る直前に上限の量にする（見切られた後は送らない）"""
         token = self._token(deadline)
-        out = []
         for q in queries:
             req = urllib.request.Request(
                 QUERY_URL.format(project=self._project), method="POST",
                 data=json.dumps(request_body(q, self._table, self._location)).encode(),
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})  # fmt: skip
-            out.append((q, *parse_rows(self._json(req, deadline, MAX_RESPONSE_BYTES), q)))
-        return out
+            if self._now() >= deadline:
+                raise PricesUnavailable("timeout")
+            charged[q] = JOB_BYTES
+            try:
+                out[q], size = parse_rows(self._json(req, deadline, MAX_RESPONSE_BYTES), q)
+            except PricesUnavailable as e:
+                if e.args[0] in _FREE:
+                    charged[q] = 0
+                raise
+            charged[q] = JOB_BYTES if size is None else size
+            self._keep(q, out[q])
 
     def _token(self, deadline: float) -> str:
         url = f"{TOKEN_URL}?{urllib.parse.urlencode({'scopes': SCOPE})}"
@@ -362,10 +428,13 @@ class OptionPrices:
         except urllib.error.HTTPError as e:
             try:
                 body = e.read(64 * 1024)
-            except (OSError, ValueError):
+            except Exception:
                 body = b""
             raise PricesUnavailable(_error_reason(body)) from None
-        except (urllib.error.URLError, OSError, ValueError):
+        except PricesUnavailable:
+            raise
+        except Exception:
+            # 接続・時間切れ・壊れた応答（http.client の例外も）。文言は持ち出さない
             raise PricesUnavailable("unreachable") from None
         if len(raw) > limit:
             raise PricesUnavailable("tooLarge")

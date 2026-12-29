@@ -1095,11 +1095,16 @@ const PANES_MAX = 0.6;
 const underOf = (n: number): number => n / Math.max(n + 3, 2 * n);
 
 /**
- * 全画面で出す段の数（含み損益の段のある図だけ。#445・C138）: 価格の図の割合は、段が全部入る窓と同じ（4 つなら半分）に保ち、残りに
- * 下限の高さで入る数だけ出す。入らない分は下の指標から省く = 窓が高くなって価格の図が小さくなることは無い
+ * 全画面の図に足すもの（#445・C138）: 含み損益の段は、足しても価格の図が半分を保てる高さでだけ足す（足を描く高さと段の合計が
+ * 段の下限 × 段の数 × 2 から。指標 3 つなら 432px）。足りなければ含み損益の段を外す = 指標の割り付けは含み損益の無い図と同じ
  */
-export function shownPanes(room: number, n: number): number {
-  return n === 0 ? 0 : Math.max(1, Math.min(n, Math.floor((room * underOf(n)) / PANE_MIN + 1e-9)));
+export function fullShape(chartH: number, shape: BarsShape): BarsShape {
+  if (!shape.pnl) return shape;
+  const n = shape.panes;
+  const room = plotHOf(chartH - (shape.legend ? LEGEND_H : 0));
+  return room >= Math.max(2 * n * PANE_MIN, PAGE_MIN + n * PANE_MIN)
+    ? shape
+    : { legend: shape.legend, panes: n - 1 };
 }
 
 /** 図の縦の割り付け（px。上の端から） */
@@ -1120,23 +1125,17 @@ export interface BarsLayout {
 }
 
 /**
- * 図の高さ → 縦の割り付け（ページの中の図も全画面も・段の有無もここだけで決める）。段 1 つ = 足を描く高さの 1/3（段が 4 つ以上なら、合わせて
- * 足を描く高さと同じ = 価格の図が半分。下限 PANE_MIN）で、段の種類がいくつでも同じ式（bars.css の --bars-under がページの中の図の高さを同じ式で足すので、足を描く高さは指標の有無で変わらない）
+ * 図の高さ → 縦の割り付け（ページの中の図も全画面も・段の有無もここだけで決める）。段 1 つ = 足を描く高さの 1/3（段が 4 つ以上なら、
+ * 合わせて足を描く高さと同じ = 価格の図が半分。下限 PANE_MIN）で、段の種類がいくつでも同じ式（bars.css の --bars-under がページの中の
+ * 図の高さを同じ式で足すので、足を描く高さは指標の有無で変わらない）
  */
-export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE, full = false): BarsLayout {
+export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLayout {
   const legendH = shape.legend ? LEGEND_H : 0;
   const room = plotHOf(chartH - legendH);
-  const fit = full && shape.pnl === true;
-  const n = fit ? shownPanes(room, shape.panes) : shape.panes;
+  const n = shape.panes;
   const low = room < PAGE_MIN + n * PANE_MIN - 1;
   const paneH =
-    n === 0
-      ? 0
-      : fit
-        ? (room * underOf(shape.panes)) / n
-        : low
-          ? (room * PANES_MAX) / n
-          : Math.max(PANE_MIN, (room * underOf(n)) / n);
+    n === 0 ? 0 : low ? (room * PANES_MAX) / n : Math.max(PANE_MIN, (room * underOf(n)) / n);
   const plotH = Math.max(40, room - n * paneH) + legendH;
   const priceY = PLOT_TOP + plotH;
   const baseY = n === 0 ? priceY : Math.max(priceY, chartH - TIME_BAND);

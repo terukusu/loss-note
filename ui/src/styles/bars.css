@@ -1073,15 +1073,6 @@
   );
 }
 
-/* 含み損益の段のある図の全画面は、段の下限で価格の図を縮めない（入らない指標を省く。barsLayout の full） */
-.bars--full.bars--pnl .bars__reveal .wait__candles {
-  block-size: calc(
-    100% -
-    var(--bars-panes) *
-    ((100% - 8px - var(--bars-legend)) / max(var(--bars-panes) + 3, 2 * var(--bars-panes)))
-  );
-}
-
 .bars--full .bars__message {
   margin: auto;
 }

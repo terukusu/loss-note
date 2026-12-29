@@ -72,6 +72,7 @@ import {
   derivativeOf,
   type FrameSwitcher,
   firstEntryTime,
+  fullShape,
   lcActionOf,
   lcPlacement,
   MARK_TAG,
@@ -108,6 +109,7 @@ import { frameNoteText, frameTabs, onlyFrame } from '../lib/bars-frames';
 import { attachZoom } from '../lib/bars-gesture';
 import {
   type Indicators,
+  indicatorRow,
   indicatorSpeech,
   indicatorsOf,
   shapeClass,
@@ -150,7 +152,7 @@ import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { IconButton } from './Button';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
-import { OpenPnlOver, OpenPnlPlot, OpenPnlRow } from './OpenPnl';
+import { OpenPnlNote, OpenPnlOver, OpenPnlPlot, OpenPnlRow } from './OpenPnl';
 import { Sheet } from './Sheet';
 import { CandleShadow, WaitDots, WaitSpin } from './Waiting';
 
@@ -369,10 +371,13 @@ const sourceParts = (parts: readonly string[]) =>
   ));
 
 /** 全画面の層の中身（#447。hook を持たない）: 図・時間足の行・押した後の行。題と ✕ は層の見出しの行 */
-export function BarsFullView(p: BarsChartViewProps) {
+export function BarsFullView(props: BarsChartViewProps) {
+  // 低い窓では含み損益の段を外す（#445）。段の数のクラスも、読む間の影の高さも同じ形から決まる
+  const h = props.height !== undefined && props.height > 0 ? props.height : CHART_H;
+  const p = props.shape ? { ...props, shape: fullShape(h, props.shape) } : props;
   return (
     <div class={`${sectionClass(p)} bars--full`}>
-      <BarsStage {...p} full />
+      <BarsStage {...p} />
       <FarPriceNote {...p} />
       <BarsViewStatus {...p} />
     </div>
@@ -599,11 +604,12 @@ function BarsSurface(
   const width = p.width > 0 ? p.width : DEFAULT_WIDTH;
   const chartH = p.height !== undefined && p.height > 0 ? p.height : CHART_H;
   // plotH・priceY = 価格の図の高さと下の端、baseY = 図の下の端（時刻の帯の上。縦の点線・保有の面・選んだ足・押す範囲はここまで）
-  const layout = barsLayout(chartH, p.shape, p.full === true);
+  const layout = barsLayout(chartH, p.shape);
   const { plotH, priceY, baseY, timeY } = layout;
   const ind = p.ind ?? null;
   // 含み損益の段（#445）は一番上。指標はその下の段から
-  const pnl = p.pnl && p.pnl.phase !== 'blocked' && p.shape?.pnl ? p.pnl : null;
+  const drawnPnl = p.pnl && p.pnl.phase !== 'blocked' ? p.pnl : null;
+  const pnl = p.shape?.pnl ? drawnPnl : null;
   const pnlBox = pnl ? layout.panes[0] : undefined;
   const pnlPane = p.pnlPane ?? null;
   const indLayout = pnl ? { ...layout, panes: layout.panes.slice(1) } : layout;
@@ -904,6 +910,8 @@ function BarsSurface(
     ) : null;
   const sel = p.ui.selected;
   const hover = p.hover ?? null;
+  /** 名前の行に値を出す足（指した足・選んだ足） */
+  const valueAt = hover ?? (p.ui.announce !== '' ? sel : null);
   const ids = barsIds(p.prefix ?? 'answer');
   const viewOnly = p.mode === 'view';
   return (
@@ -1067,7 +1075,7 @@ function BarsSurface(
             layout={indLayout}
             scale={scale}
             range={range}
-            index={hover ?? (p.ui.announce !== '' ? sel : null)}
+            index={valueAt}
             width={width}
             bandX={bandX}
             between={lcLine}
@@ -1078,9 +1086,28 @@ function BarsSurface(
             view={pnl}
             pane={pnlPane}
             box={pnlBox}
-            index={hover ?? (p.ui.announce !== '' ? sel : null)}
+            index={valueAt}
             width={width}
             bandX={bandX}
+          />
+        ) : null}
+        {drawnPnl && !pnl && ind && ind.emas.length > 0 && layout.legendY !== null ? (
+          // 段を外した低い窓の全画面: 移動平均の名前の行の右の空きに 1 行
+          <OpenPnlNote
+            view={drawnPnl}
+            pane={pnlPane}
+            index={valueAt}
+            y={layout.legendY}
+            from={
+              indicatorRow('EMA', ind.emas, {
+                count: ind.count,
+                range,
+                index: valueAt,
+                width: bandX - 2,
+                scale,
+              }).width
+            }
+            to={bandX}
           />
         ) : null}
         {entryTagY !== null && entryText !== null

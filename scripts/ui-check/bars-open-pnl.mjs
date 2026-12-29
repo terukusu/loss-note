@@ -2,7 +2,7 @@
 // - 開くと、価格のすぐ下に段「含み損益」・カードの下に最大の含み損 / 含み益 / 決済。計算の前と後でカードの高さが同じ
 // - 短い時間足を取りに行くのは 1 回だけ。見ている時間足は 4 時間足のまま。切り替えても最大は同じ
 // - 足を押すと名前の行がその足の値になり、カードの高さは変わらない
-// - 全画面でも価格 → 含み損益 → 指標の順で、価格の図が主役（高さが半分以上。横向きのスマートフォンは指標を下から省く）
+// - 全画面でも価格 → 含み損益 → 指標の順で、価格の図が主役（高さが半分以上。横向きのスマートフォンは含み損益の段を外して 1 行にし、指標はそのまま）
 // - 決済が日付だけの取引は、段なしで理由の 1 行
 // --shots は detail-pnl-wait / -open / -picked / -full / -none
 import { join } from 'node:path';
@@ -150,10 +150,24 @@ export async function barsOpenPnlStep(kit, { trade }) {
         await p.locator('#detail-bars-full').click();
         await p.locator('#detail-bars-fullsheet[open]').waitFor({ timeout: 5000 });
         const f = await look('全画面');
-        const share = (f.pnl[0] - 8 - f.legend) / (f.h - 36 - f.legend);
-        if (share < 0.49) throw new Error(`${tag}: 全画面の価格の図が ${Math.round(share * 100)}%`);
-        if (theme === 'dark')
-          ratios.push(`${w}×${h}: ${Math.round(share * 100)}%・指標 ${f.ind.length}`);
+        // 低い窓は含み損益の段を外し、指標 3 つのまま・移動平均の行の右に 1 行（#446 の割り付け）
+        const low = h < 500;
+        expectEq([f.pnl.length, f.ind.length].join(), low ? '0,3' : '1,3', `${tag} 全画面の段`);
+        const top = low ? f.ind[0] : f.pnl[0];
+        const share = (top - 8 - f.legend) / (f.h - 36 - f.legend);
+        if (share < (low ? 0.4 : 0.49))
+          throw new Error(`${tag}: 全画面の価格の図が ${Math.round(share * 100)}%`);
+        if (low) {
+          const note = await p.evaluate(() => {
+            const g = document.querySelector('.bars--full [data-pnl-note]');
+            const ema = document.querySelector('.bars--full [data-ind-row="ema"]');
+            const l = g?.getBoundingClientRect().left ?? 0;
+            return { t: g?.textContent ?? '', over: (ema?.getBoundingClientRect().right ?? 0) > l };
+          });
+          if (!/含み損益.*最大/.test(note.t) || note.over)
+            throw new Error(`${tag}: 全画面の 1 行（${JSON.stringify(note)}）`);
+        }
+        if (theme === 'dark') ratios.push(`${w}×${h}: ${Math.round(share * 100)}%`);
         await shot('full');
         await p.keyboard.press('Escape');
         await p.locator('#detail-bars-fullsheet[open]').waitFor({ state: 'hidden', timeout: 5000 });

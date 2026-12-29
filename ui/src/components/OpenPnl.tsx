@@ -2,6 +2,7 @@
 // - OpenPnlPlot: 当時のチャートの中の段（足ごとの幅・線・0・−1R・最大と決済の印）。スクロールする図の中
 // - OpenPnlOver: 段の名前の行と目盛り（固定の重ね）
 // - OpenPnlRow: カードの下の「最大の含み損・最大の含み益・決済」（全画面では出さない = 段の名前の行に最大が出る）
+// - OpenPnlNote: 段を外した低い窓の全画面で、移動平均の名前の行の右の空きに出す同じ 1 行
 // 損益に色を付けない（ui-guidelines P2）。位置は SVG の属性だけ（style 属性を使わない = CSP）
 import type { BarsLayout } from '../lib/bars-chart';
 import { linePath, paneY, textW } from '../lib/bars-indicators';
@@ -141,6 +142,33 @@ export function OpenPnlOver(p: {
           {t.text}
         </text>
       ))}
+    </g>
+  );
+}
+
+/** 段の無い図の 1 行（名前の行と同じ中身）。from（左の行の右の端）から to までに入らなければ出さない */
+export function OpenPnlNote(p: {
+  readonly view: Extract<OpenPnlView, { readonly trade: unknown }>;
+  readonly pane: PnlPane | null;
+  readonly index: number | null;
+  readonly y: number;
+  readonly from: number;
+  readonly to: number;
+}) {
+  const row = pnlRow(p.view, p.pane, p.index, p.to - p.from - 16);
+  if (row === '') return null;
+  const nameW = textW(OPEN_PNL_PANE);
+  const w = 12 + nameW + textW(row);
+  const x = p.to - w - 4;
+  return (
+    <g data-pnl-note="">
+      <rect class="ind__ground" x={x} y={p.y - 8} width={w} height={16} rx={4} />
+      <text class="ind__text ind__text--name" x={x + 4} y={p.y} dy="0.35em">
+        {OPEN_PNL_PANE}
+      </text>
+      <text class="ind__text ind__text--value num" x={x + 8 + nameW} y={p.y} dy="0.35em">
+        {row}
+      </text>
     </g>
   );
 }

@@ -7,9 +7,9 @@ import {
   type Bar,
   type BarsData,
   barsLayout,
+  fullShape,
   LEGEND_H,
   PANE_MIN,
-  shownPanes,
 } from '../../ui/src/lib/bars-chart';
 import { createBarsController } from '../../ui/src/lib/bars-controller';
 import type { FrameStates } from '../../ui/src/lib/bars-frames';
@@ -222,34 +222,49 @@ describe('段の割り付け（価格 → 含み損益 → 指標）', () => {
           for (const p of l.panes) expect(p.h).toBeGreaterThanOrEqual(PANE_MIN - 1e-9);
         }
   });
-  it('全画面: 高さによらず価格の図が半分以上で、窓が高くなって小さくならない。入らない指標は下から省く', () => {
-    for (const legend of [true, false])
-      for (let n = 1; n <= 4; n++) {
-        let before = 0;
-        let count = 0;
-        for (let h = 250; h <= 900; h++) {
-          const top = legend ? LEGEND_H : 0;
-          const l = barsLayout(h, { legend, panes: n, pnl: true }, true);
-          const price = l.plotH - top;
-          expect(price / (h - 36 - top), `${h}`).toBeGreaterThanOrEqual(0.5 - 1e-9);
-          expect(price, `${h}`).toBeGreaterThanOrEqual(before);
-          expect(l.panes.length).toBeGreaterThanOrEqual(Math.max(1, count));
-          if (l.panes.length > 1) expect(l.panes[0]?.h).toBeGreaterThanOrEqual(PANE_MIN - 1e-6);
-          const last = l.panes.at(-1);
-          if (last) expect(last.y + last.h).toBeLessThanOrEqual(h - 28 + 1e-6);
-          before = price;
-          count = l.panes.length;
-        }
-        expect(count).toBe(n);
-      }
-    // 4 段（54 × 4 = 216px）が半分に入るのは、足を描く高さと段の合計が 432px から
-    expect([431, 432].map((room) => shownPanes(room, 4))).toEqual([3, 4]);
-  });
-  it('全画面でも、含み損益の無い図（答え・編集）は今までどおり', () => {
-    for (const h of [250, 345, 690])
-      expect(barsLayout(h, { legend: true, panes: 3 }, true)).toEqual(
-        barsLayout(h, { legend: true, panes: 3 }),
-      );
+  describe('全画面（図の高さ 250〜900px を走査）', () => {
+    const of = (h: number, n: number, legend = true) => {
+      const shape = fullShape(h, { legend, panes: n, pnl: true });
+      const top = legend ? LEGEND_H : 0;
+      const l = barsLayout(h, shape);
+      return { shape, l, price: l.plotH - top, room: h - 36 - top };
+    };
+    it('含み損益の段が出ない高さでは、割り付けは指標だけの図と同じ値', () => {
+      for (const legend of [true, false])
+        for (let n = 1; n <= 4; n++)
+          for (let h = 250; h <= 900; h++) {
+            const { shape, l } = of(h, n, legend);
+            if (!shape.pnl) expect(l).toEqual(barsLayout(h, { legend, panes: n - 1 }));
+          }
+      // 横向きのスマートフォン（図 345px）は指標 3 つのまま
+      expect(of(345, 4).l.panes).toHaveLength(3);
+    });
+    it('含み損益の段が出る高さでは、価格の図が半分以上・段は下限以上', () => {
+      for (const legend of [true, false])
+        for (let n = 1; n <= 4; n++)
+          for (let h = 250; h <= 900; h++) {
+            const { shape, l, price, room } = of(h, n, legend);
+            if (!shape.pnl) continue;
+            expect(price / room, `${n} ${h}`).toBeGreaterThanOrEqual(0.5 - 1e-9);
+            for (const p of l.panes) expect(p.h).toBeGreaterThanOrEqual(PANE_MIN - 1e-9);
+          }
+    });
+    it('指標 3 つの図は、含み損益の段が出る境で価格の図が小さくならない（境は 54 × 4 × 2 = 432px）', () => {
+      const first = Array.from({ length: 651 }, (_, i) => 250 + i).find((h) => of(h, 4).shape.pnl);
+      expect(first).toBe(432 + 36 + LEGEND_H);
+      const h = first as number;
+      expect(of(h, 4).price).toBeGreaterThanOrEqual(of(h - 1, 4).price);
+      for (let x = h; x < 900; x++)
+        expect(of(x + 1, 4).price).toBeGreaterThanOrEqual(of(x, 4).price);
+    });
+    it('指標を消した分に、含み損益の段が入る', () => {
+      expect(of(345, 3).shape.pnl).toBeUndefined();
+      expect(of(345, 2).shape.pnl).toBe(true);
+    });
+    it('答え・編集の図（含み損益なし）は形を変えない', () => {
+      const shape = { legend: true, panes: 3 };
+      expect(fullShape(250, shape)).toBe(shape);
+    });
   });
   it('指標の設定がまだ無くても、段は 1 つ', () => {
     const start = openPnlStart(ANSWERED, true);

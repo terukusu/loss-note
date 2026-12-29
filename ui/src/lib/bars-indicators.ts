@@ -54,7 +54,7 @@ export function shapeOf(s: ChartSettings): BarsShape {
 export const shapeClass = (shape: BarsShape | undefined): string =>
   !shape
     ? ''
-    : `${shape.legend ? ' bars--legend' : ''}${shape.panes > 0 ? ` bars--panes${shape.panes}` : ''}${shape.pnl ? ' bars--pnl' : ''}`;
+    : `${shape.legend ? ' bars--legend' : ''}${shape.panes > 0 ? ` bars--panes${shape.panes}` : ''}`;
 
 /** 価格の指標の小数の桁（整数の桁と合わせて 6 桁。名前の行の幅をそろえる） */
 export function digitsOf(price: number): number {

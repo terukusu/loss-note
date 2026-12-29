@@ -1,8 +1,9 @@
 // 取引の詳細の保有中の含み損益（#445・設計書 C138）: 段・名前の行・カードの下の 3 つの値と、出さない取引。部品（hook を持たない
 // BarsChartView）を要素の木に展開して見る。値はすべて架空
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CHART_SETTINGS } from '../../core/chart-settings';
 import type { StoredTrade } from '../../core/record';
-import { BarsChart, barsIds } from '../../ui/src/components/BarsChart';
+import { BarsChart, BarsFullView, barsIds } from '../../ui/src/components/BarsChart';
 import { BarsRequestView } from '../../ui/src/components/BarsRequest';
 import {
   BARS_UI_START,
@@ -11,6 +12,7 @@ import {
   parseBarsSummary,
   storedFacts,
 } from '../../ui/src/lib/bars-chart';
+import { indicatorsOf, shapeOf } from '../../ui/src/lib/bars-indicators';
 import { detailOpenPnl } from '../../ui/src/lib/detail-view';
 import {
   type OpenPnlView,
@@ -74,6 +76,44 @@ describe('段とカードの下の行', () => {
     expect(text(byId(tree, IDS.pnlStatus) as El)).toContain('足の終わりの含み損益 +0.7R');
     expect(text(byId(before, IDS.pnlStatus) as El)).toBe('');
     expect(text(byId(tree, IDS.pnl) as El)).toBe(text(byId(before, IDS.pnl) as El));
+  });
+
+  it('低い窓の全画面: 段を外し、移動平均の名前の行の右に同じ 1 行。幅が無ければ出さない', () => {
+    const pnl = READY as OpenPnlView;
+    const view = barsViewOf(
+      parseBarsSummary(TRADE),
+      { phase: 'ready', id: 'p1', data: DATA },
+      storedFacts(TRADE),
+    );
+    if (!view) throw new Error('描けるはず');
+    const at = (width: number, height: number) =>
+      expand(
+        BarsFullView({
+          view,
+          mode: 'view',
+          prefix: 'detail',
+          ui: BARS_UI_START,
+          onInput: noop,
+          scroll: 0,
+          width,
+          height,
+          pnl,
+          pnlPane: pnlPane(pnl, DATA),
+          ind: indicatorsOf(DATA.bars, DEFAULT_CHART_SETTINGS),
+          shape: withPnlPane(shapeOf(DEFAULT_CHART_SETTINGS), pnl),
+        }),
+      );
+    const count = (tree: ReturnType<typeof expand>, key: string) =>
+      all(tree, (e) => e.props[key] !== undefined).length;
+    const low = at(844, 345);
+    expect([count(low, 'data-pnl-pane'), count(low, 'data-pane')]).toEqual([0, 3]);
+    expect(text(all(low, (e) => e.props['data-pnl-note'] !== undefined))).toBe(
+      '含み損益最大 約 −0.5R / +1.0R',
+    );
+    expect(count(at(300, 345), 'data-pnl-note')).toBe(0);
+    const tall = at(844, 690);
+    expect([count(tall, 'data-pnl-pane'), count(tall, 'data-pane')]).toEqual([1, 3]);
+    expect(count(tall, 'data-pnl-note')).toBe(0);
   });
 
   it('計算の途中も段と行の場所を取り、値は書かない', () => {

@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { type Evaluation, evaluateTrade } from '../../core/evaluate';
 import { gradeOf, type ReasonKind, slipAllowance } from '../../core/judge';
+import { lossPct } from '../../core/pnl';
 import type { TradeInput } from '../../core/trade';
-import { forAll } from './helpers/prng';
+import { forAll, type Rng } from './helpers/prng';
 import { closedAt, closedAtR, trade, without } from './helpers/trade-builder';
 
 type Ok = Extract<Evaluation, { ok: true }>;
@@ -305,7 +306,11 @@ describe('#203 決済の理由「TP の前に満足して」は判定の重さ�
 });
 
 describe('0.1R までの滑りは持ち続けたにしない（#258・C71）', () => {
-  // 既定: L・イン 100.00・LC 99.50（幅 0.50 → 許す滑り 0.05）・数量 10,000・1R 5,000 円
+  // 既定: L・イン 100.00・LC 99.50（幅の 10% = 0.05・価格の 0.1% = 0.0995 → 許す滑り 0.0995。C132）・1R 5,000 円。
+  // 幅の 10% が効く境目は、幅が価格の 1% より広い LC（95.00・幅 5.00 → 0.50）で見る
+  // （数量 1,000 → 1R 5,000 円）
+  const thousand: TradeInput['entries'] = [{ price: 100, quantity: 1_000 }];
+  const wide = trade({ lc: 95, entries: thousand });
   it('L・成行で 99.46（−1.08R）は A で、注記「窓・滑り」', () => {
     const ev = evaluated(closedAt(trade(), 99.46, { orderType: 'market', reason: 'lc' }));
     expect(ev.r).toBeCloseTo(-1.08, 9);
@@ -314,19 +319,20 @@ describe('0.1R までの滑りは持ち続けたにしない（#258・C71）', (
     expect(kinds(ev)).not.toContain('heldPastLc');
   });
 
-  it('ちょうど 10%（99.45・−1.1R）は許す側、わずかに超える 99.449（−1.102R）は B（持ち続けた）', () => {
-    expect(evaluated(closedAt(trade(), 99.45)).judgment?.grade).toBe('A');
-    const over = evaluated(closedAt(trade(), 99.449));
+  it('広い LC（95.00）: ちょうど 10%（94.50・−1.1R）は許す側、わずかに超える 94.49（−1.102R）は B（持ち続けた）', () => {
+    expect(evaluated(closedAt(wide, 94.5)).judgment?.grade).toBe('A');
+    const over = evaluated(closedAt(wide, 94.49));
     expect(over.judgment?.grade).toBe('B');
     expect(kinds(over)).toContain('heldPastLc');
     expect(kinds(over)).not.toContain('gapSlip');
   });
 
-  it('S・イン 100.00・LC 100.50: 100.54 と 100.55 は A、100.551 は B', () => {
-    const s = (price: number) => evaluated(closedAt(trade({ side: 'S', lc: 100.5 }), price));
-    expect(s(100.54).judgment?.grade).toBe('A');
-    expect(s(100.55).judgment?.grade).toBe('A');
-    expect(kinds(s(100.551))).toContain('heldPastLc');
+  it('S・イン 100.00・LC 105.00: 105.40 と 105.50 は A、105.51 は B', () => {
+    const s = (price: number) =>
+      evaluated(closedAt(trade({ side: 'S', lc: 105, entries: thousand }), price));
+    expect(s(105.4).judgment?.grade).toBe('A');
+    expect(s(105.5).judgment?.grade).toBe('A');
+    expect(kinds(s(105.51))).toContain('heldPastLc');
   });
 
   it('為替あり（USD・150）・明細の損益あり: R も滑りも価格で測るので、99.46（−1.08R）は A・99.40（−1.2R）は B', () => {
@@ -351,36 +357,36 @@ describe('0.1R までの滑りは持ち続けたにしない（#258・C71）', (
     expect(kinds(outside)).toContain('heldPastLc');
   });
 
-  it('広げた（99.50 → 99.20）は広げた後の LC から入る前の幅の 10%: 99.15（−1.7R）は「LC を広げた」だけ、99.149 は持ち続けたも並ぶ', () => {
-    const widened = trade({ lcMove: { kind: 'widened', after: 99.2 } });
-    const inside = evaluated(closedAt(widened, 99.15));
+  it('広げた（95.00 → 92.00）は広げた後の LC から入る前の幅の 10%: 91.50（−1.7R）は「LC を広げた」だけ、91.49 は持ち続けたも並ぶ', () => {
+    const widened = trade({ lc: 95, lcMove: { kind: 'widened', after: 92 } });
+    const inside = evaluated(closedAt(widened, 91.5));
     expect(inside.judgment?.grade).toBe('B');
     expect(kinds(inside)).toContain('lcWidened');
     expect(kinds(inside)).not.toContain('heldPastLc');
-    expect(kinds(evaluated(closedAt(widened, 99.149)))).toContain('heldPastLc');
+    expect(kinds(evaluated(closedAt(widened, 91.49)))).toContain('heldPastLc');
   });
 
-  it('取り消した は入る前の LC から: 99.46 は「取り消した」だけ、99.44 は持ち続けたも並ぶ', () => {
-    const cancelled = trade({ lcMove: { kind: 'cancelled' } });
-    expect(kinds(evaluated(closedAt(cancelled, 99.46)))).not.toContain('heldPastLc');
-    expect(kinds(evaluated(closedAt(cancelled, 99.44)))).toContain('heldPastLc');
+  it('取り消した は入る前の LC から: 94.60 は「取り消した」だけ、94.40 は持ち続けたも並ぶ', () => {
+    const cancelled = trade({ lc: 95, lcMove: { kind: 'cancelled' } });
+    expect(kinds(evaluated(closedAt(cancelled, 94.6)))).not.toContain('heldPastLc');
+    expect(kinds(evaluated(closedAt(cancelled, 94.4)))).toContain('heldPastLc');
   });
 
   it('買い増しは最後のエントリーのイン〜その LC の幅で測る（平均のインではない）', () => {
-    // 100.00（LC 99.50）と 99.80（LC 99.30）。比較先 99.30、幅 |99.80 − 99.30| = 0.50 → 許す滑り 0.05
-    // （平均のイン 99.90 なら幅 0.60・許す滑り 0.06 で 99.245 も許してしまう）
+    // 100.00（LC 95.00）と 98.00（LC 93.00）。比較先 93.00、幅 |98.00 − 93.00| = 5.00 → 許す滑り 0.50
+    // （平均のイン 99.00 なら幅 6.00・許す滑り 0.60 で 92.45 も許してしまう）
     const t = trade({
       entries: [
-        { price: 100, quantity: 10_000, lc: 99.5 },
-        { price: 99.8, quantity: 10_000, lc: 99.3 },
+        { price: 100, quantity: 10_000, lc: 95 },
+        { price: 98, quantity: 10_000, lc: 93 },
       ],
     });
-    expect(slipAllowance(t)).toBeCloseTo(0.05, 12);
-    const inside = evaluated(closedAt(t, 99.26)); // (−0.74 − 0.54) ÷ 1.00 = −1.28R
+    expect(slipAllowance(t, {})).toBeCloseTo(0.5, 12);
+    const inside = evaluated(closedAt(t, 92.6)); // (−7.4 − 5.4) ÷ 10.0 = −1.28R
     expect(inside.r).toBeCloseTo(-1.28, 9);
     expect(kinds(inside)).toContain('averagingDown');
     expect(kinds(inside)).not.toContain('heldPastLc');
-    expect(kinds(evaluated(closedAt(t, 99.245)))).toContain('heldPastLc');
+    expect(kinds(evaluated(closedAt(t, 92.45)))).toContain('heldPastLc');
   });
 
   it('逆指値の約定は今までどおり「逆指値で切れた」で、注記「窓・滑り」は付けない', () => {
@@ -389,13 +395,17 @@ describe('0.1R までの滑りは持ち続けたにしない（#258・C71）', (
     expect(kinds(ev)).not.toContain('gapSlip');
   });
 
-  // 性質: 越えた割合 f（幅に対する）だけで決まり、L / S で対称・数量に依らない
-  const genSlip = (r: { int: (a: number, b: number) => number }) => ({
-    entry: r.int(1_000, 50_000) / 10,
-    width: r.int(1, 2_000) / 10,
-    f: r.int(1, 3_000) / 10_000, // 0.0001〜0.3
-    quantity: r.int(1, 100) * 100,
-  });
+  // 性質: 幅の 10% が価格の 0.1% より大きい LC なら、越えた割合 f（幅に対する）だけで決まり、L / S で対称・数量に依らない
+  const genSlip = (r: Rng) => {
+    const entry = r.int(1_000, 50_000) / 10;
+    return {
+      entry,
+      // インの 1.02%〜50%（S の LC（イン + 幅）の 0.1% より幅の 10% がいつも大きい）
+      width: (entry * r.int(102, 5_000)) / 10_000,
+      f: r.int(1, 3_000) / 10_000, // 0.0001〜0.3
+      quantity: r.int(1, 100) * 100,
+    };
+  };
   const heldOf = (side: 'L' | 'S', g: ReturnType<typeof genSlip>, quantity = g.quantity) => {
     const s = side === 'L' ? 1 : -1;
     const lc = g.entry - s * g.width;
@@ -425,5 +435,200 @@ describe('0.1R までの滑りは持ち続けたにしない（#258・C71）', (
     forAll(25803, 300, genSlip, (g) => {
       expect(heldOf('L', g, 1)).toBe(heldOf('L', g, g.quantity * 7));
     });
+  });
+});
+
+describe('LC の価格の 0.1% までの滑りも持ち続けたにしない（#448・C132）', () => {
+  // 既定: 数量 10,000・資金 1,000,000 円・成行。値はすべて架空
+  const at = (
+    lc: number,
+    price: number,
+    over: Partial<TradeInput> = {},
+    exit: Parameters<typeof closedAt>[2] = {},
+  ) => evaluated(closedAt(trade({ lc, ...over }), price, { orderType: 'market', ...exit }));
+  const size = (quantity: number): Pick<TradeInput, 'entries'> => ({
+    entries: [{ price: 100, quantity }],
+  });
+
+  it('E1 狭い LC（99.80・幅 0.20）を 0.06 越えた 99.74（−1.3R）は A で注記「窓・滑り」', () => {
+    const ev = at(99.8, 99.74);
+    expect(ev.r).toBeCloseTo(-1.3, 9);
+    expect(ev.judgment?.grade).toBe('A');
+    expect(kinds(ev)).toEqual(['asPlannedLc', 'gapSlip']);
+  });
+
+  it('E2 境目: 99.80 × 0.1% = 0.0998 ちょうどの 99.7002 は A、99.7001 は B', () => {
+    expect(at(99.8, 99.7002).judgment?.grade).toBe('A');
+    expect(at(99.8, 99.7001).judgment?.grade).toBe('B');
+    expect(kinds(at(99.8, 99.7001))).toEqual(['heldPastLc']);
+  });
+
+  it('E3 S: LC 100.20 × 0.1% = 0.1002。100.3002 は A、100.3003 は B', () => {
+    expect(at(100.2, 100.3002, { side: 'S' }).judgment?.grade).toBe('A');
+    expect(kinds(at(100.2, 100.3003, { side: 'S' }))).toEqual(['heldPastLc']);
+  });
+
+  it('E4・E5 極端に狭い LC（99.99・幅 0.01）の 99.95（−5R）: 損失が資金の 2% ちょうどまで A、超えたら B', () => {
+    const ev = at(99.99, 99.95); // 損失 0.05 × 10,000 = 500 円 = 0.05%
+    expect(ev.r).toBeCloseTo(-5, 9);
+    expect(kinds(ev)).toEqual(['asPlannedLc', 'gapSlip']);
+    expect(at(99.99, 99.95, size(400_000)).judgment?.grade).toBe('A'); // 20,000 円 = 2.0%
+    const over = at(99.99, 99.95, size(410_000)); // 20,500 円 = 2.05%（1R は 0.41% で過剰リスクではない）
+    expect(over.judgment?.grade).toBe('B');
+    expect(kinds(over)).toEqual(['heldPastLc']);
+    const yes = at(99.99, 99.95, { ...size(410_000), gapSlipAnswer: true });
+    expect(yes.judgment?.grade).toBe('A');
+    expect(kinds(yes)).toEqual(['asPlannedLc', 'gapSlip']);
+  });
+
+  it('E6 幅の 10% は損失が 2% を超えても今のまま許す（計画 1.95%・−1.05R・損失 2.0475%）', () => {
+    const ev = at(95, 94.75, size(3_900)); // 1R 5.00 × 3,900 = 19,500 円、損失 20,475 円
+    expect(ev.overRisk).toBe(false);
+    expect(ev.judgment?.grade).toBe('A');
+  });
+
+  it('E7 滑り 0（LC ちょうど）は A で、注記「窓・滑り」は付かない', () => {
+    expect(kinds(at(99.8, 99.8))).toEqual(['asPlannedLc']);
+  });
+
+  it('E8〜E10 LC なし・広げた・過剰リスクは救わない', () => {
+    const noLc = evaluated(closedAt(without(trade(), 'lc'), 99.74, { orderType: 'market' }));
+    expect(noLc.judgment?.grade).toBe('C');
+    const widened = at(99.8, 99.45, { lcMove: { kind: 'widened', after: 99.5 } });
+    expect(widened.judgment?.grade).toBe('B');
+    expect(kinds(widened)).toEqual(['lcWidened']);
+    // 1R 0.20 × 110,000 = 22,000 円 = 2.2%、損失 2.86%
+    const big = at(99.8, 99.74, size(110_000));
+    expect(big.judgment?.grade).toBe('B');
+    expect(kinds(big)).toEqual(['heldPastLc', 'overRisk']);
+  });
+
+  it('E11 資金が未設定なら 2% を見ない（過剰リスクと同じく、確かめられないことを崩れにしない）', () => {
+    const t = without(trade({ lc: 99.99, ...size(410_000) }), 'capitalYen');
+    const ev = evaluated(closedAt(t, 99.95, { orderType: 'market' }));
+    expect(ev.judgment?.grade).toBe('A');
+    expect(kinds(ev)).toEqual(['asPlannedLc', 'gapSlip', 'riskNotChecked']);
+  });
+
+  // E12・E13: 円の口座・ドル建て・買い増し・為替なし → 1R・リスク（%）は出ない。資金 6,500,000 円。
+  // R = −(0.19 + 0.20) ÷ (0.10 + 0.11) = −1.857R、越えた幅 0.09（価格の 0.09%）
+  const usdAdded = (statementPnlYen?: number, feesTotalYen?: number) =>
+    evaluated({
+      ...closedAt(
+        trade({
+          instrument: { multiplier: 1, quantityStep: 1, priceInAccountCurrency: false },
+          entries: [
+            { price: 100, quantity: 5_000 },
+            { price: 100.01, quantity: 5_000 },
+          ],
+          lc: 99.9,
+          capitalYen: 6_500_000,
+        }),
+        99.81,
+      ),
+      ...(statementPnlYen === undefined ? {} : { statementPnlYen }),
+      ...(feesTotalYen === undefined ? {} : { feesTotalYen }),
+    });
+
+  it('E12 1R が出なくても、明細の損益と資金があれば損失 2% を見る', () => {
+    const over = usdAdded(-292_500); // 4.5%
+    expect(over.riskPct).toBeUndefined();
+    expect(over.r).toBeCloseTo(-0.39 / 0.21, 9);
+    expect(over.judgment?.grade).toBe('B');
+    expect(kinds(over)).toContain('heldPastLc');
+    expect(usdAdded(-97_500).judgment?.grade).toBe('A'); // 1.5%
+    expect(usdAdded().judgment?.grade).toBe('A'); // 損益が出ない = 確かめられない
+  });
+
+  it('E13 損失は手数料を除いて見る（−130,500 + 500 = −130,000 円 = ちょうど 2.0%）', () => {
+    expect(usdAdded(-130_500, 500).judgment?.grade).toBe('A');
+    expect(usdAdded(-130_500, 400).judgment?.grade).toBe('B');
+    expect(usdAdded(-130_500).judgment?.grade).toBe('B');
+  });
+
+  it('損失（%）: 損益があればそれ、無ければ −R × リスク（%）、どちらも無ければ無し', () => {
+    // 計画時の為替はあるが決済の為替が無い → 損益は出ず、1R 0.20 × 10,000 × 150 = 300,000 円（資金の 3%）・−1.3R
+    const t = closedAt(
+      trade({
+        lc: 99.8,
+        instrument: { multiplier: 1, quantityStep: 1, priceInAccountCurrency: false },
+        entries: [
+          { price: 100, quantity: 5_000 },
+          { price: 100, quantity: 5_000 },
+        ],
+        planFxRate: 150,
+        capitalYen: 10_000_000,
+      }),
+      99.74,
+    );
+    expect(lossPct(t)).toBeCloseTo(3.9, 9);
+    expect(lossPct({ ...t, statementPnlYen: -100_000 })).toBeCloseTo(1, 9);
+    expect(lossPct(without(t, 'capitalYen'))).toBeUndefined();
+  });
+
+  it('買い増しは最後のエントリーの LC の価格で測る（比較先 99.90 → 許す滑り 0.0999）', () => {
+    const t = trade({
+      entries: [
+        { price: 100, quantity: 10_000, lc: 99.8 },
+        { price: 100.1, quantity: 10_000, lc: 99.9 },
+      ],
+    });
+    expect(slipAllowance(t, {})).toBeCloseTo(0.0999, 12);
+    // 99.80: (−0.20 − 0.30) ÷ 0.40 = −1.25R、越えた幅 0.10
+    expect(kinds(evaluated(closedAt(t, 99.8)))).toEqual(['heldPastLc']);
+    expect(kinds(evaluated(closedAt(t, 99.801)))).toEqual(['asPlannedLc', 'gapSlip']);
+  });
+
+  /** 幅 0.01%〜3%・LC の 0.05% 手前〜0.3% 先で決済。LC なし・広げた・取消・資金なしを混ぜる */
+  const gen = (r: Rng): TradeInput => {
+    const side = r.pick(['L', 'S'] as const);
+    const s = side === 'L' ? 1 : -1;
+    const entry = r.int(1_000, 500_000) / 100;
+    const lc = entry * (1 - (s * r.int(1, r.pick([50, 300]))) / 10_000);
+    const t = trade({
+      side,
+      lc,
+      // 1R が 200〜30,000 円（0.02%〜3%）になる数量
+      entries: [{ price: entry, quantity: (r.int(2, 300) * 100) / Math.abs(entry - lc) }],
+      lcMove: r.pick([
+        { kind: 'none' } as const,
+        { kind: 'none' } as const,
+        { kind: 'cancelled' } as const,
+        { kind: 'widened', after: lc - s * entry * 0.001 } as const,
+      ]),
+    });
+    const withLc = r.bool(0.9) ? t : without(t, 'lc');
+    const base = r.bool(0.9) ? withLc : without(withLc, 'capitalYen');
+    return closedAt(base, lc - (s * lc * r.int(-5, 30)) / 10_000, {
+      orderType: r.pick(['market', 'unknown', 'stop'] as const),
+    });
+  };
+
+  it('性質: 前の規則（幅の 10%）で許した取引に持ち続けたは付かない。LC なしの負けは C のまま', () => {
+    let saved = 0;
+    let held = 0;
+    forAll(44801, 3_000, gen, (t) => {
+      const ev = evaluated(t);
+      const has = kinds(ev).includes('heldPastLc');
+      const ref = t.lcMove.kind === 'widened' ? t.lcMove.after : t.lc;
+      if (t.exit === undefined) return;
+      if (t.lc === undefined || ref === undefined) {
+        expect(has).toBe(false);
+        if (ev.judgment?.outcome === 'loss') expect(ev.judgment.grade).toBe('C');
+        return;
+      }
+      const beyond = (t.side === 'L' ? 1 : -1) * (ref - t.exit.price);
+      const byWidth = beyond <= 0.1 * Math.abs(t.entries[0].price - t.lc) + 1e-9;
+      const byPrice =
+        beyond <= 0.001 * t.lc + 1e-9 &&
+        (t.capitalYen === undefined || (-(ev.pnlYen ?? 0) / t.capitalYen) * 100 <= 2 + 1e-9);
+      const before = !byWidth && t.exit.orderType !== 'stop' && (ev.r ?? 0) < -1 - 1e-9;
+      expect(has).toBe(before && !byPrice);
+      if (has) held += 1;
+      else if (before) saved += 1;
+    });
+    // 救った枝と残った枝の両方を通っている
+    expect(saved).toBeGreaterThan(100);
+    expect(held).toBeGreaterThan(100);
   });
 });

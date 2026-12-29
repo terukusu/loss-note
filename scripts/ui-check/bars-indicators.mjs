@@ -79,6 +79,11 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
   const panes = () => p.locator(`${SEC}-surface :is([data-pane], [data-pnl-pane])`).count();
   const start = await panes();
   const under = () => p.evaluate((q) => document.querySelector(q)?.textContent ?? '', `${SEC}-pnl`);
+  await p.waitForFunction(
+    (q) => !/計算しています/.test(document.querySelector(q)?.textContent ?? ''),
+    `${SEC}-pnl`,
+    { timeout: 10000 },
+  );
   const row = await under();
   await p.locator(`${SEC}-tune-here`).click();
   await p.locator(`${SEC}-tunesheet[open]`).waitFor({ timeout: 5000 });

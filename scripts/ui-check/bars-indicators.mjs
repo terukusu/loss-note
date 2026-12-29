@@ -111,7 +111,9 @@ export async function barsIndicatorsStep(kit, { trade }) {
             ids: rows.map((g) => g.getAttribute('data-ind-row')).join(),
             lines: [...el.querySelectorAll('[data-ind]')].map((e) => e.getAttribute('data-ind')),
             drawn: [...el.querySelectorAll('[data-ind]')].filter((e) => e.getAttribute('d')).length,
-            paneH: panes.map((r) => Math.round(r.height)),
+            paneH: [...el.querySelectorAll('[data-pane]')].map((g) =>
+              Math.round(Number(g.getAttribute('height'))),
+            ),
             left: f.left,
             top: f.top,
             bottom: f.bottom,
@@ -163,6 +165,10 @@ export async function barsIndicatorsStep(kit, { trade }) {
         const full = await look('全画面');
         if (!(full.paneH[0] > a.paneH[0]))
           throw new Error(`${tag}: 全画面の段が高くならない（${a.paneH[0]} → ${full.paneH[0]}）`);
+        // AC-3: 全画面の 1 段の高さの下限
+        const least = w === 844 ? 30 : w === 1440 ? 90 : w === 390 ? 70 : 60;
+        if (full.paneH[0] < least)
+          throw new Error(`${tag}: 全画面の段が ${full.paneH[0]}px（下限 ${least}）`);
         if (theme === 'dark') heights.push(`${w}: ${a.paneH[0]}→${full.paneH[0]}`);
         await shot('full');
         await p.keyboard.press('Escape');

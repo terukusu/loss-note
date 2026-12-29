@@ -5,7 +5,9 @@
 // - 全画面では段が高くなる。保存した設定（期間・色・出さない段）で描く
 // - 全画面の題はどの取引か。指標の設定を図を閉じずに開いて変えられる
 // - ページの中の図の見出しのボタンから指標の設定を開き、表示を切り替える（#462・C140。3 画面で共有の barsShowStep）。含み損益も消せる
-// --shots は detail-ind-open / -picked / -1d / -full / -tune / -off / -bare と <画面>-show
+// - 一目均衡表（#477・C145）: 初めは出ない。シートで押すと 5 本の線と雲が足の後ろに出て、段の数・足を描く高さは同じ。名前の行（移動平均と
+//   合わせて 3 行）が幅 360 で収まる。選んだ足の値・雲の向き・全画面・日足の「足不足」・一目だけの図
+// --shots は detail-ind-open / -picked / -1d / -full / -tune / -off / -bare / -ichi* と <画面>-show・-ichimoku
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
@@ -39,6 +41,8 @@ const BARE = {
   ...MINE,
   show: { ema: false, rsi: false, stoch: false, macd: false, pnl: false },
 };
+/** 一目均衡表を出した設定（前からの鍵だけの文書に、出すことだけを足した形。期間・色は初めの値） */
+const ICHI = { show: { ema: true, ichimoku: true, rsi: true, stoch: true, macd: true } };
 const OFF = { ...MINE, show: { ema: false, rsi: false, stoch: false, macd: false } };
 
 /**
@@ -47,7 +51,7 @@ const OFF = { ...MINE, show: { ema: false, rsi: false, stoch: false, macd: false
  */
 async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
   const SEC = `#${prefix}-bars`;
-  const names = ['移動平均', 'RSI', 'ストキャスティクス', 'MACD'];
+  const names = ['移動平均', '一目均衡表', 'RSI', 'ストキャスティクス', 'MACD'];
   if (prefix === 'detail') names.push('含み損益');
   const head = await p.evaluate((q) => {
     const row = document.querySelector(`${q} .bars__head`);
@@ -101,6 +105,17 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
     expectEq(await panes(), start - i - 1, `${tag} ${name} を消した後の段`);
   }
   await shot('show');
+  // 一目均衡表（#477）: 1 回で 5 本の線と雲。段は増えない
+  const ichi = () => p.locator(`${SEC}-surface [data-ind^="ichi"]`).count();
+  expectEq(await ichi(), 0, `${tag} 初めは一目均衡表なし`);
+  const before = await panes();
+  await chip('一目均衡表').click();
+  expectEq(await ichi(), 5, `${tag} 一目均衡表の線`);
+  expectEq(await panes(), before, `${tag} 一目均衡表で段は増えない`);
+  await look(`${prefix} 一目均衡表を出したシート`);
+  await shot('ichimoku');
+  await chip('一目均衡表').click();
+  expectEq(await ichi(), 0, `${tag} 一目均衡表を消す`);
   await p.keyboard.press('Escape');
   await p.locator(`${SEC}-tunesheet[open]`).waitFor({ state: 'hidden', timeout: 5000 });
   expectEq(
@@ -335,6 +350,68 @@ export async function barsIndicatorsStep(kit, { trade }) {
           1,
           `${tag} 保存した色`,
         );
+        // 一目均衡表（#477）
+        fake.chartSettings = { ...ICHI, periods: MINE.periods, colors: MINE.colors };
+        await open();
+        const cloud = await look('一目均衡表');
+        expectEq(cloud.ids, 'ema,ichimoku,cloud,rsi,stoch,macd', `${tag} 一目の名前の行`);
+        expectEq(cloud.drawn, 13, `${tag} 一目を足した線の数`);
+        expectEq(cloud.paneH.join(), a.paneH.join(), `${tag} 一目を出しても段の高さは同じ`);
+        if (Math.abs(cloud.h - a.h - 40) > 1.5)
+          throw new Error(`${tag}: 一目の名前の行 2 行の分だけ高くない（${a.h} → ${cloud.h}）`);
+        const order = await p.evaluate((q) => {
+          const el = document.querySelector(q);
+          const last = [...el.querySelectorAll('[data-ind^="ichi"], [data-cloud]')].at(-1);
+          const after = (sel) =>
+            [...el.querySelectorAll(sel)].every(
+              (e) => last.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING,
+            );
+          return ['[data-bar]', '[data-ind="ema1"]', '[data-mark]', '.bars__vline'].map(after);
+        }, S);
+        expectEq(order.join(), 'true,true,true,true', `${tag} 一目は足・移動平均・印の後ろ`);
+        await shot('ichi-open');
+        await p.mouse.click(cloud.left + 120, cloud.firstPane - 40);
+        await p.locator('#detail-bars .bars__sel').waitFor({ timeout: 5000 });
+        const values = await look('一目の足を選んだ所');
+        if (
+          !/([\d.]+.*){3}/.test(values.rows[1]) ||
+          !/^(上昇|下降)の雲.*1.*[\d.]+.*2.*[\d.]+/.test(values.rows[2])
+        )
+          throw new Error(`${tag}: 一目の値（${values.rows[1]} / ${values.rows[2]}）`);
+        expectEq(
+          /転換線 [\d.]+、基準線 [\d.]+、.*の雲/.test(
+            (await p.locator('#detail-bars-indicators').textContent()) ?? '',
+          ),
+          true,
+          `${tag} 一目の読み上げ`,
+        );
+        await shot('ichi-picked');
+        await p.locator('#detail-bars-full').click();
+        await p.locator('#detail-bars-fullsheet[open]').waitFor({ timeout: 5000 });
+        const wide = await look('一目の全画面');
+        expectEq(
+          wide.ids,
+          w >= 600 ? 'ema,ichimoku,rsi,stoch,macd' : 'ema,ichimoku,cloud,rsi,stoch,macd',
+          `${tag} 全画面の名前の行`,
+        );
+        await shot('ichi-full');
+        await p.keyboard.press('Escape');
+        await p.locator('#detail-bars-fullsheet[open]').waitFor({ state: 'hidden', timeout: 5000 });
+        await tab('1d').click();
+        await shown('1d');
+        const dayIchi = await look('一目の日足');
+        if (!/足不足|\d+\/77本/.test(dayIchi.rows[2]))
+          throw new Error(`${tag}: 先行スパン 2 の足不足（${dayIchi.rows[2]}）`);
+        await shot('ichi-1d');
+        fake.chartSettings = {
+          ...ICHI,
+          show: { ...OFF.show, ichimoku: true },
+          periods: MINE.periods,
+          colors: MINE.colors,
+        };
+        await open();
+        expectEq((await look('一目だけ')).ids, 'ichimoku,cloud', `${tag} 一目だけ`);
+        await shot('ichi-only');
         fake.chartSettings = OFF;
         await open();
         const off = await look('すべて出さない');

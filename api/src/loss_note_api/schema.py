@@ -1015,21 +1015,21 @@ def validate_chart_settings(body: Any) -> tuple[dict | None, list[Issue]]:
 
     base（画面が読んだ保存済みの設定。未保存は null）は保存済みの値と比べるだけなので、鍵があることだけを見る。
 
-    show.pnl（含み損益の段。#462）のほかはどの欄も必須・期間は範囲の中の整数・MACD は 短期 < 長期・色は一覧の ID。
+    後から足した鍵（chart_settings.LATER）のほかは必須・期間は範囲の中の整数・MACD は 短期 < 長期・色は一覧の ID。
     issues は道筋と種類だけ（送った値を映さない）
     """
     c = _Checker()
 
-    def group(keys: tuple[str, ...], check: Callable[[str], Callable[[Any, str], Any]], optional: tuple[str, ...] = ()):
+    def group(part: str, keys: tuple[str, ...], check: Callable[[str], Callable[[Any, str], Any]]):
+        later = chart_settings.LATER[part]
+
         def inner(v: Any, path: str) -> Any:
-            src = c.obj(v, path, (*keys, *optional))
+            src = c.obj(v, path, keys)
             if src is None:
                 return INVALID
             out: dict = {}
             for key in keys:
-                _put(out, key, c.field(src, key, path, check(key), required=True))
-            for key in optional:
-                if key in src:
+                if key in src or key not in later:
                     _put(out, key, c.field(src, key, path, check(key), required=True))
             return out
 
@@ -1054,9 +1054,9 @@ def validate_chart_settings(body: Any) -> tuple[dict | None, list[Issue]]:
         if src is None:
             return INVALID
         out: dict = {}
-        show = group(chart_settings.INDICATORS, lambda _: c.boolean, (chart_settings.PNL,))
-        periods = group(tuple(chart_settings.PERIODS), period)
-        colors = group(chart_settings.COLOR_KEYS, lambda _: c.enum(chart_settings.COLORS))
+        show = group("show", chart_settings.SHOW, lambda _: c.boolean)
+        periods = group("periods", tuple(chart_settings.PERIODS), period)
+        colors = group("colors", chart_settings.COLOR_KEYS, lambda _: c.enum(chart_settings.COLORS))
         _put(out, "show", c.field(src, "show", path, show, required=True))
         _put(out, "periods", c.field(src, "periods", path, periods, required=True))
         _put(out, "colors", c.field(src, "colors", path, colors, required=True))

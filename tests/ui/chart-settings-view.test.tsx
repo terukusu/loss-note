@@ -112,18 +112,20 @@ describe('設定の画面「チャート」', () => {
     expect(colorTitle('ema2')).toBe('EMA 2 本目の色');
     expect(colorTitle('rsi')).toBe('RSIの色');
     expect(colorTitle('macdSignal')).toBe('MACD シグナルの色');
-    expect(CHART_GROUPS.map((g) => g.id)).toEqual(['ema', 'rsi', 'stoch', 'macd']);
+    expect(CHART_GROUPS.map((g) => g.id)).toEqual(['ema', 'ichimoku', 'rsi', 'stoch', 'macd']);
+    expect(colorTitle('ichiSpanB')).toBe('一目均衡表 先行2の色');
   });
   it('#462: いちばん上に表示の切り替え。同じ切り替えは 1 か所だけ。押すと逆の値を頼む', () => {
     const off = { ...D, show: { ...D.show, rsi: false, pnl: false } };
     const chips = (pnl: 'settings' | 'here' | 'none') =>
       all(tree(state({ settings: off }), pnl), (e) => e.props['aria-pressed'] !== undefined);
-    const five = ['移動平均', 'RSI', 'ストキャスティクス', 'MACD', '含み損益'];
-    expect(chips('settings').map(text)).toEqual(five);
-    expect(chips('here').map(text)).toEqual(five);
-    expect(chips('none').map(text)).toEqual(five.slice(0, 4));
+    const six = ['移動平均', '一目均衡表', 'RSI', 'ストキャスティクス', 'MACD', '含み損益'];
+    expect(chips('settings').map(text)).toEqual(six);
+    expect(chips('here').map(text)).toEqual(six);
+    expect(chips('none').map(text)).toEqual(six.slice(0, 5));
     expect(chips('here').map((e) => e.props['aria-pressed'])).toEqual([
       'true',
+      'false',
       'false',
       'true',
       'true',
@@ -133,6 +135,7 @@ describe('設定の画面「チャート」', () => {
     for (const e of chips('here')) (e.props.onClick as () => void)();
     expect(calls).toEqual([
       ['show', 'ema', false],
+      ['show', 'ichimoku', true],
       ['show', 'rsi', true],
       ['show', 'stoch', false],
       ['show', 'macd', false],
@@ -147,7 +150,7 @@ describe('設定の画面「チャート」', () => {
     }
     expect(words('settings')).toContain('含み損益は取引の詳細だけで表示します');
     // 表示していない指標のカード（期間と色は変えられる）
-    expect(words('here').match(/表示していません/g)).toHaveLength(1);
+    expect(words('here').match(/表示していません/g)).toHaveLength(2);
   });
   it('誤りは欄の下・押すと呼ぶ', () => {
     const t = tree(state({ errors: { macdFast: 'order', stochD: 'range' } }));
@@ -188,5 +191,34 @@ describe('設定の画面「チャート」', () => {
     expect(lines).toHaveLength(8);
     expect(lines.every((l) => String(l.props.d).startsWith('M'))).toBe(true);
     expect(JSON.stringify(t)).not.toMatch(/NaN|Infinity/);
+    // 一目均衡表（#477）: 初めの期間でも 100 でも 5 本と雲
+    for (const n of [null, 100]) {
+      const on = {
+        ...D,
+        show: { ...D.show, ichimoku: true },
+        periods:
+          n === null
+            ? D.periods
+            : { ...D.periods, ichiTenkan: n, ichiKijun: n, ichiSpan: n, ichiShift: n },
+      };
+      const u = expand(
+        ChartSampleView({
+          settings: on,
+          ind: indicatorsOf(SAMPLE_BARS, on),
+          width: 304,
+          height: 294,
+        }),
+      );
+      const ichi = all(u, (e) => String(e.props['data-ind']).startsWith('ichi'));
+      expect(ichi).toHaveLength(5);
+      // ずらし 100 では、見本に見えている所に遅行スパンが無い（名前の行に「321本目まで」）
+      for (const l of ichi)
+        if (n === null || l.props['data-ind'] !== 'ichiLagging')
+          expect(l.props.d, String(l.props['data-ind'])).toMatch(/^M/);
+      const cloud = all(u, (e) => e.props['data-cloud'] !== undefined && e.props.d !== '');
+      // 期間がすべて同じなら先行スパン 1 と 2 も同じ値 = 雲は無い
+      expect(cloud.length > 0).toBe(n === null);
+      expect(JSON.stringify(u)).not.toMatch(/NaN|Infinity|undefined/);
+    }
   });
 });

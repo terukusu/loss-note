@@ -12,21 +12,28 @@ import {
   AXIS_W,
   type Bar,
   type BarsInput,
+  type BarsShape,
   type BarsView,
   barsChartModel,
   barsLayout,
+  fullShape,
+  ICHIMOKU_ROW_W,
   LEGEND_H,
+  legendRowsIn,
   PANE_MIN,
   TIME_BAND,
   TOP_ROOM,
 } from '../../ui/src/lib/bars-chart';
 import {
+  cloudName,
+  cloudPaths,
   digitsOf,
   emaAway,
   formatInd,
   indicatorRow,
   indicatorSpeech,
   indicatorsOf,
+  legendRowsOf,
   linePath,
   missingText,
   paneScale,
@@ -64,7 +71,7 @@ const words = ({ parts }: { readonly parts: readonly RowPart[] }) =>
 
 /** ページの中の図の高さ（bars.css の --bars-h と同じ式） */
 const pageH = (price: number, shape: ReturnType<typeof shapeOf>) =>
-  price + (shape.legend ? LEGEND_H : 0) + shape.panes * Math.max(PANE_MIN, (price - 36) / 3);
+  price + legendRowsIn(shape) * LEGEND_H + shape.panes * Math.max(PANE_MIN, (price - 36) / 3);
 
 describe('縦の割り付け', () => {
   it('段の数・名前の行によらず、足を描く高さは指標の無いときと同じ（図の高さを CSS の比で足したとき）', () => {
@@ -73,12 +80,14 @@ describe('縦の割り付け', () => {
         D,
         OFF,
         withShow({ rsi: false }),
+        withShow({ ichimoku: true }),
+        withShow({ ichimoku: true, ema: false, rsi: false }),
         withShow({ ema: false, macd: false, stoch: false }),
       ]) {
         const shape = shapeOf(s);
         const h = pageH(price, shape);
         const l = barsLayout(h, shape);
-        const legend = shape.legend ? LEGEND_H : 0;
+        const legend = legendRowsIn(shape) * LEGEND_H;
         expect(l.plotH - legend).toBeCloseTo(price - 36, 6);
         expect(l.topRoom).toBe(TOP_ROOM + legend);
         // 線を描く所: 名前の行の下に 34px 以上
@@ -329,6 +338,188 @@ describe('名前の行と読み上げ', () => {
   });
 });
 
+describe('一目均衡表（#477・設計書 C145）', () => {
+  const ON = withShow({ ichimoku: true });
+  const wide = { min: 0, max: 1e7 };
+  /** 足の並びの、雲の面の広さ（x = 足の番号・y = 値） */
+  const area = (d: string) =>
+    d
+      .split('M')
+      .filter(Boolean)
+      .reduce((sum, part) => {
+        const pts = part
+          .replace('Z', '')
+          .split('L')
+          .map((q) => q.split(' ').map(Number) as [number, number]);
+        const twice = pts.reduce((a, [x, y], i) => {
+          const [nx, ny] = pts[(i + 1) % pts.length] as [number, number];
+          return a + x * ny - nx * y;
+        }, 0);
+        return sum + Math.abs(twice) / 2;
+      }, 0);
+  const id = (v: number) => v;
+
+  it('初めの設定では出ない。出すと名前の行が 2 行増え、段は増えない', () => {
+    expect(indicatorsOf(make(120), D).ichimoku).toBeNull();
+    expect(shapeOf(D)).toEqual({ legend: true, panes: 3 });
+    expect(shapeOf(ON)).toEqual({ legend: true, ichimoku: 2, panes: 3 });
+    expect(shapeClass(shapeOf(ON))).toBe(' bars--legend3 bars--panes3');
+    expect(shapeClass(shapeOf({ ...ON, show: { ...OFF.show, ichimoku: true } }))).toBe(
+      ' bars--legend2',
+    );
+  });
+  it('AC-5: 足を描く高さは出す前と同じ（ページの中の図）。広い全画面では 1 行にまとめる', () => {
+    for (const price of [120, 200, 280]) {
+      const [a, b] = [D, ON].map((s) => barsLayout(pageH(price, shapeOf(s)), shapeOf(s)));
+      if (!a || !b) throw new Error('形');
+      expect(b.plotH - b.topRoom).toBeCloseTo(a.plotH - a.topRoom, 6);
+      expect(b.panes.map((p) => p.h)).toEqual(a.panes.map((p) => p.h));
+    }
+    const s: BarsShape = { ...shapeOf(ON), panes: 4, pnl: true };
+    expect(fullShape(700, s, ICHIMOKU_ROW_W)).toEqual({ ...s, ichimoku: 1 });
+    expect(fullShape(700, s, ICHIMOKU_ROW_W - 1)).toEqual(s);
+    // 低い窓: 含み損益の段を外しても、一目均衡表の行は残る
+    expect(fullShape(300, s, 800)).toEqual({ legend: true, ichimoku: 1, panes: 3 });
+    // 幅の狭いスマホを横にした全画面でも、足を描く高さが残る
+    const l = barsLayout(250, fullShape(250, shapeOf(ON), 700));
+    expect(l.plotH - l.topRoom).toBeGreaterThan(40);
+  });
+  it('AC-3・E6: 60 本では先行スパン 2 が「足不足 60/77本」で雲は無い。ほかは出る', () => {
+    const ind = indicatorsOf(make(60), ON);
+    const c = ind.ichimoku;
+    if (!c) throw new Error('一目');
+    const range = { from: 20, to: 59 };
+    expect(c.main.map((l) => missingText(l, 60, range))).toEqual(['', '', '']);
+    expect(c.spans.map((l) => missingText(l, 60, range))).toEqual(['', '足不足 60/77本']);
+    expect(cloudPaths(c.spans[0].values, c.spans[1].values, 0, 59, id, id)).toEqual({
+      up: '',
+      down: '',
+    });
+    expect(cloudName(c, 55)).toBe('');
+    expect(indicatorSpeech(ind, null)).toContain(
+      '先行スパン2 は足が足りません（77本要るところ 60本）',
+    );
+  });
+  it('遅行スパンは後ろの 25 本に無い: そこだけを見ていれば「95本目まで」', () => {
+    const ind = indicatorsOf(make(120), ON);
+    const l = ind.ichimoku?.main[2];
+    if (!l) throw new Error('遅行');
+    expect(missingText(l, 120, { from: 95, to: 119 })).toBe('95本目まで');
+    expect(missingText(l, 120, { from: 94, to: 119 })).toBe('');
+    expect(missingText(l, 20, { from: 0, to: 19 })).toBe('足不足 20/26本');
+    expect(indicatorSpeech(ind, 95)).toContain(
+      '遅行スパン はこの足には値がありません（95本目まで）',
+    );
+    expect(indicatorSpeech(ind, 94)).not.toContain('遅行スパン はこの足');
+  });
+  it('AC-4・E7: 雲は交わる所で上昇と下降に分かれる', () => {
+    // 差が +2 → −2: 真ん中の 0.5 で交わる
+    const p = cloudPaths([12, 8], [10, 10], 0, 1, id, id);
+    expect(p).toEqual({ up: 'M0 12L0.5 10L0.5 10L0 10Z', down: 'M0.5 10L1 8L1 10L0.5 10Z' });
+    // ちょうど同じ値の足で替わる
+    expect(cloudPaths([12, 10, 8], [10, 10, 10], 0, 2, id, id)).toEqual({
+      up: 'M0 12L1 10L1 10L0 10Z',
+      down: 'M1 10L2 8L2 10L1 10Z',
+    });
+    // 同じ値だけ・値の無い所は描かない
+    expect(cloudPaths([5, 5, 5], [5, 5, 5], 0, 2, id, id)).toEqual({ up: '', down: '' });
+    expect(cloudPaths([12, null, 12, 12], [10, 10, 10, 10], 0, 3, id, id).up).toBe(
+      'M2 12L3 12L3 10L2 10Z',
+    );
+  });
+  it('性質: 上昇と下降の面を合わせた広さは、2 本の差の絶対値の積分と同じ', () => {
+    let s = 5;
+    const r = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return Math.round((s / 4294967296) * 40) - 20;
+    };
+    for (let k = 0; k < 40; k++) {
+      const a = Array.from({ length: 30 }, r);
+      const b = Array.from({ length: 30 }, r);
+      const want = { up: 0, down: 0 };
+      for (let i = 1; i < 30; i++) {
+        const [p, q] = [
+          (a[i - 1] as number) - (b[i - 1] as number),
+          (a[i] as number) - (b[i] as number),
+        ];
+        if (p * q >= 0) want[p + q > 0 ? 'up' : 'down'] += Math.abs(p + q) / 2;
+        else {
+          const t = p / (p - q);
+          want[p > 0 ? 'up' : 'down'] += (Math.abs(p) * t) / 2;
+          want[q > 0 ? 'up' : 'down'] += (Math.abs(q) * (1 - t)) / 2;
+        }
+      }
+      const got = cloudPaths(a, b, 0, 29, id, id);
+      // 道筋は 0.01 に丸める
+      expect(Math.abs(area(got.up) - want.up)).toBeLessThan(1);
+      expect(Math.abs(area(got.down) - want.down)).toBeLessThan(1);
+    }
+  });
+  it('AC-7: 名前の行。選んでいなければ期間、選ぶと 5 つの値と雲の向き', () => {
+    const ind = indicatorsOf(make(200), ON);
+    const at = { count: 200, range: { from: 100, to: 190 }, width: 304, scale: wide };
+    const rows = (index: number | null, shape = shapeOf(ON), width = 304) =>
+      legendRowsOf(ind, { ...at, width, index }, shape);
+    expect(rows(null).map((r) => r.id)).toEqual(['ema', 'ichimoku', 'cloud']);
+    expect(rows(null).slice(1).map(words)).toEqual([
+      '一目 9/26/52/26 ─ 転換 ─ 基準 ╌ 遅行',
+      '雲 ─ 先行1 ╌ 先行2',
+    ]);
+    const c = ind.ichimoku;
+    if (!c) throw new Error('一目');
+    const name = cloudName(c, 150);
+    expect(name).toMatch(/^(上昇|下降)の雲$/);
+    const [, , cloud] = rows(150);
+    if (!cloud) throw new Error('行');
+    expect(words(cloud).startsWith(`${name} ─ 先行1 `)).toBe(true);
+    // 広い全画面の 1 行にも雲の向き
+    const one = rows(150, { ...shapeOf(ON), ichimoku: 1 }, 790);
+    expect(one).toHaveLength(2);
+    expect(words(one[1] as never)).toContain(name);
+    expect(indicatorSpeech(ind, 150)).toContain(name);
+    expect(indicatorSpeech(ind, 150)).toMatch(
+      /転換線 [\d.]+、基準線 [\d.]+、遅行スパン [\d.]+、先行スパン1 /,
+    );
+    // 両方の向きが出る
+    const seen = new Set(Array.from({ length: 200 }, (_, i) => cloudName(c, i)));
+    expect([...seen].sort()).toEqual(['', '上昇の雲', '下降の雲']);
+  });
+  it('AC-7: どの桁の価格でも、値・理由・↑ が幅の中に入る（360px の窓の図は 274px まで）', () => {
+    for (const base of [1.08, 151, 4321, 39012, 101234, 1_500_000])
+      for (const n of [60, 200])
+        for (const scale of [
+          { min: 0, max: base * 2 },
+          { min: base * 3, max: base * 4 },
+        ])
+          for (const [width, ichi] of [
+            [274, 2],
+            [304, 2],
+            [ICHIMOKU_ROW_W - AXIS_W - 40, 1],
+          ] as const) {
+            const ind = indicatorsOf(make(n, base), ON);
+            const at = {
+              count: n,
+              range: { from: n - 50, to: n - 1 },
+              index: n - 30,
+              width,
+              scale,
+            };
+            const [, ...got] = legendRowsOf(ind, at, { ...shapeOf(ON), ichimoku: ichi });
+            expect(got).toHaveLength(ichi);
+            // 雲の向きは、狭い幅でも縮めない
+            const name = ind.ichimoku ? cloudName(ind.ichimoku, n - 30) : '';
+            if (ichi === 2 && name) expect(words(got[1] as never)).toContain(name);
+            for (const row of got)
+              expect(row.width, `${base} ${width} ${words(row)}`).toBeLessThanOrEqual(width);
+            expect(got.flatMap((r) => r.parts).filter((p) => p.kind === 'swatch')).toHaveLength(5);
+            const values = got
+              .flatMap((r) => r.parts)
+              .filter((p) => p.kind === 'text' && p.tone === 'value');
+            expect(values).toHaveLength(n === 60 ? 4 : 5);
+          }
+  });
+});
+
 describe('図の木', () => {
   const bars = make(120);
   const facts = {
@@ -390,7 +581,10 @@ describe('図の木', () => {
     expect(all(wait, hasClass('bars--panes3'))).toHaveLength(1);
   });
   it('#462 E5: 5 つとも消すと、足と時刻の帯だけ。足を描く高さは指標のある図と同じ', () => {
-    const none = { ...D, show: { ema: false, rsi: false, stoch: false, macd: false, pnl: false } };
+    const none = {
+      ...D,
+      show: { ...D.show, ema: false, rsi: false, stoch: false, macd: false, pnl: false },
+    };
     const t = expand(BarsChartView(props(none, { height: 200, scroll: 100 })));
     expect([rows(t), lines(t)]).toEqual([[], []]);
     expect(all(t, (e) => /bars--(panes|legend)/.test(String(e.props.class ?? '')))).toEqual([]);
@@ -402,6 +596,49 @@ describe('図の木', () => {
     const all4 = barsLayout(pageH(200, shapeOf(D)), shapeOf(D));
     expect(all4.plotH - all4.topRoom).toBeCloseTo(bare.plotH - bare.topRoom, 5);
     expect(bare.baseY).toBe(bare.priceY);
+  });
+  it('#477 AC-2・AC-4〜AC-6: 一目均衡表は足・移動平均・印・LC の線より先に描く。図の横の長さ・値幅は同じ。下降の雲だけ斜線', () => {
+    const on = withShow({ ichimoku: true });
+    for (const full of [false, true]) {
+      const View = full ? BarsFullView : BarsChartView;
+      const [a, b] = [D, on].map((s) =>
+        expand(View(props(s, { height: pageH(200, shapeOf(s)), scroll: 100 }))),
+      );
+      if (!a || !b) throw new Error('木');
+      expect(lines(a)).not.toContain('ichiTenkan');
+      expect(
+        lines(b)
+          .filter((k) => String(k).startsWith('ichi'))
+          .sort(),
+      ).toEqual(['ichiKijun', 'ichiLagging', 'ichiSpanA', 'ichiSpanB', 'ichiTenkan']);
+      const flat = all(b, () => true);
+      const at = (f: (e: El) => boolean) => flat.findIndex(f);
+      const ichi = Math.max(
+        ...flat.flatMap((e, i) => (String(e.props['data-ind']).startsWith('ichi') ? [i] : [])),
+      );
+      for (const later of [
+        at((e) => e.props['data-bar'] !== undefined),
+        at((e) => e.props['data-ind'] === 'ema1'),
+        at(hasClass('bars__tri')),
+        at(hasClass('bars__vline')),
+        at(hasClass('bars__lc')),
+      ])
+        expect(later).toBeGreaterThan(ichi);
+      const plot = (t: typeof a) => all(t, hasClass('bars__plot'))[0]?.props.width;
+      expect(plot(b)).toBe(plot(a));
+      const count = (t: typeof a) => all(t, (e) => e.props['data-bar'] !== undefined).length;
+      expect(count(b)).toBe(count(a));
+      const cloud = (k: string) => all(b, (e) => e.props['data-cloud'] === k)[0]?.props;
+      expect(cloud('hatch')?.d).toBe(cloud('down')?.d);
+      expect(cloud('hatch')?.fill).toBe(`url(#${barsIds('answer').hatch})`);
+      expect(all(b, (e) => e.props.id === barsIds('answer').hatch)).toHaveLength(1);
+      expect(JSON.stringify(b)).not.toMatch(/NaN|Infinity|undefined/);
+      if (full) continue;
+      // 値幅は同じ: 足の体の高さがそろう
+      const bodies = (t: typeof a) =>
+        all(t, hasClass('bars__body')).map((e) => Number(e.props.height).toFixed(4));
+      expect(bodies(b)).toEqual(bodies(a));
+    }
   });
   it('E9・AC-4: 段の所を押しても、価格の図と同じ足を選ぶ。時刻の帯は選ばない', () => {
     const got: BarsInput[] = [];

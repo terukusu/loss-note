@@ -282,8 +282,15 @@ export function createBarsController(deps: {
             // すぐ閉じた・次の取引へ移った画面では取りに行かない
             await wait(FRAME_DWELL_MS);
             if (!mine()) return undefined;
-            fetched = my;
+            // 待つ間に本人が選んで取れていれば、同じものをもう 1 本送らない（#477）
+            data = cache.get(tf);
+            // 先に「取れない」と分かった時間足も頼まない
+            if (!data && ready()?.switcher?.states[tf as keyof FrameStates].state === 'none')
+              continue;
+            if (!data) fetched = my;
           }
+        }
+        if (!data) {
           const got =
             how === 'saved' ? await read(barsPath(id, tf)) : await put(barsFramePath(id, tf), mine);
           if (!mine()) return undefined;

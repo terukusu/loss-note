@@ -1,7 +1,21 @@
 {
-  "indicators": ["ema", "rsi", "stoch", "macd"],
+  "indicators": ["ema", "ichimoku", "rsi", "stoch", "macd"],
   "colors": ["sky", "blue", "purple", "magenta", "pink", "gray"],
-  "colorKeys": ["ema1", "ema2", "ema3", "rsi", "stochK", "stochD", "macd", "macdSignal"],
+  "colorKeys": [
+    "ema1",
+    "ema2",
+    "ema3",
+    "rsi",
+    "stochK",
+    "stochD",
+    "macd",
+    "macdSignal",
+    "ichiTenkan",
+    "ichiKijun",
+    "ichiLagging",
+    "ichiSpanA",
+    "ichiSpanB"
+  ],
   "periods": {
     "ema1": [2, 100],
     "ema2": [2, 100],
@@ -12,7 +26,16 @@
     "stochD": [1, 20],
     "macdFast": [2, 100],
     "macdSlow": [2, 100],
-    "macdSignal": [2, 100]
+    "macdSignal": [2, 100],
+    "ichiTenkan": [2, 100],
+    "ichiKijun": [2, 100],
+    "ichiSpan": [2, 100],
+    "ichiShift": [2, 100]
+  },
+  "later": {
+    "show": ["pnl", "ichimoku"],
+    "periods": ["ichiTenkan", "ichiKijun", "ichiSpan", "ichiShift"],
+    "colors": ["ichiTenkan", "ichiKijun", "ichiLagging", "ichiSpanA", "ichiSpanB"]
   },
   "valid": [
     {
@@ -21,7 +44,8 @@
         "rsi": true,
         "stoch": true,
         "macd": true,
-        "pnl": true
+        "pnl": true,
+        "ichimoku": false
       },
       "periods": {
         "ema1": 5,
@@ -33,7 +57,11 @@
         "stochD": 3,
         "macdFast": 12,
         "macdSlow": 26,
-        "macdSignal": 9
+        "macdSignal": 9,
+        "ichiTenkan": 9,
+        "ichiKijun": 26,
+        "ichiSpan": 52,
+        "ichiShift": 26
       },
       "colors": {
         "ema1": "sky",
@@ -43,7 +71,12 @@
         "stochK": "sky",
         "stochD": "magenta",
         "macd": "sky",
-        "macdSignal": "magenta"
+        "macdSignal": "magenta",
+        "ichiTenkan": "blue",
+        "ichiKijun": "pink",
+        "ichiLagging": "purple",
+        "ichiSpanA": "sky",
+        "ichiSpanB": "magenta"
       }
     },
     {
@@ -52,7 +85,8 @@
         "rsi": true,
         "stoch": true,
         "macd": false,
-        "pnl": false
+        "pnl": false,
+        "ichimoku": true
       },
       "periods": {
         "ema1": 2,
@@ -64,7 +98,11 @@
         "stochD": 20,
         "macdFast": 5,
         "macdSlow": 6,
-        "macdSignal": 9
+        "macdSignal": 9,
+        "ichiTenkan": 2,
+        "ichiKijun": 100,
+        "ichiSpan": 44,
+        "ichiShift": 17
       },
       "colors": {
         "ema1": "blue",
@@ -74,7 +112,12 @@
         "stochK": "sky",
         "stochD": "magenta",
         "macd": "pink",
-        "macdSignal": "magenta"
+        "macdSignal": "magenta",
+        "ichiTenkan": "blue",
+        "ichiKijun": "pink",
+        "ichiLagging": "purple",
+        "ichiSpanA": "purple",
+        "ichiSpanB": "magenta"
       }
     }
   ],
@@ -84,6 +127,37 @@
       "rsi": true,
       "stoch": true,
       "macd": false
+    },
+    "periods": {
+      "ema1": 2,
+      "ema2": 100,
+      "ema3": 20,
+      "rsi": 14,
+      "stochK": 14,
+      "stochSmooth": 1,
+      "stochD": 20,
+      "macdFast": 5,
+      "macdSlow": 6,
+      "macdSignal": 9
+    },
+    "colors": {
+      "ema1": "blue",
+      "ema2": "magenta",
+      "ema3": "purple",
+      "rsi": "gray",
+      "stochK": "sky",
+      "stochD": "magenta",
+      "macd": "pink",
+      "macdSignal": "magenta"
+    }
+  },
+  "withoutIchimoku": {
+    "show": {
+      "ema": false,
+      "rsi": true,
+      "stoch": true,
+      "macd": false,
+      "pnl": false
     },
     "periods": {
       "ema1": 2,
@@ -575,6 +649,231 @@
       },
       "field": "settings.show.pnl",
       "kind": "type"
+    },
+    {
+      "value": {
+        "show": {
+          "ema": true,
+          "rsi": true,
+          "stoch": true,
+          "macd": true,
+          "pnl": true,
+          "ichimoku": "on"
+        },
+        "periods": {
+          "ema1": 5,
+          "ema2": 25,
+          "ema3": 75,
+          "rsi": 14,
+          "stochK": 14,
+          "stochSmooth": 3,
+          "stochD": 3,
+          "macdFast": 12,
+          "macdSlow": 26,
+          "macdSignal": 9,
+          "ichiTenkan": 9,
+          "ichiKijun": 26,
+          "ichiSpan": 52,
+          "ichiShift": 26
+        },
+        "colors": {
+          "ema1": "sky",
+          "ema2": "magenta",
+          "ema3": "purple",
+          "rsi": "purple",
+          "stochK": "sky",
+          "stochD": "magenta",
+          "macd": "sky",
+          "macdSignal": "magenta",
+          "ichiTenkan": "blue",
+          "ichiKijun": "pink",
+          "ichiLagging": "purple",
+          "ichiSpanA": "sky",
+          "ichiSpanB": "magenta"
+        }
+      },
+      "field": "settings.show.ichimoku",
+      "kind": "type"
+    },
+    {
+      "value": {
+        "show": {
+          "ema": true,
+          "rsi": true,
+          "stoch": true,
+          "macd": true,
+          "pnl": true,
+          "ichimoku": false
+        },
+        "periods": {
+          "ema1": 5,
+          "ema2": 25,
+          "ema3": 75,
+          "rsi": 14,
+          "stochK": 14,
+          "stochSmooth": 3,
+          "stochD": 3,
+          "macdFast": 12,
+          "macdSlow": 26,
+          "macdSignal": 9,
+          "ichiTenkan": 1,
+          "ichiKijun": 26,
+          "ichiSpan": 52,
+          "ichiShift": 26
+        },
+        "colors": {
+          "ema1": "sky",
+          "ema2": "magenta",
+          "ema3": "purple",
+          "rsi": "purple",
+          "stochK": "sky",
+          "stochD": "magenta",
+          "macd": "sky",
+          "macdSignal": "magenta",
+          "ichiTenkan": "blue",
+          "ichiKijun": "pink",
+          "ichiLagging": "purple",
+          "ichiSpanA": "sky",
+          "ichiSpanB": "magenta"
+        }
+      },
+      "field": "settings.periods.ichiTenkan",
+      "kind": "range"
+    },
+    {
+      "value": {
+        "show": {
+          "ema": true,
+          "rsi": true,
+          "stoch": true,
+          "macd": true,
+          "pnl": true,
+          "ichimoku": false
+        },
+        "periods": {
+          "ema1": 5,
+          "ema2": 25,
+          "ema3": 75,
+          "rsi": 14,
+          "stochK": 14,
+          "stochSmooth": 3,
+          "stochD": 3,
+          "macdFast": 12,
+          "macdSlow": 26,
+          "macdSignal": 9,
+          "ichiTenkan": 9,
+          "ichiKijun": 26,
+          "ichiSpan": 101,
+          "ichiShift": 26
+        },
+        "colors": {
+          "ema1": "sky",
+          "ema2": "magenta",
+          "ema3": "purple",
+          "rsi": "purple",
+          "stochK": "sky",
+          "stochD": "magenta",
+          "macd": "sky",
+          "macdSignal": "magenta",
+          "ichiTenkan": "blue",
+          "ichiKijun": "pink",
+          "ichiLagging": "purple",
+          "ichiSpanA": "sky",
+          "ichiSpanB": "magenta"
+        }
+      },
+      "field": "settings.periods.ichiSpan",
+      "kind": "range"
+    },
+    {
+      "value": {
+        "show": {
+          "ema": true,
+          "rsi": true,
+          "stoch": true,
+          "macd": true,
+          "pnl": true,
+          "ichimoku": false
+        },
+        "periods": {
+          "ema1": 5,
+          "ema2": 25,
+          "ema3": 75,
+          "rsi": 14,
+          "stochK": 14,
+          "stochSmooth": 3,
+          "stochD": 3,
+          "macdFast": 12,
+          "macdSlow": 26,
+          "macdSignal": 9,
+          "ichiTenkan": 9,
+          "ichiKijun": 26,
+          "ichiSpan": 52,
+          "ichiShift": 2.5
+        },
+        "colors": {
+          "ema1": "sky",
+          "ema2": "magenta",
+          "ema3": "purple",
+          "rsi": "purple",
+          "stochK": "sky",
+          "stochD": "magenta",
+          "macd": "sky",
+          "macdSignal": "magenta",
+          "ichiTenkan": "blue",
+          "ichiKijun": "pink",
+          "ichiLagging": "purple",
+          "ichiSpanA": "sky",
+          "ichiSpanB": "magenta"
+        }
+      },
+      "field": "settings.periods.ichiShift",
+      "kind": "type"
+    },
+    {
+      "value": {
+        "show": {
+          "ema": true,
+          "rsi": true,
+          "stoch": true,
+          "macd": true,
+          "pnl": true,
+          "ichimoku": false
+        },
+        "periods": {
+          "ema1": 5,
+          "ema2": 25,
+          "ema3": 75,
+          "rsi": 14,
+          "stochK": 14,
+          "stochSmooth": 3,
+          "stochD": 3,
+          "macdFast": 12,
+          "macdSlow": 26,
+          "macdSignal": 9,
+          "ichiTenkan": 9,
+          "ichiKijun": 26,
+          "ichiSpan": 52,
+          "ichiShift": 26
+        },
+        "colors": {
+          "ema1": "sky",
+          "ema2": "magenta",
+          "ema3": "purple",
+          "rsi": "purple",
+          "stochK": "sky",
+          "stochD": "magenta",
+          "macd": "sky",
+          "macdSignal": "magenta",
+          "ichiTenkan": "blue",
+          "ichiKijun": "pink",
+          "ichiLagging": "purple",
+          "ichiSpanA": "sky",
+          "ichiSpanB": "red"
+        }
+      },
+      "field": "settings.colors.ichiSpanB",
+      "kind": "enum"
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ema, macd, rsi, sma, stochastic } from '../../core/technicals';
+import { ema, ichimoku, macd, midpoints, rsi, sma, stochastic } from '../../core/technicals';
 
 // 指標の計算（#446）。参照値は定義どおりの別の実装（Python 3）で求めた値で、option-simulator のテストから写した。足はすべて架空:
 // 終値 = round((30000 + 200 sin(i/3) + 15 i) / 5)・5、高値 = 終値 + 10 + (37 i mod 40)、安値 = 終値 − 10 − (53 i mod 35)
@@ -93,6 +93,83 @@ describe('別の実装の参照値', () => {
     near(s.k[44], 93.04262529);
     near(s.d[17], 21.32401863);
     near(s.d[44], 93.39838726);
+  });
+});
+
+describe('一目均衡表（#477・設計書 C145）', () => {
+  const four = [
+    { high: 10, low: 8, close: 9 },
+    { high: 12, low: 9, close: 11 },
+    { high: 14, low: 10, close: 13 },
+    { high: 13, low: 7, close: 8 },
+  ];
+  it('E1〜E5: 手計算（転換 2・基準 3・先行 2 は 4・ずらし 2 = 1 本）', () => {
+    const v = ichimoku(four, 2, 3, 4, 2);
+    // (12 + 8) / 2・(14 + 9) / 2・(14 + 7) / 2
+    expect(v.tenkan).toEqual([null, 10, 11.5, 10.5]);
+    // (14 + 8) / 2・(14 + 7) / 2
+    expect(v.kijun).toEqual([null, null, 11, 10.5]);
+    // 3 本目の (11.5 + 11) / 2 を 1 本先へ
+    expect(v.spanA).toEqual([null, null, null, 11.25]);
+    // 4 本目の 10.5 は 5 本目の位置 = 図の外
+    expect(v.spanB).toEqual([null, null, null, null]);
+    expect(v.lagging).toEqual([11, 13, 8, null]);
+  });
+  it('初めの期間: 先行スパン 1 は 51 本目・2 は 77 本目から、遅行スパンは後ろの 25 本に無い', () => {
+    const v = ichimoku(randomWalk(120, 7), 9, 26, 52, 26);
+    const first = (s: readonly (number | null)[]) => s.findIndex((x) => x !== null) + 1;
+    expect([v.tenkan, v.kijun, v.spanA, v.spanB, v.lagging].map(first)).toEqual([9, 26, 51, 77, 1]);
+    expect(v.lagging.filter((x) => x === null)).toHaveLength(25);
+    expect(v.lagging.lastIndexOf(null)).toBe(119);
+  });
+  it('性質: 並べ替えて求めた値と同じ・上下を反転すると符号が反転・先の足を足しても（遅行スパンのほかは）変わらない', () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      const bars = randomWalk(170, seed);
+      const [t, k, b, shift] = [2 + (seed % 9), 5 + seed, 20 + 3 * seed, 2 + ((seed * 7) % 60)];
+      const v = ichimoku(bars, t, k, b, shift);
+      const mid = (i: number, n: number) => {
+        if (i < n - 1) return null;
+        const w = bars.slice(i - n + 1, i + 1);
+        const hi = w.map((x) => x.high).sort((x, y) => y - x)[0] as number;
+        const lo = w.map((x) => x.low).sort((x, y) => x - y)[0] as number;
+        return (hi + lo) / 2;
+      };
+      const flip = ichimoku(
+        bars.map((x) => ({ high: -x.low, low: -x.high, close: -x.close })),
+        t,
+        k,
+        b,
+        shift,
+      );
+      const short = ichimoku(bars.slice(0, 110), t, k, b, shift);
+      bars.forEach((_, i) => {
+        const src = i - (shift - 1);
+        expect(v.tenkan[i]).toBe(mid(i, t));
+        expect(v.kijun[i]).toBe(mid(i, k));
+        const [mt, mk] = [mid(src, t), mid(src, k)];
+        expect(v.spanA[i]).toBe(src < 0 || mt === null || mk === null ? null : (mt + mk) / 2);
+        expect(v.spanB[i]).toBe(src < 0 ? null : mid(src, b));
+        expect(v.lagging[i]).toBe(bars[i + shift - 1]?.close ?? null);
+        for (const key of ['tenkan', 'kijun', 'spanA', 'spanB', 'lagging'] as const) {
+          const x = v[key][i] as number | null;
+          const y = flip[key][i] as number | null;
+          if (x === null) expect(y).toBeNull();
+          else expect(y).toBeCloseTo(-x, 9);
+          if (i < 110 && key !== 'lagging') expect(short[key][i]).toBe(x);
+        }
+      });
+    }
+  });
+  it('足が足りない・空・1 本でも、数でない値を返さない', () => {
+    for (const n of [0, 1, 8, 25, 60]) {
+      const v = ichimoku(randomWalk(n, 3), 9, 26, 52, 26);
+      for (const s of Object.values(v)) {
+        expect(s).toHaveLength(n);
+        for (const x of s) expect(x === null || Number.isFinite(x)).toBe(true);
+      }
+      expect(v.spanB.every((x) => x === null)).toBe(true);
+    }
+    expect(midpoints(four, 5)).toEqual([null, null, null, null]);
   });
 });
 

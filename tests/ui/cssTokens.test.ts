@@ -1123,6 +1123,12 @@ describe('指標の線の色（#446・ADR-0039）', () => {
       [D.ema1, D.ema2, D.ema3],
       [D.stochK, D.stochD],
       [D.macd, D.macdSignal],
+      // 一目均衡表（#477）。色覚の違いでも 8 以上離れる組は 3 色までなので、線の形が同じか近い組だけ（ほかの組は形で分かれる:
+      // 基準線 = 太い実線、転換線 = 実線、先行 1 = 細い実線と雲、先行 2・遅行 = 細い破線）
+      [D.ichiTenkan, D.ichiKijun],
+      [D.ichiTenkan, D.ichiSpanA],
+      [D.ichiSpanB, D.ichiLagging],
+      [D.ichiSpanA, D.ichiSpanB],
     ];
     const bad: string[] = [];
     for (const [theme, d] of THEMES)
@@ -1134,6 +1140,13 @@ describe('指標の線の色（#446・ADR-0039）', () => {
               if (!(e >= 8)) bad.push(`${theme} ${a} / ${b} ${see ?? ''} = ${e.toFixed(1)}`);
             }
         });
+    // 移動平均も一緒に出したときの転換線・基準線（一般の色覚で）
+    for (const [theme, d] of THEMES)
+      for (const a of [D.ichiTenkan, D.ichiKijun])
+        for (const b of [D.ema1, D.ema2, D.ema3]) {
+          const e = diff(d.get(`--ind-${a}`) ?? '', d.get(`--ind-${b}`) ?? '');
+          if (!(e >= 8)) bad.push(`${theme} 移動平均 ${a} / ${b} = ${e.toFixed(1)}`);
+        }
     expect(bad).toEqual([]);
   });
 
@@ -1324,6 +1337,8 @@ describe('#415 当時の足の足（設計書 C123）', () => {
     const of = (sel: string, name: string) =>
       decls(blocks(barsCss).find((b) => b.selector === sel)?.body ?? '').get(name) ?? '';
     expect(of('.bars--legend', '--bars-legend')).toBe(`${LEGEND_H}px`);
+    for (const n of [2, 3])
+      expect(of(`.bars--legend${n}`, '--bars-legend')).toBe(`${n * LEGEND_H}px`);
     expect(of('.bars', '--bars-under')).toContain(`${PLOT_TOP + TIME_BAND}px`);
     expect(of('.bars', '--bars-under')).toContain(`${PANE_MIN}px`);
     // 段が 4 つ以上（含み損益 + 指標 3 つ。#445）は、合わせて足を描く高さと同じ

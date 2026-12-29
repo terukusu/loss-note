@@ -4,7 +4,7 @@
  * 範囲・色・大小の規則が同じことは共有の fixture chart-settings.json で突き合わせる
  */
 
-export const INDICATORS = ['ema', 'rsi', 'stoch', 'macd'] as const;
+export const INDICATORS = ['ema', 'ichimoku', 'rsi', 'stoch', 'macd'] as const;
 export type Indicator = (typeof INDICATORS)[number];
 /** 図に出す / 出さないを選べるもの: 指標と、保有中の含み損益の段（#462・C140） */
 export const SHOW_KEYS = [...INDICATORS, 'pnl'] as const;
@@ -25,6 +25,10 @@ export const PERIOD_KEYS = [
   'macdFast',
   'macdSlow',
   'macdSignal',
+  'ichiTenkan',
+  'ichiKijun',
+  'ichiSpan',
+  'ichiShift',
 ] as const;
 export type PeriodKey = (typeof PERIOD_KEYS)[number];
 
@@ -37,8 +41,23 @@ export const COLOR_KEYS = [
   'stochD',
   'macd',
   'macdSignal',
+  'ichiTenkan',
+  'ichiKijun',
+  'ichiLagging',
+  'ichiSpanA',
+  'ichiSpanB',
 ] as const;
 export type ColorKey = (typeof COLOR_KEYS)[number];
+
+/**
+ * 後から足した鍵（含み損益 #462・一目均衡表 #477）。前からの文書には無いので、無ければ初めの値で読む。API は無い本文を受け、保存済みの
+ * 値を残す（chart_settings.py の carried）
+ */
+export const LATER_KEYS = {
+  show: ['pnl', 'ichimoku'],
+  periods: ['ichiTenkan', 'ichiKijun', 'ichiSpan', 'ichiShift'],
+  colors: ['ichiTenkan', 'ichiKijun', 'ichiLagging', 'ichiSpanA', 'ichiSpanB'],
+} as const;
 
 export interface ChartSettings {
   readonly show: Readonly<Record<ShowKey, boolean>>;
@@ -47,7 +66,7 @@ export interface ChartSettings {
 }
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
-  show: { ema: true, rsi: true, stoch: true, macd: true, pnl: true },
+  show: { ema: true, ichimoku: false, rsi: true, stoch: true, macd: true, pnl: true },
   periods: {
     ema1: 5,
     ema2: 25,
@@ -59,6 +78,10 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
     macdFast: 12,
     macdSlow: 26,
     macdSignal: 9,
+    ichiTenkan: 9,
+    ichiKijun: 26,
+    ichiSpan: 52,
+    ichiShift: 26,
   },
   colors: {
     ema1: 'sky',
@@ -69,6 +92,11 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
     stochD: 'magenta',
     macd: 'sky',
     macdSignal: 'magenta',
+    ichiTenkan: 'blue',
+    ichiKijun: 'pink',
+    ichiLagging: 'purple',
+    ichiSpanA: 'sky',
+    ichiSpanB: 'magenta',
   },
 };
 
@@ -99,12 +127,19 @@ export function periodErrors(
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** 保存された値を読む（形が違えば null = 既定で描く。知らない鍵は落とす。含み損益の鍵の無い前からの設定は「出す」） */
+/** 保存された値を読む（形が違えば null = 既定で描く。知らない鍵は落とす。後から足した鍵が無ければ初めの値） */
 export function parseChartSettings(v: unknown): ChartSettings | null {
   if (!isObject(v) || !isObject(v.show) || !isObject(v.periods) || !isObject(v.colors)) return null;
-  const { show, periods, colors } = v;
-  if (!INDICATORS.every((k) => typeof show[k] === 'boolean')) return null;
-  if (show.pnl !== undefined && typeof show.pnl !== 'boolean') return null;
+  const filled = (part: keyof typeof LATER_KEYS, from: Record<string, unknown>) => {
+    const later: Readonly<Record<string, unknown>> = DEFAULT_CHART_SETTINGS[part];
+    const out = { ...from };
+    for (const k of LATER_KEYS[part]) if (out[k] === undefined) out[k] = later[k];
+    return out;
+  };
+  const show = filled('show', v.show);
+  const periods = filled('periods', v.periods);
+  const colors = filled('colors', v.colors);
+  if (!SHOW_KEYS.every((k) => typeof show[k] === 'boolean')) return null;
   if (!COLOR_KEYS.every((k) => (IND_COLORS as readonly unknown[]).includes(colors[k]))) return null;
   if (!PERIOD_KEYS.every((k) => typeof periods[k] === 'number')) return null;
   const pick = <K extends string, V>(keys: readonly K[], from: Record<string, unknown>) =>
@@ -112,7 +147,7 @@ export function parseChartSettings(v: unknown): ChartSettings | null {
   const p = pick<PeriodKey, number>(PERIOD_KEYS, periods);
   if (Object.keys(periodErrors(p)).length > 0) return null;
   return {
-    show: { ...pick<Indicator, boolean>(INDICATORS, show), pnl: show.pnl !== false },
+    show: pick<ShowKey, boolean>(SHOW_KEYS, show),
     periods: p,
     colors: pick<ColorKey, IndColor>(COLOR_KEYS, colors),
   };

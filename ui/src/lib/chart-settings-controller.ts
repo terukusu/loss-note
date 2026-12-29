@@ -37,6 +37,8 @@ export const CHART_SETTINGS_SAVE_FAILED = '保存できませんでした。前�
 /** 続けて変えたときに待つ時間と、読み込みを待たずに既定で描くまでの時間 */
 export const CHART_SETTINGS_SAVE_MS = 500;
 export const CHART_SETTINGS_WAIT_MS = 3_000;
+/** ログアウトの前に保存を待つ上限（超えたら保存を諦めてログアウトする） */
+export const CHART_SETTINGS_SIGN_OUT_MS = 5_000;
 /** ほかの端末の変更と重なったときに送り直す回数 */
 const MAX_REBASE = 3;
 
@@ -67,8 +69,8 @@ export interface ChartSettingsController {
   restoreDefaults(): void;
   /** ほかの端末の変更を取り込む（待っている変更・保存があれば何もしない。読めていなければ読み直す） */
   refresh(): Promise<void>;
-  /** 待っている保存をすぐ送り、送り終えるまで待つ */
-  flush(): Promise<void>;
+  /** 待っている保存をすぐ送り、送り終えるまで待つ（limitMs = 応答が来なくても、ここまでで待つのをやめる） */
+  flush(limitMs?: number): Promise<void>;
   /** 保存できなかった知らせを閉じる */
   dismissError(): void;
   /** ログアウト: 捨てる（送っている要求の結果も見ない） */
@@ -320,14 +322,25 @@ export function createChartSettingsController(deps: {
         // 読み直せなければ今のまま（保存のときに base で確かめる）
       }
     },
-    async flush() {
-      if (timer === null) {
+    flush(limitMs) {
+      const all = async () => {
+        if (timer === null) {
+          await sending;
+          return;
+        }
+        stop();
         await sending;
-        return;
-      }
-      stop();
-      await sending;
-      await pump();
+        await pump();
+      };
+      const done = all();
+      if (limitMs === undefined) return done;
+      return new Promise((ok) => {
+        const limit = setTimer(ok, limitMs);
+        void done.finally(() => {
+          clearTimer(limit);
+          ok();
+        });
+      });
     },
     dismissError() {
       if (state.phase === 'ready' && state.error !== null) set({ error: null });

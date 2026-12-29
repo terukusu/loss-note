@@ -8,6 +8,7 @@ import {
 import {
   CHART_SETTINGS_SAVE_FAILED,
   CHART_SETTINGS_SAVE_MS,
+  CHART_SETTINGS_SIGN_OUT_MS,
   CHART_SETTINGS_WAIT_MS,
   createChartSettingsController,
   CHART_SETTINGS_PATH as PATH,
@@ -309,6 +310,37 @@ describe('chart-settings-controller', () => {
     expect(puts().at(-1)?.body).toMatchObject({
       settings: { periods: { macdFast: 28, macdSlow: 40 } },
     });
+  });
+  it('flush の上限: 応答が来なければ待つのをやめる（ログアウトを止めない）。その後は送り直さない', async () => {
+    const fake = createFakeApi({});
+    const real = createRequest(fake.api);
+    let sent = 0;
+    let limit = () => {};
+    const c = createChartSettingsController({
+      request: (path, init) => {
+        if (init?.method !== 'PUT') return real(path, init);
+        sent++;
+        return new Promise(() => {});
+      },
+      setTimer: (fn, ms) => {
+        if (ms === CHART_SETTINGS_SIGN_OUT_MS) limit = fn;
+        return ms;
+      },
+      clearTimer: () => {},
+    });
+    await c.load();
+    c.show('ema', false);
+    let done = false;
+    const out = c.flush(CHART_SETTINGS_SIGN_OUT_MS).then(() => {
+      done = true;
+    });
+    await settle();
+    expect([sent, done]).toEqual([1, false]);
+    limit();
+    await out;
+    c.reset();
+    await settle();
+    expect(sent).toBe(1);
   });
   it('ログアウト: 待っている保存・前の利用者の応答を捨てる', async () => {
     const { c, puts, save } = make({ chartSettings: MINE });

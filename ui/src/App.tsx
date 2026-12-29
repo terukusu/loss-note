@@ -15,7 +15,10 @@ import { RootTitleBar, Shell, tabLabel } from './layout/Shell';
 import { createChartQueue } from './lib/chart-queue';
 import { ChartQueueContext } from './lib/chart-queue-context';
 import { ChartSettingsContext } from './lib/chart-settings-context';
-import { createChartSettingsController } from './lib/chart-settings-controller';
+import {
+  CHART_SETTINGS_SIGN_OUT_MS,
+  createChartSettingsController,
+} from './lib/chart-settings-controller';
 import { chatContextOf } from './lib/chat';
 import { FillHostContext } from './lib/chat-context';
 import { createChatController } from './lib/chat-controller';
@@ -516,7 +519,7 @@ export function App(props: AppProps) {
     setSignOutBusy(true);
     setSignOutError(null);
     // 待っている削除と指標の設定の保存は、ログアウトの前に送る（ID トークンがあるうちに）
-    Promise.all([deletions.flush(), chartSettings.flush()])
+    Promise.all([deletions.flush(), chartSettings.flush(CHART_SETTINGS_SIGN_OUT_MS)])
       .then(() => session.signOut())
       .then(() => {
         deletions.reset();

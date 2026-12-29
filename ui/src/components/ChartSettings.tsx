@@ -361,7 +361,7 @@ function useChartSettingsParts(pnl: ChartSettingsHandle['pnl']) {
         onPick={setPicking}
         onShow={controller.show}
         onPeriod={controller.period}
-        onDefaults={controller.restoreDefaults}
+        onDefaults={() => controller.restoreDefaults(pnl !== 'none')}
         onReload={() => void controller.load(true)}
         onRelogin={() => void signOutActive()}
       />

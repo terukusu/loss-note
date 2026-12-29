@@ -110,8 +110,11 @@ async function barsShowStep(p, { prefix, tag, expectEq, look, shot }) {
   );
   await look(`${prefix} 消した後の図`);
   if (prefix === 'detail')
-    // この取引は計算できない理由の 1 行。3 つの値が残ることは値の出る T-D10 で見る
-    expectEq([row !== '', await under()].join(), `true,${row}`, `${tag} 図の下の行は残る（C140）`);
+    expectEq(
+      [await p.locator(`${SEC}-pnl dt`).count(), await under()].join(),
+      `3,${row}`,
+      `${tag} 3 つの値は残る（C140）`,
+    );
   await p.locator(`${SEC}-tune-here`).click();
   await p.locator(`${SEC}-tunesheet[open]`).waitFor({ timeout: 5000 });
   for (const name of offs) await chip(name).click();
@@ -145,6 +148,8 @@ export async function barsIndicatorsStep(kit, { trade }) {
         frames: {
           'ind-now': {
             docs: { '1h': frameDocOf('1h'), '1d': frameDocOf('1d', { before: 45, after: 3 }) },
+            // 含み損益の 3 つの値が出る取引にする（いちばん短い時間足を取りに行ける。#462）
+            make: async (tf) => ({ doc: frameDocOf(tf) }),
           },
         },
       });
@@ -341,13 +346,17 @@ export async function barsIndicatorsStep(kit, { trade }) {
         if (Math.abs(a.h - off.h - plus) > 1.5)
           throw new Error(`${tag}: 図の高さ ${off.h} → ${a.h}（足す分 ${plus}）`);
         await shot('off');
-        // 5 つとも消す（#462）: 足・印・LC の線・時刻の帯だけ。図の下の行は残る
+        // 5 つとも消す（#462）: 足・印・LC の線・時刻の帯だけ。3 つの数は残る
         fake.chartSettings = BARE;
         await open();
         const bare = await look('5 つとも消す');
         expectEq([bare.ids, bare.paneH.length].join(), ',0', `${tag} 段が無い`);
         expectEq(await p.locator('[data-pnl-pane], [data-pnl-note]').count(), 0, `${tag} 含み損益`);
-        expectEq(await p.locator('#detail-bars-pnl').count(), 1, `${tag} 図の下の行`);
+        await p
+          .locator('#detail-bars-pnl [data-pnl="loss"] .num')
+          .first()
+          .waitFor({ timeout: 10000 });
+        expectEq(await p.locator('#detail-bars-pnl dt').count(), 3, `${tag} 3 つの値`);
         if (Math.abs(bare.h - price) > 1.5)
           throw new Error(`${tag}: 段の無い図の高さ ${bare.h}（足の図 ${price}）`);
         await shot('bare');
@@ -355,7 +364,9 @@ export async function barsIndicatorsStep(kit, { trade }) {
         await p.locator('#detail-bars-fullsheet[open]').waitFor({ timeout: 5000 });
         await look('5 つとも消した全画面');
         expectEq(
-          await p.locator('[data-pnl-pane], [data-pnl-note], [data-pane]').count(),
+          await p
+            .locator('.bars__frame :is([data-pnl-pane], [data-pnl-note], [data-pane])')
+            .count(),
           0,
           `${tag} 全画面の段`,
         );

@@ -81,8 +81,8 @@ describe('AC-1・AC-5: E1（取り込みを含めない・T12 は消した印・
 
   it('6 行の名前・順・件数・率・分数・規律コストの文', () => {
     expect(m.rows.map((r) => r.text)).toEqual([
-      '平常心 5 件 · 100%（5 / 5）· 崩れなし ±0.0R',
-      '取り戻したい 5 件 · 0%（0 / 5）· 崩れで −1.8R',
+      '平常心 5 件 · 100%（5 / 5）· 余計に失った分 なし',
+      '取り戻したい 5 件 · 0%（0 / 5）· 余計に失った分 −1.8R',
       `儲けたい 1 件 · ${FEW}`,
       `ポジりたい 1 件 · ${FEW}`,
       `調子に乗った 1 件 · ${FEW}`,
@@ -93,9 +93,9 @@ describe('AC-1・AC-5: E1（取り込みを含めない・T12 は消した印・
       countText: '5 件',
       rateText: '100%',
       fractionText: '5 / 5',
-      cost: { kind: 'none', lead: '崩れなし', value: '±0.0R' },
+      cost: { kind: 'none', lead: 'なし', value: '' },
     });
-    expect(m.rows[1]?.cost).toEqual({ kind: 'gap', lead: '崩れで', value: '−1.8R' });
+    expect(m.rows[1]?.cost).toEqual({ kind: 'gap', lead: '', value: '−1.8R' });
   });
 
   it('T12・T13・I1・I2 はどの行にも入らない（取り戻したい 5 件 = T6・T7・T8・T9・T11）', () => {
@@ -114,8 +114,8 @@ describe('AC-3: E2（E1 で取り込みを含める）', () => {
     const m = model(E1, true, E1_HIDDEN);
     expect(m.headText).toBe('13 件のうち 12 件に記入');
     expect(m.rows.map((r) => r.text)).toEqual([
-      '平常心 6 件 · 100%（6 / 6）· 崩れなし ±0.0R',
-      '取り戻したい 6 件 · 0%（0 / 6）· 崩れで −2.3R',
+      '平常心 6 件 · 100%（6 / 6）· 余計に失った分 なし',
+      '取り戻したい 6 件 · 0%（0 / 6）· 余計に失った分 −2.3R',
       ...model(E1, false, E1_HIDDEN)
         .rows.slice(2)
         .map((r) => r.text),
@@ -129,7 +129,7 @@ describe('AC-2: E8（1 件に 1 つずつ）', () => {
     expect(m.overlapText).toBeNull();
     expect(m.headText).toBe('7 件のうち 7 件に記入');
     expect(m.rows.map((r) => r.text)).toEqual([
-      '平常心 5 件 · 100%（5 / 5）· 崩れなし ±0.0R',
+      '平常心 5 件 · 100%（5 / 5）· 余計に失った分 なし',
       `悔しい 2 件 · ${FEW}`,
     ]);
   });
@@ -149,7 +149,9 @@ describe('AC-4: E3（判定の出た取引が 4 件）', () => {
 describe('AC-5: E4（R の出ない C が 1 件）', () => {
   it('祈り 5 件 · 80%（4 / 5）· R で測れる崩れ ±0.0R（「崩れなし」と言い切らない）', () => {
     const m = model(E4);
-    expect(m.rows.map((r) => r.text)).toEqual(['祈り 5 件 · 80%（4 / 5）· R で測れる崩れ ±0.0R']);
+    expect(m.rows.map((r) => r.text)).toEqual([
+      '祈り 5 件 · 80%（4 / 5）· 余計に失った分 なし（R なし 1 件）',
+    ]);
     expect(m.rows[0]?.cost?.kind).toBe('measured');
   });
 

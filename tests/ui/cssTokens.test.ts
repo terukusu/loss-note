@@ -1208,13 +1208,9 @@ describe('トークンの 2 層と判定の段の 4 つの役割（#229・設計
     const streak = stripComments(files['../../ui/src/styles/streak.css'] ?? '');
     expect(home).not.toBe('');
     expect(streak).not.toBe('');
-    // ホーム: 行の印・規律コストの × の記号・小さな曲線だけ（tint は行の印の地だけ）
+    // ホーム: 行の印・小さな曲線だけ（tint は行の印の地だけ）
     expect(
-      tierRuleViolations(
-        home,
-        /^\.(homerow__mark|homemonth__measured|minicurve__)/,
-        /^\.homerow__mark--/,
-      ),
+      tierRuleViolations(home, /^\.(homerow__mark|minicurve__)/, /^\.homerow__mark--/),
     ).toEqual([]);
     // 直近の流れ: 点（地は tint）と見出しの記号だけ
     expect(

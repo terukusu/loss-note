@@ -194,7 +194,7 @@
   line-height: var(--lh-tight);
 }
 
-/* 規律コストの下: 語の塊（「守っていれば −3.1R」「実際 −3.7R」）ごとに 1 行。塊の中は空白でだけ折り、塊が列より広いとき
+/* 規律コストの下: 語の塊（「合計 −3.7R」「守っていれば −3.1R」）ごとに 1 行。塊の中は空白でだけ折り、塊が列より広いとき
    （文字の拡大）だけ中で折る（デザイン a3） */
 .homemonth__lines {
   display: flex;
@@ -204,17 +204,6 @@
 .homemonth__lines > span {
   word-break: keep-all;
   overflow-wrap: anywhere;
-}
-
-/* R で測れない取引がある月の規律コストの前の ×（振り返りの見出しと同じ段の記号。N6） */
-.homemonth__measured.icon {
-  flex: none;
-  align-self: center;
-  width: 20px;
-  height: 20px;
-  margin-inline-end: var(--sp-1);
-  color: var(--tier-worst-ink);
-  stroke-width: 2.6;
 }
 
 .homemonth__sub,

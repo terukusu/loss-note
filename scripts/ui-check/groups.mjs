@@ -545,7 +545,13 @@ export async function reviewGroup(vp, unit) {
         await waitReady(tp, '振り返り');
         await tp.locator('.review .curve').waitFor({ timeout: 15000 });
         const text7 = (await tp.locator('.review').textContent()) ?? '';
-        for (const want of ['57%', '4 / 7 件', '崩れで −0.6R', '守っていれば +0.9R · 実際 +0.3R']) {
+        for (const want of [
+          '57%',
+          '4 / 7 件',
+          'LC を守らず余計に失った分',
+          '−0.6R',
+          '期間の合計 +0.3R（すべて LC を守っていれば +0.9R）',
+        ]) {
           expectEq(text7.includes(want), true, `RV1: 7 日の S1 に「${want}」`);
         }
         const len0 = await tp.evaluate(() => history.length);

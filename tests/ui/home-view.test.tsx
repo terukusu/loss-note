@@ -120,7 +120,7 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     expect(homeDate(new Date(2027, 0, 3, 9).getTime())).toBe('1月3日（日）');
   });
 
-  it('S1（今月 7 件）: 計画どおり率 57%（4 / 7 件）・規律コスト −0.6R（守っていれば +0.9R · 実際 +0.3R。振り返りのタブと同じ文）', () => {
+  it('S1（今月 7 件）: 計画どおり率 57%（4 / 7 件）・余計に失った分 −0.6R（合計 +0.3R・守っていれば +0.9R）', () => {
     const c = cardOf(S1);
     expect(c.title).toBe('今月の規律');
     expect(c.meta).toBe('11/1〜11/19 · 7 件');
@@ -130,10 +130,9 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     expect(c.rate).toEqual({ value: '57', unit: '%' });
     expect(c.rateSub).toBe('4 / 7 件');
     expect(c.cost).toEqual({ value: '−0.6', unit: 'R' });
-    expect(c.costSub).toBe('守っていれば +0.9R · 実際 +0.3R');
+    expect(c.costText).toBeNull();
     // 語の塊ごとに 1 行（語の途中で折らない。デザイン a3）
-    expect(c.costLines).toEqual(['守っていれば +0.9R', '実際 +0.3R']);
-    expect(c.costMeasured).toBe(false);
+    expect(c.costLines).toEqual(['合計 +0.3R', '守っていれば +0.9R']);
     expect(c.curve.length).toBeGreaterThan(0);
   });
 
@@ -180,11 +179,13 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     expect(HOME_RECENT).toBe(3);
   });
 
-  it('差は 0 だが R の出ない取引がある月は、規律コストに × の印（「崩れなし」に見せない。コード N6）', () => {
+  it('0 の月は数字を出さず「なし」と合計だけ。R の出ない取引があれば件数を添える（守れたに見せない。#470・C144）', () => {
     const c = cardOf(S1.filter((t) => t.id !== 's1-3'));
-    expect(c.cost).toEqual({ value: '±0.0', unit: 'R' });
-    expect(c.costMeasured).toBe(true);
-    expect(cardOf(S1).costMeasured).toBe(false);
+    expect([c.cost, c.costText]).toEqual([null, 'なし']);
+    expect(c.costLines).toEqual(['合計 +1.9R', 'R なし 1 件']);
+    const clean = cardOf(S1.filter((t) => t.id !== 's1-3' && t.id !== 's1-5'));
+    expect(clean.costText).toBe('なし');
+    expect(clean.costLines).toEqual(['合計 +1.9R']);
   });
 });
 
@@ -249,7 +250,7 @@ describe('HomeView の並び（K18・9.4）', () => {
     expect(all(month, hasClass('num--hero'))).toEqual([]);
     // 規律コストの下は語の塊ごとに 1 行
     const lines = all(tree, hasClass('homemonth__lines'))[0] as El;
-    expect(lines.children.map(text)).toEqual(['守っていれば +0.9R', '実際 +0.3R']);
+    expect(lines.children.map(text)).toEqual(['合計 +0.3R', '守っていれば +0.9R']);
     // 主役の文は文節の塊の間（wbr）でだけ折る
     const head = all(tree, hasClass('streak__headtext'))[0] as El;
     expect(text(head)).toBe('計画どおりが 2 件続いています');
@@ -356,7 +357,7 @@ describe('横・広いの 2 列（#353 の R1・R2・例 1〜4）', () => {
   it('例 2: 横は 2 列・直近 4 件・曲線なし（2 つの数字は残る）', () => {
     const tree = home(S1, { form: 'landscape' });
     expect(cols(tree)).toEqual({ main: 1, side: 1, rows: 4, mini: 0, large: 0, home: 1 });
-    expect(text(all(tree, hasClass('homemonth__label')))).toBe('計画どおり率規律コスト');
+    expect(text(all(tree, hasClass('homemonth__label')))).toBe('計画どおり率余計に失った分');
   });
 
   it('例 3・4: 広いは 2 列・大きな曲線・直近は最大 8 件（S1 は 7 件なので 7 行。空の行を足さない）', () => {

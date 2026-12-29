@@ -1,8 +1,9 @@
 // 振り返りのタブ（`/review`）の規律の振り返り（Issue #88 契約 U-1。#128 でホームから移して作り直した。設計書 6.1・6.2・6.3・
 // 9.2 の振り返りの行・C44・ui-guidelines 9.3・9.11）。hook を持たない。
 // 1 本の流れ（#228・C60。前の 規律 / 気づき のセグメントはやめた）: 期間（上に貼り付く）→ 範囲と件数（・取り込みの切り替え）→
-// いくら = 1 枚目（一言の見出し = 規律コスト・守っていれば · 実際 → 規律コストの曲線と凡例。いちばん大きい数字の段はここだけ）→
-// 2 枚目（計画どおり率（2 番目の大きさの数字）・判定の内訳の帯と凡例・運と R が出ない件数）→ なぜ =「何で崩れたか」（WhyCard）・
+// いくら = 1 枚目（見出し = 規律コスト（画面の名前は COST_NAME。#470・C144。0 なら数字でなく文）・期間の合計・R が出ない件数 →
+// 規律コストの曲線と凡例。いちばん大きい数字の段はここだけ）→
+// 2 枚目（計画どおり率（2 番目の大きさの数字）・判定の内訳の帯と凡例・運）→ なぜ =「何で崩れたか」（WhyCard）・
 // 連勝の後（StreakCard）→ どの取引 =「崩れの取引を見る ›」（期間の取引 `&tier=off`）・「数で見る ›」（次の画面 `/review/table`。表）→
 // 次は =「次はこうする」（NextCard）。期間の指定（日付）と取り込みの切り替えは期間のシート（#142。帯の 5 つ目・［変更］ で開く）の中で、
 // 画面には取り込みの状態の 1 行と ［変更］・URL で開いた誤りの指定の期間の 1 行だけ。
@@ -14,7 +15,7 @@ import type { InsightModel } from '../lib/insight-view';
 import type { PeriodKey, PeriodRange, PeriodSelection, WhyKey } from '../lib/period';
 import type { ReviewState } from '../lib/review-controller';
 import { OFF_LINK, type TrailFilter } from '../lib/review-trades';
-import { NO_CURVE, type ReviewModel, ROWS_CAPTION } from '../lib/review-view';
+import { COST_NAME, NO_CURVE, type ReviewModel, ROWS_CAPTION } from '../lib/review-view';
 import '../styles/review.css';
 import { CHANGE_CLASS, PERIOD_CHANGE, PERIOD_ERROR_ID } from '../lib/period-sheet';
 import { DENSE_NARROW, DENSE_WIDE } from '../lib/review-chart';
@@ -70,9 +71,6 @@ export interface ReviewSlot {
    */
   readonly cols?: boolean;
 }
-
-/** 見出しの前の記号（差あり = 崩れの △、差 0 = 計画どおりの ○、差 0 だが曲線の外の取引あり = 極悪の ×） */
-const HEADLINE_SYMBOL = { gap: 'triangle', none: 'circle', measured: 'cross' } as const;
 
 /** 件数が多いか（曲線の描く位置と同じ境。凡例の見本の線種をそろえる） */
 function curveDense(n: number) {
@@ -271,6 +269,19 @@ function FlowContent(p: ReviewSlot & { readonly shown: Shown }) {
   );
 }
 
+/** 語の塊の並び（塊の間でだけ折る。塊が行より広いときだけ中で折る） */
+function Phrases({ items }: { readonly items: readonly string[] }) {
+  return (
+    <>
+      {items.map((t) => (
+        <span key={t} class="review__phrase">
+          {t}
+        </span>
+      ))}
+    </>
+  );
+}
+
 /** which = 描くカード（いくら = cost・率と内訳 = rate。無ければ両方。#353 の 2 列で左右に分ける） */
 function ReviewContent(
   p: ReviewSlot & { readonly m: ReviewModel; readonly which?: 'cost' | 'rate' },
@@ -292,6 +303,7 @@ function ReviewContent(
   }
   const gap = m.review.cost < 0;
   const h = m.headline;
+  const zero = h !== null && h.kind !== 'gap' ? h : null;
   const dense = curveDense(m.curve.length);
   const cost = p.which !== 'rate';
   const rate = p.which !== 'cost';
@@ -302,20 +314,38 @@ function ReviewContent(
           class="card section review__card review__costcard"
           aria-labelledby="review-cost-title"
         >
-          <h2 class="sr-only" id="review-cost-title">
-            規律コスト
-          </h2>
           <div class="review__head">
-            {h ? (
-              // 主役は崩れで失った R（規律コスト）。数は無色、状態は前の記号の形（○ △ ×）と段の色で。数字の段 display（56px）は
-              // 振り返りの規律コストの見出しだけ（#228・C60・#236・C62）
-              <p class={`review__headline review__headline--${h.kind}`}>
-                <Icon name={HEADLINE_SYMBOL[h.kind]} class="review__headmark" />
-                <span class="review__lead">{h.lead}</span> <TierNum text={h.value} tier="display" />
+            {/* 0 のときは文が名前を含むので、見出しは読み上げだけ（同じ言葉を 2 回見せない） */}
+            {zero ? (
+              <h2 class="sr-only" id="review-cost-title">
+                {COST_NAME}
+              </h2>
+            ) : (
+              <h2 class="review__label" id="review-cost-title">
+                {COST_NAME}
+                <InfoTip term="disciplineCost" size="sm" />
+              </h2>
+            )}
+            {h?.kind === 'gap' ? (
+              // 主役は規律コスト。数は無色、状態は前の △ と段の色で。数字の段 display（56px）は振り返りのここだけ（#228・C60・#236・C62）
+              <p class="review__headline">
+                <Icon name="triangle" class="review__headmark" />
+                <TierNum text={h.value} tier="display" />
+              </p>
+            ) : null}
+            {zero ? (
+              // 0 は大きい数字にせず文で出す。祝う色・記号も付けない（#470・C144）
+              <p class="review__zero">
+                <Phrases items={zero.phrases} />
                 <InfoTip term="disciplineCost" size="sm" />
               </p>
             ) : null}
-            <p class="review__subline">{m.subline}</p>
+            {m.totals.length > 0 ? (
+              <p class="review__subline">
+                <Phrases items={m.totals} />
+              </p>
+            ) : null}
+            {m.noRText ? <p class="review__note">{m.noRText}</p> : null}
           </div>
           <div class="review__curve">
             {m.curve.length === 0 || !m.curveDates ? (
@@ -383,10 +413,9 @@ function ReviewContent(
               ))}
             </ul>
           </div>
-          {m.luckText || m.noRText ? (
+          {m.luckText ? (
             <ul class="review__notes">
-              {m.luckText ? <li>{m.luckText}</li> : null}
-              {m.noRText ? <li>{m.noRText}</li> : null}
+              <li>{m.luckText}</li>
             </ul>
           ) : null}
         </section>

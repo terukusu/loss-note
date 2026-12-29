@@ -66,7 +66,7 @@ describe('AC-5・AC-6: 連勝の後のカード', () => {
     const s = streak(B, false, B_HIDDEN);
     expect(s?.others).toEqual({
       rate: 'ほかの取引 75%（6 / 8）',
-      cost: 'ほかの取引 R で測れる崩れ ±0.0R',
+      cost: 'ほかの取引 なし（R なし 1 件）',
     });
     expect(s?.pairs).toEqual([
       { label: 'このうち 調子に乗った', value: '2 件', zero: false },
@@ -92,7 +92,7 @@ describe('AC-5・AC-6: 連勝の後のカード', () => {
     });
   });
 
-  it('B3: 5 件 · 60%（3 / 5）· 崩れで −1.5R', () => {
+  it('B3: 5 件 · 60%（3 / 5）· 余計に失った分 −1.5R', () => {
     const s = streak(B3);
     expect(s).toMatchObject({
       count: 5,
@@ -100,10 +100,10 @@ describe('AC-5・AC-6: 連勝の後のカード', () => {
       restText: null,
       rateText: '60%',
       fractionText: '3 / 5',
-      cost: { kind: 'gap', lead: '崩れで', value: '−1.5R' },
-      summary: '5 件 · 60%（3 / 5）· 崩れで −1.5R',
+      cost: { kind: 'gap', lead: '', value: '−1.5R' },
+      summary: '5 件 · 60%（3 / 5）· 余計に失った分 −1.5R',
       // ほかの取引 = 勝ちの 10 件
-      others: { rate: 'ほかの取引 100%（10 / 10）', cost: 'ほかの取引 崩れなし ±0.0R' },
+      others: { rate: 'ほかの取引 100%（10 / 10）', cost: 'ほかの取引 なし' },
       afterText: 'このうち 調子に乗った 2 件',
       tagText: '調子に乗った 2 件のうち 連勝の後 2 件',
     });

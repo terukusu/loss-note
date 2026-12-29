@@ -150,7 +150,13 @@ describe('振り返りの段の並びと中身（S1）', () => {
     expect(text(meta)).toBe('11/13〜11/19 · 7 件');
     expect(meta.props['aria-live']).toBe('polite');
     const s = text(r);
-    for (const w of ['57%', '4 / 7 件', '崩れで −0.6R', '守っていれば +0.9R · 実際 +0.3R']) {
+    for (const w of [
+      '57%',
+      '4 / 7 件',
+      'LC を守らず余計に失った分',
+      '−0.6R',
+      '期間の合計 +0.3R（すべて LC を守っていれば +0.9R）',
+    ]) {
       expect(s).toContain(w);
     }
     // 円を出さない（6.3）
@@ -163,7 +169,7 @@ describe('振り返りの段の並びと中身（S1）', () => {
       (e) => e.type === 'button' && /の説明$/.test(String(e.props['aria-label'] ?? '')),
     ).map((e) => e.props['aria-label']);
     // 並びの組み替え（デザインレビュー 1）: 一言の見出しの規律コスト → 曲線 → 計画どおり率
-    expect(names).toEqual(['「規律コスト」の説明', '「計画どおり率」の説明']);
+    expect(names).toEqual(['「LC を守らず余計に失った分」の説明', '「計画どおり率」の説明']);
   });
 
   it('内訳: 帯は読み上げから外し、凡例は記号・名前・件数', () => {
@@ -201,7 +207,7 @@ describe('振り返りの段の並びと中身（S1）', () => {
     ]);
     const s = text(r);
     expect(s).toContain('危ない勝ち 1 件 +0.5R は運です');
-    expect(s).toContain('LC が無い 1 件は曲線に入れていません');
+    expect(s).toContain('LC が無い 1 件は R が出ないので、ここに入っていません');
   });
 
   it('AC-10: 「数で見る」の画面の表は R の出た 6 行（日付・銘柄・判定・R・2 つの累積 + 差）。上の帯は「‹ 振り返り」', () => {
@@ -547,10 +553,12 @@ describe('レビュー後の修正（#88 Phase 4・4b）', () => {
     );
     expect(order).toEqual(['review__head', 'curve']);
     const head = all([r], hasClass('review__headline'))[0] as El;
-    expect(text(head)).toBe('崩れで −0.6R');
+    expect(text(head)).toBe('−0.6R');
     expect(all([head], hasClass('num--display')).map(text)).toEqual(['−0.6']);
     expect(all([head], hasClass('num-unit')).map(text)).toEqual(['R']);
-    expect(text(all([r], hasClass('review__subline')))).toBe('守っていれば +0.9R · 実際 +0.3R');
+    expect(text(all([r], hasClass('review__subline')))).toBe(
+      '期間の合計 +0.3R（すべて LC を守っていれば +0.9R）',
+    );
     const rate = all([r], hasClass('review__ratecard'))[0] as El;
     // 率は title（いちばん大きい段は規律コストだけ。#228・C60・#236・C62）・単位は数の外の別の塊（ホームと同じ形）
     expect(all([rate], hasClass('num--display'))).toEqual([]);
@@ -581,18 +589,25 @@ describe('レビュー後の修正（#88 Phase 4・4b）', () => {
     expect(text(r)).toContain('あと 2 件で表示されます（判定の出た取引 3 件）');
   });
 
-  it('差が無い期間は凡例に「差」を出さない。LC の無い C があれば「R で測れる崩れ」、無ければ「崩れなし」', () => {
+  it('差が無い期間は凡例に「差」を出さない。0 は大きい数字・記号を出さず文で、R の出ない取引の件数は同じカードに 1 回だけ（#470・C144）', () => {
     const r = reviewOf(home(slot(SEVEN, ready(S1.filter((t) => t.id !== 's1-3')))));
     expect(text(all([r], hasClass('curve__legend')))).not.toContain('差');
-    expect(text(r)).not.toContain('崩れなし');
-    expect(text(all([r], hasClass('review__headline')))).toBe('R で測れる崩れ ±0.0R');
-    expect(text(r)).toContain('LC が無い 1 件は曲線に入れていません');
+    expect(all([r], hasClass('num--display'))).toEqual([]);
+    expect(all([r], hasClass('review__headmark'))).toEqual([]);
+    const card = text(all([r], hasClass('review__costcard')));
+    const noR = 'LC が無い 1 件は R が出ないので、ここに入っていません';
+    expect(card).toContain('R が出た取引では、余計に失った分はありません');
+    expect(card).toContain(noR);
+    expect(text(r).split(noR)).toHaveLength(2);
+    expect(text(all([r], hasClass('review__subline')))).toBe('期間の合計 +1.9R');
     const clean = reviewOf(
       home(slot(SEVEN, ready(S1.filter((t) => t.id !== 's1-3' && t.id !== 's1-5')))),
     );
-    expect(text(all([clean], hasClass('review__headline')))).toBe('崩れなし ±0.0R');
-    // 見出しが「崩れなし」と言うので、曲線の下は線が 1 本に見える理由だけ（#254・C70）
+    expect(text(all([clean], hasClass('review__zero')))).toBe(
+      'LC を守らず余計に失った分はありません',
+    );
+    expect(all([clean], hasClass('num--display'))).toEqual([]);
+    // 見出しが失った分は無いと言うので、曲線の下は線が 1 本に見える理由だけ（#254・C70）
     expect(text(clean)).toContain('2 本の線は重なっています');
-    expect(text(clean)).not.toContain('崩れなし（');
   });
 });

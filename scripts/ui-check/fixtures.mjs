@@ -876,7 +876,7 @@ export function homeMonthTrades() {
 export const REVIEW_S2 = REVIEW_S1.slice(0, 3);
 /** 差が無い期間（S1 から 3 番の B を除く） */
 export const REVIEW_NOGAP = REVIEW_S1.filter((t) => t.id !== 'rv-3');
-/** 差も曲線の外の取引も無い期間（「崩れなし ±0.0R」） */
+/** 差も曲線の外の取引も無い期間（「LC を守らず余計に失った分はありません」） */
 export const REVIEW_CLEAN = REVIEW_S1.filter((t) => t.id !== 'rv-3' && t.id !== 'rv-5');
 /** 今日から 120 日前に決済した取引だけ（1 日・7 日・1 か月・3 か月はどれも 0 件） */
 export const REVIEW_OLD = REVIEW_S1.map((t) => ({
@@ -1052,7 +1052,7 @@ export const REVIEW_TRADES_TITLE = {
 };
 /**
  * 連勝の後（#185）の取引（架空の値。Issue の例 B3 の形）: 決済の古い順に W W B W W A W W B W W A W W A の 15 件（W = 計画どおりの
- * 勝ち +1.0R）。連勝の後は 3・6・9・12・15 件目の 5 件（60%・崩れで −1.5R）。3・9 件目に「調子に乗った」。決済は 7 日の中で 1 分ずつ
+ * 勝ち +1.0R）。連勝の後は 3・6・9・12・15 件目の 5 件（60%・余計に失った分 −1.5R）。3・9 件目に「調子に乗った」。決済は 7 日の中で 1 分ずつ
  */
 export const REVIEW_STREAK = Array.from({ length: 15 }, (_, k) => {
   const n = k + 1;

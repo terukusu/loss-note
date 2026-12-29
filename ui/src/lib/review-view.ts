@@ -43,14 +43,21 @@ export const REVIEW_ONLY_IMPORTS =
 export const REVIEW_ONLY_PENDING =
   'この期間の取引は振り返り待ちだけです。LC と 2 つの質問に答えると数えます';
 export const NO_CURVE = 'R が出る取引がありません';
-/** 見出しが「崩れなし」と言うので、ここは線が 1 本に見える理由だけ（C70・#254） */
+/** 見出しが「余計に失った分はありません」と言うので、ここは線が 1 本に見える理由だけ（C70・#254） */
 export const NO_GAP = '2 本の線は重なっています';
-/** 見出しの 1 行目の前の言葉（崩れで失った R が主役。#88 デザインの再レビュー 1） */
-export const HEADLINE_LEAD = {
-  gap: '崩れで',
-  none: '崩れなし',
-  /** 差は 0 だが R の出ない取引（LC の無い C など）が曲線の外にある: 「崩れなし」と言い切らない */
-  measured: 'R で測れる崩れ',
+/** 規律コスト（設計書 6.2）の画面の名前（#470・C144）: 1 枚目の見出し・用語集 */
+export const COST_NAME = 'LC を守らず余計に失った分';
+/** 規律コストの短い名前（ホームのカード・行・凡例など、狭い所はすべてこれ） */
+export const COST_SHORT = '余計に失った分';
+/** 行・カードの規律コストが 0 の値（±0.0R と書かない） */
+export const NO_COST = 'なし';
+/**
+ * 規律コストが 0 の見出しの文（語の塊ごと。塊の間でだけ折る。#470・C144）。measured = 差は 0 だが R の出ない取引（LC の無い C など）が
+ * 外にある: 「守れた」と読めないよう、R が出た取引に限った文にする
+ */
+export const COST_ZERO = {
+  none: ['LC を守らず', `${COST_SHORT}はありません`],
+  measured: ['R が出た取引では、', `${COST_SHORT}はありません`],
 } as const;
 export const TRUNCATED = '期間の取引が多いので先頭の 2,000 件で集計しています';
 export const ROWS_CAPTION = '取引ごとの R と累積（決済の古い順）';
@@ -151,19 +158,23 @@ export interface ReviewModel {
   readonly truncatedText: string | null;
   /** 「危ない勝ち 1 件 +0.5R は運です」 */
   readonly luckText: string | null;
-  /** 「LC が無い 1 件は曲線に入れていません」（計算できない取引は「計算できない n 件」） */
+  /**
+   * 「LC が無い 1 件は R が出ないので、ここに入っていません」（計算できない取引は「計算できない n 件」）。1 枚目のカードに出す
+   */
   readonly noRText: string | null;
   /**
-   * 見出しの 1 行目（「崩れで −0.6R」「崩れなし ±0.0R」「R で測れる崩れ ±0.0R」）の状態。曲線が無ければ null。
-   * gap = 差あり（△・崩れの段）、none = 差も R の出ない取引も無い（○・計画どおりの段）、measured = 差は 0 だが曲線の外に取引がある
+   * 1 枚目の見出し（#470・C144）。曲線が無ければ null。gap = 差あり（大きい数字「−0.6R」・△）、none = 差も R の出ない取引も無い
+   * （文だけ）、measured = 差は 0 だが曲線の外に取引がある（文だけ。R が出た取引に限った言い方）
    */
-  readonly headline: {
-    readonly kind: keyof typeof HEADLINE_LEAD;
-    readonly lead: string;
-    readonly value: string;
-  } | null;
-  /** 2 行目「守っていれば +0.9R · 実際 +0.3R」 */
-  readonly subline: string;
+  readonly headline:
+    | { readonly kind: 'gap'; readonly value: string }
+    | { readonly kind: 'none' | 'measured'; readonly phrases: readonly string[] }
+    | null;
+  /**
+   * 見出しの下の実際の成績（語の塊ごと）:「期間の合計 +0.3R」「（すべて LC を守っていれば +0.9R）」。差が 0 なら同じ数を 2 回
+   * 言わず 1 つ目だけ。曲線が無ければ空
+   */
+  readonly totals: readonly string[];
   /** 計画どおり率の数の場所に出す文（率が出ないとき「件数が少ない」） */
   readonly rateMissingText: string | null;
   /** 差が 0 の期間（曲線の 2 本が重なる）の 1 行 */
@@ -204,7 +215,7 @@ function outsideText(noLc: number, invalid: number): string | null {
     ...(noLc > 0 ? [`LC が無い ${noLc} 件`] : []),
     ...(invalid > 0 ? [`計算できない ${invalid} 件`] : []),
   ];
-  return `${parts.join('・')}は曲線に入れていません`;
+  return `${parts.join('・')}は R が出ないので、ここに入っていません`;
 }
 
 function legendOf(v: PeriodReview): LegendItem[] {
@@ -333,11 +344,17 @@ export function reviewModel(
       v.curve.length === 0
         ? null
         : v.cost < 0
-          ? { kind: 'gap', lead: HEADLINE_LEAD.gap, value: formatR(v.cost) }
+          ? { kind: 'gap', value: formatR(v.cost) }
           : v.noR > 0
-            ? { kind: 'measured', lead: HEADLINE_LEAD.measured, value: formatR(v.cost) }
-            : { kind: 'none', lead: HEADLINE_LEAD.none, value: formatR(v.cost) },
-    subline: `守っていれば ${plannedText} · 実際 ${actualText}`,
+            ? { kind: 'measured', phrases: COST_ZERO.measured }
+            : { kind: 'none', phrases: COST_ZERO.none },
+    totals:
+      v.curve.length === 0
+        ? []
+        : [
+            `期間の合計 ${actualText}`,
+            ...(v.cost < 0 ? [`（すべて LC を守っていれば ${plannedText}）`] : []),
+          ],
     curve: v.curve,
     curveDates: curveDatesOf(v.curve, byId, opts.now),
     rows,

@@ -326,6 +326,8 @@ export const CHANGE_RULES = [
   // 指標の設定（#446・C136）: 設定の画面と、それで描く当時のチャート
   [/ChartSettings|chart-settings/, () => ['settings', 'detail', 'answer', 'edit', 'forms']],
   // 足の依頼（#404・C121）: 取引の詳細（T-D5）・答えの画面（T-A13）の段と横・広いの形
+  // 保有中の含み損益（#445・C138）: 取引の詳細だけ。部品と見せ方は形の単位も
+  [/OpenPnl|open-pnl/, () => ['detail', 'forms']],
   [/BarsRequest|bars-request(-controller)?\.ts$/, () => ['answer', 'detail', 'forms']],
   // チャートを裏で作る列と進み具合・一覧のチャートの印（#439・C130）
   [

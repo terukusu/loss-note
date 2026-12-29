@@ -69,6 +69,7 @@ import {
   type DetailSheet,
   detailActions,
   detailBarsBands,
+  detailOpenPnl,
   editPartHref,
   fieldsHref,
   groupActionOf,
@@ -288,17 +289,20 @@ function TradeDetailScreen({
       : null;
   // 当時の足（#387・C113）: 足の要約のある取引だけ読み、見るだけ（onLc なし）。描く事実は保存した記録
   const shown = detailBarsTrade(state);
+  const openPnlAt = detailOpenPnl(state);
   const bars = useBarsChart(shown, shown ? storedFacts(shown) : NO_FACTS, {
     api,
     prefix: 'detail',
     ...(heading ? { name: heading.title } : {}),
     // 物差しの帯（#415 R5）: 単独の判定のカード（物差し）を出す取引だけ（振り返り待ち・両建てのまとまりのメンバーは出さない）
     bands: detailBarsBands(state),
+    pnl: openPnlAt,
   });
   // 足の依頼（#404・C121）: 足の要約の無い取引だけ。状態は保存した取引で決め、送れた印は詳細の controller に写す
   const barsRequest = useBarsRequest(state.phase === 'ready' ? state.trade : null, {
     api,
     prefix: 'detail',
+    pnl: openPnlAt,
     onSaved: (req, updatedAt, bars, now) => controller.applyBarsRequest(req, updatedAt, bars, now),
     // 出せないときの ［時刻を入れる］（振り返り待ちは答えの画面・答えのある取引は編集の画面。#404 のデザインレビュー 5）
     timeHref:

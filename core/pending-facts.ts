@@ -8,7 +8,7 @@
 // 振り返り待ちの足を持つ取引は向き・建てたとき / 決済したときの原資産の価格を持たないことがある（#377・C108）。損益（足を持つ取引の
 // 式は原資産の価格を使わない）はそのまま出し、向きは無しにする
 import { type PositionDirection, positionDirection } from './option';
-import { pnlYen } from './pnl';
+import { moneyPerMove, pnlYen } from './pnl';
 import {
   isPendingReview,
   type StoredRecord,
@@ -62,6 +62,11 @@ function factInputOf(stored: Stored): TradeInput {
 /** 損益（口座の通貨・丸めない）。為替が要るのに無ければ無し（答えのある取引と同じ規則） */
 export function factPnlYen(stored: Stored): number | undefined {
   return pnlYen(factInputOf(stored));
+}
+
+/** 値動き（価格 × 数量）1 あたりの口座の通貨の金額（振り返り待ちの保有中の含み損益。#445） */
+export function factMoneyPerMove(stored: Stored): number | undefined {
+  return moneyPerMove(factInputOf(stored));
 }
 
 /**

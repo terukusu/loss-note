@@ -65,14 +65,32 @@ export function rMultiple(t: TradeInput): number | undefined {
     return net / oneR;
   }
   const move = priceMove(t);
+  const risk = riskMove(t);
+  if (move === undefined || risk === undefined) return undefined;
+  return move / risk;
+}
+
+/**
+ * 1R の値動き Σ |イン_i − LC_i| × 数量_i（価格 × 数量。R 倍数の分母。保有中の含み損益 open-pnl.ts も同じ分母を使う。#445）。
+ * LC が決まらないエントリーがある・幅が 0 なら無し
+ */
+export function riskMove(t: TradeInput): number | undefined {
   const lcs = allLcs(t);
-  if (move === undefined || lcs === undefined) return undefined;
+  if (lcs === undefined) return undefined;
   const risk = t.entries.reduce(
     (sum, e, i) => sum + Math.abs(e.price - (lcs[i] ?? e.price)) * e.quantity,
     0,
   );
-  if (!(risk > 0)) return undefined;
-  return move / risk;
+  return risk > 0 ? risk : undefined;
+}
+
+/**
+ * 値動き（価格 × 数量）1 あたりの口座の通貨の金額 = 乗数 × 為替。為替は 決済の為替（同じ通貨なら 1）→ 明細から逆算した為替の順。
+ * どちらも無ければ無し（保有中の含み損益の金額。#445）
+ */
+export function moneyPerMove(t: TradeInput): number | undefined {
+  const fx = exitFx(t) ?? statementFxRate(t);
+  return fx === undefined ? undefined : t.instrument.multiplier * fx;
 }
 
 /**

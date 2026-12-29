@@ -1,6 +1,7 @@
 // 保有中の含み損益（#445・設計書 C138）の見せ方の純関数。計算は core/open-pnl.ts。取引の詳細の当時のチャートの段と、カードの下の行が使う。
 // - 対象でない取引（両建てのまとまりのメンバー・足の無いオプション）は null = 段も行も無い
-// - オプションのポジションは、API が気配を読める印（optionPrices）を付けた取引だけ。計算は core/option-open-pnl.ts で、値はすべて
+// - オプションのポジションは、API が気配を読める印（optionPrices）を付けた取引だけ計算する。アプリに取得元が無い・対応していない
+//   銘柄は、段を作らず理由の 1 行だけ（#463・C141。取引の記録の不備より先に言う = 直しても使えるようにならない）。計算は core/option-open-pnl.ts で、値はすべて
 //   「おおよそ」（1 時間ごとの気配の仲値なので、時間の途中の値が入らない）
 // - 取引の記録だけで計算できないと分かる取引は、段を作らず理由の 1 行だけ。足を見て分かった理由は、段の場所を保ったまま理由を出す
 // - 値は R と金額。1R の無い取引（LC なし・振り返り待ち）は金額だけ、為替の分からない取引は R だけ
@@ -39,6 +40,7 @@ import {
 import { textW } from './bars-indicators';
 import { formatMoney, formatR } from './format';
 import type { Finest } from './open-pnl-frame';
+import { NO_SOURCE_INFO, OPTION_PRICES_TEXT } from './price-data';
 import { TIMEFRAME_NAME } from './reasons';
 
 /** カードの下の行の ID（作っている間の枠と、できたチャートで同じ） */
@@ -55,8 +57,16 @@ const ABOUT = '約 ';
 
 /** 気配を読めなかった理由（option-prices.ts）。budget = 1 日の上限 */
 export type PricesFailure = 'budget' | 'pricesUnread';
+/** 気配を使えない取引（API の印） */
+export type PricesBlock = 'noSource' | 'notTarget';
 /** unread = 今は足を読めなかった（通信・混雑。もう一度開けば出ることがある） */
-export type PnlReason = OpenPnlReason | PositionReason | QuotesReason | PricesFailure | 'unread';
+export type PnlReason =
+  | OpenPnlReason
+  | PositionReason
+  | QuotesReason
+  | PricesFailure
+  | PricesBlock
+  | 'unread';
 
 const REASON: Readonly<Record<PnlReason, string>> = {
   exitTime: '決済の時刻が無いため、計算できません',
@@ -72,8 +82,7 @@ const REASON: Readonly<Record<PnlReason, string>> = {
   shortHours: '保有が短く、1 時間ごとの価格では計算できません',
   noQuotes: 'この限月のオプション価格がありません',
   fewQuotes: '気配の無い時間が多く、計算できません',
-  budget: '今日はオプション価格をこれ以上読めません',
-  pricesUnread: 'オプション価格を読めませんでした',
+  ...OPTION_PRICES_TEXT,
 };
 export const openPnlReasonText = (r: PnlReason): string => REASON[r];
 
@@ -98,7 +107,7 @@ export type OpenPnlView =
   /** 記録だけで計算できないと分かった（段なし） */
   | {
       readonly phase: 'blocked';
-      readonly reason: OpenPnlReason | PositionReason;
+      readonly reason: OpenPnlReason | PositionReason | PricesBlock;
       /** オプションのポジションか（「i」の文） */
       readonly option?: true;
     }
@@ -131,11 +140,19 @@ export function openPnlStart(trade: StoredTrade | null, shown: boolean): OpenPnl
     : { phase: 'blocked', reason: got.reason };
 }
 
-/** オプションのポジション（API の印が無ければ null = 何も出さない・何も頼まない） */
+const NEVER: ReadonlySet<PositionReason> = new Set(['mini', 'noQuotes', 'manyMonths']);
+
+/** オプションのポジション（API の印が無ければ null = 何も出さない。気配を頼むのは印が true のときだけ） */
 function optionStart(trade: StoredTrade): OpenPnlView | null {
-  if (trade.optionPrices !== true) return null;
+  const mark = trade.optionPrices;
+  if (mark === undefined) return null;
   const got = optionPositionOf(trade);
   if (got === null) return null;
+  if (mark === 'notTarget') return { phase: 'blocked', reason: mark, option: true };
+  // ミニ・週次・限月 3 つ以上は、取得元があっても出ない = 取得元の有無によらず同じ文
+  if (mark === 'noSource' && (got.ok || !NEVER.has(got.reason))) {
+    return { phase: 'blocked', reason: mark, option: true };
+  }
   if (!got.ok) return { phase: 'blocked', reason: got.reason, option: true };
   const { exit, risk } = got.position;
   return {
@@ -287,6 +304,7 @@ const OPTION_INFO = `オプションの 1 時間ごとの気配の仲値（売�
 
 /** 「i」の文 */
 export function openPnlInfo(v: OpenPnlView): string {
+  if (v.phase === 'blocked' && v.reason === 'noSource') return NO_SOURCE_INFO;
   if (v.phase === 'blocked' ? v.option : v.position !== undefined) return OPTION_INFO;
   const head = '当時の足の高値・安値から計算した、保有中の損益です。手数料とスワップは入りません。';
   const tail = '判定と集計には使いません。';

@@ -17,6 +17,7 @@ import {
   openPnlFromQuotes,
   openPnlInfo,
   openPnlItems,
+  openPnlReasonText,
   openPnlStart,
   pnlPane,
   pnlRow,
@@ -193,8 +194,8 @@ describe('出せないとき（E16・AC-9）', () => {
   it.each([
     [quotes([], []), 'この限月のオプション価格がありません'],
     [quotes([200, 330, 180, 220], []), '気配の無い時間が多く、計算できません'],
-    ['budget', '今日はオプション価格をこれ以上読めません'],
-    ['pricesUnread', 'オプション価格を読めませんでした'],
+    ['budget', '今日のデータの上限に達しました。明日以降に開くと表示されます'],
+    ['pricesUnread', 'オプション価格を読めませんでした。開き直すと、もう一度読みます'],
   ] as const)('理由の 1 行（段の場所は保つ） %#', (got, want) => {
     const v = readyOf(ANSWERED, got as never);
     expect(hasPnlPane(v)).toBe(true);
@@ -216,6 +217,57 @@ describe('出せないとき（E16・AC-9）', () => {
     const v = openPnlStart(mini, true);
     expect(hasPnlPane(v)).toBe(false);
     expect(text(byId(chart(v), barsIds('detail').pnl) as El)).toContain('ミニのオプション価格');
+  });
+});
+
+describe('気配を使えない取引（#463・C141）', () => {
+  const NO_SOURCE = 'オプション価格の取得元が無いため、利用できません';
+  const NOT_TARGET = 'この銘柄のオプション価格には対応していません';
+  const marked = (mark: 'noSource' | 'notTarget', t: StoredTrade = ANSWERED) =>
+    openPnlStart({ ...t, optionPrices: mark }, true) as OpenPnlView;
+  const noExit = spread(optionAnswered('o4'), {
+    legs: (ANSWERED.record.legs ?? []).map((l) => ({
+      ...l,
+      exit: { price: l.exit.price, kind: 'closed' },
+    })),
+  });
+
+  it.each([
+    ['取得元なし', marked('noSource'), NO_SOURCE],
+    [
+      '取得元なし・決済の時刻も無い（先に取得元のことを言う）',
+      marked('noSource', noExit),
+      NO_SOURCE,
+    ],
+    ['取得元なし・振り返り待ち', marked('noSource', PENDING), NO_SOURCE],
+    ['対象外', marked('notTarget'), NOT_TARGET],
+    ['対象外・決済の時刻も無い', marked('notTarget', noExit), NOT_TARGET],
+  ])('%s: 段と値を作らず、理由の 1 行だけ', (_name, v, want) => {
+    expect(v.phase).toBe('blocked');
+    expect(hasPnlPane(v)).toBe(false);
+    const row = byId(chart(v), barsIds('detail').pnl) as El;
+    expect(text(row)).toContain(want);
+    // 警告の色にしない
+    expect(JSON.stringify(row)).not.toMatch(/error|warn|failed/);
+  });
+
+  it('取得元があっても出ないポジション（週次・ミニ）は、取得元の有無によらず同じ文', () => {
+    const legs = (ANSWERED.record.legs ?? []).map((l) => ({ ...l, contractMonth: '2027-01-15' }));
+    expect(marked('noSource', spread(optionAnswered('o5'), { legs }))).toMatchObject({
+      reason: 'noQuotes',
+    });
+  });
+
+  it('「i」は、使えないのがこの値だけだと言う。設定のことは書かない', () => {
+    const info = openPnlInfo(marked('noSource'));
+    expect(info).toContain('記録・判定・振り返り');
+    expect(info).not.toMatch(/設定|環境/);
+  });
+
+  it('「利用できません」は取得元の無いときだけ', () => {
+    for (const r of ['budget', 'pricesUnread', 'notTarget'] as const) {
+      expect(openPnlReasonText(r)).not.toContain('利用できません');
+    }
   });
 });
 

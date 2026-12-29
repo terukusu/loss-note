@@ -7,10 +7,8 @@ import type { StoredTrade } from '../../core/record';
 import { barsIds } from '../../ui/src/components/BarsChart';
 import { BarsRequestView, type BarsRequestViewProps } from '../../ui/src/components/BarsRequest';
 import {
-  BARS_REQUEST_TEXT,
   barsRequestIds,
   barsRequestState,
-  cannotText,
   failureFixHrefs,
   failureFixOf,
   shotHref,
@@ -22,6 +20,7 @@ import {
 import { DETAIL_CHARTS_ADD, DETAIL_PART_EDIT } from '../../ui/src/lib/detail-view';
 import { createEditController } from '../../ui/src/lib/edit-controller';
 import { editBlock } from '../../ui/src/lib/edit-form';
+import { CHART_NO_SOURCE_TEXT } from '../../ui/src/lib/price-data';
 import { createRequest } from '../../ui/src/lib/request';
 import {
   createTradeDetailController,
@@ -121,7 +120,7 @@ const reqCalls = (fake: { calls: readonly { path: string; method: string }[] }) 
 const action = (tree: Node[]) => byId(tree, IDS.action) as El | undefined;
 const line = (tree: Node[]) => text(byId(tree, IDS.line) as El);
 /** 出どころの設定の無い API で押した後（アプリでは作れない。#441） */
-const CANNOT_LINE = `${BARS_REQUEST_TEXT.cannot}${cannotText('noSource', 'other')}`;
+const CANNOT_LINE = `${CHART_NO_SOURCE_TEXT.line}${CHART_NO_SOURCE_TEXT.why}`;
 const press = (tree: Node[]) => ((action(tree) as El).props.onClick as () => void)();
 const settle = () => new Promise((r) => setTimeout(r, 0));
 

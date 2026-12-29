@@ -1,8 +1,8 @@
 // オプションのポジションの保有中の含み損益（#445・設計書 C138・AC-7〜AC-9）の手順。取引の詳細の単位の T-D11 が使う。値は架空。
 // - API の印 optionPrices のある取引だけに段と行が出る。気配を頼むのは 1 回。値はいつも「おおよそ」・名前の行は「約」
 // - 計算の前後・時間足の切り替えで、カードの高さと最大が変わらない
-// - 印の無い取引には何も出ず、要求も 0 回。1 日の上限・週次の限月は理由の 1 行
-// --shots は detail-optpnl-open / -full / -budget
+// - 取得元の無い環境・対象外の銘柄（#463）は、段なしで理由の 1 行だけ・要求 0 回。1 日の上限・週次の限月も理由の 1 行
+// --shots は detail-optpnl-open / -full / -budget / -nosource
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP } from './base.mjs';
 import {
@@ -85,7 +85,8 @@ export async function barsOptionPnlStep(kit, { trade }) {
     });
     const trades = [
       make('opt-now'),
-      make('opt-plain', { optionPrices: undefined }),
+      make('opt-nosource', { optionPrices: 'noSource' }),
+      make('opt-nottarget', { optionPrices: 'notTarget' }),
       make('opt-budget'),
       make('opt-week', {}, `${month}-28`),
     ];
@@ -183,23 +184,35 @@ export async function barsOptionPnlStep(kit, { trade }) {
       // 閉じるときの「戻る」が終わってから次を開く（途中だと移動が取り消される）
       await p.waitForFunction(() => !history.state?.back, null, { timeout: 5000 });
       await p.waitForTimeout(300);
-      // 印の無い取引（設定の無い環境）: 何も出ない・頼まない
-      await open('opt-plain');
-      await p.waitForTimeout(700);
-      await look('印なし');
-      expectEq(await p.locator(`${ROW}, [data-pnl-pane]`).count(), 0, `${tag} 印なしの段と行`);
+      // 取得元の無い環境・対象外の銘柄（#463）: 段なし・理由の 1 行・頼まない
+      for (const [id, want] of [
+        ['opt-nosource', 'オプション価格の取得元が無いため、利用できません'],
+        ['opt-nottarget', 'この銘柄のオプション価格には対応していません'],
+      ]) {
+        await open(id);
+        await p.locator(`${ROW} .pnl__reason`).waitFor({ timeout: 8000 });
+        await p.waitForTimeout(700);
+        await p.locator(ROW).evaluate((e) => e.scrollIntoView({ block: 'end' }));
+        await look(id);
+        expectEq(await p.locator('[data-pnl-pane]').count(), 0, `${tag} ${id} の段`);
+        if (!(await rowText()).includes(want))
+          throw new Error(`${tag}: ${id} の理由（${await rowText()}）`);
+        if (id === 'opt-nosource') await shot('nosource');
+      }
       // 週次: 頼まずに理由
       await open('opt-week');
       await p.waitForTimeout(700);
       await look('週次');
       if (!(await rowText()).includes('この限月のオプション価格がありません'))
         throw new Error(`${tag}: 週次の理由（${await rowText()}）`);
-      expectEq(fake.priceGets.length, 1, `${tag} 印なし・週次の要求`);
+      expectEq(fake.priceGets.length, 1, `${tag} 取得元なし・対象外・週次の要求`);
       // 1 日の上限
       await open('opt-budget');
       await p.locator(`${ROW} .pnl__reason`).waitFor({ timeout: 8000 });
       await look('1 日の上限');
-      if (!(await rowText()).includes('今日はオプション価格をこれ以上読めません'))
+      if (
+        !(await rowText()).includes('今日のデータの上限に達しました。明日以降に開くと表示されます')
+      )
         throw new Error(`${tag}: 上限の理由（${await rowText()}）`);
       await shot('budget');
       expectEq(errors.join(), '', `${tag} ページのエラー`);
@@ -208,5 +221,5 @@ export async function barsOptionPnlStep(kit, { trade }) {
       await c.close();
     }
   }
-  return `オプションの含み損益（4 通り・${states} 状態）: 気配の要求 1 回・印なしは 0 回・約 / おおよそ・線の切れ目・理由の 1 行`;
+  return `オプションの含み損益（4 通り・${states} 状態）: 気配の要求 1 回・取得元なしと対象外は 0 回・約 / おおよそ・線の切れ目・理由の 1 行`;
 }

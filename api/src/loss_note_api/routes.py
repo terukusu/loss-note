@@ -391,7 +391,7 @@ def make_blueprint(
     """allowed は許可リスト（``allowlist.policy_for`` の結果。None = 制限しない）。chat_options は会話の入口の
     テスト用の引数（``chat.register`` の tools・extra_env・deadline_seconds・max_concurrent。本番は渡さない）。
     chart_sources は当時の足をその場で取る公開の相場データの取り出し元（試す順。空 = 使わない。#431）。
-    prices はオプションの気配の表の読み手（None = 機能ごと無い。#445）"""
+    prices はオプションの気配の読み手（None = 取り出し元が無い。#445・#463）"""
     bp = Blueprint("records", __name__, url_prefix="/api")
     chart_limiter = chart_make.Limiter()
 
@@ -532,22 +532,21 @@ def make_blueprint(
 
     def with_chart_now(trade_id: str, doc: dict) -> dict:
         """1 件の取引の応答。作成待ちのうち今その場で作れる銘柄だけ ``chartNow``（#431）、答えの画面を開いたら
-        押さなくても作り始めてよい振り返り待ちだけ ``chartAuto``（#439）、保有中の含み損益の気配を読める
-        取引だけ ``optionPrices``（#445）を足す（どれも保存しない・外へ要求しない）"""
+        押さなくても作り始めてよい振り返り待ちだけ ``chartAuto``（#439）、足を持つ取引だけ気配を読めるか・読めない理由
+        ``optionPrices``（#445・#463）、まだ試していない印があって作れない取引は、取り出し元が
+        あること ``chartSources``（#463。画面が「取り出し元が無い」と「この銘柄は作れない」を分ける）を足す
+        （どれも保存しない・外へ要求しない）"""
         res = trade_response(trade_id, doc)
         find = instrument_finder()
         if chart_make.can_make_now(chart_sources, find, doc):
             res["chartNow"] = True
         if chart_make.can_make_auto(chart_sources, find, doc):
             res["chartAuto"] = True
-        if has_option_prices(doc):
-            res["optionPrices"] = True
+        if (doc.get("record") or {}).get("legs"):
+            res["optionPrices"] = option_prices.mark_of(prices, doc, find(doc["record"].get("instrumentId") or ""))
+        if chart_sources and "chartNow" not in res and bars_request.kind_of(doc) and not bars_request.result_of(doc):
+            res["chartSources"] = True
         return res
-
-    def has_option_prices(doc: dict) -> bool:
-        if prices is None or not (doc.get("record") or {}).get("legs"):
-            return False
-        return option_prices.target_of(doc, store.get_instrument(g.uid, doc["record"].get("instrumentId") or ""))
 
     @bp.get("/trades/<path:trade_id>")
     def get_trade(trade_id: str):
@@ -846,7 +845,8 @@ def make_blueprint(
         doc = store.get_trade(g.uid, trade_id) if prices is not None and valid_id(trade_id) else None
         if prices is None or doc is None:
             return error(404, "not_found")
-        if not has_option_prices(doc):
+        instrument = store.get_instrument(g.uid, (doc.get("record") or {}).get("instrumentId") or "")
+        if not option_prices.target_of(doc, instrument):
             return error(400, "notOption")
         try:
             return prices.read(doc)

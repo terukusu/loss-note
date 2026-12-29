@@ -12,6 +12,7 @@ import {
 } from '../../../core/record';
 import { answerHref } from './answer-queue';
 import type { DayFields } from './date-only-view';
+import { CHART_NO_SOURCE_TEXT } from './price-data';
 
 /** 付けられなかった理由の文（API の bars_request.FAILURE_REASONS と同じ鍵。共有の fixture bars-request.json で突き合わせる） */
 export const FAILURE_TEXT: Readonly<Record<BarsRequestFailureReason, string>> = {
@@ -165,7 +166,7 @@ export const BARS_REQUEST_TEXT = {
 
 /** 作れない理由の 1 行（幅 360px の状態の行で 1〜2 行） */
 export function cannotText(reason: CannotReason, product: CannotProduct): string {
-  if (reason === 'noSource') return 'アプリから使える相場データがありません';
+  if (reason === 'noSource') return CHART_NO_SOURCE_TEXT.why;
   if (reason === 'noBars') return 'この時期の相場データが残っていません';
   if (product === 'option') return 'このオプションに対応する相場データがありません';
   if (product === 'future') return 'この先物に対応する相場データがありません';
@@ -285,7 +286,9 @@ export function barsRequestState(trade: StoredTrade | null): BarsRequestState | 
   if (tried === undefined || tried === 'noSymbol' || tried === 'noBars') {
     // まだその場で試していない・試した後に取得元が増えた（#432。API が chartNow を付ける）なら、作れるに戻す
     if (now) return { kind: 'ready' };
-    return { kind: 'cannot', reason: tried ?? 'noSource', product: productOf(trade) };
+    // まだ試していないのに作れない: 取得元があれば（API の chartSources）この銘柄が対象外、無ければ機能ごと利用できない（#463）
+    const untried = trade.chartSources === true ? 'noSymbol' : 'noSource';
+    return { kind: 'cannot', reason: tried ?? untried, product: productOf(trade) };
   }
   return TRY_FIX.has(tried)
     ? { kind: 'mismatch', reason: tried }
@@ -365,7 +368,7 @@ export function barsRequestView(
     case 'cannot':
       return {
         ...none,
-        line: T.cannot,
+        line: state.reason === 'noSource' ? CHART_NO_SOURCE_TEXT.line : T.cannot,
         next: cannotText(state.reason, state.product),
         shot: true,
         error: ctl.error,

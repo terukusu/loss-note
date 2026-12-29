@@ -480,7 +480,7 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 
 ## オプションの気配（#445・ADR-0041）
 
-日経225 オプションのポジションの「保有中の含み損益」に使う、1 時間ごとの気配の表（BigQuery）を読む設定です。**表を持っていなければ設定は要りません**（未設定なら画面に何も出ず、BigQuery へも問い合わせません）。
+日経225 オプションのポジションの「保有中の含み損益」に使う、1 時間ごとの気配の表（BigQuery）を読む設定です。**表を持っていなければ設定は要りません**（未設定なら BigQuery へ問い合わせず、オプションの含み損益の所に「オプション価格の取得元が無いため、利用できません」と出ます。ほかの機能は変わりません。取り出し元の全体は [`docs/data-sources.md`](../docs/data-sources.md)）。
 
 表の列（`last_trading_day` で区切り、絞り込みの無い問い合わせを受けない設定にしておきます）:
 
@@ -523,7 +523,7 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 - **確かめる**: オプションのポジション（当時のチャートがあるもの）の詳細を開き、「保有中の含み損益」が出ること。Cloud Run のログ `option_prices` に `rows`・`bytes`（課金された量）が出ます。失敗は `reason` だけ（`accessDenied` = 1 か 2 の権限・`notFound` = 表の名前か場所・`bytesBilledLimitExceeded` = 1 本の上限・`budget` = 1 日の上限）。表の名前はログに出ません
 - 使った量は Firestore の `option_price_spend/{UTC の日付}`（問い合わせの数・バイト数だけ。文書は消してもよい）
 - **表を作り直したとき**は、表に付けた権限が残っているかを 2 の `get-iam-policy` で確かめます（表ごとの権限なので、消して作り直した表には付いていません。行の入れ直しでは消えません）
-- **止める**: `gh secret delete OPTION_PRICES_TABLE -R "$REPO"` → deploy を承認（段と行が消えるだけで、記録は変わりません）。急ぐときは 2 の逆 = `bq remove-iam-policy-binding --member="$SA" --role=roles/bigquery.dataViewer --table=true "$SRC:$DS.$T"`
+- **止める**: `gh secret delete OPTION_PRICES_TABLE -R "$REPO"` → deploy を承認（含み損益の段と値が消え、「利用できません」の 1 行になるだけで、記録は変わりません）。急ぐときは 2 の逆 = `bq remove-iam-policy-binding --member="$SA" --role=roles/bigquery.dataViewer --table=true "$SRC:$DS.$T"`
 - **片付ける**: 止めた後に、2 の逆 → `gh variable delete OPTION_PRICES_LOCATION -R "$REPO"` → `local.auto.tfvars` の `option_prices = true` を消して bootstrap を apply（ジョブの権限が消えます。API は有効のまま残ります）
 
 ## 変更

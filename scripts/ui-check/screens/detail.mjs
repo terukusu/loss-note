@@ -2011,8 +2011,7 @@ export async function flows(kit) {
     const SEC = '#detail-bars-request';
     const ACT = '#detail-bars-request-action';
     const LINE = '#detail-bars-request-line';
-    const CANNOT_LINE =
-      'この取引のチャートは、アプリでは作れませんアプリから使える相場データがありません';
+    const CANNOT_LINE = 'チャートの作成は、利用できません相場データの取得元がありません';
     const SHOT = '#detail-bars-request-shot';
     const firstScreen = [];
     for (const [w, h] of [

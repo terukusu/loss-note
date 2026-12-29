@@ -54,6 +54,13 @@ class SourceOverBudget(SourceUnavailable):
 
 
 class ChartSource(Protocol):
+    """足の取り出し元の口（足す手順は docs/data-sources.md。どの実装も tests/test_price_sources.py の同じ検査を通る）。
+
+    ``fetch`` は頼んだ期間の足 ``{time, open, high, low, close, volume}`` を時刻の順に返す（``bundles`` なら後ろに余分が
+    付いてよい）。``deadline``（``time.monotonic`` の秒）を過ぎていたら送らない。同時の本数・応答の大きさ・形の検査・
+    費用は実装が守り、失敗は ``SourceUnavailable``（短い理由だけ。応答の本文・接続先を入れない）
+    """
+
     name: str  # 足の文書の source（画面の見出しに出る）
     available_bars: int  # 今からさかのぼって取れる本数
     bundles: bool  # 1 回の取得から短い足〜長い足を組めるか（1 分足のファイル。#441）

@@ -1636,8 +1636,7 @@ export async function flows(kit) {
     const LINE = '#answer-bars-request-line';
     const NOTE = '#answer-times .record__timesnote';
     const SHOT = '#answer-bars-request-shot';
-    const CANNOT_LINE =
-      'この取引のチャートは、アプリでは作れませんアプリから使える相場データがありません';
+    const CANNOT_LINE = 'チャートの作成は、利用できません相場データの取得元がありません';
     for (const [w, h] of [
       [360, 780],
       [844, 390],

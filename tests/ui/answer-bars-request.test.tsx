@@ -13,9 +13,7 @@ import type { BarsRequestViewProps } from '../../ui/src/components/BarsRequest';
 import { focusFixField } from '../../ui/src/components/RecordParts';
 import {
   answerBarsRequestState,
-  BARS_REQUEST_TEXT,
   barsRequestIds,
-  cannotText,
   failureFixOf,
   TIMES_SAVED_TEXT,
 } from '../../ui/src/lib/bars-request';
@@ -25,6 +23,7 @@ import {
 } from '../../ui/src/lib/bars-request-controller';
 import { clocksOf, entryClockTyped, firstDayEntryIndex } from '../../ui/src/lib/date-only-view';
 import { createEditController, type EditController } from '../../ui/src/lib/edit-controller';
+import { CHART_NO_SOURCE_TEXT } from '../../ui/src/lib/price-data';
 import type { Draft, DraftAction } from '../../ui/src/lib/record-form';
 import { createRequest } from '../../ui/src/lib/request';
 import { ENTRY_CLOCK_ID } from '../../ui/src/lib/submit-check';
@@ -183,7 +182,7 @@ function view(
 const action = (tree: Node[]) => byId(tree, IDS.action) as El | undefined;
 const line = (tree: Node[]) => text(byId(tree, IDS.line) as El);
 /** 出どころの設定の無い API で押した後（アプリでは作れない。#441） */
-const CANNOT_LINE = `${BARS_REQUEST_TEXT.cannot}${cannotText('noSource', 'other')}`;
+const CANNOT_LINE = `${CHART_NO_SOURCE_TEXT.line}${CHART_NO_SOURCE_TEXT.why}`;
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const reqCalls = (fake: { calls: readonly { path: string; method: string }[] }) =>
   fake.calls.filter((x) => x.path.endsWith('/bars-request')).map((x) => x.method);

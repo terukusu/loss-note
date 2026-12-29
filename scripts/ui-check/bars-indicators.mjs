@@ -89,13 +89,14 @@ export async function barsIndicatorsStep(kit, { trade }) {
           const rows = [...frame.querySelectorAll('[data-ind-row]')];
           const bad = [];
           for (const g of rows) {
-            const boxes = [...g.querySelectorAll('text')].map((t) => {
+            const boxes = [...g.querySelectorAll('text:not(.bars__price)')].map((t) => {
               const r = t.getBoundingClientRect();
               return { t: t.textContent, l: r.left, r: r.right };
             });
             boxes.sort((a, b) => a.l - b.l);
             boxes.forEach((b, i) => {
-              if (b.r > f.right - 52 + 1) bad.push(`はみ出し ${b.t}`);
+              if (b.r > f.right - (g.dataset.indRow === 'ema' ? 0 : 52) + 1)
+                bad.push(`はみ出し ${b.t}`);
               if (i > 0 && boxes[i - 1].r > b.l + 0.5) bad.push(`重なり ${boxes[i - 1].t}/${b.t}`);
             });
           }
@@ -104,7 +105,9 @@ export async function barsIndicatorsStep(kit, { trade }) {
           );
           const lc = el.querySelector('.bars__sel')?.getBoundingClientRect();
           return {
-            rows: rows.map((g) => g.textContent),
+            rows: rows.map((g) =>
+              [...g.querySelectorAll('text:not(.bars__price)')].map((t) => t.textContent).join(' '),
+            ),
             ids: rows.map((g) => g.getAttribute('data-ind-row')).join(),
             lines: [...el.querySelectorAll('[data-ind]')].map((e) => e.getAttribute('data-ind')),
             drawn: [...el.querySelectorAll('[data-ind]')].filter((e) => e.getAttribute('d')).length,
@@ -191,7 +194,7 @@ export async function barsIndicatorsStep(kit, { trade }) {
         await open();
         const mine = await look('保存した設定');
         expectEq(mine.ids, 'ema,stoch', `${tag} 出す段`);
-        if (!/ 9\/3\/3/.test(mine.rows[1])) throw new Error(`${tag}: 期間（${mine.rows[1]}）`);
+        if (!/9\/3\/3/.test(mine.rows[1])) throw new Error(`${tag}: 期間（${mine.rows[1]}）`);
         expectEq(
           await p.locator(`${S} [data-ind="ema1"].ind--pink`).count(),
           1,

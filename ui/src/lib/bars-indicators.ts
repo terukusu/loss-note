@@ -143,10 +143,14 @@ export function paneScale(pane: IndPane, range: Range): PriceScale {
   return { min: min - pad, max: max + pad };
 }
 
-/** 段の中の上下の空き（px。線が段の境に接しない） */
-export const PANE_PAD = 3;
-export const paneY = (s: PriceScale, v: number, h: number): number =>
-  PANE_PAD + ((s.max - v) / (s.max - s.min)) * Math.max(1, h - PANE_PAD * 2);
+/** 段の上の、名前の行のために空ける高さ（線が名前と値の文字に重ならない。低い段では線を優先して狭める） */
+export const paneTop = (h: number): number => (h >= 36 ? 15 : h * 0.3);
+
+/** 値の高さ（下の端は 2px 空けて、線が段の境に接しない） */
+export const paneY = (s: PriceScale, v: number, h: number): number => {
+  const top = paneTop(h);
+  return top + ((s.max - v) / (s.max - s.min)) * Math.max(1, h - top - 2);
+};
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -209,10 +213,11 @@ export type RowPart =
 
 export const SWATCH_W = 11;
 
-/** 12px の文字の幅の見積もり（数字の書体の桁 7px・区切り 4px・かな漢字 12px） */
+/** 12px の文字の幅の見積もり（桁をそろえた数字 7.6px・区切り 4.5px・かな漢字 12px） */
 export function textW(text: string): number {
   let w = 0;
-  for (const c of text) w += /[./ 1]/.test(c) ? 4.5 : c.charCodeAt(0) > 0x2fff ? 12 : 7.4;
+  for (const c of text)
+    w += /[. ]/.test(c) ? 4 : c === '/' ? 6 : c === '%' ? 10 : c.charCodeAt(0) > 0x2fff ? 12 : 7.6;
   return w;
 }
 

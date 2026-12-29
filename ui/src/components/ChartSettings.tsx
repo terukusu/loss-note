@@ -214,8 +214,8 @@ export function ChartSettingsView(
               value={s.settings.show[g.id] ? 'on' : 'off'}
               onChange={(v) => p.onShow(g.id, v === 'on')}
               options={[
-                { value: 'on', label: '出す' },
-                { value: 'off', label: '出さない' },
+                { value: 'on', label: 'オン' },
+                { value: 'off', label: 'オフ' },
               ]}
             />
           </div>
@@ -235,12 +235,12 @@ export function ChartSettingsView(
                 />
               );
             })}
-            {g.colors.map(({ key, label, dash }) => (
+            {g.colors.map(({ key, label, dash }, i) => (
               <button
                 key={key}
                 type="button"
                 id={colorButtonId(key)}
-                class="chartset__color"
+                class={`chartset__color${i === 0 ? ' chartset__color--first' : ''}`}
                 aria-haspopup="dialog"
                 aria-label={`${colorTitle(key)}: ${COLOR_NAME[s.settings.colors[key]]}`}
                 onClick={() => p.onPick(key)}

@@ -82,6 +82,11 @@
   cursor: pointer;
 }
 
+/* 線の色は期間の欄の下の段に（期間が 1 つの RSI も左の端から） */
+.chartset__color--first {
+  grid-column-start: 1;
+}
+
 .chartset__color:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;

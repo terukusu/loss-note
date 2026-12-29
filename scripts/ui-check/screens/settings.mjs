@@ -626,7 +626,7 @@ export async function flows(kit) {
           );
           await p
             .locator('section[aria-labelledby="settings-chart-rsi-title"] label', {
-              hasText: '出さない',
+              hasText: 'オフ',
             })
             .click();
           await expectPollAsync(

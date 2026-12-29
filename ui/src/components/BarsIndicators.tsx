@@ -149,7 +149,7 @@ export function IndicatorOver(p: {
         const scale = paneScale(pane, range);
         const ticks = pane.guides.map((g) => ({ g, y: box.y + paneY(scale, g, box.h) }));
         // 目盛りの 2 つの文字が重なる低い段では置かない（横の線は残る）
-        const roomy = ticks.length < 2 || Math.abs((ticks[1]?.y ?? 0) - (ticks[0]?.y ?? 0)) >= 13;
+        const roomy = ticks.length < 2 || Math.abs((ticks[1]?.y ?? 0) - (ticks[0]?.y ?? 0)) >= 10;
         return (
           <g key={pane.id} data-ind-row={pane.id}>
             <Row

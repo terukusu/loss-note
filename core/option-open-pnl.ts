@@ -4,7 +4,7 @@
 //   SQ の 9 時に決済値で終わる。決済の値はポジションの損益（手数料を除く = R の分子と同じ）
 // - 気配は 1 時間に 1 つ（その時間の最後）。足どうしは同じ 1 時間の中で合わせる。使うのは、建っている足すべての気配がそろった時間だけ
 // - 気配が足りないまま小さい含み損を出さない: 足ごと・ポジション全体のどちらかで、気配のあった時間が 8 割に満たなければ計算しない。
-//   分母は行使価格によらない気配の時間（表の側に行が無い初めと終わりは、立会の時間から数える）
+//   分母は、行使価格によらず気配を見ていた時間と、気配を見ていない立会の時間（sessionHours）
 // - 買い手のいない時間（仲値なし）は、直前の仲値がごく小さい足だけ、含み損を小さく見せない値で数える（THIN_MID）
 // - 1 時間ごとの値なので、時間の途中の値は入らない = 最大はいつもおおよそ。時ちょうどをまたがない足の、途中の含み損も入らない
 // 値 = 口座の通貨、時刻 = エポックのミリ秒。丸めない。I/O・現在時刻・乱数なし
@@ -35,6 +35,8 @@ export interface PositionLeg {
   readonly size: number;
   readonly open: { readonly time: number; readonly price: number };
   readonly close: { readonly time: number; readonly price: number };
+  /** 満期で消えた（決済値 0） */
+  readonly expired: boolean;
 }
 
 /** 計算に使うポジションの事実 */
@@ -102,6 +104,7 @@ export function optionPositionOf(
       size: legSign(l) * l.quantity,
       open: { time: l.entry.time, price: l.entry.price },
       close: { time: closed, price: l.exit.price },
+      expired: l.exit.kind === 'expired' && l.exit.price === 0,
     });
   }
   if (new Set(legs.map((l) => l.month)).size > MAX_MONTHS) return no('manyMonths');
@@ -145,43 +148,64 @@ export type OptionOpenPnl =
 const isOpen = (l: PositionLeg, time: number) => l.open.time < time && time < l.close.time;
 const hourOf = (time: number) => Math.floor(time / HOUR_MS);
 
-/** 足 1 本の、1 時間ごとの値段（price なし = 気配なし） */
+/**
+ * 足 1 本の、1 時間ごとの値段（price なし = 気配なし）。仲値の無い時間は、直前の仲値がごく小さい足だけ数える: 買いの足は 0（含み損を
+ * 大きく数える側）、売りの足は直前の値のまま（含み益を大きく見せない）。売り手のほうが消えた急騰でも仲値は無くなるので、売りの足は
+ * 次に分かる仲値もごく小さいときだけ（満期で消えた足は、最後の気配の次を 0 とみなす）
+ */
 function hourly(l: PositionLeg, points: LegQuotes['points']) {
+  const isThin = (mid: number | undefined): mid is number => mid !== undefined && mid <= THIN_MID;
+  const next: (number | undefined)[] = [];
+  let ahead = l.expired ? 0 : undefined;
+  for (let i = points.length - 1; i >= 0; i--) {
+    next[i] = ahead;
+    ahead = points[i]?.mid ?? ahead;
+  }
   let last: number | undefined;
   return new Map(
-    points.map(({ time, mid }) => {
+    points.map(({ time, mid }, i) => {
       if (mid !== null) last = mid;
-      // 買い手がいない: 買いの足は 0（含み損を大きく数える側）、売りの足は直前の値のまま（含み益を大きく見せない）
-      const thin = last !== undefined && last <= THIN_MID ? (l.size > 0 ? 0 : last) : undefined;
+      const thin = !isThin(last) ? undefined : l.size > 0 ? 0 : isThin(next[i]) ? last : undefined;
       return [hourOf(time), { time, price: mid ?? thin }] as const;
     }),
   );
 }
 
-/** 立会の 1 時間か（日本時間の平日 8 時台〜15 時台と 17 時台〜翌朝 5 時台。休みの日は見分けない） */
+/** 時間（エポックからの通し）→ 取引日の通し番号。日本時間の 8 時台〜翌朝 6 時台が 1 日 */
+const sessionDay = (hour: number) => Math.floor((hour + 9 - 7) / 24);
+
+/** 立会の 1 時間か（取引日が平日の、7 時台のほか。年末年始 12/31〜1/3 は休み。ほかの休みの日は見分けない） */
 function isSession(hour: number): boolean {
-  const jst = hour + 9;
-  const clock = jst % 24;
-  // 朝 6 時までは前の日の夜の立会。1970-01-01 は木曜
-  const weekday = (Math.floor((jst - (clock < 6 ? 24 : 0)) / 24) + 4) % 7;
-  return clock !== 6 && clock !== 7 && clock !== 16 && weekday >= 1 && weekday <= 5;
+  const day = sessionDay(hour);
+  const weekday = (day + 4) % 7; // 1970-01-01 は木曜。0 = 日曜
+  // いちばん近い元日からの日数（−1 = 12/31）
+  const newYear = Date.UTC(1970 + Math.round(day / 365.2425), 0, 1) / (24 * HOUR_MS);
+  const isYearEnd = day - newYear >= -1 && day - newYear <= 2;
+  return (hour + 9) % 24 !== 7 && weekday >= 1 && weekday <= 5 && !isYearEnd;
 }
 
 /**
- * 保有の初めと終わりで、気配の表に行が無い立会の時間の数（表の更新が決済に追い付いていない・途中で切れている）。間の抜けは、休みの日と
- * 見分けられないので数えない
+ * 保有の間の立会の時間のうち、行使価格によらず気配を 1 つも見ていない時間（表の更新が決済に追い付いていない・途中で止まっていた）。
+ * 1 時間も気配の無い取引日は、休みの日かもしれないので 1 日だけ除く。約定のあった日は休みではないので除かない
  */
-function lostHours(p: OptionPosition, times: readonly number[]): number {
+function missedHours(p: OptionPosition, times: readonly number[]): number[] {
   // 最後の立会は SQ の前の日の 16 時まで（SQ の 9 時の 17 時間前）
   const until = Math.min(
     p.exit,
     Math.max(...p.legs.map((l) => sqOpenOf(l.month) ?? 0)) - 17 * HOUR_MS,
   );
-  const [first, last] = [hourOf(times[0] as number), hourOf(times[times.length - 1] as number)];
-  let n = 0;
+  const seen = new Set(times.map(hourOf));
+  const missed: number[] = [];
   for (let h = hourOf(p.entry); (h + 1) * HOUR_MS <= until; h++)
-    if ((h < first || h > last) && isSession(h)) n++;
-  return n;
+    if (!seen.has(h) && isSession(h)) missed.push(h);
+  const active = new Set(
+    [
+      ...seen,
+      ...p.legs.flatMap((l) => [l.open.time, ...(l.expired ? [] : [l.close.time])]).map(hourOf),
+    ].map(sessionDay),
+  );
+  const holiday = missed.map(sessionDay).find((day) => !active.has(day));
+  return missed.filter((h) => sessionDay(h) !== holiday);
 }
 
 export function optionOpenPnl(p: OptionPosition, { times, legs }: OptionQuotes): OptionOpenPnl {
@@ -190,8 +214,9 @@ export function optionOpenPnl(p: OptionPosition, { times, legs }: OptionQuotes):
     ...l,
     quotes: hourly(l, legs.find((q) => q.id === l.id)?.points ?? []),
   }));
-  /** 時間ごとの、足の様子（その足の気配の時刻で、建っているかを決める） */
-  const hours = times
+  /** 時間ごとの、足の様子（その足の気配の時刻で、建っているかを決める）。気配を見ていない時間は、どの足も気配なし */
+  const hours = [...times, ...missedHours(p, times).map((h) => (h + 1) * HOUR_MS - 1)]
+    .sort((a, b) => a - b)
     .map((market) =>
       rows.map((l) => {
         const q = l.quotes.get(hourOf(market));
@@ -214,11 +239,7 @@ export function optionOpenPnl(p: OptionPosition, { times, legs }: OptionQuotes):
   const thin = need.some(
     (own, i) => own.filter((x) => x[i]?.price !== undefined).length < MIN_COVERAGE * own.length,
   );
-  if (
-    quoted.length === 0 ||
-    thin ||
-    quoted.length < MIN_COVERAGE * (hours.length + lostHours(p, times))
-  )
+  if (quoted.length === 0 || thin || quoted.length < MIN_COVERAGE * hours.length)
     return { ok: false, reason: 'fewQuotes' };
 
   const inHour = quoted.map((states): PositionPoint => {

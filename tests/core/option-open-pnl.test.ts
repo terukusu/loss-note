@@ -224,7 +224,7 @@ describe('気配の足りないとき（E16）', () => {
     expect(got(10, 3)).toEqual(FEW);
   });
 
-  it('短く持った売りの足に気配が無ければ、ほかの足が足りていても計算しない（B1 の a）', () => {
+  it('短く持った売りの足に気配が無ければ、ほかの足が足りていても計算しない', () => {
     const t = stored([
       { in: [260, IN], out: [210, T0 + 80 * H + 60_000] },
       {
@@ -240,7 +240,7 @@ describe('気配の足りないとき（E16）', () => {
     expect(r).toMatchObject({ ok: true, loss: { move: -560_000 } });
   });
 
-  it('足が 1 本でも、保有の間の気配の時間に比べて少なければ計算しない（B1 の b）', () => {
+  it('足が 1 本でも、保有の間の気配の時間に比べて少なければ計算しない', () => {
     const t = stored([{ side: 'sell', in: [100, IN], out: [90, T0 + 80 * H + 60_000] }]);
     expect(optionOpenPnl(position(t), quotes([101, ...none(79)]))).toEqual(FEW);
   });
@@ -285,6 +285,80 @@ describe('気配の足りないとき（E16）', () => {
     ).toEqual(FEW);
   });
 
+  describe("保有の途中で気配の記録が抜けている（B1'）", () => {
+    const FEW = { ok: false, reason: 'fewQuotes' };
+    /** P 1 枚の売り（建値 100・決済 90）。start から hours 時間。skip = 気配を見ていない時間（日本時間の時・何日目か） */
+    const run = (start: number, hours: number, skip: (clock: number, day: number) => boolean) => {
+      const t = stored([
+        { side: 'sell', month: '2027-03', in: [100, start], out: [90, start + hours * H] },
+      ]);
+      const times = Array.from({ length: hours + 1 }, (_, k) => k).flatMap((k) => {
+        const jst = new Date(start + (k + 9) * H);
+        const [clock, trade] = [jst.getUTCHours(), new Date(+jst - 7 * H)];
+        const open = clock !== 7 && trade.getUTCDay() % 6 !== 0;
+        const day = Math.floor(+trade / (24 * H)) - Math.floor((start + 2 * H) / (24 * H));
+        return open && !skip(clock, day) ? [Math.floor(start / H + k + 1) * H - 10_000] : [];
+      });
+      const points = times.map((time) => ({ time, mid: 101 }));
+      return optionOpenPnl(position(t), { times, legs: [{ id: 'l1', points }] });
+    };
+    const all = () => false;
+
+    it('そろっていれば計算する。週末をまたいでもよい', () => {
+      expect(run(IN, 24, all).ok).toBe(true);
+      expect(run(IN, 14 * 24, all).ok).toBe(true);
+    });
+
+    it('夜の立会が丸ごと無い', () => {
+      expect(run(IN, 24, (c) => c >= 17 || c < 7)).toEqual(FEW);
+    });
+
+    it('14 日のうち最初と最後の 1 時間だけ', () => {
+      const t = stored([
+        { side: 'sell', month: '2027-03', in: [100, IN], out: [90, IN + 14 * 24 * H] },
+      ]);
+      const times = [T0 + H - 10_000, T0 + 14 * 24 * H - 10_000 - 2 * H];
+      const points = times.map((time) => ({ time, mid: 101 }));
+      expect(optionOpenPnl(position(t), { times, legs: [{ id: 'l1', points }] })).toEqual(FEW);
+    });
+
+    it('気配の無い平日は 1 日まで休みとみなす。2 日あれば抜け', () => {
+      // 月曜 9:10 〜 金曜 9:10
+      const without = (...days: number[]) => run(IN, 4 * 24, (_c, d) => days.includes(d));
+      expect(without(2).ok).toBe(true);
+      expect(without(1, 2)).toEqual(FEW);
+    });
+
+    it('約定のあった日は休みとみなさない', () => {
+      // 月曜に建てた日の気配が丸ごと無く、火曜の朝の 2 時間だけある
+      expect(run(IN, 25, (_c, d) => d === 0)).toEqual(FEW);
+    });
+
+    it('年末年始（12/31〜1/3）は抜けに数えない', () => {
+      // 2026-12-30（水）9:10 〜 2027-01-05（火）9:10
+      const start = Date.UTC(2026, 11, 30) + 10 * 60_000;
+      expect(run(start, 6 * 24, (_c, d) => d >= 1 && d <= 4).ok).toBe(true);
+    });
+
+    it('短く持った足の間だけ抜けていても、その足で断る', () => {
+      const t = stored([
+        { month: '2027-03', in: [100, IN], out: [90, IN + 96 * H] },
+        {
+          side: 'sell',
+          month: '2027-03',
+          in: [50, T0 + 25 * H + 60_000],
+          out: [55, T0 + 30 * H + 60_000],
+        },
+      ]);
+      const times = Array.from({ length: 96 }, (_, k) => k)
+        .filter((k) => (k + 9) % 24 !== 7 && !(k >= 25 && k < 30))
+        .map((k) => T0 + (k + 1) * H - 10_000);
+      const points = times.map((time) => ({ time, mid: 101 }));
+      const legs = ['l1', 'l2'].map((id) => ({ id, points }));
+      expect(optionOpenPnl(position(t), { times, legs })).toEqual(FEW);
+    });
+  });
+
   it('気配が 1 つも無い限月は「この限月は無い」、足だけ無ければ「足りない」', () => {
     const p = position(SPREAD);
     expect(optionOpenPnl(p, { times: [], legs: [] })).toEqual(NONE);
@@ -326,15 +400,43 @@ describe('買い手のいない時間（仲値なし）', () => {
       { in: [30, IN], out: [1, out] },
       { side: 'sell', in: [80, IN], out: [2, out] },
     ]);
-    const mids = [...fill(5, last), ...fill(5, null)];
+    const mids = [...fill(5, last), ...fill(4, null), last];
     return optionOpenPnl(position(t), quotes(mids, mids));
   };
 
   it('直前の仲値が小さければ、買いの足は 0・売りの足は直前の仲値で数える', () => {
     const r = spread(THIN_MID);
     if (!r.ok) throw new Error(r.reason);
-    // 前半 (10 − 30) + (80 − 10) = +50 / 後半 (0 − 30) + (80 − 10) = +40
-    expect(r.points.map((x) => x.money)).toEqual([...fill(5, 50_000), ...fill(5, 40_000)]);
+    // 仲値あり (10 − 30) + (80 − 10) = +50 / なし (0 − 30) + (80 − 10) = +40
+    expect(r.points.map((x) => x.money)).toEqual([...fill(5, 50_000), ...fill(4, 40_000), 50_000]);
+  });
+
+  it('売りの足は、次に分かる仲値も小さいときだけ（売り手が消えた急騰を隠さない）', () => {
+    const few = { ok: false, reason: 'fewQuotes' };
+    const sell = (mids: (number | null)[]) => {
+      const t = stored([
+        { side: 'sell', quantity: 5, in: [20, IN], out: [9, T0 + mids.length * H + 60_000] },
+      ]);
+      return optionOpenPnl(position(t), quotes(mids));
+    };
+    expect(sell([8, null, null, null, null, null, null])).toEqual(few); // 次が無い
+    expect(sell([8, 8, null, null, null, 60])).toEqual(few); // 次が高い
+    expect(sell([8, 8, null, null, null, THIN_MID])).toMatchObject({ ok: true });
+  });
+
+  it('満期で消えた売りの足は、最後の気配の次を 0 とみなす', () => {
+    // 木曜の 9 時台〜15 時台（最終取引日）
+    const day = SQ - 24 * H;
+    const times = Array.from({ length: 7 }, (_, k) => day + (k + 1) * H - 10_000);
+    const points = times.map((time, k) => ({ time, mid: k < 3 ? 2 : null }));
+    const got = (out: LegSpec['out']) =>
+      optionOpenPnl(position(stored([{ side: 'sell', in: [20, day + 60_000], out }])), {
+        times,
+        legs: [{ id: 'l1', points }],
+      });
+    const r = got('expired');
+    expect(r.ok && r.points.map((x) => x.money)).toEqual(fill(7, 18_000));
+    expect(got([1, day + 6.9 * H])).toEqual({ ok: false, reason: 'fewQuotes' });
   });
 
   it('直前の仲値が大きい・直前の気配が無ければ、気配なし', () => {

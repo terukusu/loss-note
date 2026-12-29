@@ -927,7 +927,7 @@ describe('追加する銘柄の行とシート（#390）', () => {
     // 添えを置かない（#428）
     expect(inputs.map((i) => i.props.placeholder)).toEqual([undefined, '1']);
     expect(all(sheet.children, (e) => e.props.class === 'field__hint').map(text)).toEqual([
-      '入力が必要です',
+      '価格が 1 動いたときの 1 枚の損益',
       '空なら 1（倍率のある先物は入力）',
     ]);
     // オプション = 口座の通貨（JPY）を表示し空の選択肢なし・先物 = 先頭「未設定」（例 #5・#1）

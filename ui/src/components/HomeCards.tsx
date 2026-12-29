@@ -19,7 +19,7 @@ import {
 } from '../lib/home-view';
 import { PLAN_TEXT } from '../lib/plan-form';
 import { curveGeometry } from '../lib/review-chart';
-import { COST_SHORT } from '../lib/review-view';
+import { COST_NAME } from '../lib/review-view';
 import { Link } from '../lib/router';
 import type { TradeRow } from '../lib/trade-view';
 import '../styles/home.css';
@@ -215,7 +215,7 @@ export function MonthCard(
               <p class="homemonth__sub">{c.rateSub}</p>
             </div>
             <div class="homemonth__stat">
-              <p class="homemonth__label">{COST_SHORT}</p>
+              <p class="homemonth__label">{COST_NAME}</p>
               <p class="homemonth__value">
                 {c.cost ? (
                   <SplitNum value={c.cost.value} unit={c.cost.unit} tier="title" />

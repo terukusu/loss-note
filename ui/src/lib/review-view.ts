@@ -43,22 +43,12 @@ export const REVIEW_ONLY_IMPORTS =
 export const REVIEW_ONLY_PENDING =
   'この期間の取引は振り返り待ちだけです。LC と 2 つの質問に答えると数えます';
 export const NO_CURVE = 'R が出る取引がありません';
-/** 見出しが「余計に失った分はありません」と言うので、ここは線が 1 本に見える理由だけ（C70・#254） */
+/** 見出しが「なし」と言うので、ここは線が 1 本に見える理由だけ（C70・#254） */
 export const NO_GAP = '2 本の線は重なっています';
-/** 規律コスト（設計書 6.2）の画面の名前（#470・C144）: 1 枚目の見出し・用語集 */
-export const COST_NAME = 'LC を守らず余計に失った分';
-/** 規律コストの短い名前（ホームのカード・行・凡例など、狭い所はすべてこれ） */
-export const COST_SHORT = '余計に失った分';
-/** 行・カードの規律コストが 0 の値（±0.0R と書かない） */
+/** 規律コスト（設計書 6.2）の画面の名前。どの画面もこれ 1 つ。意味は「i」（用語集）で説明する（#470・C144） */
+export const COST_NAME = '規律コスト';
+/** 規律コストが 0 の値（±0.0R と書かない。0 の成績と取り違えるため） */
 export const NO_COST = 'なし';
-/**
- * 規律コストが 0 の見出しの文（語の塊ごと。塊の間でだけ折る。#470・C144）。measured = 差は 0 だが R の出ない取引（LC の無い C など）が
- * 外にある: 「守れた」と読めないよう、R が出た取引に限った文にする
- */
-export const COST_ZERO = {
-  none: ['LC を守らず', `${COST_SHORT}はありません`],
-  measured: ['R が出た取引では、', `${COST_SHORT}はありません`],
-} as const;
 export const TRUNCATED = '期間の取引が多いので先頭の 2,000 件で集計しています';
 export const ROWS_CAPTION = '取引ごとの R と累積（決済の古い順）';
 /** 両建てのまとまりの銘柄の後ろの添え（一覧の行と同じ。6.5） */
@@ -163,12 +153,12 @@ export interface ReviewModel {
    */
   readonly noRText: string | null;
   /**
-   * 1 枚目の見出し（#470・C144）。曲線が無ければ null。gap = 差あり（大きい数字「−0.6R」・△）、none = 差も R の出ない取引も無い
-   * （文だけ）、measured = 差は 0 だが曲線の外に取引がある（文だけ。R が出た取引に限った言い方）
+   * 1 枚目の見出しの値（#470・C144）。曲線が無ければ null。gap = 差あり（大きい数字「−0.6R」・△）、none = 差が 0（「なし」。
+   * R の出ない取引があれば noRText の 1 行で言う）
    */
   readonly headline:
     | { readonly kind: 'gap'; readonly value: string }
-    | { readonly kind: 'none' | 'measured'; readonly phrases: readonly string[] }
+    | { readonly kind: 'none'; readonly value: string }
     | null;
   /**
    * 見出しの下の実際の成績（語の塊ごと）:「期間の合計 +0.3R」「（すべて LC を守っていれば +0.9R）」。差が 0 なら同じ数を 2 回
@@ -345,9 +335,7 @@ export function reviewModel(
         ? null
         : v.cost < 0
           ? { kind: 'gap', value: formatR(v.cost) }
-          : v.noR > 0
-            ? { kind: 'measured', phrases: COST_ZERO.measured }
-            : { kind: 'none', phrases: COST_ZERO.none },
+          : { kind: 'none', value: NO_COST },
     totals:
       v.curve.length === 0
         ? []

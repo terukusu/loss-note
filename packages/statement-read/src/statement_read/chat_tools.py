@@ -144,7 +144,7 @@ def check_trade_detail(v: Any) -> dict:
 REVIEW_PERIOD = ChatTool(
     "review_period",
     "本人の期間の規律の集計（振り返りのタブと同じ数）。件数・判定の内訳・計画どおり率・"
-    "LC を守らず余計に失った分（discipline_cost_r）・運（危ない勝ち）・"
+    "規律コスト（discipline_cost_r）・運（危ない勝ち）・"
     "崩れ方ごと・心理ごと・銘柄ごと（同じ銘柄として数える銘柄をまとめた行）・Good / More の話題ごと・"
     "連勝の後の行・振り返り待ちの件数（数えていない。あるときだけ）を返す。金額は返さない",
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},

@@ -1,7 +1,7 @@
 // 振り返りのタブ（`/review`）の規律の振り返り（Issue #88 契約 U-1。#128 でホームから移して作り直した。設計書 6.1・6.2・6.3・
 // 9.2 の振り返りの行・C44・ui-guidelines 9.3・9.11）。hook を持たない。
 // 1 本の流れ（#228・C60。前の 規律 / 気づき のセグメントはやめた）: 期間（上に貼り付く）→ 範囲と件数（・取り込みの切り替え）→
-// いくら = 1 枚目（見出し = 規律コスト（画面の名前は COST_NAME。#470・C144。0 なら数字でなく文）・期間の合計・R が出ない件数 →
+// いくら = 1 枚目（見出し = 規律コスト（0 なら数字でなく「なし」。#470・C144）・期間の合計・R が出ない件数 →
 // 規律コストの曲線と凡例。いちばん大きい数字の段はここだけ）→
 // 2 枚目（計画どおり率（2 番目の大きさの数字）・判定の内訳の帯と凡例・運）→ なぜ =「何で崩れたか」（WhyCard）・
 // 連勝の後（StreakCard）→ どの取引 =「崩れの取引を見る ›」（期間の取引 `&tier=off`）・「数で見る ›」（次の画面 `/review/table`。表）→
@@ -303,7 +303,6 @@ function ReviewContent(
   }
   const gap = m.review.cost < 0;
   const h = m.headline;
-  const zero = h !== null && h.kind !== 'gap' ? h : null;
   const dense = curveDense(m.curve.length);
   const cost = p.which !== 'rate';
   const rate = p.which !== 'cost';
@@ -315,17 +314,10 @@ function ReviewContent(
           aria-labelledby="review-cost-title"
         >
           <div class="review__head">
-            {/* 0 のときは文が名前を含むので、見出しは読み上げだけ（同じ言葉を 2 回見せない） */}
-            {zero ? (
-              <h2 class="sr-only" id="review-cost-title">
-                {COST_NAME}
-              </h2>
-            ) : (
-              <h2 class="review__label" id="review-cost-title">
-                {COST_NAME}
-                <InfoTip term="disciplineCost" size="sm" />
-              </h2>
-            )}
+            <h2 class="review__label" id="review-cost-title">
+              {COST_NAME}
+              <InfoTip term="disciplineCost" size="sm" />
+            </h2>
             {h?.kind === 'gap' ? (
               // 主役は規律コスト。数は無色、状態は前の △ と段の色で。数字の段 display（56px）は振り返りのここだけ（#228・C60・#236・C62）
               <p class="review__headline">
@@ -333,12 +325,9 @@ function ReviewContent(
                 <TierNum text={h.value} tier="display" />
               </p>
             ) : null}
-            {zero ? (
-              // 0 は大きい数字にせず文で出す。祝う色・記号も付けない（#470・C144）
-              <p class="review__zero">
-                <Phrases items={zero.phrases} />
-                <InfoTip term="disciplineCost" size="sm" />
-              </p>
+            {h?.kind === 'none' ? (
+              // 0 は大きい数字にせず「なし」と出す。祝う色・記号も付けない（#470・C144）
+              <p class="review__zero">{h.value}</p>
             ) : null}
             {m.totals.length > 0 ? (
               <p class="review__subline">

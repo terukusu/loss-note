@@ -210,7 +210,7 @@ describe('AC-1・AC-2: E1 の崩れ方の集計の表示の形', () => {
     expect(r?.headText).toBe('10 件のうち崩れ 8 件');
     expect(r?.rows.map((x) => x.text)).toEqual([
       // −0.6 − 1.0 + 0 − 0.2 − 2.0 = −3.8
-      'LC を広げた 5 件 · 余計に失った分 −3.8R',
+      'LC を広げた 5 件 · 規律コスト −3.8R',
       'LC を決めずに入った 1 件 · 件数が少ない',
       'LC で切らずに持ち続けた 1 件 · 件数が少ない',
       '過剰リスク 1 件 · 件数が少ない',
@@ -221,7 +221,7 @@ describe('AC-1・AC-2: E1 の崩れ方の集計の表示の形', () => {
     expect(r?.main.map((x) => [x.kind, x.rateText, x.fractionText, x.costR])).toEqual([
       ['lcWidened', null, null, expect.closeTo(-3.8, 9)],
     ]);
-    expect(r?.main[0]?.srText).toBe('LC を広げた 5 件、余計に失った分 −3.8R');
+    expect(r?.main[0]?.srText).toBe('LC を広げた 5 件、規律コスト −3.8R');
     expect(r?.few.map((x) => [x.kind, x.restText])).toEqual([
       ['noLc', 'あと 4 件'],
       ['heldPastLc', 'あと 4 件'],
@@ -233,10 +233,10 @@ describe('AC-1・AC-2: E1 の崩れ方の集計の表示の形', () => {
     expect(r?.noneText).toBeNull();
   });
 
-  it('E2: 取り込みを含めると LC を広げた 6 件 · 余計に失った分 −4.3R・11 件のうち崩れ 9 件', () => {
+  it('E2: 取り込みを含めると LC を広げた 6 件 · 規律コスト −4.3R・11 件のうち崩れ 9 件', () => {
     const r = model(E1, true).reason;
     expect(r?.headText).toBe('11 件のうち崩れ 9 件');
-    expect(r?.rows[0]?.text).toBe('LC を広げた 6 件 · 余計に失った分 −4.3R');
+    expect(r?.rows[0]?.text).toBe('LC を広げた 6 件 · 規律コスト −4.3R');
   });
 
   it('E6: 理由が 1 つずつ（重なりなし）なら重なりの 1 行を出さない', () => {
@@ -297,7 +297,7 @@ describe('AC-5: 切り替え 心理 / 崩れ方 / More / Good と順位図', () 
     const card = render(E1, 'reason');
     const key = all([card], hasClass('insight__key'));
     expect(key).toHaveLength(1);
-    expect(text(key)).toContain('棒の長さは余計に失った分');
+    expect(text(key)).toContain('棒の長さは規律コスト');
     expect(text(key)).not.toContain('計画どおり率');
     expect(text(card)).not.toContain('%');
   });
@@ -317,7 +317,7 @@ describe('AC-5: 切り替え 心理 / 崩れ方 / More / Good と順位図', () 
     ]);
     // 棒は読み上げから外し、行の全文で読ませる
     expect(text(all([rows[0] as El], hasClass('sr-only')))).toBe(
-      'LC を広げた 5 件、余計に失った分 −3.8R',
+      'LC を広げた 5 件、規律コスト −3.8R',
     );
   });
 
@@ -360,8 +360,8 @@ describe('AC-6: 崩れ方の行から期間の取引へ', () => {
     });
     expect(m.title).toBe('LC を広げた');
     expect(m.rows.map((r) => r.id)).toEqual(['t9', 't8', 't5', 't4', 't3']);
-    expect(m.summary).toBe('5 件 · 余計に失った分 −3.8R');
-    expect(m.summaryParts).toEqual(['5 件', '余計に失った分 −3.8R']);
+    expect(m.summary).toBe('5 件 · 規律コスト −3.8R');
+    expect(m.summaryParts).toEqual(['5 件', '規律コスト −3.8R']);
     expect(m.notes).toEqual({ t8: '過剰リスク', t4: 'LC で切らずに持ち続けた' });
   });
 
@@ -374,7 +374,7 @@ describe('AC-6: 崩れ方の行から期間の取引へ', () => {
       instruments: INSTRUMENTS,
     });
     expect(one.summary).toBe('1 件 · 件数が少ない');
-    expect(one.summaryParts).toEqual(['1 件', '余計に失った分 あと 4 件で表示']);
+    expect(one.summaryParts).toEqual(['1 件', '規律コスト あと 4 件で表示']);
     const none = reviewTradesModel(E1, {
       hidden: new Set(),
       includeImports: false,

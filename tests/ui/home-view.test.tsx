@@ -120,7 +120,7 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     expect(homeDate(new Date(2027, 0, 3, 9).getTime())).toBe('1月3日（日）');
   });
 
-  it('S1（今月 7 件）: 計画どおり率 57%（4 / 7 件）・余計に失った分 −0.6R（合計 +0.3R・守っていれば +0.9R）', () => {
+  it('S1（今月 7 件）: 計画どおり率 57%（4 / 7 件）・規律コスト −0.6R（合計 +0.3R・守っていれば +0.9R）', () => {
     const c = cardOf(S1);
     expect(c.title).toBe('今月の規律');
     expect(c.meta).toBe('11/1〜11/19 · 7 件');
@@ -357,7 +357,7 @@ describe('横・広いの 2 列（#353 の R1・R2・例 1〜4）', () => {
   it('例 2: 横は 2 列・直近 4 件・曲線なし（2 つの数字は残る）', () => {
     const tree = home(S1, { form: 'landscape' });
     expect(cols(tree)).toEqual({ main: 1, side: 1, rows: 4, mini: 0, large: 0, home: 1 });
-    expect(text(all(tree, hasClass('homemonth__label')))).toBe('計画どおり率余計に失った分');
+    expect(text(all(tree, hasClass('homemonth__label')))).toBe('計画どおり率規律コスト');
   });
 
   it('例 3・4: 広いは 2 列・大きな曲線・直近は最大 8 件（S1 は 7 件なので 7 行。空の行を足さない）', () => {

@@ -92,7 +92,7 @@ describe('AC-5・AC-6: 連勝の後のカード', () => {
     });
   });
 
-  it('B3: 5 件 · 60%（3 / 5）· 余計に失った分 −1.5R', () => {
+  it('B3: 5 件 · 60%（3 / 5）· 規律コスト −1.5R', () => {
     const s = streak(B3);
     expect(s).toMatchObject({
       count: 5,
@@ -101,7 +101,7 @@ describe('AC-5・AC-6: 連勝の後のカード', () => {
       rateText: '60%',
       fractionText: '3 / 5',
       cost: { kind: 'gap', lead: '', value: '−1.5R' },
-      summary: '5 件 · 60%（3 / 5）· 余計に失った分 −1.5R',
+      summary: '5 件 · 60%（3 / 5）· 規律コスト −1.5R',
       // ほかの取引 = 勝ちの 10 件
       others: { rate: 'ほかの取引 100%（10 / 10）', cost: 'ほかの取引 なし' },
       afterText: 'このうち 調子に乗った 2 件',

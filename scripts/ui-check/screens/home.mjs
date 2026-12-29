@@ -233,7 +233,7 @@ export async function flows(kit) {
     return out.join(' / ');
   });
 
-  // HM3（#470・C144）: 余計に失った分が 0 の月は数字を出さず「なし」と合計。R の出ない取引があれば件数を添える。縦の 1 画面・横 0
+  // HM3（#470・C144）: 規律コストが 0 の月は数字を出さず「なし」と合計。R の出ない取引があれば件数を添える。縦の 1 画面・横 0
   await check('HM3', async () => {
     const clean = homeMonthTrades().filter((t) => t.id !== 'rv-3');
     for (const [name, trades, noR] of [
@@ -254,7 +254,7 @@ export async function flows(kit) {
           await p.locator('.homemonth__lines').last().waitFor({ timeout: 15000 });
           await settle(p);
           const t = (await p.locator('.homemonth__stat').last().textContent()) ?? '';
-          if (!t.startsWith('余計に失った分なし合計 ') || t.includes('R なし 1 件') !== noR)
+          if (!t.startsWith('規律コストなし合計 ') || t.includes('R なし 1 件') !== noR)
             throw new Error(`${name} ${w}: ${t}`);
           const over = await p.evaluate(() => [
             document.documentElement.scrollWidth - innerWidth,

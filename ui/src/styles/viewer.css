@@ -114,6 +114,9 @@
 }
 
 .sheet--chart .bars__sub {
+  /* 長い記号が何行にも折れても、題の行（44px）を伸ばさない = 図の高さを保つ */
+  max-block-size: var(--tap);
+  overflow: hidden;
   line-height: var(--lh-tight);
   text-align: start;
 }
@@ -123,8 +126,8 @@
   white-space: normal;
 }
 
-/* 幅の狭い横の窓（600px から）: 時間足の行を当たり 44px × 5 と時間の範囲のボタンまで詰め、出どころの場所を残す */
-@media (max-width: 660px) {
+/* 幅の狭い横の窓（600px から 720px 未満。左右に安全域のある端末も）: 時間足の行を当たり 44px × 5 と時間の範囲のボタンまで詰め、出どころの場所を残す */
+@media (max-width: 719.98px) {
   :root dialog.sheet.sheet--viewer.sheet--chart {
     --bars-tools-w: 272px;
   }

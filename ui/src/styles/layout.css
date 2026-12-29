@@ -1158,6 +1158,16 @@ body:has(.shell--bare) {
   gap: var(--sp-4);
 }
 
+/* 当時のチャートの全画面を分割で開いて縦に回した間だけ（#447・split-view.ts の splitFormOf）: 全画面の後ろの画面が窓より広がらないよう
+   詳細の 1 列にする（閉じると 1 列の画面に替わる） */
+:root[data-form="compact"] .split {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-form="compact"] .split__list {
+  display: none;
+}
+
 /* 自分でスクロールする列の中身は縮めない（高さの上限のある flex の列で、帯・カードが縮んで重ならないように） */
 .split__detail > * {
   flex-shrink: 0;

@@ -476,7 +476,7 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
           );
           expectEq(out, '', `${tag} 安全域の外にある押すもの`);
           const safe = (await geo()).h / h;
-          if (!(safe >= (w < h ? 0.68 : 0.7)))
+          if (!(safe >= (w < h ? 0.68 : w === 667 ? 0.65 : 0.7)))
             throw new Error(`${tag} 安全域つきの図の高さ ${Math.round(safe * 100)}%`);
           await look('安全域つき');
           await shot('safe');

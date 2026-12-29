@@ -64,8 +64,10 @@ export const BARS_ARRIVED = 'チャートができました';
 export const BARS_ARRIVED_SHORT = 'できました';
 /** 知らせを出しておく時間（ミリ秒） */
 export const BARS_ARRIVED_MS = 2_600;
-/** 公開の相場データで描いたチャートの値の出どころの「i」の題（#431・C128。証券会社の値と別の値） */
+/** 値の出どころの「i」の題（#431・C128。出どころの名前と記号はここだけで言う = 見出しに出さない。#462・C140） */
 export const BARS_SOURCE_LABEL = 'このチャートの値';
+/** 手元の道具で付けた足の出どころ */
+const ATTACHED = 'TradingView';
 const SOURCE_BODY: ReadonlyMap<string, string> = new Map([
   ['Hyperliquid', '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。'],
   ['Dukascopy', 'スイスの銀行 Dukascopy が公開している値（売値）で描いています。'],
@@ -110,15 +112,18 @@ const DERIVATIVE_NOTE: Readonly<Record<Derivative, (name: string) => string>> = 
     `${n} の値で、オプションの価格ではありません。記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。`,
 };
 
-/** 「i」の文（公開の相場データでなければ null）。記号もここで言う（見出しの行には出さない = 幅 360px で 1 行に収め、できた前後で高さを変えない） */
+/** 「i」の文。公開の相場データなら、どこの何の値か・証券会社の値との違い。ほかは出どころと記号だけ */
 export function barsSourceBody(
   data: Pick<BarsData, 'symbol' | 'source'>,
   derivative: Derivative | null = null,
   /** 足を押して LC に入れられる画面か（入る値も指数の値だと言う） */
   pick = false,
-): string | null {
+): string {
   const body = SOURCE_BODY.get(data.source ?? '');
-  if (body === undefined) return null;
+  if (body === undefined) {
+    const from = data.source === ATTACHED ? `${ATTACHED} のデータ` : '取り込んだ足のデータ';
+    return `${from}で描いています。記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
+  }
   const index = indexNameOf(data, derivative);
   const note = derivative !== null && index !== null ? DERIVATIVE_NOTE[derivative](index) : '';
   const lc =
@@ -1214,21 +1219,6 @@ export const barsAnnounce = {
   },
 };
 
-/**
- * 見出しの添え（「5 分足 · EXAMPLE:IDX1! · TradingView」。記号・出どころが無ければ省く）。先物・オプションの取引を指数の値で描いたときは
- * 出どころの代わりに「日経225 の値」（出どころの名前は「i」に。#443・C137）
- */
-export function barsSubLine(
-  timeframe: Timeframe,
-  data?: Pick<BarsData, 'symbol' | 'source'>,
-  derivative: Derivative | null = null,
-): readonly string[] {
-  const index = data ? indexNameOf(data, derivative) : null;
-  if (index !== null) return [TIMEFRAME_NAME[timeframe], `${index} の値`];
-  const symbol = data && barsSourceBody(data) === null ? data.symbol : '';
-  return [TIMEFRAME_NAME[timeframe], symbol, data?.source ?? ''].filter((x) => x !== '');
-}
-
 // ── 描き分け ──
 
 /** 時間足の切り替えの状態（bars-controller.ts。#441・C131） */
@@ -1261,11 +1251,12 @@ export type BarsLoad =
 
 /** 描くもの: 読み込み中 / 1 行（範囲外・読めなかった）/ チャート */
 export type BarsView =
-  | { readonly kind: 'loading'; readonly sub: readonly string[] }
-  | { readonly kind: 'message'; readonly text: string; readonly sub: readonly string[] }
+  /** frame = 見ている時間足の名前（「4 時間足」） */
+  | { readonly kind: 'loading'; readonly frame: string }
+  | { readonly kind: 'message'; readonly text: string; readonly frame: string }
   | {
       readonly kind: 'chart';
-      readonly sub: readonly string[];
+      readonly frame: string;
       readonly data: BarsData;
       readonly model: BarsChartModel;
       /** 描いた事実（指数の値に価格を重ねられない取引では、価格と LC を落としたもの） */
@@ -1369,24 +1360,24 @@ export function barsViewOf(
 ): BarsView | null {
   if (summary === null) return null;
   if (load.phase === 'failed') {
-    return { kind: 'message', text: BARS_FAILED, sub: barsSubLine(summary.timeframe) };
+    return { kind: 'message', text: BARS_FAILED, frame: TIMEFRAME_NAME[summary.timeframe] };
   }
-  if (load.phase !== 'ready') return { kind: 'loading', sub: barsSubLine(summary.timeframe) };
+  if (load.phase !== 'ready') return { kind: 'loading', frame: TIMEFRAME_NAME[summary.timeframe] };
   const { data } = load;
-  if (load.switcher?.busy) return { kind: 'loading', sub: barsSubLine(load.switcher.current) };
-  const sub = barsSubLine(data.timeframe, data, derivative);
+  if (load.switcher?.busy) return { kind: 'loading', frame: TIMEFRAME_NAME[load.switcher.current] };
+  const frame = TIMEFRAME_NAME[data.timeframe];
   const index = indexNameOf(data, derivative);
   const timesOnly = derivative === 'premium' && index !== null;
   const near =
     derivative === 'option' && index !== null ? withoutFarPrices(data.bars, given) : given;
   const facts = timesOnly ? timesOnlyFacts(given) : near;
   if (barsAvailability(data.bars, data.timeframe, facts) === 'outOfRange') {
-    return { kind: 'message', text: BARS_OUT_OF_RANGE, sub };
+    return { kind: 'message', text: BARS_OUT_OF_RANGE, frame };
   }
   const model = barsChartModel(data.bars, data.timeframe, facts);
   return {
     kind: 'chart',
-    sub,
+    frame,
     data,
     model:
       index !== null && derivative !== 'future'

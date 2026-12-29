@@ -4,6 +4,7 @@ import {
   DEFAULT_CHART_SETTINGS as D,
   IND_COLORS,
   INDICATORS,
+  mergeChartSettings,
   PERIOD_KEYS,
   parseChartSettings,
   periodErrors,
@@ -31,6 +32,18 @@ describe('chart-settings', () => {
       expect(parseChartSettings(value) === null, JSON.stringify(value)).toBe(!extra);
     }
     expect(parseChartSettings(null)).toBeNull();
+  });
+  it('#462 E7: 含み損益の鍵の無い前からの設定は「出す」。知らない値は既定に戻す', () => {
+    const old = fixture.withoutPnl;
+    expect(parseChartSettings(old)).toEqual({ ...old, show: { ...old.show, pnl: true } });
+    expect(parseChartSettings({ ...D, show: { ...D.show, pnl: false } })?.show.pnl).toBe(false);
+    expect(parseChartSettings({ ...D, show: { ...D.show, pnl: null } })).toBeNull();
+  });
+  it('#462 E9: 含み損益だけを変えた端末と、RSI だけを変えた端末の両方が残る', () => {
+    const mine = { ...D, show: { ...D.show, pnl: false } };
+    const theirs = { ...D, show: { ...D.show, rsi: false } };
+    expect(sameChartSettings(D, mine)).toBe(false);
+    expect(mergeChartSettings(D, mine, theirs).show).toEqual({ ...D.show, rsi: false, pnl: false });
   });
   it('E6: MACD は 短期 < 長期。範囲の誤りが先', () => {
     expect(periodErrors({ ...D.periods, macdFast: 26 })).toEqual({ macdFast: 'order' });

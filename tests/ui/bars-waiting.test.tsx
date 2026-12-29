@@ -150,12 +150,13 @@ describe('できたチャート', () => {
     expect(count(later, 'bars__arrived')).toBe(0);
   });
 
-  it('公開の相場データで描いたチャートだけ「このチャートの値」の「i」', () => {
+  it('どの足のチャートにも「このチャートの値」の「i」が 1 つ。できた知らせの間は場所を譲る（#462）', () => {
     const info = (t: Node[]) =>
       all(t, (e) => String(e.props['aria-label']).includes(BARS_SOURCE_LABEL));
     expect(info(chart({ ...BARS_DOC, source: 'Hyperliquid' }))).toHaveLength(1);
     expect(info(chart({ ...BARS_DOC, source: 'Dukascopy' }))).toHaveLength(1);
-    expect(info(chart(BARS_DOC))).toHaveLength(0);
+    expect(info(chart(BARS_DOC))).toHaveLength(1);
+    expect(info(chart(BARS_DOC, { arriving: true, arrived: true }))).toHaveLength(0);
   });
 });
 

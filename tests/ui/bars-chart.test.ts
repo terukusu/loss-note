@@ -23,7 +23,6 @@ import {
   barsReadout,
   barsSourceBody,
   barsStep,
-  barsSubLine,
   barsViewOf,
   barTimeLabel,
   clampTagX,
@@ -212,12 +211,12 @@ describe('R1 表示の条件（barsAvailability・barsViewOf）', () => {
     expect(barsViewOf(BARS_SUMMARY, { phase: 'idle' }, f)?.kind).toBe('loading');
     expect(barsViewOf(BARS_SUMMARY, { phase: 'loading', id: 'x' }, f)).toEqual({
       kind: 'loading',
-      sub: ['5 分足'],
+      frame: '5 分足',
     });
     expect(barsViewOf(BARS_SUMMARY, { phase: 'failed', id: 'x' }, f)).toEqual({
       kind: 'message',
       text: BARS_FAILED,
-      sub: ['5 分足'],
+      frame: '5 分足',
     });
     expect(
       barsViewOf(
@@ -228,11 +227,11 @@ describe('R1 表示の条件（barsAvailability・barsViewOf）', () => {
     ).toEqual({
       kind: 'message',
       text: BARS_OUT_OF_RANGE,
-      sub: ['5 分足', 'EXAMPLE:IDX1!', 'TradingView'],
+      frame: '5 分足',
     });
     const v = barsViewOf(BARS_SUMMARY, { phase: 'ready', id: 'x', data }, f);
     expect(v?.kind).toBe('chart');
-    expect(v?.sub).toEqual(['5 分足', 'EXAMPLE:IDX1!', 'TradingView']);
+    expect(v?.frame).toBe('5 分足');
   });
 
   it('範囲は読み出した足で見る（要約が食い違っても本体の最初と最後）', () => {
@@ -245,20 +244,7 @@ describe('R1 表示の条件（barsAvailability・barsViewOf）', () => {
     ).toBe('message');
   });
 
-  it('添えは時間足 · 記号 · 出どころ（出どころが無ければ 2 つ）', () => {
-    expect(barsSubLine('5m', { symbol: 'EXAMPLE:IDX1!', source: 'TradingView' })).toEqual([
-      '5 分足',
-      'EXAMPLE:IDX1!',
-      'TradingView',
-    ]);
-    expect(barsSubLine('1d', { symbol: 'EXAMPLE:IDX1!' })).toEqual(['日足', 'EXAMPLE:IDX1!']);
-    // 公開の相場データの記号は「i」で言う（見出しは 1 行のまま）
-    expect(barsSubLine('5m', { symbol: 'USA30IDXUSD', source: 'Dukascopy' })).toEqual([
-      '5 分足',
-      'Dukascopy',
-    ]);
-  });
-  it('値の出どころの「i」: 公開の相場データだけ・VIX は指数そのものではないと言う', () => {
+  it('値の出どころの「i」: 公開の相場データはどこの何の値か・手元の道具の足は出どころと記号（#462）・VIX は指数そのものではないと言う', () => {
     expect(barsSourceBody({ symbol: 'xyz:JP225', source: 'Hyperliquid' })).toBe(
       '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。証券会社の値とは少し違うことがあります。記録した損益と判定には使いません。データの記号は xyz:JP225 です。',
     );
@@ -268,8 +254,12 @@ describe('R1 表示の条件（barsAvailability・barsViewOf）', () => {
     expect(barsSourceBody({ symbol: 'VOLIDXUSD', source: 'Dukascopy' })).toContain(
       'VIX 指数そのものではなく、期近の VIX 先物に近い値です。',
     );
-    expect(barsSourceBody({ symbol: 'EXAMPLE:IDX1!', source: 'TradingView' })).toBeNull();
-    expect(barsSourceBody({ symbol: 'EXAMPLE:IDX1!' })).toBeNull();
+    expect(barsSourceBody({ symbol: 'EXAMPLE:IDX1!', source: 'TradingView' })).toBe(
+      'TradingView のデータで描いています。記録した損益と判定には使いません。データの記号は EXAMPLE:IDX1! です。',
+    );
+    expect(barsSourceBody({ symbol: 'EXAMPLE:IDX1!' })).toBe(
+      '取り込んだ足のデータで描いています。記録した損益と判定には使いません。データの記号は EXAMPLE:IDX1! です。',
+    );
   });
 });
 

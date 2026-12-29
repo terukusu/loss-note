@@ -624,18 +624,18 @@ export async function flows(kit) {
               (await p.evaluate(() => document.activeElement?.id)) === 'settings-chart-color-ema1',
             `${tag} 色のボタンへフォーカスが戻る`,
           );
-          await p
-            .locator('section[aria-labelledby="settings-chart-rsi-title"] label', {
-              hasText: 'オフ',
-            })
-            .click();
+          // 表示の切り替え（#462）はいちばん上に 5 つ
+          const chips = p.locator('.chartset .chips button');
+          expectEq(await chips.count(), 5, `${tag} 表示の切り替え`);
+          await chips.filter({ hasText: '含み損益' }).click();
+          await chips.filter({ hasText: 'RSI' }).click();
           await expectPollAsync(
             async () => (await p.locator(`${S} [data-ind="rsi"]`).count()) === 0,
             `${tag} 見本の段が消える`,
           );
           await expectPollAsync(async () => {
             const s = fake.chartSettings;
-            return s?.periods.ema1 === 15 && s.colors.ema1 === 'gray' && s.show.rsi === false;
+            return s?.periods.ema1 === 15 && s.colors.ema1 === 'gray' && !s.show.rsi && !s.show.pnl;
           }, `${tag} 保存`);
           // 誤り
           const n = puts().length;

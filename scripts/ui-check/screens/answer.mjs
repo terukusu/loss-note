@@ -1103,8 +1103,7 @@ export async function flows(kit) {
           await settle(p);
           expectEq(await text(p, '#answer-bars-title'), '当時のチャート', `${tag} 見出し`);
           const head = await text(p, '#answer-bars .bars__head');
-          for (const s of ['EXAMPLE:IDX1!', 'TradingView'])
-            expectEq(head.includes(s), true, `${tag} 添え ${s}`);
+          expectEq(head, '当時のチャート', `${tag} 見出しの行（出どころは「i」だけ。#462）`);
           expectEq(
             (await text(p, '#answer-bars-status')).startsWith('足を押すと、その安値'),
             true,
@@ -1210,8 +1209,7 @@ export async function flows(kit) {
             const dh = Math.abs(l.headH - l0.headH);
             if (!(dh <= 1)) throw new Error(`${tag} ${when}: 見出しの行の高さが ${dh}px 変わる`);
             const hd = await text(p, '#answer-bars .bars__head');
-            for (const s of ['EXAMPLE:IDX1!', 'TradingView'])
-              expectEq(hd.includes(s), true, `${tag} ${when} 見出しの行に ${s}`);
+            expectEq(hd, head, `${tag} ${when} 見出しの行`);
             if (l.readout) {
               expectEq(l.readout.inFrame, true, `${tag} ${when} 読み出しは図の枠の中`);
               expectEq(l.readout.inHead, false, `${tag} ${when} 読み出しは見出しの行の外`);

@@ -317,40 +317,7 @@ describe('AC-1 表示の条件（D1〜D6）', () => {
 });
 
 describe('AC-2 見出し（D1）', () => {
-  it('記号と出どころが同じ文字でも添えの key が重ならない（位置の key）', async () => {
-    const { c, bc } = await open(D1, {
-      bars: { d1: { ...BARS_DOC, symbol: 'SAME', source: 'SAME' } },
-    });
-    const props = barsProps(c, bc);
-    if (!props) throw new Error('出ない');
-    const vn = BarsChartView({ ...props, scroll: 0, width: 360 }) as VNode;
-    /** 生の VNode の木から class の要素を探す（key は展開すると消えるため） */
-    const find = (v: unknown, c: string): VNode | null => {
-      if (Array.isArray(v)) {
-        for (const x of v) {
-          const f = find(x, c);
-          if (f) return f;
-        }
-        return null;
-      }
-      if (typeof v !== 'object' || v === null) return null;
-      const n = v as VNode<{ class?: string; children?: unknown }>;
-      if (
-        typeof n.type === 'string' &&
-        String(n.props?.class ?? '')
-          .split(' ')
-          .includes(c)
-      )
-        return n;
-      return find(n.props?.children, c);
-    };
-    const sub = find(vn, 'bars__sub') as VNode<{ children: VNode[] }>;
-    const keys = sub.props.children.map((x) => x.key);
-    expect(keys).toEqual([0, 1]);
-    expect(text(expand(vn))).toContain('SAME · SAME');
-  });
-
-  it('見出し「当時のチャート」と時間足の札・記号 · 出どころの添え。スクショの 2 枠の section とは別', async () => {
+  it('見出し「当時のチャート」と時間足の札。出どころと記号は出さない（#462）。スクショの 2 枠の section とは別', async () => {
     const { c, bc } = await open(D1);
     const tree = view(c, bc);
     const title = byId(tree, BARS_TITLE_ID) as El;
@@ -359,7 +326,8 @@ describe('AC-2 見出し（D1）', () => {
     expect(section.type).toBe('section');
     expect(section.props['aria-labelledby']).toBe(BARS_TITLE_ID);
     const head = text(all([section], (e) => cls(e).includes('bars__head'))[0] as El);
-    for (const s of ['5 分足', 'EXAMPLE:IDX1!', 'TradingView']) expect(head).toContain(s);
+    expect(head).toContain('5 分足');
+    expect(JSON.stringify(section)).not.toMatch(/EXAMPLE:IDX1!|TradingView/);
     expect(text(all([section], (e) => cls(e).includes('bars__tf'))[0] as El)).toBe('5 分足');
     // スクショの 2 枠と祖先を共有しない（描いたチャートの section の中にスクショの枠が無く、スクショの section の中に描いたチャートが無い）
     expect(all([section], (e) => cls(e).includes('rcharts'))).toEqual([]);
@@ -931,15 +899,15 @@ describe('#415 当時の足の見え方（R1〜R4）', () => {
     expect(barsStartScroll('pick', 80, null, 120, 268)).toBe(456);
   });
 
-  it('AC-8・AC-9 指した足の読み出しは図の枠の中（見出しの行の外）・見出しの行に記号と出どころが残る', async () => {
+  it('AC-8・AC-9 指した足の読み出しは図の枠の中（見出しの行の外）・見出しの行は変わらない', async () => {
     const { c, bc } = await open(D1);
     const props = barsProps(c, bc);
     if (!props) throw new Error('出ない');
+    const heads: string[] = [];
     for (const hover of [null, 1]) {
       const tree = expand(BarsChartView({ ...props, scroll: 0, width: 360, hover }));
       const head = all(tree, (e) => cls(e).includes('bars__head'))[0] as El;
-      expect(text(head)).toContain('EXAMPLE:IDX1!');
-      expect(text(head)).toContain('TradingView');
+      heads.push(text(head));
       const readouts = all(tree, (e) => cls(e).includes('bars__readout'));
       if (hover === null) {
         expect(readouts).toHaveLength(0);
@@ -950,9 +918,9 @@ describe('#415 当時の足の見え方（R1〜R4）', () => {
       const frame = all(tree, (e) => cls(e).includes('bars__frame'))[0] as El;
       expect(within(frame, r)).toBe(true);
       expect(within(head, r)).toBe(false);
-      // 見出しの行の中身は指す前と同じ
-      expect(all([head], (e) => cls(e).includes('bars__sub'))).toHaveLength(1);
     }
+    // 見出しの行の中身は指す前と同じ
+    expect(heads[1]).toBe(heads[0]);
   });
 
   it('AC-7 押せる 1 行: 押す前は文だけ（左の端からそろえる・空きを置かない）、押した後は ‹ 文 ›', async () => {

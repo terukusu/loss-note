@@ -507,9 +507,11 @@ export function indicatorSpeech(ind: Indicators, index: number | null): string {
     }
     if (index === null) return '';
     const v = line.values[index];
-    return v === null || v === undefined
-      ? `${head} はこの足ではまだ値がありません`
-      : `${head} ${formatInd(v, line.digits)}`;
+    if (v !== null && v !== undefined) return `${head} ${formatInd(v, line.digits)}`;
+    // 遅行スパンは後ろの足に値が無い（「まだ」ではない）
+    return line.last !== undefined && index >= line.last
+      ? `${head} はこの足には値がありません（${line.last}本目まで）`
+      : `${head} はこの足ではまだ値がありません`;
   };
   return [
     ...ind.emas.map((l) => say('EMA', l)),

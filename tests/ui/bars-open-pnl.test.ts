@@ -380,6 +380,28 @@ describe('controller の finest', () => {
     expect(fake.calls.filter((x) => x.method === 'PUT')).toHaveLength(1);
   });
 
+  it('待っている間に本人が選んで「取れない」と分かった時間足は、もう頼まない（#477）', async () => {
+    const fake = createFakeApi({
+      trades: [PENDING],
+      bars: { p2: docOf('4h', 5) },
+      frames: { p2: { docs: {}, make: () => ({ reason: 'noBars' }) } },
+    });
+    const releases: (() => void)[] = [];
+    const c = createBarsController({
+      request: createRequest(fake.api),
+      wait: () => new Promise<void>((r) => releases.push(r)),
+    });
+    await c.load('p2');
+    const got = c.finest(HOLD);
+    await c.pick('5m');
+    releases[0]?.();
+    await new Promise((r) => setTimeout(r, 0));
+    releases[1]?.();
+    await got;
+    const puts = fake.calls.filter((x) => x.method === 'PUT').map((x) => x.path);
+    expect(new Set(puts).size).toBe(puts.length);
+  });
+
   it('届く足が無ければ null。読んでいない・閉じた後は undefined', async () => {
     const { c } = setup(() => ({ reason: 'noBars' }));
     expect(await c.finest(HOLD)).toBeUndefined();

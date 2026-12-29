@@ -284,6 +284,9 @@ export function createBarsController(deps: {
             if (!mine()) return undefined;
             // 待つ間に本人が選んで取れていれば、同じものをもう 1 本送らない（#477）
             data = cache.get(tf);
+            // 先に「取れない」と分かった時間足も頼まない
+            if (!data && ready()?.switcher?.states[tf as keyof FrameStates].state === 'none')
+              continue;
             if (!data) fetched = my;
           }
         }

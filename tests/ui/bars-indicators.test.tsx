@@ -407,6 +407,10 @@ describe('一目均衡表（#477・設計書 C145）', () => {
     expect(missingText(l, 120, { from: 95, to: 119 })).toBe('95本目まで');
     expect(missingText(l, 120, { from: 94, to: 119 })).toBe('');
     expect(missingText(l, 20, { from: 0, to: 19 })).toBe('足不足 20/26本');
+    expect(indicatorSpeech(ind, 95)).toContain(
+      '遅行スパン はこの足には値がありません（95本目まで）',
+    );
+    expect(indicatorSpeech(ind, 94)).not.toContain('遅行スパン はこの足');
   });
   it('AC-4・E7: 雲は交わる所で上昇と下降に分かれる', () => {
     // 差が +2 → −2: 真ん中の 0.5 で交わる

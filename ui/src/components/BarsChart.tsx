@@ -17,10 +17,10 @@
 // 2 本の指・Ctrl とホイール（lib/bars-gesture.ts）・「時間の範囲」の − ＋・キーの ＋ − 0。足 1 本の幅 pitch は BarsChart が持つ
 // 全画面（#447・C135）: 見出しの行のボタンで、同じ図・同じ操作を窓いっぱいの層（Sheet の chart）に出す。図はいつも 1 つだけ描き、全画面の
 // 間はページの中のカードに同じ高さの空の枠を残す（id が重ならない・見え方の状態が 1 つ）。開く・閉じる・向きを変えるでは、本人が最後に
-// 決めた見え方（made）から見えている範囲を保って計算し直す（bars-zoom.ts の rescale）。足は読み直さない
+// 決めた見え方（origin）から、変えた範囲・位置だけを引き継いで計算し直す（bars-zoom.ts の refit。時間足の切り替えと同じ決まり）。足は読み直さない
 import '../styles/bars.css';
 import type { JSX, RefObject } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ChartSettings } from '../../../core/chart-settings';
 import type { StoredTrade } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
@@ -127,6 +127,7 @@ import {
   zoomAt,
 } from '../lib/bars-zoom';
 import { useChartSettings } from '../lib/chart-settings-context';
+import { ChartFullContext } from '../lib/form-context';
 import { formatPlain } from '../lib/format';
 import { TIMEFRAME_NAME } from '../lib/reasons';
 import type { DraftAction } from '../lib/record-form';
@@ -1106,6 +1107,7 @@ export function BarsChart(p: BarsChartProps) {
   const origin = useRef<{ readonly look: BarsLook; readonly data: BarsData } | null>(null);
   /** 時間足を替える前の、引き継ぐもの（keptAfter）とそのときの見える幅 */
   const keep = useRef<{ id?: string; view: KeptView; viewW: number } | null>(null);
+  const ids = barsIds(p.prefix ?? 'answer');
   const [full, setFull] = useState(false);
   /** 全画面との行き来のときに見せていた図（できた動きをもう一度見せない） */
   const settled = useRef<BarsData | null>(null);
@@ -1164,6 +1166,20 @@ export function BarsChart(p: BarsChartProps) {
     else start(now.startAt(viewW), null, viewW);
   };
 
+  // 開いている間は、端末を回しても画面の作り（1 列 ⇄ 分割）を替えないよう殻に知らせる
+  const tellFull = useContext(ChartFullContext);
+  useEffect(() => {
+    if (!full) return;
+    tellFull?.(true);
+    return () => tellFull?.(false);
+  }, [full, tellFull]);
+  // 開いている間に読めなくなったら、閉じたときに戻るボタンが無い: 題へ（#447 レビュー N5）
+  const wasFull = useRef(false);
+  useLayoutEffect(() => {
+    if (wasFull.current && !full && !document.getElementById(ids.full))
+      document.getElementById(ids.title)?.focus({ preventScroll: true });
+    wasFull.current = full;
+  }, [full]);
   // 別の取引に替わったら全画面を閉じる
   useEffect(() => setFull(false), [p.tradeId]);
 
@@ -1247,7 +1263,6 @@ export function BarsChart(p: BarsChartProps) {
     setHover(null);
     setFull(on);
   };
-  const ids = barsIds(p.prefix ?? 'answer');
   const view: BarsChartViewProps = {
     ...p,
     ind,

@@ -87,9 +87,9 @@ export const BARS_SURFACE_LABEL =
 /** 見るだけの押す面の読み上げの名前（取引の詳細。LC に入れることを言わない。#387・C113） */
 export const BARS_VIEW_SURFACE_LABEL =
   '当時のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます。＋ と − で時間の範囲を変えます';
-/** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
 /** 全画面で開くボタン（#447） */
 export const BARS_FULL_LABEL = '当時のチャートを全画面で見る';
+/** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
 export const BARS_PREV_LABEL = '前の足を LC に入れる';
 export const BARS_NEXT_LABEL = '次の足を LC に入れる';
 /** 印の札（時刻の帯と価格の帯） */

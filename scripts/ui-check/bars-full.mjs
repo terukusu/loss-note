@@ -12,7 +12,7 @@ import { measure, opts, settle, setupContext, TAP, THEMES, waitBack } from './ba
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
 
 /** 図の高さ ÷ 窓の高さの下限 */
-const TALL = { 390: 0.7, 780: 0.75, 844: 0.75, 900: 0.8 };
+const TALL = { 375: 0.68, 390: 0.7, 780: 0.75, 844: 0.75, 900: 0.8 };
 
 export async function barsFullStep(kit, { prefix, trade, url, pick }) {
   const { browser, base, signedIn, expectEq } = kit;
@@ -23,13 +23,15 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
   const ratios = [];
   let states = 0;
 
+  // 667×375 は幅の狭い横の窓（長い出どころが時間足の行と重ならないこと）。1 つのテーマだけ
   for (const [w, h] of [
     [360, 780],
     [390, 844],
+    [667, 375],
     [844, 390],
     [1440, 900],
   ])
-    for (const theme of THEMES) {
+    for (const theme of w === 667 ? THEMES.slice(0, 1) : THEMES) {
       const touch = w < 1024;
       const tag = `${prefix} 全画面 ${w}×${h} ${theme}`;
       const c = await browser.newContext({
@@ -38,18 +40,22 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         hasTouch: touch,
       });
       await setupContext(c, theme);
-      const d4 = frameDocOf('4h');
+      const docOf = (tf) => ({
+        ...frameDocOf(tf, w === 667 ? { source: 'TradingView' } : {}),
+        ...(w === 667 ? { symbol: 'OANDA:NAS100USD' } : {}),
+      });
+      const d4 = docOf('4h');
       const now = { ...trade, id: 'fu-now', bars: frameSummaryOf(d4) };
       let wait = null;
       let release = () => {};
       const make = async (tf) => {
         if (wait) await wait;
-        return { doc: frameDocOf(tf) };
+        return { doc: docOf(tf) };
       };
       await installFakeApi(c, {
         trades: [...REVIEW_S1, now],
         bars: { 'fu-now': d4 },
-        frames: { 'fu-now': { docs: { '1h': frameDocOf('1h') }, none: { '5m': 'noBars' }, make } },
+        frames: { 'fu-now': { docs: { '1h': docOf('1h') }, none: { '5m': 'noBars' }, make } },
       });
       const p = await c.newPage();
       const errors = [];
@@ -70,6 +76,34 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
       const look = async (what) => {
         await settle(p);
         const m = await measure(p, w <= 390, TAP);
+        // 全画面の題・出どころ・時間足の行・✕ が重ならない
+        const lap = await p.evaluate((q) => {
+          const root = document.querySelector(`${q}[open]`);
+          if (!root) return '';
+          const boxes = [
+            '.sheet__title',
+            '.sheet__actions .bars__sub',
+            '.bars__tools',
+            '.sheet__close',
+          ]
+            .map((c) => [c, root.querySelector(c)?.getBoundingClientRect()])
+            .filter(([, r]) => r && r.width > 1);
+          return boxes
+            .flatMap(([a, x], i) =>
+              boxes
+                .slice(i + 1)
+                .filter(
+                  ([, y]) =>
+                    x.left < y.right - 1 &&
+                    y.left < x.right - 1 &&
+                    x.top < y.bottom - 1 &&
+                    y.top < x.bottom - 1,
+                )
+                .map(([b]) => `${a} と ${b}`),
+            )
+            .join();
+        }, FULL);
+        if (lap) throw new Error(`${tag} ${what}: 重なり ${lap}`);
         const bad = [
           ...(m.h > 0 ? [`横 ${m.h}px`] : []),
           ...m.small.map((x) => `当たり<44 ${x}`),
@@ -221,6 +255,29 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         await p.goBack();
         await closed('戻る');
 
+        // 幅の上限で切れる所から閉じても、元の幅に戻る（Issue の E4・E5）
+        if (!touch) {
+          await p.locator(SURF).focus();
+          for (let i = 0; i < 6 && (await geo()).pitch < 18; i++) {
+            await p.keyboard.press('+');
+            await settle(p);
+          }
+          const close = await geo();
+          await open();
+          expectEq((await geo()).pitch, 32, `${tag} 足の幅の上限`);
+          await p.keyboard.press('Escape');
+          await closed('上限から Esc');
+          const same = await geo();
+          expectEq(
+            `${same.pitch} ${Math.round(same.scroll)}`,
+            `${close.pitch} ${Math.round(close.scroll)}`,
+            `${tag} 上限から閉じた後`,
+          );
+          await p.locator(SURF).focus();
+          await p.keyboard.press('0');
+          await settle(p);
+        }
+
         // 向きを変える（往復しても元のまま）
         await open();
         if (touch) {
@@ -232,6 +289,16 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
             throw new Error(`${tag} 向きを変えた後の高さ`);
           await look('向きを変えた');
           await shot('turned');
+          if (w < h) {
+            // 回したまま閉じても、元の図に同じ範囲が残る（詳細は一覧との分割に作り替えない）
+            await cross();
+            await closed('回したままの ✕');
+            sameRange(turned, await geo(), '回したまま閉じた');
+            await shot('turned-after');
+            // 回したまま開き直しても消えない（#447 レビュー B1）
+            await open();
+            sameRange(turned, await geo(), '回したまま開き直した');
+          }
           await p.setViewportSize({ width: w, height: h });
           await settle(p);
           const again = await geo();
@@ -389,9 +456,37 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
           await cross();
           await closed('安全域つきの ✕');
         }
+        // 開いている間に読めなくなったら、閉じた後のフォーカスは題へ（戻るボタンが無い。#447 レビュー N5）
+        if (w === 390 && theme === THEMES[0]) {
+          const q = await c.newPage();
+          let fail = () => {};
+          const hold = new Promise((ok) => {
+            fail = ok;
+          });
+          await q.route(/\/api\/trades\/fu-now\/bars\?/, async (r) => {
+            await hold;
+            await r.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+          });
+          await q.goto(`${base}${url('fu-now')}`);
+          await q.locator(OPEN).click({ timeout: 15000 });
+          await q.locator(`${FULL}[open]`).waitFor();
+          fail();
+          await q.locator(`${FULL} .bars__message`).waitFor({ timeout: 10000 });
+          await q.locator(`${FULL} .sheet__close`).click();
+          await q.waitForFunction(
+            (id) => document.activeElement?.id === id,
+            `${prefix}-bars-title`,
+            {
+              timeout: 5000,
+            },
+          );
+          await q.close();
+        }
         // 次の戻るは画面を移る
         await p.goBack();
-        await p.waitForURL((u) => u.pathname === '/trades', { timeout: 5000 });
+        await p.waitForFunction((path) => location.pathname !== path, url('fu-now').split('?')[0], {
+          timeout: 5000,
+        });
         expectEq(errors.join(), '', `${tag} ページのエラー`);
       } finally {
         release();

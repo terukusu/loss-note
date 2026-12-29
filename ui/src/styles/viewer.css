@@ -103,3 +103,15 @@
 :root dialog.sheet--chart .sheet__body {
   align-items: stretch;
 }
+
+/* 横・広いの形は時間足の行が題の行の右に来るので、出どころは題のすぐ右に寄せ、その行の手前で折り返す（幅 667px の横の窓で、長い記号と
+   提供元が 2 行に。340px = bars.css の --bars-tools-w） */
+:root:is([data-form="landscape"], [data-form="wide"]) dialog.sheet--chart .sheet__actions {
+  justify-self: start;
+  margin-inline-end: calc(340px + var(--sp-2));
+}
+
+.sheet--chart .bars__sub {
+  line-height: var(--lh-tight);
+  text-align: start;
+}

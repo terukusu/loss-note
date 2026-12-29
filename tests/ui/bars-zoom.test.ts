@@ -320,7 +320,7 @@ describe('印の重なり（4 時間足でイン・決済が同じ足）', () =>
   });
 });
 
-// 全画面を開く・閉じる・向きを変える（#447・設計書 C135 の R1〜R3）。時間足の切り替え（keptAfter）と同じ「本人が変えたものだけを引き継ぐ」
+// 全画面を開く・閉じる・向きを変える（#447・設計書 C135 の R1〜R3。E の番号は Issue の例の表）。時間足の切り替え（keptAfter）と同じ「本人が変えたものだけを引き継ぐ」
 describe('見える幅が変わったときの見え方', () => {
   const N1 = 400;
   const ENTRY = 180;
@@ -341,7 +341,7 @@ describe('見える幅が変わったときの見え方', () => {
   const moved = (l: BarsLook, at: BarsZoom): BarsLook => ({ ...l, at });
   const range = (l: BarsLook) => [l.at.scroll / l.at.pitch, (l.at.scroll + l.viewW) / l.at.pitch];
 
-  it('E1: 何も変えていなければ、その幅の初めの見え方で開き、閉じると開く前とまったく同じ', () => {
+  it('E1・E2: 何も変えていなければ、その幅の初めの見え方で開き、閉じると開く前とまったく同じ', () => {
     const page = first(260);
     const wide = to(page, 1280);
     expect(wide.at).toEqual(start(1280));
@@ -350,7 +350,7 @@ describe('見える幅が変わったときの見え方', () => {
     expect(to(wide, 260).at).toEqual(page.at);
   });
 
-  it('E2: 範囲を変えていれば（足 170〜199 の 30 本）、広い幅でも同じ 30 本。閉じると元のまま', () => {
+  it('E3: 範囲を変えていれば（足 170〜199 の 30 本）、広い幅でも同じ 30 本。閉じると元のまま', () => {
     const pitch = 260 / 30;
     const page = moved(first(260), { pitch, scroll: 170 * pitch });
     const wide = to(page, 780);
@@ -362,7 +362,7 @@ describe('見える幅が変わったときの見え方', () => {
     expect(back.at.scroll).toBeCloseTo(page.at.scroll, 6);
   });
 
-  it('E3: 横へ動かしただけなら、幅はその幅の初めの幅で、基準の足が同じ割合の位置', () => {
+  it('横へ動かしただけなら、幅はその幅の初めの幅で、基準の足が同じ割合の位置', () => {
     const base = first(260);
     const page = moved(base, { ...base.at, scroll: base.at.scroll + 40 });
     const wide = to(page, 1300);
@@ -371,12 +371,15 @@ describe('見える幅が変わったときの見え方', () => {
     expect(anchor(wide).x).toBeCloseTo(anchor(page).x * 5, 6);
   });
 
-  it('E4: 幅の上限で切れるときは基準の足が同じ割合の位置に残り、元の見え方から計算し直すので戻せば元のまま', () => {
+  it('E4・E5: 幅の上限で切れるときは基準の足が同じ割合の位置に残り、元の見え方から計算し直すので戻せば元のまま', () => {
     const page = moved(first(300), { pitch: 20, scroll: 173 * 20 });
     const wide = to(page, 1200);
     expect(wide.at.pitch).toBe(PITCH_MAX);
     expect(anchor(wide).x / 1200).toBeCloseTo(anchor(page).x / 300, 9);
     expect(to(page, 300).at).toEqual({ pitch: 20, scroll: 173 * 20 });
+    // 切れた 32px からでも、引き継ぐ幅（80px）は切らずに持っているので 20px に戻る
+    expect(to(wide, 300).at.pitch).toBeCloseTo(20, 9);
+    expect(to(wide, 300).at.scroll).toBeCloseTo(173 * 20, 6);
   });
 
   it('足の少ない日足で窓を埋めた幅は、行き来しても引き継がない', () => {

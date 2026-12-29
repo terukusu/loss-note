@@ -295,6 +295,18 @@ export async function flows(kit) {
       );
       expectEq(new URL(p.url()).pathname, '/trades/x-d1', '層を閉じても詳細のまま');
       expectEq(fake.chartGets.join(' '), 'x-d1-entry x-d1-exit', 'チャートの GET');
+      // 横の形でも窓いっぱい（前は右の 400px のパネルになっていた。#447・ui-guidelines 9.3）
+      const size = p.viewportSize();
+      await p.setViewportSize({ width: 844, height: 390 });
+      await settle(p);
+      await p.locator('#detail-chart-exit').click();
+      await viewer.waitFor({ state: 'visible', timeout: 5000 });
+      await settle(p);
+      const wide = await viewer.boundingBox();
+      expectEq(`${Math.round(wide.width)}x${Math.round(wide.height)}`, '844x390', '横の形の層');
+      await p.keyboard.press('Escape');
+      await p.setViewportSize(size);
+      await settle(p);
       expectEq(await p.locator('img').count(), 0, 'img の数');
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {

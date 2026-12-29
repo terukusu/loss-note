@@ -452,7 +452,7 @@
     margin-block: calc((var(--fs-md) * var(--lh-body) - var(--tap)) / 2);
   }
 
-  .bars__frametab {
+  .bars__card > .bars__tools .bars__frametab {
     flex: none;
     padding-inline: 4px;
   }
@@ -1024,6 +1024,7 @@
   flex-direction: column;
   gap: 0;
   min-inline-size: 0;
+  padding-block-end: var(--sp-1);
 }
 
 .bars--full .bars__frame,

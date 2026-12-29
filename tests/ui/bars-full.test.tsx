@@ -20,6 +20,7 @@ import {
   type BarsView,
   barsChartModel,
   barsLayout,
+  barsTitle,
   CHART_H,
   PLOT_H,
   PLOT_TOP,
@@ -87,6 +88,31 @@ describe('図の縦の割り付け（R6）', () => {
     expect(priceTicks(90, 110)).toEqual([90, 95, 100, 105, 110]);
     // 90〜110 を 10 本まで: 2.5 刻み（9 本）
     expect(priceTicks(90, 110, 10)).toEqual([90, 92.5, 95, 97.5, 100, 102.5, 105, 107.5, 110]);
+  });
+});
+
+describe('何の値動きかを言う題（日経平均VI の先物。#469・C143）', () => {
+  const TITLE = 'チャート（日経225）';
+
+  it('題を出すのは日経平均VI の先物だけ', () => {
+    expect(barsTitle('vi')).toBe(TITLE);
+    for (const d of ['future', 'option', 'premium', null] as const)
+      expect(barsTitle(d)).toBeUndefined();
+  });
+
+  it('見出し・全画面のボタン・押す面の読み上げが同じ題。時間足の札は出さない', () => {
+    const t = page({ title: TITLE, mode: 'view' });
+    expect(text(byId(t, IDS.title) as El)).toBe(TITLE);
+    expect((byId(t, IDS.full) as El).props['aria-label']).toBe(`${TITLE}を全画面で見る`);
+    expect(String((byId(t, IDS.surface) as El).props['aria-label'])).toMatch(
+      /^チャート（日経225）。/,
+    );
+    expect(all(t, (e) => e.props.class === 'bars__tf')).toHaveLength(0);
+  });
+
+  it('読み込み中も同じ題', () => {
+    const t = page({ title: TITLE, mode: 'view', view: { kind: 'loading', frame: '4 時間足' } });
+    expect(text(byId(t, IDS.title) as El)).toBe(TITLE);
   });
 });
 

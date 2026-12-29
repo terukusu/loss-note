@@ -57,6 +57,56 @@ const READY = openPnlDone(openPnlStart(TRADE, true), { data: DATA, missed: false
 const row = (tree: ReturnType<typeof expand>) =>
   text(all(tree, (e) => e.props['data-pnl-row'] !== undefined));
 
+describe('日経平均VI の先物を日経225 の足で描いた取引（#469・C143）', () => {
+  const vi = (over: object = {}): StoredTrade =>
+    ({
+      ...TRADE,
+      chartProxy: 'nikkeivi',
+      record: { ...TRADE.record, ...over },
+      snapshot: {
+        ...TRADE.snapshot,
+        instrument: { ...TRADE.snapshot.instrument, productForm: 'future' },
+      },
+    }) as StoredTrade;
+  // 値を日経225 の足に合わせても（= 価格の離れの検査を通っても）計算しない
+  const NIKKEI = { ...DATA, symbol: 'xyz:JP225', source: 'Hyperliquid' } as BarsData;
+
+  it('足を読む前から理由の 1 行だけ。記録の不備より先に言う', () => {
+    const blocked = { phase: 'blocked', reason: 'noViSource' };
+    expect(openPnlStart(vi(), true)).toEqual(blocked);
+    expect(openPnlStart(vi({ exit: { ...TRADE.record.exit, dateOnly: true } }), true)).toEqual(
+      blocked,
+    );
+    expect(openPnlStart(vi(), false)).toBeNull();
+  });
+
+  it('足を読んだ後も値・段が出ない（足を頼む形 wait にならない）', () => {
+    const start = openPnlStart(vi(), true);
+    const done = openPnlDone(start, { data: NIKKEI, missed: false }, 'vi');
+    expect(done).toBe(start);
+    expect(pnlPane(done, NIKKEI)).toBeNull();
+    const tree = chart(done);
+    expect(all(tree, (e) => e.props['data-pnl-pane'] !== undefined)).toHaveLength(0);
+    expect(all(tree, (e) => e.props['data-pnl-row'] !== undefined)).toHaveLength(0);
+    const line = text(byId(tree, IDS.pnl) as El);
+    expect(line).toContain('日経平均VI 先物の価格の取得元が無いため、利用できません');
+    expect(line).not.toMatch(/最大|[−+]\d/);
+  });
+
+  it('印の無い応答でも、日経225 の足から VI の損益は計算しない（価格の離れ）', () => {
+    const { chartProxy: _p, ...plain } = vi({
+      lc: 2,
+      entries: [{ price: 2.5, quantity: 1, time: TRADE.record.entries[0]?.time }],
+      exit: { ...TRADE.record.exit, price: 2.7 },
+    });
+    const start = openPnlStart(plain as StoredTrade, true);
+    expect(openPnlDone(start, { data: NIKKEI, missed: false }, 'future')).toMatchObject({
+      phase: 'none',
+      reason: 'farPrice',
+    });
+  });
+});
+
 describe('段とカードの下の行', () => {
   it('段は 1 つ・名前の行に最大・カードの下に最大の含み損 / 含み益 / 決済', () => {
     const tree = chart(READY);

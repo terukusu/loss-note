@@ -4,6 +4,7 @@
 //   銘柄は、段を作らず理由の 1 行だけ（#463・C141。取引の記録の不備より先に言う = 直しても使えるようにならない）。計算は core/option-open-pnl.ts で、値はすべて
 //   「おおよそ」（1 時間ごとの気配の仲値なので、時間の途中の値が入らない）
 // - 取引の記録だけで計算できないと分かる取引は、段を作らず理由の 1 行だけ。足を見て分かった理由は、段の場所を保ったまま理由を出す
+// - 日経平均VI の先物を日経225 の足で描いた取引（#469・C143）は、足から計算しない。理由の 1 行だけ・足も頼まない
 // - 値は R と金額。1R の無い取引（LC なし・振り返り待ち）は金額だけ、為替の分からない取引は R だけ
 // - 最大の値と時刻は、見ている時間足によらず 1 つの足（いちばん短い時間足）から。線と足ごとの幅は、見ている時間足の足から描く
 
@@ -36,6 +37,7 @@ import {
   type BarsShape,
   barIndexAt,
   type Derivative,
+  derivativeOf,
   indexNameOf,
   type PriceScale,
 } from './bars-chart';
@@ -43,7 +45,13 @@ import { shapeOf, textW } from './bars-indicators';
 import { formatMoney, formatR } from './format';
 import type { Finest } from './open-pnl-frame';
 import { type PremiumView, premiumDone, premiumStart } from './premium-view';
-import { NO_SOURCE_INFO, NOT_TARGET_INFO, OPTION_PRICES_TEXT } from './price-data';
+import {
+  NO_SOURCE_INFO,
+  NOT_TARGET_INFO,
+  OPTION_PRICES_TEXT,
+  VI_PRICES_INFO,
+  VI_PRICES_TEXT,
+} from './price-data';
 import { TIMEFRAME_NAME } from './reasons';
 
 /** カードの下の行の ID（作っている間の枠と、できたチャートで同じ） */
@@ -74,6 +82,7 @@ export type PnlReason =
   | QuotesReason
   | PricesFailure
   | PricesBlock
+  | 'noViSource'
   | 'unread';
 
 const REASON: Readonly<Record<PnlReason, string>> = {
@@ -90,6 +99,7 @@ const REASON: Readonly<Record<PnlReason, string>> = {
   shortHours: '保有が短く、1 時間ごとの価格では計算できません',
   noQuotes: 'この限月のオプション価格がありません',
   fewQuotes: '気配の無い時間が多く、計算できません',
+  noViSource: VI_PRICES_TEXT,
   ...OPTION_PRICES_TEXT,
 };
 export const openPnlReasonText = (r: PnlReason): string => REASON[r];
@@ -117,7 +127,7 @@ export type OpenPnlView =
   /** 記録だけで計算できないと分かった（段なし） */
   | {
       readonly phase: 'blocked';
-      readonly reason: OpenPnlReason | PositionReason | PricesBlock;
+      readonly reason: OpenPnlReason | PositionReason | PricesBlock | 'noViSource';
       /** オプションのポジションか（「i」の文） */
       readonly option?: true;
     }
@@ -145,6 +155,8 @@ export function openPnlStart(trade: StoredTrade | null, shown: boolean): OpenPnl
   if (trade.record.legs !== undefined) return optionStart(trade);
   const got = openPnlTradeOf(trade);
   if (got === null) return null;
+  // 記録の不備より先に言う（直しても使えるようにならない。C141 と同じ順）
+  if (derivativeOf(trade) === 'vi') return { phase: 'blocked', reason: 'noViSource' };
   return got.ok
     ? { phase: 'wait', trade: got.trade, currency: accountCurrencyOf(trade.snapshot) }
     : { phase: 'blocked', reason: got.reason };
@@ -341,6 +353,7 @@ const OPTION_INFO = `プレミアム（オプション価格）から計算し�
 export function openPnlInfo(v: OpenPnlView): string {
   if (v.phase === 'blocked' && v.reason === 'noSource') return NO_SOURCE_INFO;
   if (v.phase === 'blocked' && v.reason === 'notTarget') return NOT_TARGET_INFO;
+  if (v.phase === 'blocked' && v.reason === 'noViSource') return VI_PRICES_INFO;
   if (v.phase === 'blocked' ? v.option : v.position !== undefined) return OPTION_INFO;
   const head = '当時の足の高値・安値から計算した、保有中の損益です。手数料とスワップは入りません。';
   const tail = '判定と集計には使いません。';

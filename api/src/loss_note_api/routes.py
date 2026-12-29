@@ -105,6 +105,7 @@ from loss_note_api import (
     chart_make,
     chart_read,
     chart_settings,
+    chart_symbols,
     charts,
     chat,
     date_only,
@@ -533,7 +534,8 @@ def make_blueprint(
     def with_chart_now(trade_id: str, doc: dict) -> dict:
         """1 件の取引の応答。作成待ちのうち今その場で作れる銘柄だけ ``chartNow``（#431）、答えの画面を開いたら
         押さなくても作り始めてよい振り返り待ちだけ ``chartAuto``（#439）、足を持つ取引だけ気配を読めるか・読めない理由
-        ``optionPrices``（#445・#463）、まだ試していない印があって作れない取引は、取り出し元が
+        ``optionPrices``（#445・#463）、別の物の足でチャートを描く先物だけ ``chartProxy``（#469。画面が価格・損益を
+        足から出さない）、まだ試していない印があって作れない取引は、取り出し元が
         あること ``chartSources``（#463。画面が「取り出し元が無い」と「この銘柄は作れない」を分ける）を足す
         （どれも保存しない・外へ要求しない）"""
         res = trade_response(trade_id, doc)
@@ -544,6 +546,11 @@ def make_blueprint(
             res["chartAuto"] = True
         if (doc.get("record") or {}).get("legs"):
             res["optionPrices"] = option_prices.mark_of(prices, doc, find(doc["record"].get("instrumentId") or ""))
+        elif chart_symbols.may_be_derivative(doc):
+            instrument = find(doc["record"].get("instrumentId") or "")
+            proxy = chart_make.proxy_shown(store, g.uid, trade_id, doc, instrument)
+            if proxy is not None:
+                res["chartProxy"] = proxy
         if chart_sources and "chartNow" not in res and bars_request.kind_of(doc) and not bars_request.result_of(doc):
             res["chartSources"] = True
         return res
@@ -798,7 +805,8 @@ def make_blueprint(
             return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
         instrument = store.get_instrument(g.uid, trade["record"].get("instrumentId") or "") if chart_sources else None
         res["base"] = trade[bars.KEY]["timeframe"]  # 初めの 1 枚（5 つの外の時間足のときに画面が戻る道を出す）
-        res["frames"] = chart_make.frame_states(chart_sources, trade, instrument, clock())
+        usable = chart_make.frame_sources(store, chart_sources, g.uid, trade_id, trade, instrument)
+        res["frames"] = chart_make.frame_states(usable, trade, instrument, clock())
         if tried is not None:
             res["tried"] = tried
         return res

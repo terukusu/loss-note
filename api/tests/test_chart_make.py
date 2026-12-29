@@ -203,7 +203,9 @@ def test_exit_date_only_is_not_forming(chart_api, clock, up):
 
 @pytest.mark.parametrize("name,inst,over", [
     ("TOPIX先物", {"productForm": "future"}, {"contractMonth": "2027-03"}),
-    ("日経平均VI先物", {"productForm": "future", "underlying": "日経平均VI"}, {}),
+    ("日経平均VI", {"underlying": "日経平均VI"}, {}),
+    ("VIX先物", {"productForm": "future", "underlying": "VIX"}, {}),
+    ("日経平均VI先物", {"productForm": "future", "underlying": "日経225"}, {}),
     ("S&P500先物", {"productForm": "future"}, {}),
     ("TOPIX先物", {"productForm": "future", "underlying": "日経225"}, {}),
     ("日経225先物", {}, {}),
@@ -313,6 +315,71 @@ def test_option_exit_without_a_bar_is_still_made(chart_api, clock, up, price, pe
     assert press(chart_api, tid)["bars"]["timeframe"] == "4h"
     future, _ = make(chart_api, now, hold=DAY, name="日経225先物", inst=FUTURE)
     assert press(chart_api, future)["bars"]["timeframe"] != "4h"
+
+
+# ── 日経平均VI の先物（#469・設計書 C143）──
+
+VI = {**FUTURE, "underlying": "日経平均VI", "multiplier": 10_000}
+
+
+@pytest.mark.parametrize("name,inst", [
+    ("日経平均VI先物", VI), ("VI先物27年01月限", VI), ("VI先物", {**FUTURE, "underlying": ""}),
+])  # fmt: skip
+def test_vi_futures_use_the_nikkei_bars(chart_api, clock, up, name, inst):
+    """E1〜E3: 価格を照らさない。応答の印は 1 件の取引だけで、保存も書き出しもしない"""
+    tid, _ = make(chart_api, clock(), price=24.5, name=name, inst=inst)
+    assert view(chart_api, tid)["chartProxy"] == "nikkeivi"  # 作る前から
+    res = press(chart_api, tid)
+    assert res["bars"]["timeframe"] == "4h" and res["chartProxy"] == "nikkeivi"
+    assert chart_api.get(f"/api/trades/{tid}/bars", A).get_json()["symbol"] == "xyz:JP225"
+    assert chart_api.put(f"/api/trades/{tid}/bars-frames?timeframe=5m", A).get_json()["timeframe"] == "5m"
+    assert "chartProxy" not in listed(chart_api, tid)
+    assert "chartProxy" not in chart_api.store.users[A]["trades"][tid]
+    assert "chartProxy" not in chart_api.get("/api/export", A).get_json()["trades"][0]
+
+
+@pytest.mark.parametrize("name,inst,price", [
+    ("日経225先物", FUTURE, 50_000.0), ("VIX", {}, 18.0), ("日経平均VI", {}, 24.5),
+])  # fmt: skip
+def test_other_trades_have_no_proxy_mark(chart_api, clock, name, inst, price):
+    tid, _ = make(chart_api, clock(), price=price, name=name, inst=inst)
+    assert "chartProxy" not in view(chart_api, tid)
+
+
+def test_vi_needs_the_entry_bar_only(chart_api, clock, up):
+    now = mid_bar(clock)
+    exit_t = now - 2 * DAY
+    up.gaps = {exit_t - exit_t % (4 * HOUR)}
+    tid, _ = make(chart_api, now, hold=DAY, price=24.5, name="日経平均VI先物", inst=VI)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "4h"
+
+
+def test_vi_prices_are_never_filled_from_the_bars(chart_api, clock, up):
+    """AC-8: 日経 225 の値をイン・決済・LC に入れない"""
+    tid = make_pending(chart_api, clock(), "日経平均VI先物", inst=VI)
+    before = chart_api.store.users[A]["trades"][tid]["record"]
+    res = press(chart_api, tid)
+    assert "bars" in res and res["record"] == before and "chartPrices" not in res
+    chart_api.put(f"/api/trades/{tid}/bars-frames?timeframe=5m", A)
+    after = chart_api.store.users[A]["trades"][tid]
+    assert after["record"] == before and "chartPrices" not in after
+
+
+@pytest.mark.parametrize("mark", [
+    {"tried": {"reason": "noSymbol", "at": 2}},
+    {"tried": {"reason": "noBars", "at": 2, "sources": ["Dukascopy"]}},
+    {"failure": {"reason": "noSymbol", "at": 2}},  # 手元の道具が付けられなかった依頼
+])  # fmt: skip
+def test_old_vi_marks_are_made_once(chart_api, clock, up, mark):
+    """E8・AC-9"""
+    tid = make_pending(chart_api, clock(), "日経平均VI先物", inst=VI)
+    chart_api.store.users[A]["trades"][tid]["barsRequest"] = {"requestedAt": 1, **mark}
+    assert listed(chart_api, tid)["chartNow"] is True
+    assert view(chart_api, tid)["chartNow"] is True and view(chart_api, tid)["chartAuto"] is True
+    assert "bars" in auto(chart_api, tid).get_json()
+    sent = len(up.requests)
+    auto(chart_api, tid)
+    assert len(up.requests) == sent and "chartAuto" not in view(chart_api, tid)
 
 
 def listed(api, tid: str) -> dict:

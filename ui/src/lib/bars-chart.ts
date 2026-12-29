@@ -82,25 +82,43 @@ const INDEX_NAME: ReadonlyMap<string, string> = new Map([
   ['xyz:JP225', '日経225'],
   ['JPNIDXJPY', '日経225'],
 ]);
-/** 指数の値を当てる取引の種類: premium = 足を持たないオプション（記録の価格はプレミアムかもしれない） */
-export type Derivative = 'future' | 'option' | 'premium';
+/**
+ * 指数の値を当てる取引の種類: premium = 足を持たないオプション（記録の価格はプレミアムかもしれない）・vi = 日経平均VI の先物
+ * （日経225 の足で値動きだけを見せる。#469・C143）
+ */
+export type Derivative = 'future' | 'option' | 'premium' | 'vi';
+/** 記録の価格を足の値と比べられない = イン・決済の時刻だけを示す */
+const TIMES_ONLY: ReadonlySet<Derivative | null> = new Set(['premium', 'vi']);
 
-/** 取引の種類（先物・オプションでなければ null。商品の形は記録したときの値） */
+/**
+ * 取引の種類（先物・オプションでなければ null。商品の形は記録したときの値）。日経平均VI の先物は、銘柄の名前を読む API の印で決める
+ * （そのものの足が付いた取引には印が無い = ふつうの先物と同じ）
+ */
 export function derivativeOf(
-  t: Pick<StoredTrade, 'record' | 'snapshot'> | null,
+  t: Pick<StoredTrade, 'record' | 'snapshot' | 'chartProxy'> | null,
 ): Derivative | null {
   if (t === null) return null;
   const form = t.snapshot?.instrument?.productForm;
   if (t.record.legs !== undefined) return 'option';
   if (form === 'option') return 'premium';
+  if (t.chartProxy === 'nikkeivi') return 'vi';
   return form === 'future' || t.record.contractMonth !== undefined ? 'future' : null;
 }
+
+/**
+ * 図の題（無ければ BARS_TITLE）。日経平均VI の先物は、何の値動きかを「i」を開かなくても分かるように題で言う（C143。幅 360 の見出しの行に収まる短い形）。
+ * 日経225 の先物・オプションは原資産そのものなので言わない
+ */
+export const barsTitle = (derivative: Derivative | null): string | undefined =>
+  derivative === 'vi' ? 'チャート（日経225）' : undefined;
 
 /** 取引した先物・オプションそのものではなく、指数の値で描いた足か。その指数の名前（違えば null） */
 export function indexNameOf(
   data: Pick<BarsData, 'symbol' | 'source'>,
   derivative: Derivative | null,
 ): string | null {
+  // 日経平均VI の先物の印（API）は、日経225 の足が付いた取引だけ。手元の道具の先物の足（mini など）でも同じに扱う
+  if (derivative === 'vi') return '日経225';
   if (derivative === null || !SOURCE_BODY.has(data.source ?? '')) return null;
   return INDEX_NAME.get(data.symbol) ?? null;
 }
@@ -111,6 +129,8 @@ const DERIVATIVE_NOTE: Readonly<Record<Derivative, (name: string) => string>> = 
     `${n} の値で、オプションの価格ではありません。原資産の価格を入れていない取引は、イン・決済の時刻だけを線で示します。`,
   premium: (n) =>
     `${n} の値で、オプションの価格ではありません。記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。`,
+  vi: (n) =>
+    `${n} の値動きで、日経平均VI の値ではありません。日経平均VI は、日経平均が下がると上がりやすい指数です。記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。`,
 };
 
 /** 「i」の文。公開の相場データなら、どこの何の値か・証券会社の値との違い。ほかは出どころと記号だけ */
@@ -121,12 +141,12 @@ export function barsSourceBody(
   pick = false,
 ): string {
   const body = SOURCE_BODY.get(data.source ?? '');
-  if (body === undefined) {
-    const from = data.source === ATTACHED ? `${ATTACHED} のデータ` : '取り込んだ足のデータ';
-    return `${from}で描いています。記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
-  }
   const index = indexNameOf(data, derivative);
   const note = derivative !== null && index !== null ? DERIVATIVE_NOTE[derivative](index) : '';
+  if (body === undefined) {
+    const from = data.source === ATTACHED ? `${ATTACHED} のデータ` : '取り込んだ足のデータ';
+    return `${note}${from}で描いています。記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
+  }
   const lc =
     pick && note !== ''
       ? `足を押して LC に入る値も${index} の値です。取引した価格に合わせて直せます。`
@@ -138,10 +158,11 @@ export function barsSourceBody(
 export const BARS_SURFACE_LABEL =
   '当時のチャート。← → で足を選び、Enter で安値か高値を LC に入れます。＋ と − で時間の範囲を変えます';
 /** 見るだけの押す面の読み上げの名前（取引の詳細。LC に入れることを言わない。#387・C113） */
-export const BARS_VIEW_SURFACE_LABEL =
-  '当時のチャート。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます。＋ と − で時間の範囲を変えます';
+export const barsViewSurfaceLabel = (title: string) =>
+  `${title}。← → で足を選ぶと、その足の時刻と高値・安値を読み上げます。＋ と − で時間の範囲を変えます`;
 /** 全画面で開くボタン（#447） */
-export const BARS_FULL_LABEL = '当時のチャートを全画面で見る';
+export const barsFullLabel = (title: string) => `${title}を全画面で見る`;
+export const BARS_FULL_LABEL = barsFullLabel(BARS_TITLE);
 /** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
 export const BARS_PREV_LABEL = '前の足を LC に入れる';
 export const BARS_NEXT_LABEL = '次の足を LC に入れる';
@@ -1264,18 +1285,20 @@ export type BarsView =
       readonly facts: DraftFacts;
       /** 先物・オプションの取引か（「i」の文。#443） */
       readonly derivative?: Derivative | null;
-      /** イン・決済の時刻だけを示す（足を持たないオプション。LC の線・帯・LC に入れる操作なし） */
+      /** イン・決済の時刻だけを示す（足を持たないオプション・日経平均VI の先物。LC の線・帯・LC に入れる操作なし） */
       readonly timesOnly?: true;
       /** 記録した原資産の価格が指数の値と離れている（価格の印・帯を描かない。#443） */
       readonly farPrice?: string;
     };
 
-/** 記録した原資産の価格が指数の値と離れているときの 1 行 */
-export const farPriceText = (index: string) => `記録した原資産の価格が${index} の値と離れています`;
+/** 記録した価格（オプションは原資産の価格）が指数の値と離れているときの 1 行 */
+export const farPriceText = (index: string, derivative: Derivative | null = 'option') =>
+  `記録した${derivative === 'future' ? '' : '原資産の'}価格が${index} の値と離れています`;
 
 /**
  * 原資産の価格を描かない境（その時刻の足の高値・安値から外れた幅 ÷ 終値）。先の限月・配当の差（1.5% まで = 先物の照合の許容）の 3 倍
- * 余り。オプションは価格を照らさずに足を付けるので、桁の誤り・プレミアムの打ち間違いがここへ来る。値幅に入れると足がつぶれる
+ * 余り。オプションは価格を照らさずに足を付けるので、桁の誤り・プレミアムの打ち間違いがここへ来る。
+ * 先物は、足を付けた後に銘柄や価格を直した取引だけ。値幅に入れると足がつぶれる
  */
 export const FAR_PRICE = 0.05;
 
@@ -1310,7 +1333,7 @@ const MAX_FRAME_BARS = 2000;
 /** 最後の足の後の決済を、その足に付ける間（週末と祝日） */
 const SNAP_MS = 4 * DAY_MS;
 
-/** オプションの決済（満期など）が最後の足より後のとき、直前の足 = 最後の足に印を付ける */
+/** オプション・日経平均VI の先物の決済（満期など）が最後の足より後のとき、直前の足 = 最後の足に印を付ける */
 function snapExit(
   model: BarsChartModel,
   bars: readonly Bar[],
@@ -1326,8 +1349,8 @@ function snapExit(
 }
 
 /**
- * 画面の形（hook の層が使う）: 足を持たないオプションを指数の値で描いたときは見るだけで帯なし（読んでいる間も同じ形 = 押せる行の場所を
- * 取らない）。価格の離れた取引は帯なし（LC に入れる操作は残す）
+ * 画面の形（hook の層が使う）: 足を持たないオプション・日経平均VI の先物を指数の値で描いたときは見るだけで帯なし（読んでいる間も同じ形 = 押せる行の場所を
+ * 取らない）。価格の離れた取引は帯なし。オプションは LC に入れる操作を残し（LC も指数の値）、先物は外す（別の物の足とみなす。#469）
  */
 export function barsLook(
   view: BarsView,
@@ -1335,15 +1358,15 @@ export function barsLook(
   canPick: boolean,
   bands: BarsBands | null,
 ): { readonly mode: 'pick' | 'view'; readonly bands: BarsBands | null } {
-  const timesOnly = view.kind === 'chart' ? view.timesOnly === true : derivative === 'premium';
+  const timesOnly = view.kind === 'chart' ? view.timesOnly === true : TIMES_ONLY.has(derivative);
   const far = view.kind === 'chart' && view.farPrice !== undefined;
   return {
-    mode: canPick && !timesOnly ? 'pick' : 'view',
+    mode: canPick && !timesOnly && !(far && derivative === 'future') ? 'pick' : 'view',
     bands: timesOnly || far ? null : bands,
   };
 }
 
-/** 価格と LC を落とした事実（プレミアムを指数の値の目盛りに置かない。#443） */
+/** 価格と LC を落とした事実（プレミアム・日経平均VI の値を日経225 の目盛りに置かない。#443・#469） */
 export function timesOnlyFacts(f: DraftFacts): DraftFacts {
   const timeOf = (p: { readonly time?: number }) => (p.time === undefined ? {} : { time: p.time });
   return { ...f, entries: f.entries.map(timeOf), exit: timeOf(f.exit), lc: null };
@@ -1368,9 +1391,11 @@ export function barsViewOf(
   if (load.switcher?.busy) return { kind: 'loading', frame: TIMEFRAME_NAME[load.switcher.current] };
   const frame = TIMEFRAME_NAME[data.timeframe];
   const index = indexNameOf(data, derivative);
-  const timesOnly = derivative === 'premium' && index !== null;
+  const timesOnly = TIMES_ONLY.has(derivative) && index !== null;
   const near =
-    derivative === 'option' && index !== null ? withoutFarPrices(data.bars, given) : given;
+    (derivative === 'option' || derivative === 'future') && index !== null
+      ? withoutFarPrices(data.bars, given)
+      : given;
   const facts = timesOnly ? timesOnlyFacts(given) : near;
   if (barsAvailability(data.bars, data.timeframe, facts) === 'outOfRange') {
     return { kind: 'message', text: BARS_OUT_OF_RANGE, frame };
@@ -1387,7 +1412,7 @@ export function barsViewOf(
     facts,
     derivative,
     ...(timesOnly ? { timesOnly } : {}),
-    ...(index !== null && near !== given ? { farPrice: farPriceText(index) } : {}),
+    ...(index !== null && near !== given ? { farPrice: farPriceText(index, derivative) } : {}),
   };
 }
 

@@ -89,7 +89,7 @@ export function frameNoteText(tf: Timeframe, reason: FrameReason): string {
     case 'forming':
       return `決済の${name}は、まだ途中です`;
     case 'budget':
-      return '今日の上限です。明日また選べます';
+      return '今日の上限です。次の朝 9 時から選べます';
     case 'busy':
       return '少し待つと、また選べます';
     case 'unavailable':

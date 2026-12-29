@@ -170,7 +170,9 @@ def test_put_bars_fills_in_one_write(api, clock):
     res = put_bars(api, tid)
     mark = {"price": 50_000, "timeframe": "4h"}
     assert got(res) == (50_000, 50_000) and res["chartPrices"] == {"entry": mark, "exit": mark}
-    assert res == view(api, tid) and res["schemaVersion"] == before["schemaVersion"]
+    now = view(api, tid)
+    assert now.pop("optionPrices") == "noSource"  # 1 件の応答だけの印（#463）
+    assert res == now and res["schemaVersion"] == before["schemaVersion"]
     assert res["updatedAt"] > before["updatedAt"]
     (item,) = api.get("/api/export", A).get_json()["trades"]
     assert item["chartPrices"] == res["chartPrices"]

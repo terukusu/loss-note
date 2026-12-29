@@ -68,6 +68,7 @@ export const BARS_ARRIVED_MS = 2_600;
 export const BARS_SOURCE_LABEL = 'このチャートの値';
 /** 手元の道具で付けた足の出どころ */
 const ATTACHED = 'TradingView';
+/** 取得元（足の source）ごとの説明。API に登録した取得元が抜けていないことは price-sources.json で突き合わせる（#463） */
 const SOURCE_BODY: ReadonlyMap<string, string> = new Map([
   ['Hyperliquid', '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。'],
   ['Dukascopy', 'スイスの銀行 Dukascopy が公開している値（売値）で描いています。'],

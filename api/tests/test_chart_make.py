@@ -876,6 +876,19 @@ def test_create_tells_that_charts_can_be_made(chart_api, api, clock):
         assert "chartSources" not in a.store.get_trade(A, res["id"]) and "chartSources" not in view(a, res["id"])
 
 
+def test_unmade_mark_tells_whether_there_is_a_source(chart_api, api, clock):
+    """#463: まだ試していない印のある取引は、取り出し元が無いのか、この銘柄が作れないのかを分ける"""
+    now = mid_bar(clock)
+    off, _ = make(api, now, name="架空の会社XYZ")
+    press(api, off)
+    assert not {"chartNow", "chartSources"} & set(view(api, off))
+    # 取り出し元の無いときに付いた印が、取り出し元のある環境に残っている
+    on, _ = make(chart_api, now, name="架空の会社XYZ")
+    chart_api.store.users[A]["trades"][on][bars_request.KEY] = {"requestedAt": 1}
+    got = view(chart_api, on)
+    assert "tried" not in got["barsRequest"] and "chartNow" not in got and got["chartSources"] is True
+
+
 def test_free_tries_match_the_screen(monkeypatch):
     """歯止めに数えない理由は、画面が次の取引まで間を空けない理由（fixture の freeTries）と同じ"""
 

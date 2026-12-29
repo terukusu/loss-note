@@ -1,0 +1,14 @@
+{
+  "charts": [
+    {
+      "source": "Dukascopy",
+      "symbol": "JPNIDXJPY",
+      "nikkei225": "JPNIDXJPY"
+    },
+    {
+      "source": "Hyperliquid",
+      "symbol": "xyz:JP225",
+      "nikkei225": "xyz:JP225"
+    }
+  ]
+}

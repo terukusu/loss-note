@@ -19,9 +19,10 @@ import pytest
 from conftest import ApiClient
 from helpers.emulator import PROJECT
 from helpers.memory_store import MemoryStore
-from helpers.records import load_fixture, put_default_account
+from helpers.records import load_fixture, put_default_account, t1
 
 from loss_note_api import chart_source, logs
+from loss_note_api import option_bigquery as bq
 from loss_note_api import option_prices as op
 from loss_note_api.app import create_app
 from loss_note_api.runtime import AUTH_EMULATOR, FIRESTORE_EMULATOR
@@ -33,7 +34,7 @@ ITEM = load_fixture("option-legs.json")["items"][0]
 HOUR = op.HOUR_MS
 T0 = 1_799_020_800_000  # P1 の建てた時刻（UTC の時ちょうど）
 T1 = 1_799_209_920_000  # P1 の決済
-SPENT = 11 * op.MIB
+SPENT = 11 * bq.MIB
 SEC = 1000
 
 
@@ -103,7 +104,12 @@ def make_api(monkeypatch, clock, up):
 
 @pytest.fixture
 def api(make_api):
-    return make_api(**{op.TABLE_VAR: TABLE, op.LOCATION_VAR: LOCATION})
+    return make_api(**{bq.TABLE_VAR: TABLE, bq.LOCATION_VAR: LOCATION})
+
+
+def reader_of(table, location, project, store, clock, **kw) -> op.OptionPrices:
+    mono = {k: kw[k] for k in ("monotonic",) if k in kw}
+    return op.OptionPrices(bq.BigQueryQuotes(table, location, project, store, clock, **kw), clock, **mono)
 
 
 def created(res) -> str:
@@ -155,9 +161,9 @@ def test_request_is_bounded_and_parameterized(api, up):
     prices(api, add(api))
     (token,), (req,), (body,) = up.tokens, up.queries, up.bodies
     assert token.headers == {"Metadata-flavor": "Google"}
-    assert urllib.parse.parse_qs(urllib.parse.urlsplit(token.full_url).query) == {"scopes": [op.SCOPE]}
+    assert urllib.parse.parse_qs(urllib.parse.urlsplit(token.full_url).query) == {"scopes": [bq.SCOPE]}
     assert req.get_method() == "POST" and req.headers["Authorization"] == "Bearer EXAMPLE.TOKEN"
-    assert req.full_url == op.QUERY_URL.format(project=PROJECT)
+    assert req.full_url == bq.QUERY_URL.format(project=PROJECT)
     assert body["maximumBytesBilled"] == str(64 * 1024 * 1024)
     assert (body["useLegacySql"], body["location"], body["parameterMode"]) == (False, LOCATION, "NAMED")
     # 2027 年 1 月の第 2 金曜 = 8 日 → 最終取引日は 1〜7 日の中
@@ -175,7 +181,7 @@ def iso(ms: int) -> str:
 
 
 def test_sql_always_limits_the_partition():
-    sql = " ".join(op.SQL.split())
+    sql = " ".join(bq.SQL.split())
     assert "WHERE last_trading_day >= @first_day AND last_trading_day <= @last_day AND" in sql
     assert "*" not in sql.replace("COUNT(*)", "") and "CURRENT_" not in sql and " OR " not in sql
     # 表は 1 回だけ読む（量が増えない）。約定だけの行は気配を見た時間に数えない
@@ -247,9 +253,12 @@ def test_nothing_to_read_sends_nothing(api, up, over):
      "record": {"planFxRate": 150, "exit": {**ITEM["record"]["exit"], "fxRate": 150}}},
     {"inst": {"name": "架空指数XYZオプション", "underlying": "XYZ"}},
 ])  # fmt: skip
-def test_other_trades_have_no_mark(api, up, over):
+def test_other_trades_are_not_the_target(api, make_api, up, over):
+    """#463: 対象外は、取り出し元の有無によらず同じ印"""
+    other = make_api()
+    assert other.get(f"/api/trades/{add(other, **over)}", A).get_json()["optionPrices"] == "notTarget"
     tid = add(api, **over)
-    assert "optionPrices" not in api.get(f"/api/trades/{tid}", A).get_json()
+    assert api.get(f"/api/trades/{tid}", A).get_json()["optionPrices"] == "notTarget"
     res = prices(api, tid)
     assert (res.status_code, res.get_json()) == (400, {"error": "notOption"})
     assert up.queries == []
@@ -264,18 +273,43 @@ def test_other_user_and_unknown_trade(api, up):
 
 
 @pytest.mark.parametrize("env", [
-    {}, {op.TABLE_VAR: TABLE}, {op.LOCATION_VAR: LOCATION},
-    {op.TABLE_VAR: TABLE + "` WHERE TRUE --", op.LOCATION_VAR: LOCATION},
-    {op.TABLE_VAR: "example_set.example_table", op.LOCATION_VAR: LOCATION},
-    {op.TABLE_VAR: TABLE, op.LOCATION_VAR: "x y"},
+    {}, {bq.TABLE_VAR: TABLE}, {bq.LOCATION_VAR: LOCATION},
+    {bq.TABLE_VAR: TABLE + "` WHERE TRUE --", bq.LOCATION_VAR: LOCATION},
+    {bq.TABLE_VAR: "example_set.example_table", bq.LOCATION_VAR: LOCATION},
+    {bq.TABLE_VAR: TABLE, bq.LOCATION_VAR: "x y"},
+    {bq.TABLE_VAR: TABLE, bq.LOCATION_VAR: LOCATION, op.SOURCE_VAR: "example"},
 ])  # fmt: skip
-def test_without_the_setting_nothing_appears(make_api, up, env):
-    """AC-8"""
+def test_without_the_setting_nothing_is_sent(make_api, up, env):
+    """AC-8（#463 で、黙って消えずに「取り出し元が無い」の印を返す）"""
     api = make_api(**env)
     tid = add(api)
-    assert "optionPrices" not in api.get(f"/api/trades/{tid}", A).get_json()
+    res = api.get(f"/api/trades/{tid}", A).get_json()
+    assert res["optionPrices"] == "noSource"
     assert prices(api, tid).status_code == 404
     assert (up.tokens, up.queries) == ([], [])
+
+
+@pytest.mark.parametrize("name", ["bigquery", " BigQuery "])
+def test_the_source_can_be_named(make_api, up, name):
+    api = make_api(**{bq.TABLE_VAR: TABLE, bq.LOCATION_VAR: LOCATION, op.SOURCE_VAR: name})
+    assert prices(api, add(api)).status_code == 200 and len(up.queries) == 1
+
+
+def test_unknown_source_is_logged_at_startup(make_api, caplog):
+    """知らない名前は起動のログで分かる（値は出さない）。ほかの機能は止めない"""
+    with caplog.at_level(logging.INFO, logger=logs.logger.name):
+        api = make_api(**{bq.TABLE_VAR: TABLE, bq.LOCATION_VAR: LOCATION, op.SOURCE_VAR: "examplesource"})
+    (event,) = [json.loads(r.message) for r in caplog.records if "option_prices" in r.message]
+    assert event == {"event": "option_prices_unknown", "var": op.SOURCE_VAR}
+    assert "examplesource" not in caplog.text and api.get("/api/trades", A).status_code == 200
+
+
+def test_trades_without_legs_have_no_mark(make_api):
+    api = make_api()
+    put_default_account(api, A, ITEM["settings"])
+    iid = api.instrument(A, "日本225", priceCurrency="JPY", productForm="spotCfd")["id"]
+    res = api.get(f"/api/trades/{created(api.post('/api/trades', A, t1(iid)))}", A).get_json()
+    assert "optionPrices" not in res
 
 
 # ── 費用と失敗（AC-9）──
@@ -284,7 +318,7 @@ def test_without_the_setting_nothing_appears(make_api, up, env):
 def test_daily_limit_stops_before_sending(api, up, clock):
     tid = add(api)
     day = datetime.fromtimestamp(clock() / 1000, UTC).strftime("%Y-%m-%d")
-    api.store.option_spend[day] = {"queries": 9, "bytes": op.DAILY_BYTES - op.JOB_BYTES + 1}
+    api.store.option_spend[day] = {"queries": 9, "bytes": bq.DAILY_BYTES - bq.JOB_BYTES + 1}
     res = prices(api, tid)
     assert (res.status_code, res.get_json()) == (429, {"error": "budget"})
     assert (up.tokens, up.queries) == ([], []) and spent(api)[0]["queries"] == 9
@@ -302,7 +336,7 @@ def http_error(reason: str, code=400):
     (http_error("somethingElse", 500), {}, "status"),
     (TimeoutError(TABLE), {}, "unreachable"),
     (b"<html>", {}, "shape"),
-    (b"1" * (op.MAX_RESPONSE_BYTES + 1), {}, "tooLarge"),
+    (b"1" * (bq.MAX_RESPONSE_BYTES + 1), {}, "tooLarge"),
     (None, {"jobComplete": False}, "incomplete"),
     (None, {"pageToken": "x"}, "partial"),
     (None, {"rows": [{"f": [{"v": "1"}]}]}, "shape"),
@@ -323,7 +357,7 @@ def test_failures_are_unavailable_and_keep_the_reservation(api, up, caplog, repl
         res = prices(api, tid)
     assert (res.status_code, res.get_json()) == (503, {"error": "unavailable"})
     assert len(up.queries) == 1  # 再試行しない
-    assert spent(api) == [{"queries": 1, "bytes": op.JOB_BYTES}]
+    assert spent(api) == [{"queries": 1, "bytes": bq.JOB_BYTES}]
     (event,) = [json.loads(r.message) for r in caplog.records if '"option_prices"' in r.message]
     assert set(event) == {"event", "ms", "reason"} and event["reason"] == reason
 
@@ -345,7 +379,7 @@ def test_failures_before_sending_give_the_reservation_back(api, up, monkeypatch)
     # 気配の枠が埋まっている
     slots = threading.BoundedSemaphore(1)
     slots.acquire()
-    monkeypatch.setattr(op, "_RUNNING", slots)
+    monkeypatch.setattr(bq, "_RUNNING", slots)
     assert prices(api, tid).status_code == 503
     assert up.queries == [] and spent(api)[0]["bytes"] == 0
 
@@ -355,7 +389,7 @@ def test_slots_are_apart_from_the_chart_sources(api, up, monkeypatch):
     full.acquire()
     monkeypatch.setattr(chart_source, "_RUNNING", full)
     assert prices(api, add(api)).status_code == 200
-    assert op._RUNNING is not full and op.MAX_RUNNING == 2
+    assert bq._RUNNING is not full and bq.MAX_RUNNING == 2
 
 
 def test_unexpected_error_is_logged_with_a_reason(api, up, caplog, monkeypatch):
@@ -364,11 +398,11 @@ def test_unexpected_error_is_logged_with_a_reason(api, up, caplog, monkeypatch):
     def broken(*_a):
         raise RuntimeError(TABLE)
 
-    monkeypatch.setattr(op, "parse_rows", broken)
+    monkeypatch.setattr(bq, "parse_rows", broken)
     with caplog.at_level(logging.INFO, logger=logs.logger.name):
         assert prices(api, tid).status_code == 503
     assert '"reason":"unexpected"' in caplog.text and TABLE not in caplog.text
-    assert spent(api)[0]["bytes"] == op.JOB_BYTES
+    assert spent(api)[0]["bytes"] == bq.JOB_BYTES
 
 
 def test_one_month_that_was_read_is_kept_when_the_other_fails(api, up):
@@ -384,11 +418,11 @@ def test_one_month_that_was_read_is_kept_when_the_other_fails(api, up):
         return real(req, timeout)
 
     up.open = second_fails
-    reader = op.OptionPrices(TABLE, LOCATION, PROJECT, api.store, lambda: T1, open_fn=lambda *a: up.open(*a))
+    reader = reader_of(TABLE, LOCATION, PROJECT, api.store, lambda: T1, open_fn=lambda *a: up.open(*a))
     trade = api.store.get_trade(A, tid)
     with pytest.raises(op.PricesUnavailable):
         reader.read(trade)
-    assert spent(api)[0]["bytes"] == SPENT + op.JOB_BYTES
+    assert spent(api)[0]["bytes"] == SPENT + bq.JOB_BYTES
     reader.read(trade)
     # 読めた 1 月は読み直さない
     assert [params(json.loads(r.data))["first_day"] for r in up_open] == ["2027-01-01", "2027-02-05", "2027-02-05"]
@@ -396,7 +430,7 @@ def test_one_month_that_was_read_is_kept_when_the_other_fails(api, up):
 
 def test_same_request_at_the_same_time_is_sent_once(api, up):
     trade = api.store.get_trade(A, add(api))
-    reader = op.OptionPrices(TABLE, LOCATION, PROJECT, api.store, lambda: T1, open_fn=up.open)
+    reader = reader_of(TABLE, LOCATION, PROJECT, api.store, lambda: T1, open_fn=up.open)
     up.gate = threading.Event()
     got: list = []
 
@@ -432,7 +466,7 @@ def test_recent_holdings_are_kept_shorter(api, up, days, again):
     """表の最近の行は入れ直される"""
     trade = api.store.get_trade(A, add(api))
     now = [0.0]
-    reader = op.OptionPrices(TABLE, LOCATION, PROJECT, api.store, lambda: T1 + days * 86_400_000,
+    reader = reader_of(TABLE, LOCATION, PROJECT, api.store, lambda: T1 + days * 86_400_000,
                              open_fn=up.open, monotonic=lambda: now[0])  # fmt: skip
     reader.read(trade)
     now[0] = op.FRESH_SECONDS + 1
@@ -463,7 +497,7 @@ def test_settling_failure_still_answers(api, up):
     tid = add(api)
     api.store.fail_settle = True
     assert prices(api, tid).status_code == 200
-    assert spent(api) == [{"queries": 1, "bytes": op.JOB_BYTES}]
+    assert spent(api) == [{"queries": 1, "bytes": bq.JOB_BYTES}]
 
 
 def test_slow_metadata_is_cut_off(clock):
@@ -474,7 +508,7 @@ def test_slow_metadata_is_cut_off(clock):
         return Res(b'{"access_token":"x"}')
 
     store = MemoryStore()
-    reader = op.OptionPrices(TABLE, LOCATION, PROJECT, store, clock, open_fn=slow, monotonic=lambda: now[0])
+    reader = reader_of(TABLE, LOCATION, PROJECT, store, clock, open_fn=slow, monotonic=lambda: now[0])
     q = op.MonthQuery(date(2027, 1, 1), date(2027, 1, 7), (1,), (1,), 0, HOUR)
     with pytest.raises(op.PricesUnavailable, match="timeout"):
         reader._fetch([q])

@@ -1,60 +1,36 @@
-"""オプションの 1 時間ごとの気配の読み取り（Issue #445・設計書 C138・ADR-0041）。保有中の含み損益に使う。
+"""オプションの 1 時間ごとの気配（Issue #445・設計書 C138・ADR-0041）。保有中の含み損益に使う。
 
-- 読む表は環境変数 ``LOSS_NOTE_OPTION_PRICES_TABLE``（``<PROJECT_ID>.<DATASET>.<TABLE>``）と
-  ``LOSS_NOTE_OPTION_PRICES_LOCATION`` で渡した 1 つだけ。どちらかが空なら機能ごと無い（画面にも何も出ない）。
-  表の名前・限月・行使価格・問い合わせの文はログに出さない
-- 対象は日経225 のオプション（乗数 1,000・月次の限月・円）の足を持つ取引（``target_of``）
-- 問い合わせは限月ごとに 1 本。区切りの列（最終取引日）を必ず SQ の日の前の 7 日に絞り、値はすべてパラメータで渡す
-- 行は 1 時間ごと。``last_at`` = その時間に最後に気配を見た時刻、``snapshots`` = 見た回数（0 = 約定だけの行）、
-  ``mid_close`` = 最後の仲値（買い気配か売り気配が無ければ NULL）。頼んだ足のほかに、行使価格によらず
-  気配を見ていた時間の一覧も同じ問い合わせで返す（足の気配の抜けを画面が数える）
-- 費用: ジョブごとに ``maximumBytesBilled``、全利用者の 1 日の合計に ``DAILY_BYTES``（保存先の計上
-  ``option_price_spend/{UTC の日付}``）。送る前に上限の量で計上し、読めたら課金された量に直す。
-  送っていない・課金されないと決まっている失敗は計上を戻し、分からない失敗（時間切れ・途中の切断・形の誤り）は
-  上限の量のまま
-- 読めた限月は記憶の中だけに置く（保存しない。表の最近の行は入れ直されるので、保有の終わりが
+- 取り出し元を差し替えられる形にしたのは #463・C141・ADR-0042
+- ここに置くのは、取り出し元によらない処理: 対象の取引（``target_of``）・取引の足 → 限月ごとの問い合わせ
+  （``queries_of``）・記憶と待ち合わせ（``OptionPrices``）・返った行の検査（``check_rows``）・応答（``response_of``）
+- 取り出し元の口は ``QuoteSource``。足すときはこの口を実装して ``SOURCES`` に名前を足す（手順は docs/data-sources.md。
+  足の取り出し元 ``chart_source.ChartSource`` と同じ形）。今あるのは BigQuery の表（``option_bigquery``）だけ
+- 使うものは環境変数 ``LOSS_NOTE_OPTION_PRICES_SOURCE``（空 = ``bigquery``）。その取り出し元の設定が無ければ使わない =
+  既定。知らない名前も使わず、起動のログ ``option_prices_unknown`` に残す
+- 取り出し元が無くても、使えないのはオプションの含み損益だけ。画面には ``mark_of`` の印で理由を渡す
+- 対象は日経225 のオプション（乗数 1,000・月次の限月・円）の足を持つ取引
+- 読めた限月は記憶の中だけに置く（保存しない。最近の行は入れ直されることがあるので、保有の終わりが
   近ければ短く）。同じ問い合わせが走っている間に来た要求は、その結果を待つ
-- BigQuery は REST の ``jobs.query`` を標準の urllib で呼ぶ（依存を足さない）。アクセス トークンは
-  メタデータ サーバーから要求ごとに取り、保存しない。転送・プロキシ・再試行なし・全体の締め切り ``DEADLINE_SECONDS``
 """
 
-import json
 import math
 import re
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from typing import Protocol
 
 from loss_note_api import chart_symbols
-from loss_note_api.chart_source import SourceUnavailable, _default_open, within
 from loss_note_api.logs import log_event
-from loss_note_api.store import Store, StoreUnavailable
+from loss_note_api.store import Store
 
-TABLE_VAR = "LOSS_NOTE_OPTION_PRICES_TABLE"
-LOCATION_VAR = "LOSS_NOTE_OPTION_PRICES_LOCATION"
-_TABLE = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]\.[A-Za-z0-9_]{1,1024}\.[A-Za-z0-9_-]{1,1024}", re.ASCII)
-_LOCATION = re.compile(r"[A-Za-z]{2}|[a-z]+-[a-z]+[0-9]{1,2}", re.ASCII)
-_PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", re.ASCII)
-
-TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
-SCOPE = "https://www.googleapis.com/auth/bigquery.readonly"
-QUERY_URL = "https://bigquery.googleapis.com/bigquery/v2/projects/{project}/queries"
-
-MIB = 1024 * 1024
-JOB_BYTES = 64 * MIB  # 1 本の問い合わせで課金されてよい量（ひと月ぶんの表の大きさより上）
-DAILY_BYTES = 5 * 1024 * MIB  # 1 日の合計（全利用者）
+SOURCE_VAR = "LOSS_NOTE_OPTION_PRICES_SOURCE"
+DEFAULT_SOURCE = "bigquery"
 MAX_MONTHS = 2  # 1 件の取引で読む限月の数
-MAX_ROWS = 30_000
-MAX_RESPONSE_BYTES = 6 * MIB
-MAX_TOKEN_BYTES = 16 * 1024
 DEADLINE_SECONDS = 12.0
-JOB_SECONDS = 9.0
 FRESH_SECONDS = 600  # 保有の終わりから SETTLED_MS たっていない問い合わせを記憶に置く長さ
 CACHE_SECONDS = 6 * 3600
 SETTLED_MS = 2 * 86_400_000
@@ -62,40 +38,8 @@ CACHE_ENTRIES = 32
 HOUR_MS = 3_600_000
 LARGE_MULTIPLIER = 1000
 TYPES = {"C": 1, "P": 2}
-# 同時に走らせる数（インスタンスごと。足の取り出し元とは別の枠 = 片方が遅くても、もう片方を断らない）
-MAX_RUNNING = 2
-_RUNNING = threading.BoundedSemaphore(MAX_RUNNING)
-
-# 区切りの列 last_trading_day の絞り込みが無いと表が受け付けない。表は 1 回だけ読み、頼んだ足はそのまま、
-# ほかの行使価格は 1 時間に 1 行（行使価格・種類が NULL）にまとめる
-SQL = """
-SELECT
-  UNIX_MILLIS(started_at),
-  IF(target_price IN UNNEST(@strikes) AND type IN UNNEST(@kinds), target_price, NULL),
-  IF(target_price IN UNNEST(@strikes) AND type IN UNNEST(@kinds), type, NULL),
-  UNIX_MILLIS(MAX(last_at)),
-  MAX(mid_close),
-  COUNT(*)
-FROM `{table}`
-WHERE last_trading_day >= @first_day
-  AND last_trading_day <= @last_day
-  AND started_at >= @start_at
-  AND started_at < @end_at
-  AND snapshots > 0
-GROUP BY 1, 2, 3
-ORDER BY 1, 2, 3
-""".strip()
-
-# ログに出してよい BigQuery の理由（文書にある決まった語）
-_REASONS = frozenset({
-    "accessDenied", "backendError", "billingNotEnabled", "billingTierLimitExceeded", "bytesBilledLimitExceeded",
-    "invalid", "invalidQuery", "notFound", "quotaExceeded", "rateLimitExceeded", "responseTooLarge", "timeout",
-})  # fmt: skip
-# 課金されないと公式の料金表にある失敗（誤りを返した問い合わせ）のうち、問い合わせの側の誤りと分かるもの
-_FREE = frozenset({
-    "accessDenied", "billingNotEnabled", "bytesBilledLimitExceeded", "invalid", "invalidQuery", "notFound",
-    "quotaExceeded", "rateLimitExceeded",
-})  # fmt: skip
+# 気配のある物（chart_symbols の「同じ物」の ID）
+_TARGET = {"nikkei225": chart_symbols.Symbol("nikkei225", "JPY", "index")}
 
 
 class PricesUnavailable(RuntimeError):
@@ -125,17 +69,40 @@ class Rows:
     count: int
 
 
+# 読めた限月を渡す先
+type Keep = Callable[[MonthQuery, Rows], None]
+
+
+class QuoteSource(Protocol):
+    """気配の取り出し元の口。
+
+    ``fetch`` は限月ごとの問い合わせを受け、読めた限月から 1 つずつ ``keep(q, rows)`` に渡す（途中で失敗しても、
+    渡した分は次から読み直さない）。``deadline``（``time.monotonic`` の秒）までに、全部を渡して返るか、
+    ``PricesUnavailable``（1 日の上限なら ``PricesOverBudget``）を投げる。
+    同時の本数・費用の上限・応答の大きさ・ログは実装が守る。例外の理由は短い名前だけ（応答の本文・接続先・表の名前を入れない）
+    """
+
+    def fetch(self, queries: list[MonthQuery], deadline: float, keep: Keep) -> None: ...
+
+
 # ── 対象の取引と、問い合わせの組み立て ──
 
 
 def target_of(trade: dict, instrument: dict | None) -> bool:
-    """日経225 のオプションの足を持つ円の取引か（この取引だけ画面に印を返し、入口を開く）"""
+    """日経225 のオプションの足を持つ円の取引か（この取引だけ気配を読む入口を開く）"""
     snapshot = trade.get("snapshot") or {}
     inst = snapshot.get("instrument") or {}
     if not (trade.get("record") or {}).get("legs") or inst.get("priceCurrency") != "JPY":
         return False
-    symbol = chart_symbols.symbol_for(trade, instrument)
-    return symbol is not None and symbol.coin == chart_symbols.HYPERLIQUID["nikkei225"].coin
+    return chart_symbols.symbol_for(trade, instrument, _TARGET) is not None
+
+
+def mark_of(prices: "OptionPrices | None", trade: dict, instrument: dict | None) -> bool | str:
+    """足を持つ取引の応答に付ける印: True = 読める / ``notTarget`` = 対象でない銘柄（設定によらない） /
+    ``noSource`` = この環境に取り出し元が無い"""
+    if not target_of(trade, instrument):
+        return "notTarget"
+    return True if prices is not None else "noSource"
 
 
 def sq_day(month: object) -> date | None:
@@ -208,94 +175,30 @@ def response_of(trade: dict, found: Mapping[date, Rows]) -> dict:
     return {"legs": out, "times": [times[t] for t in sorted(times)]}
 
 
-# ── BigQuery ──
+def check_rows(rows: Rows, q: MonthQuery) -> None:
+    """どの取り出し元の行にも掛ける検査。1 つでも形が違えば全部使わない"""
 
+    def hour_of(at: object) -> int:
+        if type(at) is not int or not q.start <= at < q.end:
+            raise PricesUnavailable("shape")
+        return at - at % HOUR_MS
 
-def _iso(ms: int) -> str:
-    return datetime.fromtimestamp(ms / 1000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def request_body(q: MonthQuery, table: str, location: str) -> dict:
-    """jobs.query の本文"""
-
-    def one(name: str, kind: str, value: str) -> dict:
-        return {"name": name, "parameterType": {"type": kind}, "parameterValue": {"value": value}}
-
-    def many(name: str, values: tuple[int, ...]) -> dict:
-        return {"name": name, "parameterType": {"type": "ARRAY", "arrayType": {"type": "INT64"}},
-                "parameterValue": {"arrayValues": [{"value": str(v)} for v in values]}}  # fmt: skip
-
-    return {
-        "query": SQL.replace("{table}", table),
-        "useLegacySql": False,
-        "location": location,
-        "maximumBytesBilled": str(JOB_BYTES),
-        "timeoutMs": int(JOB_SECONDS * 1000),
-        "jobTimeoutMs": str(int(JOB_SECONDS * 1000)),
-        "maxResults": MAX_ROWS,
-        "parameterMode": "NAMED",
-        "queryParameters": [
-            one("first_day", "DATE", q.first_day.isoformat()),
-            one("last_day", "DATE", q.last_day.isoformat()),
-            many("strikes", q.strikes),
-            many("kinds", q.kinds),
-            one("start_at", "TIMESTAMP", _iso(q.start)),
-            one("end_at", "TIMESTAMP", _iso(q.end)),
-        ],
-    }
-
-
-def parse_rows(data: object, q: MonthQuery) -> tuple[Rows, int | None]:
-    """jobs.query の応答 → 行と、課金された量（書かれていなければ None）。1 行でも形が違えば全部使わない"""
-    if not isinstance(data, dict) or data.get("jobComplete") is not True:
-        raise PricesUnavailable("incomplete")
-    if data.get("pageToken") or data.get("errors"):
-        raise PricesUnavailable("partial")
-    raw = data.get("rows", [])
-    if not isinstance(raw, list) or len(raw) > MAX_ROWS:
+    if any(t != hour_of(at) for t, at in rows.times.items()):
         raise PricesUnavailable("shape")
-    points: dict[tuple[int, int], list[tuple[int, float | None]]] = {}
-    times: dict[int, int] = {}
-    try:
-        for row in raw:
-            t, strike, kind, at, mid, n = (cell["v"] for cell in row["f"])
-            t, at = int(t), int(at)
-            if not q.start <= t < q.end or t % HOUR_MS or not t <= at < t + HOUR_MS:
-                raise PricesUnavailable("shape")
-            times[t] = max(at, times.get(t, at))
-            if strike is None and kind is None:
-                continue
-            key, value = (int(kind), int(strike)), None if mid is None else float(mid)
-            if (key[0] not in q.kinds or key[1] not in q.strikes or int(n) != 1
-                    or not (value is None or math.isfinite(value) and value > 0)):  # fmt: skip
-                raise PricesUnavailable("shape")
-            series = points.setdefault(key, [])
-            if series and series[-1][0] >= t:
-                raise PricesUnavailable("shape")
-            series.append((at, value))
-        billed = data.get("totalBytesBilled")
-        return Rows(points, times, len(raw)), None if billed is None else max(0, int(billed))
-    except (KeyError, TypeError, ValueError):
-        raise PricesUnavailable("shape") from None
-
-
-def _error_reason(raw: bytes) -> str:
-    try:
-        reason = json.loads(raw)["error"]["errors"][0]["reason"]
-    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
-        return "status"
-    return reason if isinstance(reason, str) and reason in _REASONS else "status"
+    for (kind, strike), series in rows.points.items():
+        hours = [hour_of(at) for at, _ in series]
+        if (kind not in q.kinds or strike not in q.strikes or any(h not in rows.times for h in hours)
+                or any(a >= b for a, b in zip(hours, hours[1:], strict=False))
+                or not all(mid is None or math.isfinite(mid) and mid > 0 for _, mid in series)):  # fmt: skip
+            raise PricesUnavailable("shape")
 
 
 class OptionPrices:
-    """価格の表 1 つの読み手（インスタンスに 1 つ）"""
+    """気配の読み手（インスタンスに 1 つ。取り出し元は 1 つ）"""
 
-    def __init__(self, table: str, location: str, project: str, store: Store, clock: Callable[[], int], *,
-                 open_fn: Callable | None = None, monotonic: Callable[[], float] = time.monotonic):  # fmt: skip
-        """open_fn はテスト用（urllib の opener.open と同じ形）"""
-        self._table, self._location, self._project = table, location, project
-        self._store, self._clock = store, clock
-        self._open = open_fn or _default_open
+    def __init__(self, source: QuoteSource, clock: Callable[[], int], *,
+                 monotonic: Callable[[], float] = time.monotonic):  # fmt: skip
+        self._source, self._clock = source, clock
         self._now = monotonic
         self._lock = threading.Lock()
         self._going: dict[MonthQuery, threading.Event] = {}
@@ -354,103 +257,41 @@ class OptionPrices:
                 self._cache.popitem(last=False)
 
     def _fetch(self, queries: list[MonthQuery]) -> dict[MonthQuery, Rows]:
-        day = datetime.fromtimestamp(self._clock() / 1000, UTC).strftime("%Y-%m-%d")
-        reserved = JOB_BYTES * len(queries)
-        try:
-            ok = self._store.reserve_option_prices(day, len(queries), reserved, DAILY_BYTES)
-        except StoreUnavailable:
-            raise PricesUnavailable("budgetStore") from None
-        if not ok:
-            log_event(event="option_prices", reason="budget")
-            raise PricesOverBudget("budget")
-        started = self._now()
-        reason: str | None = "unexpected"
         out: dict[MonthQuery, Rows] = {}
-        charged: dict[MonthQuery, int] = {}  # 送った問い合わせ → 課金された（かもしれない）量
+
+        def keep(q: MonthQuery, rows: Rows) -> None:
+            check_rows(rows, q)
+            out[q] = rows
+            self._keep(q, rows)
+
         try:
-            deadline = started + DEADLINE_SECONDS
-            within(DEADLINE_SECONDS, lambda: self._run(queries, deadline, out, charged), _RUNNING)
-            reason = None
-        except (SourceUnavailable, PricesUnavailable) as e:  # SourceUnavailable = within の見切り・混み合い
-            reason = e.args[0]
-            raise PricesUnavailable(reason) from None
-        except Exception:
-            raise PricesUnavailable(reason) from None  # 文言は持ち出さない
-        finally:
-            billed = sum(list(charged.values()))
-            log_event(event="option_prices", ms=round((self._now() - started) * 1000, 1),
-                      **({"rows": sum(x.count for x in out.values()), "bytes": billed} if reason is None
-                         else {"reason": reason}))  # fmt: skip
-            try:
-                self._store.settle_option_prices(day, billed - reserved)
-            except StoreUnavailable:
-                pass  # 多めの計上のまま
-        return out
-
-    def _run(self, queries: list[MonthQuery], deadline: float, out: dict[MonthQuery, Rows],
-             charged: dict[MonthQuery, int]) -> None:  # fmt: skip
-        """読めたものから out と記憶に入れる。charged は送る直前に上限の量にする（見切られた後は送らない）"""
-        token = self._token(deadline)
-        for q in queries:
-            req = urllib.request.Request(
-                QUERY_URL.format(project=self._project), method="POST",
-                data=json.dumps(request_body(q, self._table, self._location)).encode(),
-                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})  # fmt: skip
-            if self._now() >= deadline:
-                raise PricesUnavailable("timeout")
-            charged[q] = JOB_BYTES
-            try:
-                out[q], size = parse_rows(self._json(req, deadline, MAX_RESPONSE_BYTES), q)
-            except PricesUnavailable as e:
-                if e.args[0] in _FREE:
-                    charged[q] = 0
-                raise
-            charged[q] = JOB_BYTES if size is None else size
-            self._keep(q, out[q])
-
-    def _token(self, deadline: float) -> str:
-        url = f"{TOKEN_URL}?{urllib.parse.urlencode({'scopes': SCOPE})}"
-        data = self._json(urllib.request.Request(url, headers={"Metadata-Flavor": "Google"}), deadline, MAX_TOKEN_BYTES)
-        token = data.get("access_token") if isinstance(data, dict) else None
-        if not isinstance(token, str) or not re.fullmatch(r"[\x21-\x7e]+", token):
-            raise PricesUnavailable("token")
-        return token
-
-    def _json(self, req: urllib.request.Request, deadline: float, limit: int) -> object:
-        left = deadline - self._now()
-        if left <= 0:
-            raise PricesUnavailable("timeout")
-        try:
-            with self._open(req, left) as res:
-                if getattr(res, "status", None) != 200:
-                    raise PricesUnavailable("status")
-                raw = res.read(limit + 1)
-        except urllib.error.HTTPError as e:
-            try:
-                body = e.read(64 * 1024)
-            except Exception:
-                body = b""
-            raise PricesUnavailable(_error_reason(body)) from None
+            self._source.fetch(queries, self._now() + DEADLINE_SECONDS, keep)
         except PricesUnavailable:
             raise
         except Exception:
-            # 接続・時間切れ・壊れた応答（http.client の例外も）。文言は持ち出さない
-            raise PricesUnavailable("unreachable") from None
-        if len(raw) > limit:
-            raise PricesUnavailable("tooLarge")
-        try:
-            return json.loads(raw)
-        except (ValueError, RecursionError):
-            raise PricesUnavailable("shape") from None
+            log_event(event="option_prices", reason="unexpected")
+            raise PricesUnavailable("unexpected") from None  # 文言は持ち出さない
+        if any(q not in out for q in queries):
+            raise PricesUnavailable("incomplete")
+        return out
+
+
+def _bigquery(env, project, store, clock, open_fn) -> QuoteSource | None:
+    from loss_note_api import option_bigquery
+
+    return option_bigquery.from_env(env, project, store, clock, open_fn)
+
+
+# 設定の名前 → 取り出し元（設定が足りなければ None）
+SOURCES: dict[str, Callable[..., QuoteSource | None]] = {"bigquery": _bigquery}
 
 
 def from_env(env: Mapping[str, str], project: str, store: Store, clock: Callable[[], int],
              open_fn: Callable | None = None) -> OptionPrices | None:  # fmt: skip
-    """環境変数 → 読み手（未設定・形の誤りは None = 機能ごと無い）"""
-    table, location = (env.get(TABLE_VAR) or "").strip(), (env.get(LOCATION_VAR) or "").strip()
-    if not table and not location:
+    """環境変数 → 読み手（取り出し元の設定が無い・知らない名前は None = オプションの含み損益だけ使えない）"""
+    make = SOURCES.get((env.get(SOURCE_VAR) or "").strip().lower() or DEFAULT_SOURCE)
+    if make is None:
+        log_event(event="option_prices_unknown", var=SOURCE_VAR)
         return None
-    if not (_TABLE.fullmatch(table) and _LOCATION.fullmatch(location) and _PROJECT.fullmatch(project)):
-        log_event(event="option_prices_unconfigured", reason="shape")
-        return None
-    return OptionPrices(table, location, project, store, clock, open_fn=open_fn)
+    source = make(env, project, store, clock, open_fn)
+    return None if source is None else OptionPrices(source, clock)

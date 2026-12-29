@@ -14,9 +14,11 @@ import { detailOpenPnl } from '../../ui/src/lib/detail-view';
 import {
   hasPnlPane,
   type OpenPnlView,
+  openPnlDone,
   openPnlFromQuotes,
   openPnlInfo,
   openPnlItems,
+  openPnlReasonText,
   openPnlStart,
   pnlPane,
   pnlRow,
@@ -140,7 +142,7 @@ describe('値と印', () => {
     const pane = pnlPane(v, DATA);
     expect(pnlRow(v, pane, null, 400)).toBe('最大 約 −1.0R / 約 +1.2R');
     expect(pnlRow(v, pane, 1, 400)).toBe('約 −0.6R −30,000円');
-    expect(pnlSpeech(v, pane, 1)).toContain('おおよそ −0.6R');
+    expect(pnlSpeech(v, pane, 1)).toContain('含み損益（プレミアムから計算） おおよそ −0.6R');
     expect(pnlRow(v, pane, 0, 400)).toBe('–');
   });
 
@@ -189,12 +191,67 @@ describe('値と印', () => {
   });
 });
 
+describe('プレミアムから計算したことを言う（#463）', () => {
+  const rowOf = (v: OpenPnlView) => text(byId(chart(v), barsIds('detail').pnl) as El);
+
+  it('題・段の名前・「i」の先頭。値の出ないときの題は前のまま', () => {
+    for (const v of [startOf(ANSWERED), readyOf(ANSWERED)]) {
+      expect(rowOf(v)).toContain('保有中の含み損益（プレミアムから計算）');
+      const names = all(chart(v), (e) => e.props['data-pnl-row'] !== undefined);
+      expect(names.map((e) => text(e as El)).join()).toContain('含み損益（プレミアム）');
+      expect(openPnlInfo(v)).toMatch(/^プレミアム（オプション価格）から計算した/);
+      expect(openPnlInfo(v)).toContain('上のチャートは原資産の値動きで');
+    }
+    expect(rowOf(readyOf(ANSWERED, 'budget'))).not.toContain('プレミアムから計算');
+  });
+
+  it('幅 360px の図でも値が空にならない（R は両方・長い金額は含み損だけ）', () => {
+    expect(pnlRow(readyOf(ANSWERED), null, null, 283)).toBe('約 −1.0R / 約 +1.2R');
+    expect(pnlRow(readyOf(PENDING), null, null, 283)).toBe('含み損 約 −50,000円');
+  });
+
+  it('KEEP: どの状態でも、原資産の足から計算した値にならない', () => {
+    const far = {
+      ...DATA,
+      bars: DATA.bars.map((b, i) => ({
+        ...b,
+        open: 50_000 + i * 900,
+        high: 51_000 + i * 900,
+        low: 49_000 + i * 900,
+        close: 50_500 + i * 900,
+      })),
+    } as BarsData;
+    const blocked = (mark: 'noSource' | 'notTarget') =>
+      openPnlStart({ ...ANSWERED, optionPrices: mark }, true) as OpenPnlView;
+    const views: readonly (readonly [string, OpenPnlView])[] = [
+      ['読み込み中', startOf(ANSWERED)],
+      ['気配なし', readyOf(ANSWERED, quotes([], []))],
+      ['上限', readyOf(ANSWERED, 'budget')],
+      ['失敗', readyOf(ANSWERED, 'pricesUnread')],
+      ['取得元なし', blocked('noSource')],
+      ['対象外', blocked('notTarget')],
+      ['読めた', readyOf(ANSWERED)],
+    ];
+    for (const [name, v] of views) {
+      // 足を読み終えても、足からの計算へ移らない
+      for (const data of [DATA, far, null])
+        expect(openPnlDone(v, { data, missed: false }, 'option'), name).toBe(v);
+      // 足の値段を変えても、段は同じ
+      expect(pnlPane(v, far), name).toEqual(pnlPane(v, DATA));
+      if (v.phase === 'ready') continue;
+      expect(pnlPane(v, DATA), name).toBeNull();
+      // 出した値が 1 つも無い（R・金額）
+      expect(rowOf(v), name).not.toMatch(/[−+]\d|\d円/);
+    }
+  });
+});
+
 describe('出せないとき（E16・AC-9）', () => {
   it.each([
     [quotes([], []), 'この限月のオプション価格がありません'],
     [quotes([200, 330, 180, 220], []), '気配の無い時間が多く、計算できません'],
-    ['budget', '今日はオプション価格をこれ以上読めません'],
-    ['pricesUnread', 'オプション価格を読めませんでした'],
+    ['budget', '今日のデータの上限に達しました。次の朝 9 時（日本時間）から読めます'],
+    ['pricesUnread', 'オプション価格を読めませんでした。開き直すと、もう一度読みます'],
   ] as const)('理由の 1 行（段の場所は保つ） %#', (got, want) => {
     const v = readyOf(ANSWERED, got as never);
     expect(hasPnlPane(v)).toBe(true);
@@ -216,6 +273,70 @@ describe('出せないとき（E16・AC-9）', () => {
     const v = openPnlStart(mini, true);
     expect(hasPnlPane(v)).toBe(false);
     expect(text(byId(chart(v), barsIds('detail').pnl) as El)).toContain('ミニのオプション価格');
+  });
+});
+
+describe('気配を使えない取引（#463・C141）', () => {
+  const NO_SOURCE = 'オプション価格の取得元が無いため、利用できません';
+  const NOT_TARGET = 'この銘柄のオプション価格には対応していません';
+  const marked = (mark: 'noSource' | 'notTarget', t: StoredTrade = ANSWERED) =>
+    openPnlStart({ ...t, optionPrices: mark }, true) as OpenPnlView;
+  const noExit = spread(optionAnswered('o4'), {
+    legs: (ANSWERED.record.legs ?? []).map((l) => ({
+      ...l,
+      exit: { price: l.exit.price, kind: 'closed' },
+    })),
+  });
+
+  it.each([
+    ['取得元なし', marked('noSource'), NO_SOURCE],
+    [
+      '取得元なし・決済の時刻も無い（先に取得元のことを言う）',
+      marked('noSource', noExit),
+      NO_SOURCE,
+    ],
+    ['取得元なし・振り返り待ち', marked('noSource', PENDING), NO_SOURCE],
+    ['対象外', marked('notTarget'), NOT_TARGET],
+    ['対象外・決済の時刻も無い', marked('notTarget', noExit), NOT_TARGET],
+  ])('%s: 段と値を作らず、理由の 1 行だけ', (_name, v, want) => {
+    expect(v.phase).toBe('blocked');
+    expect(hasPnlPane(v)).toBe(false);
+    const row = byId(chart(v), barsIds('detail').pnl) as El;
+    expect(text(row)).toContain(want);
+    // 警告の色にしない
+    expect(JSON.stringify(row)).not.toMatch(/error|warn|failed/);
+  });
+
+  it('取得元があっても出ないポジション（週次・ミニ）は、取得元の有無によらず同じ文', () => {
+    const legs = (ANSWERED.record.legs ?? []).map((l) => ({ ...l, contractMonth: '2027-01-15' }));
+    expect(marked('noSource', spread(optionAnswered('o5'), { legs }))).toMatchObject({
+      reason: 'noQuotes',
+    });
+  });
+
+  it('「i」は、使えないのがこの値だけだと言う。設定のことは書かない', () => {
+    const info = openPnlInfo(marked('noSource'));
+    expect(info).toContain('記録・判定・振り返り');
+    expect(info).not.toMatch(/設定|環境/);
+  });
+
+  it('指標の設定で含み損益を非表示にしても（#462）、3 つの値と同じく、カードの下の理由の 1 行は残る', () => {
+    const row = (v: OpenPnlView) => text(byId(chart(v, true), barsIds('detail').pnl) as El);
+    expect(row(marked('noSource'))).toContain(NO_SOURCE);
+    expect(row(marked('notTarget'))).toContain(NOT_TARGET);
+    expect(row(readyOf(ANSWERED))).toContain('最大の含み損');
+  });
+
+  it('対象外の「i」は、対応しているものを言う', () => {
+    expect(openPnlInfo(marked('notTarget'))).toContain(
+      '日経225 オプションの月次の限月（乗数 1,000）',
+    );
+  });
+
+  it('「利用できません」は取得元の無いときだけ', () => {
+    for (const r of ['budget', 'pricesUnread', 'notTarget'] as const) {
+      expect(openPnlReasonText(r)).not.toContain('利用できません');
+    }
   });
 });
 
@@ -297,7 +418,7 @@ describe('気配を読む', () => {
   });
 });
 
-function chart(pnl: OpenPnlView | null) {
+function chart(pnl: OpenPnlView | null, hidden = false) {
   const trade = { ...ANSWERED };
   const view = barsViewOf(
     parseBarsSummary(trade),
@@ -306,7 +427,7 @@ function chart(pnl: OpenPnlView | null) {
     'option',
   );
   if (!view) throw new Error('描けるはず');
-  const shape = withPnlPane({ legend: false, panes: 0 }, pnl);
+  const shape = withPnlPane({ legend: false, panes: 0 }, hidden ? null : pnl);
   const tree = expand(
     <BarsChart
       view={view}
@@ -314,11 +435,12 @@ function chart(pnl: OpenPnlView | null) {
       prefix="detail"
       ui={BARS_UI_START}
       onInput={() => {}}
+      pnlHidden={hidden}
       {...(pnl ? { pnl, pnlPane: pnlPane(pnl, DATA), shape } : {})}
     />,
   );
   expect(all(tree, (e) => e.props['data-pnl-pane'] !== undefined)).toHaveLength(
-    hasPnlPane(pnl) ? 1 : 0,
+    hasPnlPane(pnl) && !hidden ? 1 : 0,
   );
   return tree;
 }

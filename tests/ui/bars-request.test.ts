@@ -166,9 +166,9 @@ describe('barsRequestView（4 つの状態 × 送っている間・誤り）', (
   });
   it('アプリでは作れない: 言い切る文と理由・スクショの道・［もう一度作る］ も ［取り消す］ も無い（#441）', () => {
     expect(barsRequestView(NO_SOURCE, idle)).toEqual({
-      line: 'この取引のチャートは、アプリでは作れません',
+      line: 'チャートの作成は、利用できません',
       tone: 'hint',
-      next: 'アプリから使える相場データがありません',
+      next: '相場データの取得元がありません',
       action: null,
       shot: true,
       error: null,
@@ -505,6 +505,14 @@ describe('作っている間・作れなかった理由（#431・#441）', () =>
       } as never);
     expect(as('option')).toMatchObject({ kind: 'cannot', product: 'option' });
     expect(as('future')).toMatchObject({ kind: 'cannot', product: 'future' });
+  });
+
+  it('まだ試していない印は、取得元の有無で「利用できない」と「この銘柄は作れない」を分ける（#463）', () => {
+    const mark = plain({ barsRequest: { requestedAt: 1 } });
+    expect(barsRequestState(mark)).toEqual(NO_SOURCE);
+    const st = barsRequestState({ ...mark, chartSources: true });
+    expect(st).toEqual({ kind: 'cannot', reason: 'noSymbol', product: 'other' });
+    if (st) expect(barsRequestView(st, idle).line).toBe(BARS_REQUEST_TEXT.cannot);
   });
 
   it('スクショの道: 振り返り待ち = 答えの画面・答えのある取引 = 編集のチャート・もうあれば出さない', () => {

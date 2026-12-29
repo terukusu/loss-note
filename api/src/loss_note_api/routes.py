@@ -40,6 +40,8 @@
 ``{**doc, ...}`` で組むのでタグを保つ（前の版の API も同じ作りなので、切り戻してもタグは消えない。版は上げない）。
 選択肢に出さないタグの設定（Issue #163・ADR-0023）は ``GET`` / ``PUT /api/settings/emotion-tags`` 本文 ``{hidden}``
 （``users/{uid}/settings/emotionTags``。設定の文書 ``current`` とは別。取引のタグ・集計は変えない）。
+当時のチャートの指標の設定（Issue #446・ADR-0039）は ``GET`` / ``PUT /api/settings/chart`` 本文 ``{settings}``
+（``users/{uid}/settings/chart``。未保存は ``{settings: null}`` = 既定は画面が持つ。判定・集計には使わない）。
 
 Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上位の ``reflection``（``record`` の外。心理のタグと同じ
 作り）。書くのは ``PUT /api/trade-reflections`` 本文 ``{tradeIds, good, more}`` だけで、取引の集合の Good / More を
@@ -95,6 +97,7 @@ from loss_note_api import (
     bars_write,
     chart_make,
     chart_read,
+    chart_settings,
     charts,
     chat,
     date_only,
@@ -132,6 +135,8 @@ from loss_note_api.trade_version import version_of
 GROUPS_PATH = "/position-groups"
 # 心理のタグの選択肢の設定（#163）
 EMOTION_SETTINGS_PATH = "/settings/emotion-tags"
+# 当時のチャートの指標の設定（#446）
+CHART_SETTINGS_PATH = "/settings/chart"
 DEFAULT_SETTINGS = {"capitalYen": None, "riskTolerancePct": 1, "performanceUnit": "R"}
 _INSTRUMENT_SNAPSHOT_KEYS = ("multiplier", "quantityStep", "priceCurrency", "underlyingKind", "productForm")
 # 明細の特徴の覚えの入口（#66）
@@ -1340,6 +1345,24 @@ def make_blueprint(
             return invalid(issues)
         store.put_emotion_settings(g.uid, {"hidden": value["hidden"], "updatedAt": clock()})
         return {"hidden": value["hidden"]}
+
+    # ── 当時のチャートの指標の設定（#446・ADR-0039）──
+    # 期間・線の色・表示するか。丸ごと置き換える。未保存は null（既定は画面だけが持つ）
+    @bp.get(CHART_SETTINGS_PATH)
+    def get_chart_settings():
+        return {"settings": chart_settings.settings_of(store.get_chart_settings(g.uid))}
+
+    @bp.put(CHART_SETTINGS_PATH)
+    def put_chart_settings():
+        body, err = read_body()
+        if err:
+            return err
+        value, issues = schema.validate_chart_settings(body)
+        if value is None:
+            return invalid(issues)
+        store.put_chart_settings(g.uid, {"settings": value, "updatedAt": clock()})
+        return {"settings": value}
+
     # ── データの書き出し（#167・ADR-0025）──
     @bp.get(export.PATH)
     def export_data():
@@ -1359,6 +1382,7 @@ def make_blueprint(
              for gid, doc in sorted(store.list_position_groups(g.uid, None), key=position_groups.sort_key)],
             [notes.note_response(nid, doc)
              for nid, doc in sorted(store.list_notes(g.uid, None), key=notes.sort_key)],
+            chart_settings.settings_of(store.get_chart_settings(g.uid)),
         )
         res = jsonify(body)
         res.headers["Cache-Control"] = "no-store"

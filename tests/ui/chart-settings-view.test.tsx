@@ -1,0 +1,124 @@
+// 設定の画面「チャート」（#446）の木: 欄・色のボタン・誤り・シート・見本の足
+import { describe, expect, it, vi } from 'vitest';
+import {
+  COLOR_KEYS,
+  DEFAULT_CHART_SETTINGS as D,
+  IND_COLORS,
+  PERIOD_KEYS,
+} from '../../core/chart-settings';
+import {
+  ChartSampleView,
+  ChartSettingsView,
+  colorButtonId,
+  periodInputId,
+} from '../../ui/src/components/ChartSettings';
+import { indicatorsOf } from '../../ui/src/lib/bars-indicators';
+import type { ChartSettingsState } from '../../ui/src/lib/chart-settings-controller';
+import { CHART_GROUPS, colorTitle, SAMPLE_BARS } from '../../ui/src/lib/chart-settings-view';
+import { all, byId, type El, text } from './helpers/bars-tree';
+
+vi.mock('../../ui/src/components/Sheet', async (load) => {
+  const m = await load<typeof import('../../ui/src/components/Sheet')>();
+  return {
+    ...m,
+    Sheet: (p: { open: boolean; title: string; children: unknown }) =>
+      p.open ? (
+        <div class="sheet-stub" data-title={p.title}>
+          {p.children as never}
+        </div>
+      ) : null,
+  };
+});
+// 見本は大きさを測る hook を持つので、測った後の図だけを別に見る
+vi.mock('preact/hooks', async (load) => ({
+  ...(await load<typeof import('preact/hooks')>()),
+  useRef: () => ({ current: null }),
+  useState: (v: unknown) => [v, () => {}],
+  useMemo: (f: () => unknown) => f(),
+  useLayoutEffect: () => {},
+}));
+
+const { expand } = await import('./helpers/bars-tree');
+const texts = Object.fromEntries(PERIOD_KEYS.map((k) => [k, String(D.periods[k])])) as never;
+const state = (over: Partial<ChartSettingsState> = {}): ChartSettingsState => ({
+  phase: 'ready',
+  settings: D,
+  pending: false,
+  texts,
+  errors: {},
+  error: null,
+  ...over,
+});
+const calls: unknown[][] = [];
+const log =
+  (name: string) =>
+  (...a: unknown[]) => {
+    calls.push([name, ...a]);
+  };
+const tree = (s = state(), picking: (typeof COLOR_KEYS)[number] | null = null) =>
+  expand(
+    ChartSettingsView({
+      state: s,
+      picking,
+      onPick: log('pick'),
+      onShow: log('show'),
+      onColor: log('color'),
+      onPeriod: log('period'),
+      onDefaults: log('defaults'),
+      onReload: log('reload'),
+      onRelogin: log('relogin'),
+    }),
+  );
+
+describe('設定の画面「チャート」', () => {
+  it('すべての期間の欄と色のボタンがある。色のボタンは何の色かを読み上げる', () => {
+    const t = tree();
+    for (const k of PERIOD_KEYS) expect(byId(t, periodInputId(k))?.props.value).toBe(texts[k]);
+    for (const k of COLOR_KEYS)
+      expect(byId(t, colorButtonId(k))?.props['aria-label']).toMatch(/の色: .+/);
+    expect(colorTitle('ema2')).toBe('EMA 2 本目の色');
+    expect(colorTitle('rsi')).toBe('RSIの色');
+    expect(colorTitle('macdSignal')).toBe('MACD シグナルの色');
+    expect(CHART_GROUPS.map((g) => g.id)).toEqual(['ema', 'rsi', 'stoch', 'macd']);
+  });
+  it('誤りは欄の下・押すと呼ぶ', () => {
+    const t = tree(state({ errors: { macdFast: 'order', stochD: 'range' } }));
+    expect(text(byId(t, `${periodInputId('macdFast')}-error`) as El)).toBe('長期より小さく');
+    expect(text(byId(t, `${periodInputId('stochD')}-error`) as El)).toBe('1〜20 の整数');
+    calls.length = 0;
+    ((byId(t, colorButtonId('rsi')) as El).props.onClick as () => void)();
+    ((byId(t, 'settings-chart-defaults') as El).props.onClick as () => void)();
+    expect(calls).toEqual([['pick', 'rsi'], ['defaults']]);
+  });
+  it('色のシート: 6 色・今の色に印・押すと変えて閉じる', () => {
+    const t = tree(state(), 'ema1');
+    const opts = all(t, (e) => e.props['data-color'] !== undefined);
+    expect(opts.map((o) => o.props['data-color'])).toEqual([...IND_COLORS]);
+    expect(opts.filter((o) => o.props['aria-pressed'] === 'true').map(text)).toEqual(['水色']);
+    calls.length = 0;
+    ((opts[5] as El).props.onClick as () => void)();
+    expect(calls).toEqual([
+      ['color', 'ema1', 'gray'],
+      ['pick', null],
+    ]);
+  });
+  it('読み込み中・読めない: 欄を出さない', () => {
+    expect(byId(tree(state({ phase: 'loading' })), periodInputId('rsi'))).toBeUndefined();
+    const t = tree(state({ phase: 'failed', error: '設定を読み込めませんでした。' }));
+    expect(byId(t, periodInputId('rsi'))).toBeUndefined();
+    expect(text(t)).toContain('再読み込み');
+  });
+  it('見本: 100 の期間でも線が出て、数でない値が無い', () => {
+    const s = {
+      ...D,
+      periods: { ...D.periods, ema3: 100, rsi: 100, macdFast: 50, macdSlow: 100, macdSignal: 100 },
+    };
+    const t = expand(
+      ChartSampleView({ settings: s, ind: indicatorsOf(SAMPLE_BARS, s), width: 304, height: 236 }),
+    );
+    const lines = all(t, (e) => e.props['data-ind'] !== undefined);
+    expect(lines).toHaveLength(8);
+    expect(lines.every((l) => String(l.props.d).startsWith('M'))).toBe(true);
+    expect(JSON.stringify(t)).not.toMatch(/NaN|Infinity/);
+  });
+});

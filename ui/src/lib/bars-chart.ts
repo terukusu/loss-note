@@ -1024,23 +1024,49 @@ export function tradeAway(
 /** 押せる高さ（図の下の端 = 時刻の目盛りの帯の上まで。帯を押しても足を選ばない） */
 export const PICK_BOTTOM = PLOT_TOP + PLOT_H;
 
+/** 価格の図の下に足すもの（#446・C136）: 移動平均の名前の行と、指標の段の数 */
+export interface BarsShape {
+  readonly legend: boolean;
+  readonly panes: 0 | 1 | 2 | 3;
+}
+export const NO_SHAPE: BarsShape = { legend: false, panes: 0 };
+/** 移動平均の名前の行の高さ（px。bars.css の --bars-legend と同じ値） */
+export const LEGEND_H = 18;
+/** 段 1 つが、価格の図と段を合わせた高さに占める割合（段の数ごと。bars.css の --bars-under の係数 = n × 割合 ÷ (1 − n × 割合)） */
+export const PANE_SHARE = [0, 0.22, 0.18, 0.15] as const;
+
 /** 図の縦の割り付け（px。上の端から） */
 export interface BarsLayout {
   /** 価格の図の高さと、その下の端 */
   readonly plotH: number;
   readonly priceY: number;
+  /** 移動平均の名前の行の文字の中心（無ければ null） */
+  readonly legendY: number | null;
+  /** 指標の段（上から） */
+  readonly panes: readonly { readonly y: number; readonly h: number }[];
   /** 図の下の端 = 時刻の帯の上（縦の点線・保有の面・選んだ足・十字線・押せる範囲はここまで） */
   readonly baseY: number;
   /** 時刻の文字の中心 */
   readonly timeY: number;
 }
 
-/** 図の高さ → 縦の割り付け（ページの中の図も全画面もここだけで決める） */
-export function barsLayout(chartH: number): BarsLayout {
-  const plotH = plotHOf(chartH);
+/** 図の高さ → 縦の割り付け（ページの中の図も全画面も・段の有無もここだけで決める） */
+export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLayout {
+  const legendH = shape.legend ? LEGEND_H : 0;
+  const n = shape.panes;
+  const plotH = Math.max(40, plotHOf(chartH - legendH) * (1 - n * PANE_SHARE[n]));
   const priceY = PLOT_TOP + plotH;
-  const baseY = priceY;
-  return { plotH, priceY, baseY, timeY: baseY + (chartH - baseY) / 2 };
+  const top = priceY + legendH;
+  const baseY = n === 0 ? top : Math.max(top, chartH - TIME_BAND);
+  const h = n === 0 ? 0 : (baseY - top) / n;
+  return {
+    plotH,
+    priceY,
+    legendY: shape.legend ? priceY + legendH / 2 : null,
+    panes: Array.from({ length: n }, (_, i) => ({ y: top + i * h, h })),
+    baseY,
+    timeY: baseY + (chartH - baseY) / 2,
+  };
 }
 
 /** 押した x（入れ物の中身の左端からの px）→ 足の位置 */

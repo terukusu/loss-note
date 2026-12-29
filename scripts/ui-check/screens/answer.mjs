@@ -1002,7 +1002,12 @@ export async function flows(kit) {
           // 120〜200px に（#415 のデザインレビュー 6）
           const wantH =
             w >= 1024 ? 280 : h < 500 && w >= 600 ? Math.min(200, Math.max(120, h - 252)) : 200;
-          expectEq(Math.round(frameH), wantH, `${tag} 図の高さ`);
+          // 指標（#446）の分: 移動平均の名前の行 18px と 3 つの段（足を描く高さ = wantH − 36px は変わらない）
+          expectEq(
+            Math.round(frameH),
+            Math.round(wantH + 18 + (wantH - 36) * 0.81818),
+            `${tag} 図の高さ`,
+          );
           // 並び: スクショの 2 枠 → 当時の足 → LC の枠（見てから選ぶ順）
           const order = await p.evaluate(() =>
             [...document.querySelectorAll('.rcharts, .record__lc, #answer-bars')]

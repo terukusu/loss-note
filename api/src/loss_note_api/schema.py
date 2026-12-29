@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Callable
 from typing import Any
 
-from loss_note_api import bars, date_only, emotion_tags, notes, position_groups, reflection
+from loss_note_api import bars, chart_settings, date_only, emotion_tags, notes, position_groups, reflection
 
 MAX_ABS = 1e12
 MAX_TIME_MS = 4_102_444_800_000  # 2100-01-01T00:00:00Z
@@ -1005,6 +1005,68 @@ def validate_emotion_settings(body: Any) -> tuple[dict | None, list[Issue]]:
     if c.issues:
         return None, c.issues
     return out, []
+
+
+# ── 当時のチャートの指標の設定（#446・ADR-0039）──────────────
+
+
+def validate_chart_settings(body: Any) -> tuple[dict | None, list[Issue]]:
+    """``PUT /api/settings/chart`` の本文 ``{settings: {show, periods, colors}}`` → ``(値, issues)``。
+
+    どの欄も必須・期間は範囲の中の整数・MACD は 短期 < 長期・色は一覧の ID。
+    issues は道筋と種類だけ（送った値を映さない）
+    """
+    c = _Checker()
+
+    def group(keys: tuple[str, ...], check: Callable[[str], Callable[[Any, str], Any]]):
+        def inner(v: Any, path: str) -> Any:
+            src = c.obj(v, path, keys)
+            if src is None:
+                return INVALID
+            out: dict = {}
+            for key in keys:
+                _put(out, key, c.field(src, key, path, check(key), required=True))
+            return out
+
+        return inner
+
+    def period(key: str) -> Callable[[Any, str], Any]:
+        lo, hi = chart_settings.PERIODS[key]
+
+        def check(v: Any, path: str) -> Any:
+            if isinstance(v, bool) or not isinstance(v, int):
+                c.add(path, "type")
+                return INVALID
+            if not lo <= v <= hi:
+                c.add(path, "range")
+                return INVALID
+            return v
+
+        return check
+
+    def settings(v: Any, path: str) -> Any:
+        src = c.obj(v, path, ("show", "periods", "colors"))
+        if src is None:
+            return INVALID
+        out: dict = {}
+        show = group(chart_settings.INDICATORS, lambda _: c.boolean)
+        periods = group(tuple(chart_settings.PERIODS), period)
+        colors = group(chart_settings.COLOR_KEYS, lambda _: c.enum(chart_settings.COLORS))
+        _put(out, "show", c.field(src, "show", path, show, required=True))
+        _put(out, "periods", c.field(src, "periods", path, periods, required=True))
+        _put(out, "colors", c.field(src, "colors", path, colors, required=True))
+        p = out.get("periods", {})
+        if "macdFast" in p and "macdSlow" in p and p["macdFast"] >= p["macdSlow"]:
+            c.add(f"{path}.periods.macdFast", "order")
+        return out
+
+    src = c.obj(body, "", ("settings",))
+    if src is None:
+        return None, c.issues
+    value = c.field(src, "settings", "", settings, required=True)
+    if c.issues:
+        return None, c.issues
+    return value, []
 
 
 # ── 両建てのまとまり（#266・C75・4.8・ADR-0027）──────────────────

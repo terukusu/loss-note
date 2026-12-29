@@ -53,6 +53,7 @@
 //   DELETE は印を外して 200 + 取引（印が無ければ何も変えない）。失敗させる鍵は 'PUT /api/trades/bars-request'・'DELETE /api/trades/bars-request'
 // 本物との形のずれは api/tests/test_manual_entry_fixture.py・test_statement_entry_fixture.py（画面が作った本文を本物に通す）で塞ぐ
 
+import { type ChartSettings, parseChartSettings } from '../../../core/chart-settings';
 import {
   CALM,
   type EmotionTagId,
@@ -160,6 +161,8 @@ export interface FakeOptions {
   readonly failOnce?: Readonly<Record<string, number | 'throw'>>;
   /** 心理のタグの選択肢に出さないタグ（#163。GET / PUT /api/settings/emotion-tags。既定は空） */
   readonly emotionHidden?: readonly EmotionTagId[];
+  /** 当時のチャートの指標の設定（#446。既定は未保存） */
+  readonly chartSettings?: ChartSettings;
   /** POST /api/instruments を 1 回だけ 409 にする（ほかの端末が同じ名前を先に足した場面） */
   readonly conflictOnce?: InstrumentRecord;
   /** POST /api/statement-reads の応答（順に使う） */
@@ -262,6 +265,7 @@ const CHAT_SCREENS = new Set([
   'settingsInstruments',
   'settingsAiUsage',
   'settingsEmotions',
+  'settingsChart',
   'settingsExport',
   'glossary',
 ]);
@@ -473,6 +477,7 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
   let seq = 0;
   let conflict = opts.conflictOnce;
   const once = new Map(Object.entries(opts.failOnce ?? {}));
+  let chartSettings: ChartSettings | null = opts.chartSettings ?? null;
   let emotionHidden: readonly EmotionTagId[] = normalizeHidden(opts.emotionHidden ?? []);
   let gate: Promise<void> | null = null;
   let open: (() => void) | null = null;
@@ -752,6 +757,15 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       }
       emotionHidden = normalizeHidden(h);
       return json(200, { hidden: emotionHidden });
+    }
+
+    // 当時のチャートの指標の設定（#446。未保存は null・正しい形だけ丸ごと置き換え）
+    if (key === 'GET /api/settings/chart') return json(200, { settings: chartSettings });
+    if (key === 'PUT /api/settings/chart') {
+      const next = parseChartSettings((body as { settings?: unknown } | undefined)?.settings);
+      if (!next) return json(400, { error: 'invalid' });
+      chartSettings = next;
+      return json(200, { settings: next });
     }
 
     const profilePath = /^\/api\/statement-profiles\/([^/]+)$/.exec(path);

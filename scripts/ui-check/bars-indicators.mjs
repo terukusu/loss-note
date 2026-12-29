@@ -1,0 +1,215 @@
+// 当時のチャートの指標（#446・設計書 C136・AC-2〜AC-8）の手順。取引の詳細の単位の T-D9 が使う。
+// - 何も押さずに移動平均 3 本と 3 つの段。段の名前の行・値の行が図の中に収まり、隣の文字と重ならない。足を描く高さは指標を
+//   出さない設定と同じ
+// - 段の所を押しても足を選び、縦線が全部の段を通り、値が出る。時間足を替えると計算し直す。足が足りない日足は理由の文
+// - 全画面では段が高くなる。保存した設定（期間・色・出さない段）で描く
+// --shots は detail-ind-open / -picked / -1d / -full / -off
+import { join } from 'node:path';
+import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
+import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
+
+const MINE = {
+  show: { ema: true, rsi: false, stoch: true, macd: false },
+  periods: {
+    ema1: 10,
+    ema2: 25,
+    ema3: 75,
+    rsi: 14,
+    stochK: 9,
+    stochSmooth: 3,
+    stochD: 3,
+    macdFast: 12,
+    macdSlow: 26,
+    macdSignal: 9,
+  },
+  colors: {
+    ema1: 'pink',
+    ema2: 'blue',
+    ema3: 'gray',
+    rsi: 'purple',
+    stochK: 'purple',
+    stochD: 'pink',
+    macd: 'sky',
+    macdSignal: 'magenta',
+  },
+};
+const OFF = { ...MINE, show: { ema: false, rsi: false, stoch: false, macd: false } };
+
+export async function barsIndicatorsStep(kit, { trade }) {
+  const { browser, base, signedIn, expectEq } = kit;
+  const S = '#detail-bars-surface';
+  const heights = [];
+  let states = 0;
+  for (const [w, h] of [
+    [360, 780],
+    [390, 844],
+    [844, 390],
+    [1440, 900],
+  ])
+    for (const theme of THEMES) {
+      const tag = `指標 ${w}×${h} ${theme}`;
+      const c = await browser.newContext({
+        viewport: { width: w, height: h },
+        storageState: signedIn,
+      });
+      await setupContext(c, theme);
+      const now = { ...trade, id: 'ind-now', bars: frameSummaryOf(frameDocOf('4h')) };
+      const fake = await installFakeApi(c, {
+        trades: [...REVIEW_S1, now],
+        bars: { 'ind-now': frameDocOf('4h') },
+        frames: {
+          'ind-now': {
+            docs: { '1h': frameDocOf('1h'), '1d': frameDocOf('1d', { before: 45, after: 3 }) },
+          },
+        },
+      });
+      const p = await c.newPage();
+      const errors = [];
+      p.on('pageerror', (e) => errors.push(e.message));
+      const shot = async (slug) => {
+        await settle(p);
+        if (opts.shots)
+          await p.screenshot({
+            path: join(opts.shots, `${w}x${h}-${theme}-detail-ind-${slug}.png`),
+          });
+      };
+      const open = async () => {
+        await p.goto(`${base}/trades/ind-now`);
+        await p.locator(S).waitFor({ timeout: 15000 });
+        await settle(p);
+        await p.locator('#detail-bars').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await settle(p);
+      };
+      /** 図の中: 行の文字・段の高さ・文字のはみ出しと重なり・足を描く高さ */
+      const read = () =>
+        p.evaluate((s) => {
+          const el = document.querySelector(s);
+          const frame = el.closest('.bars__frame');
+          const f = frame.getBoundingClientRect();
+          const rows = [...frame.querySelectorAll('[data-ind-row]')];
+          const bad = [];
+          for (const g of rows) {
+            const boxes = [...g.querySelectorAll('text')].map((t) => {
+              const r = t.getBoundingClientRect();
+              return { t: t.textContent, l: r.left, r: r.right };
+            });
+            boxes.sort((a, b) => a.l - b.l);
+            boxes.forEach((b, i) => {
+              if (b.r > f.right - 52 + 1) bad.push(`はみ出し ${b.t}`);
+              if (i > 0 && boxes[i - 1].r > b.l + 0.5) bad.push(`重なり ${boxes[i - 1].t}/${b.t}`);
+            });
+          }
+          const panes = [...el.querySelectorAll('[data-pane]')].map((g) =>
+            g.getBoundingClientRect(),
+          );
+          const lc = el.querySelector('.bars__sel')?.getBoundingClientRect();
+          return {
+            rows: rows.map((g) => g.textContent),
+            ids: rows.map((g) => g.getAttribute('data-ind-row')).join(),
+            lines: [...el.querySelectorAll('[data-ind]')].map((e) => e.getAttribute('data-ind')),
+            drawn: [...el.querySelectorAll('[data-ind]')].filter((e) => e.getAttribute('d')).length,
+            paneH: panes.map((r) => Math.round(r.height)),
+            left: f.left,
+            top: f.top,
+            bottom: f.bottom,
+            firstPane: panes[0]?.top ?? null,
+            sel: lc ? { top: lc.top, bottom: lc.bottom } : null,
+            h: f.height,
+            bad,
+          };
+        }, S);
+      const look = async (what) => {
+        await settle(p);
+        const m = await measure(p, w <= 390, TAP);
+        const r = await read();
+        const bad = [
+          ...(m.h > 0 ? [`横 ${m.h}px`] : []),
+          ...m.small.map((x) => `当たり<44 ${x}`),
+          ...m.clipped.map((x) => `はみ出し ${x}`),
+          ...r.bad,
+        ];
+        if (bad.length > 0) throw new Error(`${tag} ${what}: ${bad.join(' / ')}`);
+        states++;
+        return r;
+      };
+      try {
+        await open();
+        const a = await look('開いた所');
+        expectEq(a.ids, 'ema,rsi,stoch,macd', `${tag} 名前の行`);
+        expectEq(a.drawn, 8, `${tag} 線の数`);
+        await shot('open');
+        // 段の所（2 つ目の段の中ほど）を押す
+        await p.mouse.click(a.left + 120, a.bottom - 28 - (a.bottom - 28 - a.firstPane) / 2);
+        await p.locator('#detail-bars .bars__sel').waitFor({ timeout: 5000 });
+        const b = await look('段を押した後');
+        if (!(b.sel.bottom >= a.bottom - 30)) throw new Error(`${tag}: 縦線が下の段まで届かない`);
+        for (const [i, re] of [
+          [0, /5 ?[\d.]+.*25 ?[\d.]+.*75 ?[\d.]+/],
+          [1, /RSI 14 ?[\d.]+/],
+        ])
+          if (!re.test(b.rows[i])) throw new Error(`${tag}: 値が出ない（${b.rows[i]}）`);
+        expectEq(
+          /RSI [\d.]+、/.test((await p.locator('#detail-bars-indicators').textContent()) ?? ''),
+          true,
+          `${tag} 読み上げ`,
+        );
+        await shot('picked');
+        // 全画面
+        await p.locator('#detail-bars-full').click();
+        await p.locator('#detail-bars-fullsheet[open]').waitFor({ timeout: 5000 });
+        const full = await look('全画面');
+        if (!(full.paneH[0] > a.paneH[0]))
+          throw new Error(`${tag}: 全画面の段が高くならない（${a.paneH[0]} → ${full.paneH[0]}）`);
+        if (theme === 'dark') heights.push(`${w}: ${a.paneH[0]}→${full.paneH[0]}`);
+        await shot('full');
+        await p.keyboard.press('Escape');
+        await p.locator('#detail-bars-fullsheet[open]').waitFor({ state: 'hidden', timeout: 5000 });
+        await settle(p);
+        // 時間足の切り替えで計算し直す・足の足りない日足は理由
+        const before = await read();
+        const tab = (tf) => p.locator(`#detail-bars .bars__frametab[data-frame="${tf}"]`);
+        const shown = (tf) =>
+          p.waitForFunction(
+            ([q, t]) => document.querySelector(q)?.getAttribute('data-timeframe') === t,
+            [S, tf],
+            { timeout: 8000 },
+          );
+        await tab('1h').click();
+        await shown('1h');
+        const hour = await look('1 時間足');
+        if (hour.rows.join() === before.rows.join())
+          throw new Error(`${tag}: 時間足を替えても値が同じ`);
+        await tab('1d').click();
+        await shown('1d');
+        const day = await look('日足');
+        if (!/足不足 \d+\/75本/.test(day.rows[0]))
+          throw new Error(`${tag}: 足の足りない理由が無い（${day.rows[0]}）`);
+        expectEq(day.drawn, 7, `${tag} 日足の線の数`);
+        await shot('1d');
+        // 保存した設定で描く
+        fake.chartSettings = MINE;
+        await open();
+        const mine = await look('保存した設定');
+        expectEq(mine.ids, 'ema,stoch', `${tag} 出す段`);
+        if (!/ 9\/3\/3/.test(mine.rows[1])) throw new Error(`${tag}: 期間（${mine.rows[1]}）`);
+        expectEq(
+          await p.locator(`${S} [data-ind="ema1"].ind--pink`).count(),
+          1,
+          `${tag} 保存した色`,
+        );
+        fake.chartSettings = OFF;
+        await open();
+        const off = await look('すべて出さない');
+        expectEq(off.ids, '', `${tag} 出さない`);
+        // 足を描く高さは同じ（指標の分だけ図が高い）
+        const plus = 18 + (off.h - 36) * 0.81818;
+        if (Math.abs(a.h - off.h - plus) > 1.5)
+          throw new Error(`${tag}: 図の高さ ${off.h} → ${a.h}（足す分 ${plus}）`);
+        await shot('off');
+        expectEq(errors.join(), '', `${tag} ページのエラー`);
+      } finally {
+        await c.close();
+      }
+    }
+  return `${states} 状態で横 0・当たり 0・はみ出し 0・文字の重なり 0。段の高さ（ページの中 → 全画面）${heights.join('・')}。段を押して選ぶ・縦線・値・時間足・足不足・保存した設定`;
+}

@@ -39,6 +39,8 @@ from loss_note_api.read_limits import USAGE_MAX_DAYS, effective_user_micro
 Doc = dict
 # 心理のタグの選択肢の設定の文書の ID（users/{uid}/settings/ の下。#163）
 EMOTION_SETTINGS_DOC = "emotionTags"
+# 当時のチャートの指標の設定の文書の ID（users/{uid}/settings/ の下。#446・ADR-0039）= {settings, updatedAt}
+CHART_SETTINGS_DOC = "chart"
 # 会話（AI チャット）の同意の文書の ID（users/{uid}/settings/ の下。#302・ADR-0029）= {consentVersion, consentedAt}
 CHAT_SETTINGS_DOC = "aiChat"
 Mutate = Callable[[Doc], Doc]
@@ -245,6 +247,10 @@ class Store(Protocol):
     # 心理のタグの選択肢の設定（#163・ADR-0023）。users/{uid}/settings/emotionTags を丸ごと置き換える
     def get_emotion_settings(self, uid: str) -> Doc | None: ...
     def put_emotion_settings(self, uid: str, doc: Doc) -> None: ...
+
+    # 当時のチャートの指標の設定（#446・ADR-0039）。users/{uid}/settings/chart を丸ごと置き換える
+    def get_chart_settings(self, uid: str) -> Doc | None: ...
+    def put_chart_settings(self, uid: str, doc: Doc) -> None: ...
 
     # 明細の特徴の覚え（#66・ADR-0017）。users/{uid}/statement_profiles/{鍵} = {accountId, updatedAt}。
     # 読むだけ（明細の読み取り）と、口座の存在の確かめと上書きを 1 つのトランザクションで（覚える入口）。
@@ -1076,6 +1082,16 @@ class FirestoreStore:
     @_guard
     def put_emotion_settings(self, uid, doc):
         self._user(uid).collection("settings").document(EMOTION_SETTINGS_DOC).set(doc)
+
+    # ── 当時のチャートの指標の設定（#446・ADR-0039）──
+    @_guard
+    def get_chart_settings(self, uid):
+        snap = self._user(uid).collection("settings").document(CHART_SETTINGS_DOC).get()
+        return snap.to_dict() if snap.exists else None
+
+    @_guard
+    def put_chart_settings(self, uid, doc):
+        self._user(uid).collection("settings").document(CHART_SETTINGS_DOC).set(doc)
 
     # ── 会話の同意（#302・ADR-0029。設定の文書 current とは別の文書）──
     @_guard

@@ -369,6 +369,7 @@ const SCREENS: readonly ChatScreen[] = [
   'settingsInstruments',
   'settingsAiUsage',
   'settingsEmotions',
+  'settingsChart',
   'settingsExport',
   'glossary',
 ];

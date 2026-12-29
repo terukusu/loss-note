@@ -43,6 +43,8 @@ export const PAGES = [
   { path: '/settings/ai-usage', h1: 'AI の利用状況', wait: '.usage' },
   // 設定の次の画面「心理のタグ」（#163）
   { path: '/settings/emotions', h1: '心理のタグ', wait: '.emotionchoices__card' },
+  // 設定の次の画面「チャート」（#446）
+  { path: '/settings/chart', h1: 'チャート', wait: '.chartsample__svg' },
   // データの書き出し（#167）
   { path: '/settings/export', h1: 'データの書き出し', wait: '#settings-export-csv' },
   { path: '/dev/parts', h1: '部品の見本' },

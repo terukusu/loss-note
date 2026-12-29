@@ -13,6 +13,8 @@ import { loadParts } from './devPages';
 import { RootTitleBar, Shell, tabLabel } from './layout/Shell';
 import { createChartQueue } from './lib/chart-queue';
 import { ChartQueueContext } from './lib/chart-queue-context';
+import { ChartSettingsContext } from './lib/chart-settings-context';
+import { createChartSettingsController } from './lib/chart-settings-controller';
 import { chatContextOf } from './lib/chat';
 import { FillHostContext } from './lib/chat-context';
 import { createChatController } from './lib/chat-controller';
@@ -26,6 +28,7 @@ import type { FormFactor } from './lib/form-factor';
 import { readForm, watchForm } from './lib/form-factor-watch';
 import { createPlanMemory, PlanMemoryContext } from './lib/plan-memory';
 import { groupHref } from './lib/position-group';
+import { createRequest } from './lib/request';
 import { type Navigator, NavigatorContext, useCurrent } from './lib/router';
 import { hrefOf, type Route, titleOf } from './lib/routes';
 import { shareInbox } from './lib/share-inbox';
@@ -55,7 +58,13 @@ import { RecordImport } from './pages/RecordImport';
 import { Review, ReviewTablePage } from './pages/Review';
 import { ReviewNotesPage } from './pages/ReviewNotes';
 import { ReviewTradesPage } from './pages/ReviewTrades';
-import { Settings, SettingsAiUsage, SettingsEmotions, SettingsSplit } from './pages/Settings';
+import {
+  Settings,
+  SettingsAiUsage,
+  SettingsChart,
+  SettingsEmotions,
+  SettingsSplit,
+} from './pages/Settings';
 import { SettingsAccounts } from './pages/SettingsAccounts';
 import { SettingsExport } from './pages/SettingsExport';
 import { SettingsInstruments } from './pages/SettingsInstruments';
@@ -109,6 +118,8 @@ function settingsPaneOf(pane: SettingsPane): JSX.Element {
       return <SettingsInstruments />;
     case 'settingsEmotions':
       return <SettingsEmotions />;
+    case 'settingsChart':
+      return <SettingsChart />;
     case 'settingsAiUsage':
       return <SettingsAiUsage />;
     case 'settingsExport':
@@ -199,6 +210,8 @@ export function Page(p: PageProps) {
       return <SettingsAiUsage />;
     case 'settingsEmotions':
       return <SettingsEmotions />;
+    case 'settingsChart':
+      return <SettingsChart />;
     case 'settingsExport':
       return <SettingsExport />;
     case 'glossary':
@@ -328,6 +341,11 @@ export function App(props: AppProps) {
     () => createChartQueue({ api, hidden: () => deletions.getState().hidden }),
     [deletions],
   );
+  // 当時のチャートの指標の設定（#446）: アプリの殻に 1 つ。設定の画面で変えたら、チャートにもすぐ効く。ログアウトで捨てる
+  const chartSettings = useMemo(
+    () => createChartSettingsController({ request: createRequest(api) }),
+    [],
+  );
   // 通信が戻った・画面に戻ったら、待っている・止まった列を続ける
   useEffect(() => {
     const onBack = () => {
@@ -438,8 +456,9 @@ export function App(props: AppProps) {
       unlinks.reset();
       chat.reset();
       chartQueue.reset();
+      chartSettings.reset();
     }
-  }, [auth.kind, tradesCache, planMemory, drafts, unlinks, chat, chartQueue]);
+  }, [auth.kind, tradesCache, planMemory, drafts, unlinks, chat, chartQueue, chartSettings]);
   useEffect(() => forbiddenFlag.subscribe(setForbidden), []);
   // 使えないアカウント（#43）: ログイン・ログアウトで旗を下ろし、ログインしたら 1 度だけ読んで確かめる
   // （ホームは /api を読まないので、403 をすぐ受けて「このアカウントでは使えません」を出す。forbidden.ts）
@@ -486,6 +505,7 @@ export function App(props: AppProps) {
         unlinks.reset();
         chat.reset();
         chartQueue.reset();
+        chartSettings.reset();
         tradesCache.clear();
         planMemory.clear();
         // 写真の「共有」で受け取ってまだ記録する画面に入れていない画像も捨てる（#78。ログインの前に受け取った画像は、
@@ -689,7 +709,9 @@ export function App(props: AppProps) {
                             >
                               <FillHostContext.Provider value={fillHost}>
                                 <ChartQueueContext.Provider value={chartQueue}>
-                                  {body}
+                                  <ChartSettingsContext.Provider value={chartSettings}>
+                                    {body}
+                                  </ChartSettingsContext.Provider>
                                 </ChartQueueContext.Provider>
                               </FillHostContext.Provider>
                             </ChatHost>

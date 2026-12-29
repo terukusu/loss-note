@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
+import { barsIndicatorsStep } from '../bars-indicators.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
   expectPollAsync,
@@ -1962,6 +1963,9 @@ export async function flows(kit) {
       pick: false,
     }),
   );
+
+  // T-D9（#446・C136）: 当時のチャートの指標（中身は bars-indicators.mjs）
+  await check('T-D9', () => barsIndicatorsStep(kit, { trade: ANSWERED_WITH_BARS }));
 
   // T-D5（#404・設計書 C121・AC-6）: 足の要約の無い取引の詳細の足の依頼の段。(a) 時刻のある取引（tx-req）: 並び
   // verdict,charts,request,why・段の上端がチャートの並びの下端より下・［チャートを作る］ を押すと PUT 1 本・「アプリでは作れません」・

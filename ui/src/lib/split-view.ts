@@ -90,6 +90,7 @@ const SETTINGS_PANES = [
   'settingsAccounts',
   'settingsInstruments',
   'settingsEmotions',
+  'settingsChart',
   'settingsAiUsage',
   'settingsExport',
 ] as const;

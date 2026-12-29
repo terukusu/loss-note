@@ -512,6 +512,7 @@ const PRESET_GROUP: Readonly<Record<ChatScreen, PresetGroup>> = {
   settingsInstruments: 'settings',
   settingsAiUsage: 'settings',
   settingsEmotions: 'settings',
+  settingsChart: 'settings',
   settingsExport: 'settings',
   glossary: 'glossary',
 };

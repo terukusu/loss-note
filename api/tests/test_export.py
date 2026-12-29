@@ -11,7 +11,7 @@ from datetime import datetime
 import pytest
 from helpers.charts import CHART_MARKER, chart_png, post_with_charts
 from helpers.memory_store import MemoryStore
-from helpers.records import BROKEN_CONDITION, t1
+from helpers.records import BROKEN_CONDITION, load_fixture, t1
 from helpers.tokens import bearer, patch_certs, signed_token
 
 from loss_note_api import export, logs
@@ -26,7 +26,7 @@ PATH = "/api/export"
 EMAIL = "fictional.export@example.com"
 MARKER = "MARKER-書き出し-5e2b"
 KEYS = {"format", "version", "exportedAt", "settings", "emotionTagSettings", "accounts", "instruments", "trades",
-        "positionGroups", "notes"}
+        "positionGroups", "notes", "chartSettings"}
 
 
 @pytest.fixture
@@ -115,6 +115,16 @@ def test_emotion_tag_choices_included(api):
     assert api.put("/api/settings/emotion-tags", A, {"hidden": ["fear"]}).status_code == 200
     assert api.put("/api/settings/emotion-tags", B, {"hidden": ["hope"]}).status_code == 200
     assert api.get(PATH, A).get_json()["emotionTagSettings"] == {"hidden": ["fear"]}
+
+
+def test_chart_settings_included(api):
+    """#446 の指標の設定も書き出す（未保存は null）。B の設定は A に入らない"""
+    f = load_fixture("chart-settings.json")
+    assert api.put("/api/settings/chart", B, {"settings": f["valid"][0]}).status_code == 200
+    assert api.get(PATH, A).get_json()["chartSettings"] is None
+    assert api.put("/api/settings/chart", A, {"settings": f["valid"][1]}).status_code == 200
+    assert api.get(PATH, A).get_json()["chartSettings"] == f["valid"][1]
+    assert api.get(PATH, A).get_json()["chartSettings"] == api.get("/api/settings/chart", A).get_json()["settings"]
 
 
 def test_headers_download_and_no_store(memory_api, clock):

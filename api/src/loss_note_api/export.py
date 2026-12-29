@@ -4,7 +4,8 @@
 ``users/{uid}`` の下の記録（設定・口座・銘柄・取引）と心理のタグの選択肢の設定（#163。``emotionTagSettings`` =
 ``GET /api/settings/emotion-tags`` と同じ形）と両建てのまとまり（#266。``positionGroups`` =
 ``GET /api/position-groups`` の項目と同じ形。鍵を足しただけなので ``VERSION`` は 1 のまま）と気づき（#86。``notes`` =
-``GET /api/notes`` の ``items`` と同じ形・同じ並び。結ぶ取引は ``trades`` にあるので添えない。版は 1 のまま）を、
+``GET /api/notes`` の ``items`` と同じ形・同じ並び。結ぶ取引は ``trades`` にあるので添えない。版は 1 のまま）と
+当時のチャートの指標の設定（#446。``chartSettings`` = ``GET /api/settings/chart`` の ``settings``。未保存は null）を、
 一覧の API と同じ形・同じ並びで 1 つの JSON にまとめる。
 
 - 含めないもの: チャート画像のバイト列（取引の ``charts`` の要約 = 形式と大きさだけを含める）、足のデータの本体
@@ -23,7 +24,8 @@ PATH = "/export"
 
 
 def export_body(now: int, settings: dict, accounts: list[dict], instruments: list[dict], trades: list[dict],
-                emotion_tag_settings: dict, position_groups: list[dict], notes: list[dict]) -> dict:  # fmt: skip
+                emotion_tag_settings: dict, position_groups: list[dict], notes: list[dict],
+                chart_settings: dict | None = None) -> dict:  # fmt: skip
     """一覧の API の形にした各要素 → 書き出しの本文（入力を書き換えない）"""
     return {
         "format": FORMAT,
@@ -31,6 +33,7 @@ def export_body(now: int, settings: dict, accounts: list[dict], instruments: lis
         "exportedAt": now,
         "settings": settings,
         "emotionTagSettings": dict(emotion_tag_settings),
+        "chartSettings": chart_settings,
         "accounts": list(accounts),
         "instruments": list(instruments),
         "trades": list(trades),

@@ -21,6 +21,7 @@
 import '../styles/bars.css';
 import type { JSX, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ChartSettings } from '../../../core/chart-settings';
 import type { StoredTrade } from '../../../core/record';
 import type { Timeframe } from '../../../core/trade';
 import {
@@ -44,6 +45,7 @@ import {
   type BarsBands,
   type BarsData,
   type BarsInput,
+  type BarsShape,
   type BarsUi,
   type BarsView,
   bandClass,
@@ -100,6 +102,13 @@ import {
 import { type BarsState, createBarsController } from '../lib/bars-controller';
 import { frameNoteText, frameTabs, onlyFrame } from '../lib/bars-frames';
 import { attachZoom } from '../lib/bars-gesture';
+import {
+  type Indicators,
+  indicatorSpeech,
+  indicatorsOf,
+  shapeClass,
+  shapeOf,
+} from '../lib/bars-indicators';
 import { BARS_REQUEST_TEXT } from '../lib/bars-request';
 import {
   type BarsLook,
@@ -117,10 +126,12 @@ import {
   zoomAnchor,
   zoomAt,
 } from '../lib/bars-zoom';
+import { useChartSettings } from '../lib/chart-settings-context';
 import { formatPlain } from '../lib/format';
 import { TIMEFRAME_NAME } from '../lib/reasons';
 import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
+import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { IconButton } from './Button';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
@@ -147,6 +158,7 @@ export function barsIds(prefix: BarsPrefix) {
     back: `${base}-back`,
     full: `${base}-full`,
     fullSheet: `${base}-fullsheet`,
+    indicators: `${base}-indicators`,
   } as const;
 }
 
@@ -207,6 +219,9 @@ export interface BarsChartViewProps {
   readonly hover?: number | null;
   /** 物差しの帯（#415 R5。判定のカードが物差しを出していなければ null / 省く） */
   readonly bands?: BarsBands | null;
+  /** 指標（#446。計算した値）と、図の下に足す段の形（読み込み中も同じ高さにする）。無ければ指標なし */
+  readonly ind?: Indicators | null;
+  readonly shape?: BarsShape;
   /** この画面を開いている間にできたチャート（#431）: 読む間は作っている間と同じ形・描いたら左から右へ現れる */
   readonly arriving?: boolean;
   /** できた知らせを出している間（見出しの行の右端の 1 語と読み上げ） */
@@ -244,7 +259,7 @@ const KEYS: Readonly<Record<string, 'ArrowLeft' | 'ArrowRight' | 'Enter'>> = {
 const revealing = (p: BarsChartViewProps) =>
   p.settled !== true && (p.arriving === true || p.switcher?.fresh === true);
 const sectionClass = (p: BarsChartViewProps) =>
-  `bars ${p.mode === 'view' ? 'bars--view' : 'bars--pick'}${revealing(p) ? ' bars--arriving' : ''}`;
+  `bars ${p.mode === 'view' ? 'bars--view' : 'bars--pick'}${revealing(p) ? ' bars--arriving' : ''}${shapeClass(p.shape)}`;
 
 /** 当時の足のチャート（ページの中のカード。hook を持たない） */
 export function BarsChartView(p: BarsChartViewProps) {
@@ -333,13 +348,24 @@ export function BarsFullView(p: BarsChartViewProps) {
   );
 }
 
-/** 見るだけ（取引の詳細）の読み上げ */
+/** 見るだけ（取引の詳細）の読み上げと、選んだ足の指標の値の読み上げ（どの画面も。#446） */
 function BarsViewStatus(p: BarsChartViewProps) {
-  return p.view.kind === 'chart' && p.mode === 'view' ? (
-    <p class="sr-only" id={barsIds(p.prefix ?? 'answer').status} role="status">
-      {p.ui.announce}
-    </p>
-  ) : null;
+  if (p.view.kind !== 'chart') return null;
+  const ids = barsIds(p.prefix ?? 'answer');
+  return (
+    <>
+      {p.mode === 'view' ? (
+        <p class="sr-only" id={ids.status} role="status">
+          {p.ui.announce}
+        </p>
+      ) : null}
+      {p.ind ? (
+        <p class="sr-only" id={ids.indicators} role="status">
+          {indicatorSpeech(p.ind, p.ui.announce !== '' ? p.ui.selected : null)}
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 /** 切り替えの行は読み込み中から場所を取る（足を読んだ後に下が動かない） */
@@ -520,7 +546,9 @@ function BarsSurface(
   const width = p.width > 0 ? p.width : DEFAULT_WIDTH;
   const chartH = p.height !== undefined && p.height > 0 ? p.height : CHART_H;
   // plotH・priceY = 価格の図の高さと下の端、baseY = 図の下の端（時刻の帯の上。縦の点線・保有の面・選んだ足・押す範囲はここまで）
-  const { plotH, priceY, baseY, timeY } = barsLayout(chartH);
+  const layout = barsLayout(chartH, p.shape);
+  const { plotH, priceY, baseY, timeY } = layout;
+  const ind = p.ind ?? null;
   const viewW = viewWidthOf(width);
   const pitch = p.pitch ?? BAR_PITCH;
   const body = bodyWidthOf(pitch);
@@ -907,6 +935,17 @@ function BarsSurface(
           ) : null}
           {markLines}
           {items}
+          {ind ? (
+            <IndicatorPlots
+              ind={ind}
+              layout={layout}
+              scale={scale}
+              range={range}
+              draw={{ from, to }}
+              pitch={pitch}
+              width={plotW}
+            />
+          ) : null}
           {markGlyphs}
           {bandTags}
           {timeTexts.map((t) => (
@@ -948,6 +987,18 @@ function BarsSurface(
             {formatPlain(t)}
           </text>
         ))}
+        {/* 指標の名前の行: 指した足、無ければ選んだ足の値（#446） */}
+        {ind ? (
+          <IndicatorOver
+            ind={ind}
+            layout={layout}
+            scale={scale}
+            range={range}
+            index={hover ?? (p.ui.announce !== '' ? sel : null)}
+            width={width}
+            bandX={bandX}
+          />
+        ) : null}
         {entryTagY !== null && entryText !== null
           ? axisTag('bars__tag--entry', entryTagY, 'entry', entryText)
           : null}
@@ -1008,7 +1059,10 @@ export type BarsChartProps = Pick<
   | 'arrived'
   | 'switcher'
   | 'onFrame'
+  | 'shape'
 > & {
+  /** 指標の設定（#446。無ければ指標なし） */
+  readonly settings?: ChartSettings | null;
   /** 取引の ID（別の取引に替わったら見え方を初めに戻す） */
   readonly tradeId?: string;
 };
@@ -1024,6 +1078,12 @@ export function BarsChart(p: BarsChartProps) {
   const chart = p.view.kind === 'chart' ? p.view : null;
   const data = chart?.data ?? null;
   const n = data?.bars.length ?? 0;
+  const settings = p.settings ?? null;
+  // 足か設定が替わったときだけ計算する（払う・広げる間は計算しない）
+  const ind = useMemo(
+    () => (data && settings ? indicatorsOf(data.bars, settings) : null),
+    [data, settings],
+  );
   const entryIndex = chart?.model.entryIndex ?? 0;
   const exitIndex = chart?.model.exit?.index ?? null;
   // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）から、区間が収まれば決済 + 3 本が右端に入るまで右へ
@@ -1190,6 +1250,7 @@ export function BarsChart(p: BarsChartProps) {
   const ids = barsIds(p.prefix ?? 'answer');
   const view: BarsChartViewProps = {
     ...p,
+    ind,
     settled: data !== null && settled.current === data,
     scroll: at?.scroll ?? first.scroll,
     pitch: at?.pitch ?? first.pitch,
@@ -1304,7 +1365,14 @@ export function useBarsChart(
 
   const current =
     load.phase !== 'idle' && load.id === tradeId ? load : ({ phase: 'idle' } as const);
-  const view = barsViewOf(summary, current, facts);
+  // 指標の設定（#446）: 読んでいる間は足だけを先に描かない（後から段が増えて下が動かない）
+  const { state: chart } = useChartSettings(summary !== null);
+  const settings = chart?.settings ?? null;
+  const drawable = barsViewOf(summary, current, facts);
+  const view: BarsView | null =
+    drawable?.kind === 'chart' && chart?.pending
+      ? { kind: 'loading', sub: drawable.sub }
+      : drawable;
   // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・裏で作った・読み直した。#431）
   const without = useRef<string | null>(null);
   if (tradeId !== null && summary === null) without.current = tradeId;
@@ -1326,6 +1394,7 @@ export function useBarsChart(
     prefix,
     ui,
     bands,
+    ...(settings ? { settings, shape: shapeOf(settings) } : {}),
     ...(tradeId === null ? {} : { tradeId }),
     switcher: current.phase === 'ready' ? (current.switcher ?? null) : null,
     onFrame: (tf) => void controller.pick(tf),

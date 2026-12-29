@@ -1,0 +1,104 @@
+/* 設定の次の画面「チャート」（#446。部品 components/ChartSettings.tsx が読み込む） */
+.chartset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/* 見本: スクロールしても上に残る（下の欄を変えながら見られる）。低い窓では残さない */
+.chartsample {
+  position: sticky;
+  top: var(--above);
+  z-index: 5;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  border-radius: var(--radius-lg);
+  background: var(--s1);
+  box-shadow: var(--shadow-card);
+  outline: 4px solid var(--bg);
+}
+
+.split__detail .chartsample {
+  top: 0;
+}
+
+:root[data-form="landscape"] .chartsample {
+  position: static;
+}
+
+.chartsample__name {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+
+.chartsample__box {
+  height: 236px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chartsample__svg {
+  display: block;
+}
+
+.chartset__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.chartset__title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+
+.chartset__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--sp-2);
+}
+
+.chartset__color {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.chartset__color:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.chartset__color[aria-pressed="true"] {
+  border: 2px solid var(--ink);
+  font-weight: var(--fw-bold);
+}
+
+.indswatch {
+  flex: none;
+}
+
+.chartset__colors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

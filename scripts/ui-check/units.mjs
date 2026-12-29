@@ -327,7 +327,10 @@ export const CHANGE_RULES = [
   [/ChartSettings|chart-settings/, () => ['settings', 'detail', 'answer', 'edit', 'forms']],
   // 足の依頼（#404・C121）: 取引の詳細（T-D5）・答えの画面（T-A13）の段と横・広いの形
   // 保有中の含み損益（#445・C138）: 取引の詳細だけ。部品と見せ方は形の単位も
-  [/OpenPnl|open-pnl|option-prices/, () => ['detail', 'forms']],
+  [
+    /OpenPnl|open-pnl|option-prices|PremiumChart|premium-view|premium\.css$|^core\/option-premium/,
+    () => ['detail', 'forms'],
+  ],
   [/BarsRequest|bars-request(-controller)?\.ts$/, () => ['answer', 'detail', 'forms']],
   // チャートを裏で作る列と進み具合・一覧のチャートの印（#439・C130）
   [

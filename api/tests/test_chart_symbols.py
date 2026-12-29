@@ -263,3 +263,21 @@ def test_chart_proxy_is_only_for_another_thing():
     assert chart_symbols.chart_proxy(trade(), {"name": "日経225先物", "productForm": "future"}) is None
     assert chart_symbols.chart_proxy(trade(contractMonth="2027-01"), {"name": "日経平均VI"}) == "nikkeivi"
     assert chart_symbols.chart_proxy(trade(), None) is None
+
+
+@pytest.mark.parametrize("name,underlying,want", [
+    ("VI先物", "米国", False),
+    ("VI先物", "CBOE", False),
+    ("VI先物 27/01", "シカゴ", False),
+    ("VI先物", "指数", False),
+    ("米国", "VI", False),
+    ("VI先物", None, True),
+    ("VI先物", "先物", True),
+    ("VI先物", "VI", True),
+    ("VI先物", "日経平均VI", True),
+    ("日経平均VI先物", "VI", True),
+])  # fmt: skip
+def test_bare_vi_needs_a_readable_other_text(name, underlying, want):
+    inst = {"name": name, "underlying": underlying, "productForm": "future"}
+    assert (symbol_for(trade(), inst) is not None) == want
+    assert chart_symbols.chart_proxy(trade(), inst) == ("nikkeivi" if want else None)

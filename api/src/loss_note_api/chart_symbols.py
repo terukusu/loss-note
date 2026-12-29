@@ -333,6 +333,11 @@ def may_be_derivative(trade: dict) -> bool:
     return product_form(trade, None) is None or is_derivative(trade, None)
 
 
+def _is_bare_vi(text: str) -> bool:
+    """どの市場か書いていない「VI」（先物の言葉などを外した残り）"""
+    return id_key(_strip_derivative(text)) == "vi"
+
+
 def _is_option(trade: dict, instrument: dict | None) -> bool:
     return bool((trade.get("record") or {}).get("legs")) or product_form(trade, instrument) == "option"
 
@@ -357,6 +362,10 @@ def _derivative_thing(trade: dict, instrument: dict | None, texts: list[str]) ->
         if read is None and (_things_in(text) or _DERIVATIVE_MARK.search(rest) or _PRODUCT_MARK.search(rest)
                              or _OTHER_PRODUCT.search(rest)):  # fmt: skip
             return None
+    # 「VI先物」+ 原資産「米国」「CBOE」: 「VI」だけの名前は、もう片方に読めない文字があれば当てない
+    if any(_is_bare_vi(t) for t in texts) and any(
+            read is None and _strip_derivative(t).strip() for t, read in zip(texts, things, strict=True)):
+        return None
     # 日経平均VI のオプションは無い
     return None if option and thing in OTHER_THING_PROXY else thing
 

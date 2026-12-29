@@ -60,6 +60,9 @@ describe('取引の種類（derivativeOf）', () => {
   });
 });
 
+/** 手元の道具が付けた日経225 の先物の足（銘柄を後から日経平均VI に直した取引に残る） */
+const NK_MINI = { symbol: 'OSE:NK225MH2027', source: 'TradingView' };
+
 /** 日経平均VI の先物（API の印つき。#469・C143）。L・イン 24.5・決済 26・LC 23 */
 function viTrade(id: string, exitTime = at(9, 22)): StoredTrade {
   const t = answeredPlain(id, {
@@ -81,7 +84,7 @@ describe('日経平均VI の先物（#469・C143）', () => {
   });
 
   it('E1 時刻の縦線だけ: 価格・LC を落とし、値幅も変えない', () => {
-    for (const src of [HL, DUKA]) {
+    for (const src of [HL, DUKA, NK_MINI]) {
       const v = chart(viTrade('v'), { ...BARS_DOC, ...src });
       expect(v.timesOnly).toBe(true);
       expect(v.model.entries).toHaveLength(1);
@@ -96,8 +99,9 @@ describe('日経平均VI の先物（#469・C143）', () => {
 
   it('答え・編集の画面でも見るだけ・帯なし（読み込み中も）。足を押しても LC に入れない', () => {
     const v = chart(viTrade('v'));
+    const mini = chart(viTrade('v'), { ...BARS_DOC, ...NK_MINI });
     const bands: BarsBands = { items: [], tier: 'good' as BarsBands['tier'] };
-    for (const x of [v, { kind: 'loading', frame: '4 時間足' } as const])
+    for (const x of [v, mini, { kind: 'loading', frame: '4 時間足' } as const])
       expect(barsLook(x, 'vi', true, bands)).toEqual({ mode: 'view', bands: null });
     const r = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, v, { pick: false });
     expect(r.action).toBeNull();
@@ -108,6 +112,19 @@ describe('日経平均VI の先物（#469・C143）', () => {
     expect(barsSourceBody(HL, 'vi')).toMatch(
       /^日経225 の値動きで、日経平均VI の値ではありません。日経平均VI は、日経平均が下がると上がりやすい指数です。/,
     );
+    expect(barsSourceBody(NK_MINI, 'vi')).toMatch(
+      /^日経225 の値動きで、日経平均VI の値ではありません。/,
+    );
+    expect(barsSourceBody(NK_MINI, 'future')).toMatch(/^TradingView のデータで描いています。/);
+  });
+
+  it('銘柄の名前を変えて印が消えても、価格が離れていれば時刻だけ・LC に入れる操作なし', () => {
+    const { chartProxy: _p, ...t } = viTrade('v');
+    const v = chart(t);
+    expect(v.farPrice).toBe('記録した価格が日経225 の値と離れています');
+    expect(markPricesIn(v.model, { from: 0, to: v.data.bars.length - 1 })).toEqual([]);
+    expect(v.model.lc).toBeNull();
+    expect(barsLook(v, 'future', true, null)).toEqual({ mode: 'view', bands: null });
   });
 
   it('決済の時刻に足が無ければ、直前の足に線を引く', () => {

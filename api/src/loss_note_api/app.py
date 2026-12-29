@@ -31,7 +31,7 @@ from flask import Flask, Request, Response, g, request
 from statement_read.agent_reader import scrub_process_env
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from loss_note_api import allowlist, chart_budget, chat, logs, schema, statement_read, warmup, web
+from loss_note_api import allowlist, chart_budget, chat, logs, option_prices, schema, statement_read, warmup, web
 from loss_note_api.auth import TokenVerifier
 from loss_note_api.chart_source import ChartSource, sources_from_env
 from loss_note_api.read_limits import ReadLimits, limits_from_env
@@ -90,6 +90,7 @@ def create_app(
     warm: bool | None = None,
     chat_options: dict | None = None,
     chart_sources: tuple[ChartSource, ...] | None = None,
+    option_open: Callable | None = None,
 ) -> Flask:
     """env は環境変数（既定は os.environ）。明細の読み取りの資格情報もここから読む（ADR-0005）。
     read_timeout は読み取りの締め切りの秒数（テスト用。既定は statement_read.app_settings.APP_TIMEOUT_SECONDS）。
@@ -101,7 +102,8 @@ def create_app(
     warm は起動の準備をするか（#60。None = env を渡さない起動のときだけ。テストは env を渡すので既定ではしない）。
     chat_options は会話の入口のテスト用の引数（試しの道具・偽の上流・締め切り・同時の本数。#302。本番は渡さない）。
     chart_sources は当時の足の取り出し元（テスト用。既定は環境変数
-    LOSS_NOTE_CHART_SOURCES から。未設定なら使わない。#431）"""
+    LOSS_NOTE_CHART_SOURCES から。未設定なら使わない。#431）。
+    option_open はオプションの気配の表へ送る口（テスト用。urllib の opener.open と同じ形。#445）"""
     from_process = env is None
     env = os.environ if env is None else env
     runtime = decide_runtime(env)
@@ -139,11 +141,12 @@ def create_app(
             chat_opts["docs"] = chat.docs_from_env(env)
         if chart_sources is None:
             chart_sources = sources_from_env(env, chart_budget.reserve_fn(records, clock))
+        prices = option_prices.from_env(env, runtime.project_id, records, clock, open_fn=option_open)
         app.register_blueprint(
             make_blueprint(records, verifier, clock, read_config,
                            allowed=allowlist.policy_for(runtime.mode, env),
                            read_limits=read_limits or limits_from_env(env), chat_options=chat_opts,
-                           chart_sources=chart_sources)
+                           chart_sources=chart_sources, prices=prices)
         )
         # 起動の準備（#60）: 資格情報の名前を外した後（背後のスレッドを起こすのはここから）。準備は裏のスレッドで進め、
         # 返るのを待たない（待つと眠っていたインスタンスの最初の HTML が準備の約 3.4 秒ぶん遅れ、スマホのホーム画面から

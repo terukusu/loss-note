@@ -136,6 +136,8 @@ READ_DAYS = "statement_read_days"
 READ_SPEND = "statement_read_spend"
 # 費用の付く相場データの 1 日の計上（#432・ADR-0037。文書は日付（UTC）ごとに 1 つ・ファイル数とバイト数だけ）
 CHART_SOURCE_SPEND = "chart_source_spend"
+# オプションの気配の表の 1 日の計上（#445・ADR-0041。文書は日付（UTC）ごとに 1 つ・問い合わせの数とバイト数だけ）
+OPTION_PRICE_SPEND = "option_price_spend"
 # 起動の準備（#60）で読む、存在しない決まった文書（書かない。利用者の文書でない）
 WARM_COLLECTION = "warmup"
 WARM_DOC = "ping"
@@ -291,6 +293,12 @@ class Store(Protocol):
     # 費用の付く相場データの 1 日の計上（#432・ADR-0037。全利用者の合計）。足しても上限の内側（等しいときも）なら
     # 計上して True、超えるなら何も書かずに False（1 つのトランザクション。同時の要求でも上限を越えて True を返さない）
     def reserve_chart_source(self, day: str, files: int, size: int, max_files: int, max_size: int) -> bool: ...
+
+    # オプションの気配の表の 1 日の計上（#445・ADR-0041。全利用者の合計）。reserve は相場データと同じ約束。settle は
+    # 読み終えた後に、課金された量との差を足す
+    def reserve_option_prices(self, day: str, queries: int, size: int, max_size: int) -> bool: ...
+
+    def settle_option_prices(self, day: str, delta: int) -> None: ...
 
     # 起動の準備（#60）: 最初の要求が払う初期化（クライアント・接続）を先に済ませる。記録を書かない・利用者の文書を
     # 読まない。失敗は例外（起動は止めない。最初の要求で作り直す）
@@ -1034,6 +1042,27 @@ class FirestoreStore:
             return True
 
         return self._transaction(body)
+
+    @_guard
+    def reserve_option_prices(self, day, queries, size, max_size):
+        ref = self._db().collection(OPTION_PRICE_SPEND).document(day)
+
+        def body(tx):
+            snap = ref.get(transaction=tx)
+            used = snap.to_dict() if snap.exists else {}
+            total = {"queries": int(used.get("queries", 0)) + queries, "bytes": int(used.get("bytes", 0)) + size}
+            if total["bytes"] > max_size:
+                return False
+            tx.set(ref, total)
+            return True
+
+        return self._transaction(body)
+
+    @_guard
+    def settle_option_prices(self, day, delta):
+        if delta != 0:
+            ref = self._db().collection(OPTION_PRICE_SPEND).document(day)
+            ref.set({"bytes": firestore_sdk().firestore.Increment(delta)}, merge=True)
 
     @_guard
     def read_days_between(self, uid, first, last):

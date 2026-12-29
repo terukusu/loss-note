@@ -139,15 +139,17 @@ import { formatPlain } from '../lib/format';
 import {
   type OpenPnlView,
   openPnlDone,
+  openPnlFromQuotes,
   openPnlId,
   type PnlPane,
   pnlPane,
   pnlSpeech,
   withPnlPane,
 } from '../lib/open-pnl-view';
+import { readOptionPrices } from '../lib/option-prices';
 import { TIMEFRAME_NAME } from '../lib/reasons';
 import type { DraftAction } from '../lib/record-form';
-import { type ApiFn, createRequest } from '../lib/request';
+import { type ApiFn, createRequest, type RequestFn } from '../lib/request';
 import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { IconButton } from './Button';
 import { Icon } from './Icon';
@@ -1495,7 +1497,8 @@ export function useBarsChart(
   },
 ): Omit<BarsChartProps, 'disabled'> | null {
   const { api, onLc, prefix, name, bands = null } = deps;
-  const controller = useMemo(() => createBarsController({ request: createRequest(api) }), [api]);
+  const request = useMemo(() => createRequest(api), [api]);
+  const controller = useMemo(() => createBarsController({ request }), [request]);
   const [load, setLoad] = useState<BarsState>(controller.getState());
   useEffect(() => {
     const off = controller.subscribe(setLoad);
@@ -1530,7 +1533,7 @@ export function useBarsChart(
     drawable?.kind === 'chart' && chart?.pending
       ? { kind: 'loading', sub: drawable.sub }
       : drawable;
-  const pnl = useOpenPnl(controller, current, deps.pnl ?? null, trade, derivative);
+  const pnl = useOpenPnl(controller, request, current, deps.pnl ?? null, trade, derivative);
   // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・裏で作った・読み直した。#431）
   const without = useRef<string | null>(null);
   if (tradeId !== null && summary === null) without.current = tradeId;
@@ -1578,10 +1581,11 @@ export function useBarsChart(
 
 /**
  * 保有中の含み損益（#445・C138）: 初めの足を読めたら、決済まで届くいちばん短い時間足を 1 回だけ読み（bars-controller.ts の finest）、
- * 最大を計算する。同じ取引を見ている間は計算し直さない = 時間足を切り替えても変わらない
+ * 最大を計算する（オプションのポジションは気配を 1 回だけ読む = option-prices.ts）。同じ取引を見ている間は計算し直さない = 時間足を切り替えても変わらない
  */
 function useOpenPnl(
   controller: BarsController,
+  request: RequestFn,
   load: BarsState,
   start: OpenPnlView | null,
   trade: StoredTrade | null,
@@ -1598,6 +1602,7 @@ function useOpenPnl(
   if (asked.current !== key || load.phase !== 'ready') asked.current = null;
   useEffect(() => {
     if (key === null || !ready || asked.current === key || start?.phase !== 'wait') return;
+    if (start.position !== undefined) return;
     asked.current = key;
     const entry = start.trade.entries[0]?.time as number;
     void controller.finest({ entry, exit: start.trade.exit.time }).then((got) => {
@@ -1605,5 +1610,18 @@ function useOpenPnl(
       if (view && asked.current === key) setDone({ key, view });
     });
   }, [controller, key, ready]);
+  // オプションのポジション: 足ごとの気配を 1 回だけ読む。取引が替わったら止める
+  const loaded = load.phase === 'ready';
+  const finished = done?.key === key;
+  useEffect(() => {
+    if (key === null || !loaded || finished || !trade) return;
+    if (start?.phase !== 'wait' || start.position === undefined) return;
+    const ctl = new AbortController();
+    void readOptionPrices(request, trade.id, ctl).then((got) => {
+      if (got !== null && !ctl.signal.aborted)
+        setDone({ key, view: openPnlFromQuotes(start, got) });
+    });
+    return () => ctl.abort();
+  }, [request, key, loaded, finished]);
   return done !== null && done.key === key ? done.view : start;
 }

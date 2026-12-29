@@ -39,7 +39,7 @@ _ALLOWED_KEYS = frozenset(
      "var", "fromSettings", "history", "profile",
      "warm", "warm_from", "warm_age_ms", "warm_ready_ms", "warm_end_ms", "warm_late_ms",
      "turn", "messages", "chars", "rounds", "tool_uses", "stop", "accepted_ms", "spawn_ms", "first_text_ms",
-     "settled", "doc_reads", "doc_calls", "doc_bytes", "docs", "images", "dropped", "source"}
+     "settled", "doc_reads", "doc_calls", "doc_bytes", "docs", "images", "dropped", "source", "bytes"}
 )
 
 

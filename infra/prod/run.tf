@@ -169,6 +169,15 @@ resource "google_cloud_run_v2_service" "app" {
         }
       }
 
+      # オプションの気配の表（#445・ADR-0041）。表を設定したときだけ、表の名前と場所を載せる（名前の有無だけを nonsensitive に）
+      dynamic "env" {
+        for_each = nonsensitive(var.option_prices_table != "") ? toset(["LOSS_NOTE_OPTION_PRICES_TABLE", "LOSS_NOTE_OPTION_PRICES_LOCATION"]) : toset([])
+        content {
+          name  = env.value
+          value = env.value == "LOSS_NOTE_OPTION_PRICES_TABLE" ? var.option_prices_table : var.option_prices_location
+        }
+      }
+
       # /api/health は記録（Firestore）に触れない
       startup_probe {
         http_get {

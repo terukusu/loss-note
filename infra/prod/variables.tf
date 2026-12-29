@@ -152,6 +152,35 @@ variable "dukascopy_role_arn" {
   }
 }
 
+# オプションの気配の表（#445・ADR-0041）。空 = 機能ごと無い。別のプロジェクトの表の名前を含むので、リポジトリに置かず GitHub の secret から
+# 受け、plan に出さない（sensitive）。権限の付け方は infra/README.md「オプションの気配」
+variable "option_prices_table" {
+  description = "オプションの気配の BigQuery の表（<PROJECT_ID>.<DATASET>.<TABLE>。空 = 使わない）"
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^([a-z][a-z0-9-]{4,28}[a-z0-9]\\.[A-Za-z0-9_]+\\.[A-Za-z0-9_-]+)?$", var.option_prices_table))
+    error_message = "option_prices_table は <PROJECT_ID>.<DATASET>.<TABLE> の形か空。"
+  }
+}
+
+variable "option_prices_location" {
+  description = "option_prices_table の置かれた場所（例: asia-northeast1。option_prices_table があるときは必須）"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([A-Za-z]{2}|[a-z]+-[a-z]+[0-9]{1,2})?$", var.option_prices_location))
+    error_message = "option_prices_location は asia-northeast1 のような場所の名前か空。"
+  }
+  validation {
+    condition     = !(var.option_prices_table != "" && var.option_prices_location == "")
+    error_message = "option_prices_table があるときは option_prices_location が必須。"
+  }
+}
+
 # federation の識別子（#55）。ID の形は Anthropic の WIF reference（platform.claude.com/docs/en/manage-claude/wif-reference の
 # 「Environment variables」: ルール fdrl_...・組織は UUID・サービスアカウント svac_...・ワークスペース wrkspc_...）に合わせる。
 # 秘密ではないが利用者ごとの値なので、リポジトリに置かず GitHub の secrets から受け、plan に出さない

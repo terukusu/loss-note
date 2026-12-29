@@ -1585,6 +1585,9 @@ export async function installFakeApi(context, opts = {}) {
      */
     frames: { ...(opts.frames ?? {}) },
     framePuts: [],
+    /** オプションの気配（#445。取引の ID → () => { status, body }）と届いた要求。取引の印 optionPrices は手順の側で付ける */
+    optionPrices: { ...(opts.optionPrices ?? {}) },
+    priceGets: [],
     /** 足の依頼（#404・C121）: 届いた要求（{ method, id }） */
     barsRequests: [],
     /** その場で作る（#431・C128。取引の ID → { wait, bars, doc } か { wait, reason }。無ければ出どころの設定なし = アプリでは作れない） */
@@ -2007,6 +2010,13 @@ export async function installFakeApi(context, opts = {}) {
         return json(route, 404, { error: 'not_found' });
       const tf = new URL(req.url()).searchParams.get('timeframe');
       return json(route, 200, tf === null ? doc : frameBody(api, id, tf));
+    }
+    const priceM = /^\/api\/trades\/([^/]+)\/option-prices$/.exec(path);
+    if (priceM && req.method() === 'GET') {
+      const id = decodeURIComponent(priceM[1]);
+      api.priceGets.push(id);
+      const r = await api.optionPrices[id]?.();
+      return json(route, r?.status ?? 404, r?.body ?? { error: 'not_found' });
     }
     const frameM = /^\/api\/trades\/([^/]+)\/bars-frames$/.exec(path);
     if (frameM && req.method() === 'PUT') {

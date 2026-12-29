@@ -112,6 +112,7 @@ from loss_note_api import (
     export,
     fill_read,
     notes,
+    option_prices,
     pending_queue,
     position_groups,
     reflection,
@@ -385,10 +386,12 @@ def make_blueprint(
     read_limits: ReadLimits | None = None,
     chat_options: dict | None = None,
     chart_sources: tuple[ChartSource, ...] = (),
+    prices: option_prices.OptionPrices | None = None,
 ) -> Blueprint:
     """allowed は許可リスト（``allowlist.policy_for`` の結果。None = 制限しない）。chat_options は会話の入口の
     テスト用の引数（``chat.register`` の tools・extra_env・deadline_seconds・max_concurrent。本番は渡さない）。
-    chart_sources は当時の足をその場で取る公開の相場データの取り出し元（試す順。空 = 使わない。#431）"""
+    chart_sources は当時の足をその場で取る公開の相場データの取り出し元（試す順。空 = 使わない。#431）。
+    prices はオプションの気配の表の読み手（None = 機能ごと無い。#445）"""
     bp = Blueprint("records", __name__, url_prefix="/api")
     chart_limiter = chart_make.Limiter()
 
@@ -529,14 +532,22 @@ def make_blueprint(
 
     def with_chart_now(trade_id: str, doc: dict) -> dict:
         """1 件の取引の応答。作成待ちのうち今その場で作れる銘柄だけ ``chartNow``（#431）、答えの画面を開いたら
-        押さなくても作り始めてよい振り返り待ちだけ ``chartAuto``（#439）を足す（どちらも保存しない・外へ要求しない）"""
+        押さなくても作り始めてよい振り返り待ちだけ ``chartAuto``（#439）、保有中の含み損益の気配を読める
+        取引だけ ``optionPrices``（#445）を足す（どれも保存しない・外へ要求しない）"""
         res = trade_response(trade_id, doc)
         find = instrument_finder()
         if chart_make.can_make_now(chart_sources, find, doc):
             res["chartNow"] = True
         if chart_make.can_make_auto(chart_sources, find, doc):
             res["chartAuto"] = True
+        if has_option_prices(doc):
+            res["optionPrices"] = True
         return res
+
+    def has_option_prices(doc: dict) -> bool:
+        if prices is None or not (doc.get("record") or {}).get("legs"):
+            return False
+        return option_prices.target_of(doc, store.get_instrument(g.uid, doc["record"].get("instrumentId") or ""))
 
     @bp.get("/trades/<path:trade_id>")
     def get_trade(trade_id: str):
@@ -828,6 +839,21 @@ def make_blueprint(
         except bars.UnknownBarsVersion:
             log_event(event="bars_unknown_version")
             return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
+
+    # ── オプションの足ごとの気配（Issue #445・C138・ADR-0041。保存しない）──
+    @bp.get("/trades/<path:trade_id>/option-prices")
+    def get_option_prices(trade_id: str):
+        doc = store.get_trade(g.uid, trade_id) if prices is not None and valid_id(trade_id) else None
+        if prices is None or doc is None:
+            return error(404, "not_found")
+        if not has_option_prices(doc):
+            return error(400, "notOption")
+        try:
+            return prices.read(doc)
+        except option_prices.PricesOverBudget:
+            return error(429, "budget")
+        except option_prices.PricesUnavailable:
+            return error(503, "unavailable")
 
     # ── 足の依頼（Issue #404・C120・ADR-0034 の追記）──
     # 経路は足の入口と同じく /trades/<path:trade_id> より先に当たる（GET …/bars-request は取引の GET に落ちて ID の形で
@@ -1451,6 +1477,7 @@ def make_unconfigured_blueprint() -> Blueprint:
     @bp.route("/trades/<path:_id>/bars", methods=["GET", "PUT"])
     @bp.route("/trades/<path:_id>/bars-frames", methods=["PUT"])
     @bp.route("/trades/<path:_id>/bars-request", methods=["PUT", "DELETE"])
+    @bp.route("/trades/<path:_id>/option-prices", methods=["GET"])
     @bp.route("/instruments", methods=["GET", "POST"])
     @bp.route("/instruments/<path:_id>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/accounts", methods=["GET", "POST"])

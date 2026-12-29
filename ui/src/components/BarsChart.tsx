@@ -12,16 +12,19 @@
 // 押せる 1 行は文の 2 行分の高さを持つ（‹ › の有無で高さが変わらない）
 // 物差しの帯（#415 R5・C123）: 判定のカードが LC の物差しを出している取引だけ、計画（決めた LC〜イン）と越えた（決めた LC〜決済）の
 // 価格の帯を保有の区間に、足・印・LC の線の下に重ねる（押せない・読み上げない。帯を出すかは画面の hook の層が barsBandsOf で決める）
+// 時間足の切り替えと時間の範囲（#441・C131）: 図の下に 5分・15分・1時間・4時間・日足（開いたときは 4 時間足）と「時間の範囲」。取っている間は
+// 影の動き、できたら左から右へ現れる。取れない時間足は押すと理由の 1 行（図の中の下の端に重ねる = 高さを変えない）。広げる・縮めるは
+// 2 本の指・Ctrl とホイール（lib/bars-gesture.ts）・「時間の範囲」の − ＋・キーの ＋ − 0。足 1 本の幅 pitch は BarsChart が持つ
 import '../styles/bars.css';
 import type { JSX, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { StoredTrade } from '../../../core/record';
+import type { Timeframe } from '../../../core/trade';
 import {
   AXIS_TAG_HALF,
   AXIS_W,
   axisBandX,
   axisTagWidth,
-  BAR_BODY,
   BAR_PITCH,
   BARS_ARRIVED,
   BARS_ARRIVED_MS,
@@ -41,19 +44,23 @@ import {
   bandClass,
   bandGeometry,
   barAtX,
+  barIndexAt,
   barsHint,
   barsLoadTarget,
   barsReadout,
   barsSourceBody,
-  barsStartScroll,
   barsStep,
   barsViewOf,
   barTimeLabel,
+  bodyWidthOf,
   CHART_H,
   clampTagX,
   DRAW_MARGIN,
   type DraftFacts,
+  dateMark,
+  type FrameSwitcher,
   firstEntryTime,
+  lcActionOf,
   lcPlacement,
   MARK_TAG,
   MARK_TRI_H,
@@ -67,21 +74,43 @@ import {
   plotWidthOf,
   priceScale,
   priceTicks,
+  type ReadoutPart,
   scrollToShow,
   shownPriceTicks,
   shownTimeTicks,
   spanX,
   stackTagYs,
+  startPitch,
   stepSelection,
   TAG_TICK,
+  TRADE_BACK_W,
+  tickLabel,
+  timeLabelHalf,
+  tradeAway,
   viewWidthOf,
   visibleRange,
   withTopRoom,
   yOf,
 } from '../lib/bars-chart';
 import { type BarsState, createBarsController } from '../lib/bars-controller';
+import { frameNoteText, frameTabs, onlyFrame } from '../lib/bars-frames';
+import { attachZoom } from '../lib/bars-gesture';
 import { BARS_REQUEST_TEXT } from '../lib/bars-request';
+import {
+  type BarsZoom,
+  carriedView,
+  glyphXs,
+  type KeptView,
+  keptAfter,
+  markTagsOf,
+  scrollForBar,
+  startView,
+  ZOOM_STEP,
+  zoomAnchor,
+  zoomAt,
+} from '../lib/bars-zoom';
 import { formatPlain } from '../lib/format';
+import { TIMEFRAME_NAME } from '../lib/reasons';
 import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
 import { IconButton } from './Button';
@@ -102,6 +131,11 @@ export function barsIds(prefix: BarsPrefix) {
     status: `${base}-status`,
     prev: `${base}-prev`,
     next: `${base}-next`,
+    frames: `${base}-frames`,
+    note: `${base}-note`,
+    zoom: `${base}-zoom`,
+    zoomPad: `${base}-zoompad`,
+    back: `${base}-back`,
   } as const;
 }
 
@@ -116,6 +150,23 @@ export const BARS_NEXT_ID = ANSWER_IDS.next;
 /** 測る前の入れ物の幅（px。幅 360 の窓の中身の幅に近い値） */
 const DEFAULT_WIDTH = 320;
 
+/** 選んだ足の柱の幅の下限（px。細い足でも、どれを選んだかが分かる） */
+const SEL_MIN_W = 7;
+/** 時間の範囲の操作の名前（#441） */
+export const ZOOM_TEXT = {
+  open: '時間の範囲を変える',
+  close: '時間足の切り替えに戻る',
+  title: '時間の範囲',
+  out: '時間の範囲を広げる',
+  in: '時間の範囲をせばめる',
+  reset: '初めの範囲に戻す',
+  frames: '時間足',
+  read: 'チャートを読み込んでいます',
+  back: '取引の所へ戻る',
+} as const;
+
+export type ZoomOp = 'in' | 'out' | 'reset';
+
 export interface BarsChartViewProps {
   readonly view: BarsView;
   /** pick = 押して LC（答え・編集。既定）/ view = 見るだけ（取引の詳細。#387） */
@@ -128,6 +179,19 @@ export interface BarsChartViewProps {
   readonly scroll: number;
   readonly width: number;
   readonly height?: number;
+  /** 足 1 本の幅（px。広げる・縮める。#441。既定 8） */
+  readonly pitch?: number;
+  /** ピンチの間（ブラウザの横のスクロールを止める） */
+  readonly pinching?: boolean;
+  /** 時間足の切り替え（#441。無い API・読めなかったときは null = 切り替えを出さない）と、選んだとき */
+  readonly switcher?: FrameSwitcher | null;
+  readonly onFrame?: (tf: Timeframe) => void;
+  /** 時間の範囲の − ＋ を開いているか・開け閉め・操作 */
+  readonly zoomOpen?: boolean;
+  readonly onZoomOpen?: (open: boolean) => void;
+  readonly onZoom?: (op: ZoomOp) => void;
+  /** 取引が窓の外にあるときの ［取引 ›］（押すと取引の所へ戻す。byKey = キーで押した） */
+  readonly onBack?: (byKey: boolean) => void;
   /** マウスで指している足（十字線と図の中の読み出し。無ければ null） */
   readonly hover?: number | null;
   /** 物差しの帯（#415 R5。判定のカードが物差しを出していなければ null / 省く） */
@@ -144,6 +208,14 @@ export interface BarsChartViewProps {
   readonly onHover?: (index: number | null) => void;
 }
 
+const ZOOM_KEYS: Readonly<Record<string, ZoomOp>> = {
+  '+': 'in',
+  '=': 'in',
+  ';': 'in',
+  '-': 'out',
+  '0': 'reset',
+};
+
 const KEYS: Readonly<Record<string, 'ArrowLeft' | 'ArrowRight' | 'Enter'>> = {
   ArrowLeft: 'ArrowLeft',
   ArrowRight: 'ArrowRight',
@@ -157,6 +229,9 @@ export function BarsChartView(p: BarsChartViewProps) {
   const ids = barsIds(p.prefix ?? 'answer');
   const viewOnly = p.mode === 'view';
   const [tf, ...meta] = v.sub;
+  const switcher = p.switcher ?? null;
+  // 切り替えの行は読み込み中から場所を取る（足を読んだ後に下が動かない）
+  const tabbed = switcher !== null || v.kind === 'loading';
   const chart = v.kind === 'chart' ? v : null;
   const sourceBody = chart ? barsSourceBody(chart.data) : null;
   const sel = p.ui.selected;
@@ -181,7 +256,7 @@ export function BarsChartView(p: BarsChartViewProps) {
   const picked = chart !== null && sel !== null && p.ui.announce !== '';
   return (
     <section
-      class={`bars ${viewOnly ? 'bars--view' : 'bars--pick'}${p.arriving ? ' bars--arriving' : ''}`}
+      class={`bars ${viewOnly ? 'bars--view' : 'bars--pick'}${p.arriving || p.switcher?.fresh ? ' bars--arriving' : ''}`}
       id={ids.section}
       aria-labelledby={ids.title}
     >
@@ -191,7 +266,8 @@ export function BarsChartView(p: BarsChartViewProps) {
           <h2 class="bars__title" id={ids.title} tabIndex={-1}>
             {BARS_TITLE}
           </h2>
-          {tf ? <span class="bars__tf">{tf}</span> : null}
+          {/* 時間足は下の切り替えが言う（#441）。切り替えの無いときだけ札で */}
+          {tf && !tabbed ? <span class="bars__tf">{tf}</span> : null}
           {/* 公開の相場データ（別の市場の値）で描いたチャートだけ、値の出どころを「i」で（#431） */}
           {sourceBody ? (
             <InfoTip
@@ -200,7 +276,7 @@ export function BarsChartView(p: BarsChartViewProps) {
               id={`info-${ids.section}-source`}
             />
           ) : null}
-          {v.kind === 'loading' && p.arriving ? <WaitSpin /> : null}
+          {v.kind === 'loading' && (p.arriving || switcher?.busy === 'make') ? <WaitSpin /> : null}
           {/* できた知らせは回る印のあった所に。数秒で出どころに替わる（読み上げは下の role="status"） */}
           {chart && p.arrived ? (
             <span class="bars__arrived" aria-hidden="true">
@@ -220,11 +296,17 @@ export function BarsChartView(p: BarsChartViewProps) {
           ) : null}
         </div>
         {v.kind === 'loading' ? (
-          <div class="bars__frame bars__frame--wait" aria-busy="true">
+          <div class="bars__frame bars__frame--wait bars__frame--tabbed" aria-busy="true">
             <CandleShadow look="moving" />
             <div class="bars__waitbody">
               <p class="bars__loading" role="status">
-                {p.arriving ? BARS_REQUEST_TEXT.making : BARS_LOADING}
+                {switcher?.busy === 'make'
+                  ? `${tf ?? ''}のチャートを作っています`
+                  : switcher?.busy === 'read'
+                    ? ZOOM_TEXT.read
+                    : p.arriving
+                      ? BARS_REQUEST_TEXT.making
+                      : BARS_LOADING}
                 <WaitDots />
               </p>
             </div>
@@ -237,9 +319,20 @@ export function BarsChartView(p: BarsChartViewProps) {
           <BarsSurface
             {...p}
             view={v}
-            readout={hoverBar && hover !== null ? barsReadout(hoverBar, label(hover)) : null}
+            readout={
+              hoverBar && hover !== null
+                ? barsReadout(
+                    hoverBar,
+                    label(hover),
+                    lcActionOf(v.data, hover, v.facts)?.which,
+                    p.width > 0 ? p.width : DEFAULT_WIDTH,
+                  )
+                : null
+            }
           />
         )}
+        {tabbed && v.kind !== 'message' ? <FrameRow {...p} ids={ids} /> : null}
+        {v.kind === 'loading' && !viewOnly ? <div class="bars__pickrow" /> : null}
         {chart && !viewOnly ? (
           <div class="bars__pickrow">
             {/* 押す前は文を左の端からそろえる。押した後に ‹ › が並んでも行の高さは変えない（CSS の .bars__hint の 2 行分の高さ。#415） */}
@@ -283,11 +376,72 @@ export function BarsChartView(p: BarsChartViewProps) {
   );
 }
 
+/**
+ * 時間足の切り替えと「時間の範囲」の行（図の下 = 親指の届く所。幅の広い列では見出しの行の右。#441）。右端のボタンを開いている間は、
+ * 同じ行が − ＋ と初めの範囲に戻すに替わる（図に重ねない・高さは同じ・フォーカスは押したボタンのまま）
+ */
+function FrameRow(p: BarsChartViewProps & { readonly ids: ReturnType<typeof barsIds> }) {
+  const s = p.switcher ?? null;
+  const tabs = frameTabs(s?.states ?? null, s?.current ?? '4h', s?.base ?? null);
+  const chart = p.view.kind === 'chart';
+  const open = p.zoomOpen === true && chart;
+  const op = (icon: 'minus' | 'plus' | 'undo', label: string, zoom: ZoomOp) => (
+    <IconButton icon={icon} label={label} class="bars__zoombtn" onClick={() => p.onZoom?.(zoom)} />
+  );
+  return (
+    <div class="bars__tools">
+      {open ? (
+        // biome-ignore lint/a11y/useSemanticElements: 欄の束ではなく、時間の範囲の 3 つの操作の名前づけ
+        <div class="bars__zoompad" id={p.ids.zoomPad} role="group" aria-label={ZOOM_TEXT.title}>
+          <span class="bars__toolname" aria-hidden="true">
+            {ZOOM_TEXT.title}
+          </span>
+          {op('minus', ZOOM_TEXT.out, 'out')}
+          {op('plus', ZOOM_TEXT.in, 'in')}
+          {op('undo', ZOOM_TEXT.reset, 'reset')}
+        </div>
+      ) : s !== null && chart && onlyFrame(s.states, s.current) ? (
+        <p class="bars__toolname bars__onlyframe" id={p.ids.frames}>
+          {TIMEFRAME_NAME[s.current].replace(' ', '')}
+        </p>
+      ) : (
+        <fieldset class="bars__frames" id={p.ids.frames}>
+          <legend class="sr-only">{ZOOM_TEXT.frames}</legend>
+          {tabs.map((t) => (
+            <button
+              key={t.tf}
+              type="button"
+              class={`bars__frametab${t.off ? ' bars__frametab--off' : ''}`}
+              data-frame={t.tf}
+              aria-label={t.off ? `${t.name}（取れません。押すと理由）` : t.name}
+              aria-pressed={t.current ? 'true' : 'false'}
+              onClick={() => p.onFrame?.(t.tf)}
+            >
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </fieldset>
+      )}
+      <IconButton
+        id={p.ids.zoom}
+        icon={open ? 'close' : 'timeRange'}
+        label={open ? ZOOM_TEXT.close : ZOOM_TEXT.open}
+        class="bars__zoombtn bars__zoomtoggle"
+        expanded={open}
+        controls={p.ids.zoomPad}
+        onClick={() => {
+          if (chart) p.onZoomOpen?.(p.zoomOpen !== true);
+        }}
+      />
+    </div>
+  );
+}
+
 function BarsSurface(
   p: BarsChartViewProps & {
     readonly view: Extract<BarsView, { kind: 'chart' }>;
-    /** 図の中の左上に重ねる読み出し「時刻 O H L C」（無ければ null） */
-    readonly readout: string | null;
+    /** 図の中の左上に重ねる読み出し（無ければ null） */
+    readonly readout: readonly ReadoutPart[] | null;
   },
 ) {
   const { data, model, facts } = p.view;
@@ -299,7 +453,10 @@ function BarsSurface(
   const baseY = pickBottomOf(plotH);
   const timeY = baseY + (chartH - baseY) / 2;
   const viewW = viewWidthOf(width);
-  const range = visibleRange(p.scroll, viewW, n);
+  const pitch = p.pitch ?? BAR_PITCH;
+  const body = bodyWidthOf(pitch);
+  const plotW = plotWidthOf(n, pitch);
+  const range = visibleRange(p.scroll, viewW, n, pitch);
   // 見えている印の価格は値幅に含める（印が図の外に出ない）。上の端は TOP_ROOM px 空ける（読み出しの帯。#415）
   const scale = withTopRoom(priceScale(bars, range, markPricesIn(model, range)), plotH);
   const y = (price: number) => yOf(scale, price, plotH);
@@ -353,7 +510,7 @@ function BarsSurface(
   );
   const ticks = shownPriceTicks(priceTicks(scale.min, scale.max), y, tagYs);
   const gridTicks = priceTicks(scale.min, scale.max);
-  const cx = (i: number) => i * BAR_PITCH + BAR_PITCH / 2;
+  const cx = (i: number) => (i + 0.5) * pitch;
   const items: JSX.Element[] = [];
   for (let i = from; i <= to; i++) {
     const b = bars[i];
@@ -366,9 +523,9 @@ function BarsSurface(
         <line class="bars__wick" x1={cx(i)} x2={cx(i)} y1={y(b.high)} y2={y(b.low)} />
         <rect
           class="bars__body"
-          x={cx(i) - BAR_BODY / 2}
+          x={cx(i) - body / 2}
           y={top}
-          width={BAR_BODY}
+          width={body}
           height={Math.max(1, bottom - top)}
         />
       </g>,
@@ -384,9 +541,9 @@ function BarsSurface(
     model.exit && holdFrom !== null && model.exit.index >= holdFrom ? (
       <rect
         class="bars__hold"
-        x={spanX(holdFrom, model.exit.index).x}
+        x={spanX(holdFrom, model.exit.index, pitch).x}
         y={PLOT_TOP}
-        width={spanX(holdFrom, model.exit.index).width}
+        width={spanX(holdFrom, model.exit.index, pitch).width}
         height={baseY - PLOT_TOP}
       />
     ) : null;
@@ -394,7 +551,7 @@ function BarsSurface(
   // 横は保有の区間（越えた帯は LC を初めて越えた足から）、縦は価格の区間を図の中で切る
   const tier = p.bands?.tier ?? 'neutral';
   const bandShapes = (p.bands?.items ?? [])
-    .map((b) => ({ b, g: bandGeometry(b, model, bars, y, PLOT_TOP, baseY) }))
+    .map((b) => ({ b, g: bandGeometry(b, model, bars, y, PLOT_TOP, baseY, pitch) }))
     .filter((x): x is { b: (typeof x)['b']; g: NonNullable<(typeof x)['g']> } => x.g !== null);
   const bandFaces = bandShapes.map(({ b, g }) => (
     <g key={`band-${b.kind}`} class="bars__bandset">
@@ -422,19 +579,21 @@ function BarsSurface(
   ));
   const bandTags = bandShapes.map(({ b, g }) => (
     <g key={`bandtag-${b.kind}`} class="bars__bandtags">
-      <text
-        class={`bars__bandtag bars__bandtag--${b.kind} num`}
-        data-band-tag={b.kind}
-        x={g.label.x}
-        y={g.label.y}
-        dy="0.35em"
-      >
-        {g.label.text}
-      </text>
+      {g.label ? (
+        <text
+          class={`bars__bandtag bars__bandtag--${b.kind} num`}
+          data-band-tag={b.kind}
+          x={g.label.x}
+          y={g.label.y}
+          dy="0.35em"
+        >
+          {g.label.text}
+        </text>
+      ) : null}
       {g.mark ? (
         <line
           class={bandClass('over', tier).replaceAll('bars__band', 'bars__bandmark')}
-          data-band-mark={Math.round((g.mark.x - BAR_PITCH / 2) / BAR_PITCH)}
+          data-band-mark={Math.round(g.mark.x / pitch - 0.5)}
           x1={g.mark.x}
           x2={g.mark.x}
           y1={g.mark.y - 4}
@@ -455,21 +614,43 @@ function BarsSurface(
       {...(m.price === undefined ? { 'data-mark': kind, 'data-index': m.index } : {})}
     />
   ));
-  const markGlyphs = marks.map(({ kind, m }, k) => {
-    if (m.price === undefined) return null;
-    const x = cx(m.index);
+  // 三角は幅 MARK_TRI_W・高さ MARK_TRI_H（#415）。先は価格から 2px 離す。同じ足・近い足のイン・決済が重なるときは左右へ離す（#441）
+  const priced = marks.flatMap(({ kind, m }) => {
+    if (m.price === undefined) return [];
     const py = y(m.price);
     const dir = markGlyphDir(kind, facts.side);
-    // 三角は幅 MARK_TRI_W・高さ MARK_TRI_H（#415）。先は価格から 2px 離す
     const tip = dir === 'up' ? py + 2 : py - 2;
     const base = dir === 'up' ? tip + MARK_TRI_H : tip - MARK_TRI_H;
+    return [
+      {
+        kind,
+        m,
+        py,
+        dir,
+        tip,
+        base,
+        x: cx(m.index),
+        top: Math.min(tip, base),
+        bottom: Math.max(tip, base),
+      },
+    ];
+  });
+  const triXs = glyphXs(priced);
+  const markGlyphs = priced.map(({ kind, m, py, dir, tip, base, x }, k) => {
+    const at = triXs[k] ?? x;
     const half = MARK_TRI_W / 2;
     return (
       <g key={`g-${kind}-${k}`} class={`bars__mark bars__mark--${kind}`}>
-        <line class="bars__mtick" x1={x - BAR_PITCH} x2={x + BAR_PITCH} y1={py} y2={py} />
+        <line
+          class="bars__mtick"
+          x1={Math.min(x, at) - 8}
+          x2={Math.max(x, at) + 8}
+          y1={py}
+          y2={py}
+        />
         <path
           class="bars__tri"
-          d={`M${x} ${tip}L${x + half} ${base}H${x - half}Z`}
+          d={`M${at} ${tip}L${at + half} ${base}H${at - half}Z`}
           data-mark={kind}
           data-index={m.index}
           data-price={m.price}
@@ -478,31 +659,49 @@ function BarsSurface(
       </g>
     );
   });
-  const markTags = marks.map(({ kind, m }, k) => {
-    const text = MARK_TAG[kind];
-    const w = axisTagWidth(text) + 4;
-    return (
-      <g key={`t-${kind}-${k}`} class={`bars__mtag bars__mtag--${kind}`}>
-        <rect
-          class="bars__mtagbg"
-          x={clampTagX(cx(m.index), w / 2, p.scroll, bandX) - w / 2}
-          y={timeY - AXIS_TAG_HALF}
-          width={w}
-          height={AXIS_TAG_HALF * 2}
-          rx={4}
-        />
-        <text
-          class="bars__mtagtext"
-          x={clampTagX(cx(m.index), w / 2, p.scroll, bandX)}
-          y={timeY}
-          dy="0.35em"
-          text-anchor="middle"
-        >
-          {text}
-        </text>
-      </g>
-    );
-  });
+  // 時刻の帯の札（重なる札は「イン・決済」の 1 枚に。端で切れないよう寄せる）
+  const markTagBoxes = markTagsOf(marks.map(({ kind, m }) => ({ kind, x: cx(m.index) }))).map(
+    (t) => ({ ...t, x: clampTagX(t.x, t.width / 2 + 2, p.scroll, bandX) }),
+  );
+  const markTags = markTagBoxes.map((t) => (
+    <g key={`t-${t.text}-${t.kinds.join()}`} class={`bars__mtag bars__mtag--${t.kinds[0]}`}>
+      <rect
+        class="bars__mtagbg"
+        x={t.x - t.width / 2}
+        y={timeY - AXIS_TAG_HALF}
+        width={t.width}
+        height={AXIS_TAG_HALF * 2}
+        rx={4}
+      />
+      <text class="bars__mtagtext" x={t.x} y={timeY} dy="0.35em" text-anchor="middle">
+        {t.text}
+      </text>
+    </g>
+  ));
+  const timeLabel = (i: number) =>
+    tickLabel((bars[i] as (typeof bars)[number]).time, data.timeframe, pitch, ref);
+  // 取引が窓の外に出たら、出た側の時刻の帯の端に ［取引 ›］。その場所には目盛りを置かない
+  const away = p.onBack ? tradeAway(model, p.scroll, bandX, pitch) : null;
+  const right = p.scroll + viewW;
+  const avoid = [
+    ...markTagBoxes.map((t) => ({ lo: t.x - t.width / 2, hi: t.x + t.width / 2 })),
+    ...(away === 'left' ? [{ lo: p.scroll, hi: p.scroll + TRADE_BACK_W }] : []),
+    ...(away === 'right' ? [{ lo: right - TRADE_BACK_W, hi: right + AXIS_W }] : []),
+  ];
+  const halfOf = (i: number) => timeLabelHalf(timeLabel(i));
+  const timeAt = shownTimeTicks(range, p.scroll, bandX, avoid, pitch, halfOf);
+  // 日付の目盛りが 1 つも無ければ（時刻だけ・広げて札だけになった）、日付を 1 つ足し、重なる時刻を外す
+  const date = timeAt.some((i) => timeLabel(i).includes('/'))
+    ? null
+    : dateMark(p.scroll, bandX, avoid, n, pitch, (i) =>
+        barTimeLabel((bars[i] as (typeof bars)[number]).time, '1d', ref),
+      );
+  const timeTexts = [
+    ...(date ? [{ key: 'date', x: date.x, text: date.text }] : []),
+    ...timeAt
+      .filter((i) => !date || Math.abs(cx(i) - date.x) >= halfOf(i) + timeLabelHalf(date.text) + 4)
+      .map((i) => ({ key: String(i), x: cx(i), text: timeLabel(i) })),
+  ];
   const axisTag = (
     cls: string,
     at: number,
@@ -539,10 +738,19 @@ function BarsSurface(
   const viewOnly = p.mode === 'view';
   return (
     <div class="bars__frame">
-      {p.readout !== null ? <p class="bars__readout num">{p.readout}</p> : null}
+      {p.readout !== null ? (
+        <p class="bars__readout num">
+          {p.readout.map((r, i) => (
+            <span key={i} class={r.lc ? 'bars__readlc' : undefined}>
+              {i > 0 ? ' ' : ''}
+              {r.text}
+            </span>
+          ))}
+        </p>
+      ) : null}
       {/* biome-ignore lint/a11y/useSemanticElements: 欄の束（fieldset）ではなく、足を選ぶ 1 つの押す面の名前づけ */}
       <div
-        class="bars__scroll"
+        class={`bars__scroll${p.pinching ? ' bars__scroll--pinch' : ''}`}
         id={ids.surface}
         {...(p.scrollRef ? { ref: p.scrollRef } : {})}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: 足を ← → で選び Enter で LC に入れる押す面（R5。取引の詳細の見るだけは ← → で選んで読むだけ）
@@ -552,6 +760,8 @@ function BarsSurface(
         aria-describedby={ids.status}
         aria-disabled={p.disabled === true ? 'true' : undefined}
         data-count={n}
+        data-pitch={pitch}
+        data-timeframe={data.timeframe}
         onFocus={() => p.onInput({ type: 'focus' })}
         onScroll={(ev) => p.onScroll?.(ev.currentTarget.scrollLeft)}
         onPointerMove={(ev) => {
@@ -562,7 +772,7 @@ function BarsSurface(
           p.onHover(
             at < 0 || at > bandX || ev.clientY - box.top > baseY
               ? null
-              : barAtX(at + el.scrollLeft, n),
+              : barAtX(at + el.scrollLeft, n, pitch),
           );
         }}
         onPointerLeave={() => p.onHover?.(null)}
@@ -574,9 +784,16 @@ function BarsSurface(
           // 右の価格の目盛りの帯の下の足は見えないので押さない。下の時刻の目盛りの帯も押さない（目盛りを読む指で LC を変えない）
           if (at < 0 || at > bandX) return;
           if (ev.clientY - box.top > baseY) return;
-          p.onInput({ type: 'pick', index: barAtX(at + el.scrollLeft, n) });
+          p.onInput({ type: 'pick', index: barAtX(at + el.scrollLeft, n, pitch) });
         }}
         onKeyDown={(ev) => {
+          const zoom = ZOOM_KEYS[ev.key];
+          // 時間の範囲（保存中・見るだけでも。Ctrl / ⌘ つきはブラウザの拡大のまま）
+          if (zoom && p.onZoom && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+            ev.preventDefault();
+            p.onZoom(zoom);
+            return;
+          }
           const key = KEYS[ev.key];
           if (!key || ev.altKey || ev.ctrlKey || ev.metaKey) return;
           // 見るだけは ← → だけ: Enter は既定の動きのまま（何も入らない）、Space は窓の縦のスクロールだけ止めて何もしない
@@ -589,20 +806,13 @@ function BarsSurface(
       >
         <svg
           class="bars__plot"
-          width={plotWidthOf(n) + AXIS_W}
+          width={plotW + AXIS_W}
           height={chartH}
           aria-hidden="true"
           focusable="false"
         >
           {gridTicks.map((t) => (
-            <line
-              key={t}
-              class="bars__grid"
-              x1={0}
-              x2={plotWidthOf(n) + AXIS_W}
-              y1={y(t)}
-              y2={y(t)}
-            />
+            <line key={t} class="bars__grid" x1={0} x2={plotW + AXIS_W} y1={y(t)} y2={y(t)} />
           ))}
           {holdFace}
           {bandFaces}
@@ -610,9 +820,9 @@ function BarsSurface(
             <rect
               class="bars__sel"
               data-selected={sel}
-              x={sel * BAR_PITCH}
+              x={cx(sel) - Math.max(pitch, SEL_MIN_W) / 2}
               y={0}
-              width={BAR_PITCH}
+              width={Math.max(pitch, SEL_MIN_W)}
               height={baseY}
             />
           ) : null}
@@ -630,21 +840,16 @@ function BarsSurface(
           {items}
           {markGlyphs}
           {bandTags}
-          {shownTimeTicks(
-            range,
-            p.scroll,
-            bandX,
-            marks.map(({ m }) => m.index),
-          ).map((i) => (
+          {timeTexts.map((t) => (
             <text
-              key={i}
+              key={t.key}
               class="bars__time num"
-              x={cx(i)}
+              x={t.x}
               y={timeY}
               dy="0.35em"
               text-anchor="middle"
             >
-              {barTimeLabel((bars[i] as (typeof bars)[number]).time, data.timeframe, ref)}
+              {t.text}
             </text>
           ))}
           {markTags}
@@ -690,10 +895,29 @@ function BarsSurface(
             )
           : null}
       </svg>
+      {away ? (
+        <button
+          type="button"
+          id={ids.back}
+          class={`bars__back bars__back--${away}`}
+          aria-label={ZOOM_TEXT.back}
+          onClick={(ev) => p.onBack?.(ev.detail === 0)}
+        >
+          <span class="bars__backpill" aria-hidden="true">
+            {away === 'left' ? '‹ 取引' : '取引 ›'}
+          </span>
+        </button>
+      ) : null}
+      {/* 選べない・取れなかった時間足の理由（#441）: 図の時刻の帯に重ねる = 足を隠さない・カードの高さを変えない */}
+      <p class="bars__note" id={ids.note} role="status">
+        {p.switcher?.note ? (
+          <span>{frameNoteText(p.switcher.note.tf, p.switcher.note.reason)}</span>
+        ) : null}
+      </p>
       {/* できたときの現れ方（#431）: 作っている間と同じ所の影を左から右へ拭い、下の本物の足に替える（何も無いコマを作らない）。価格の
           目盛りと札は拭わずに薄く現れる（文字が途中で切れない） */}
-      {p.arriving ? (
-        <div class="bars__reveal" aria-hidden="true">
+      {p.arriving || p.switcher?.fresh ? (
+        <div class="bars__reveal" key={data.timeframe} aria-hidden="true">
           <CandleShadow look="still" />
         </div>
       ) : null}
@@ -704,8 +928,21 @@ function BarsSurface(
 /** 画面の hook の層が渡すもの（スクロールの位置・幅は BarsChart の中で持つ） */
 export type BarsChartProps = Pick<
   BarsChartViewProps,
-  'view' | 'mode' | 'prefix' | 'ui' | 'disabled' | 'onInput' | 'bands' | 'arriving' | 'arrived'
->;
+  | 'view'
+  | 'mode'
+  | 'prefix'
+  | 'ui'
+  | 'disabled'
+  | 'onInput'
+  | 'bands'
+  | 'arriving'
+  | 'arrived'
+  | 'switcher'
+  | 'onFrame'
+> & {
+  /** 取引の ID（別の取引に替わったら見え方を初めに戻す） */
+  readonly tradeId?: string;
+};
 
 /**
  * スクロールの位置と入れ物の幅を持つ部品（払う間の描き直しはこの部品の中だけ・1 フレームに 1 回）。描き始めた（読み終えた・範囲の
@@ -721,28 +958,78 @@ export function BarsChart(p: BarsChartProps) {
   const exitIndex = chart?.model.exit?.index ?? null;
   // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）から、区間が収まれば決済 + 3 本が右端に入るまで右へ
   // （#415・C123）。見るだけはイン〜決済の区間（#387 のデザインレビュー）
-  const startAt = (viewW: number) =>
-    barsStartScroll(p.mode === 'view' ? 'view' : 'pick', entryIndex, exitIndex, n, viewW);
-  const [scroll, setScroll] = useState<number | null>(null);
+  const startAt = (viewW: number): BarsZoom =>
+    startView(p.mode === 'view' ? 'view' : 'pick', entryIndex, exitIndex, n, viewW);
+  // 見え方（足 1 本の幅とスクロールの位置）は 1 つの状態で替える（広げる途中に、幅と位置がずれたコマを描かない）
+  const [at, setAt] = useState<BarsZoom | null>(null);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
+  const [pinching, setPinching] = useState(false);
+  const [zoomOpen, setZoomOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
+  const pinchRef = useRef(false);
+  /** 今の見え方（描き直しを待たずに続けて広げる・縮める） */
+  const live = useRef<BarsZoom | null>(null);
+  /** 時間足を替える前の、基準の時刻（見えていれば最初のエントリー、無ければ窓の中央）・窓の中の位置・本人が決めた幅 */
+  const keep = useRef<{ id?: string; view: KeptView } | null>(null);
+  /** この時間足を描き始めたときの見え方と、引き継いだもの（［戻す］ の後は引き継ぎなし） */
+  const shown = useRef<{ at: BarsZoom; kept: KeptView | null }>({
+    at: { pitch: 0, scroll: 0 },
+    kept: null,
+  });
+  const look = useRef({ n, entryIndex, startAt, data, id: p.tradeId });
+  look.current = { n, entryIndex, startAt, data, id: p.tradeId };
+
+  const show = (next: BarsZoom) => {
+    live.current = next;
+    setAt(next);
+  };
+
+  const start = (next: BarsZoom, kept: KeptView | null) => {
+    shown.current = { at: next, kept };
+    show(next);
+  };
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!data || !el) {
-      setScroll(null);
+      live.current = null;
+      setAt(null);
       return;
     }
     const w = el.clientWidth;
+    const viewW = viewWidthOf(w);
     setWidth(w);
     // 高さは入れ物の中身の高さ（広い形は CSS の --bars-h = 280px。横のスクロールバーの分を除く = 時刻の帯が隠れない）
     setHeight(el.clientHeight);
-    el.scrollLeft = startAt(viewWidthOf(w));
-    setScroll(el.scrollLeft);
-  }, [data]);
+    const before = keep.current?.id === p.tradeId ? (keep.current?.view ?? null) : null;
+    const index = before ? barIndexAt(data.bars, data.timeframe, before.time) : null;
+    if (before && index !== null) start(carriedView(before, index, n, viewW), before);
+    else start(startAt(viewW), null);
+    return () => {
+      // 替わる前の見え方を覚える（次の時間足の足が届いたら同じ所へ）
+      const z = live.current;
+      if (!z) return;
+      const x = (entryIndex + 0.5) * z.pitch - z.scroll;
+      const seen = x >= 0 && x <= viewW;
+      const i = seen ? entryIndex : barAtX(z.scroll + viewW / 2, n, z.pitch);
+      const entry = seen && chart ? firstEntryTime(chart.facts) : undefined;
+      keep.current = {
+        ...(p.tradeId === undefined ? {} : { id: p.tradeId }),
+        view: keptAfter(shown.current.kept, shown.current.at, z, {
+          time: entry ?? (data.bars[i]?.time as number),
+          x: (i + 0.5) * z.pitch - z.scroll,
+        }),
+      };
+    };
+  }, [data, p.tradeId]);
+  // 描いた幅に合わせてから位置を入れる（縮めた・広げた後の中身の幅で切られない）
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && at && Math.abs(el.scrollLeft - at.scroll) > 0.01) el.scrollLeft = at.scroll;
+  }, [at, data]);
   useEffect(() => {
     if (!data) return;
     const onResize = () => {
@@ -754,13 +1041,64 @@ export function BarsChart(p: BarsChartProps) {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, [data]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!data || !el) return;
+    return attachZoom(el, {
+      now: () =>
+        live.current
+          ? { at: live.current, n: look.current.n, viewW: viewWidthOf(el.clientWidth) }
+          : null,
+      apply: show,
+      pinching: (on) => {
+        pinchRef.current = on;
+        setPinching(on);
+      },
+    });
+  }, [data]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
+  const zoom = (op: ZoomOp) => {
+    const el = scrollRef.current;
+    const z = live.current;
+    if (!el || !z) return;
+    const viewW = viewWidthOf(el.clientWidth);
+    if (op === 'reset') {
+      start(startAt(viewW), null);
+      return;
+    }
+    const x = zoomAnchor(z, viewW, [p.ui.selected, chart ? entryIndex : null]);
+    show(zoomAt(z, op === 'in' ? z.pitch * ZOOM_STEP : z.pitch / ZOOM_STEP, x, n, viewW));
+  };
+
+  /** 取引の所へ戻す（足の幅はそのまま。イン 〜 決済の真ん中を窓の中央へ） */
+  const back = (byKey: boolean) => {
+    const el = scrollRef.current;
+    const z = live.current;
+    if (!el || !z) return;
+    const viewW = viewWidthOf(el.clientWidth);
+    const mid = (entryIndex + (exitIndex ?? entryIndex)) / 2;
+    const fits = Math.abs((exitIndex ?? entryIndex) - entryIndex) * z.pitch < viewW * 0.8;
+    show({
+      pitch: z.pitch,
+      scroll: scrollForBar(fits ? mid : entryIndex, viewW / 2, n, viewW, z.pitch),
+    });
+    // ボタンは消えるので、キーで押したときは図へ
+    if (byKey) el.focus({ preventScroll: true });
+  };
+
   const w = width > 0 ? width : DEFAULT_WIDTH;
+  const first = startAt(viewWidthOf(w));
   return (
     <BarsChartView
       {...p}
-      scroll={scroll ?? startAt(viewWidthOf(w))}
+      scroll={at?.scroll ?? first.scroll}
+      pitch={at?.pitch ?? first.pitch}
+      pinching={pinching}
+      zoomOpen={zoomOpen}
+      onZoomOpen={setZoomOpen}
+      onZoom={zoom}
+      onBack={back}
       width={width}
       height={height}
       hover={hover}
@@ -779,15 +1117,21 @@ export function BarsChart(p: BarsChartProps) {
               ? stepSelection(start, input.key, n)
               : null;
         if (next === null) return;
-        const to = scrollToShow(next, el.scrollLeft, viewWidthOf(el.clientWidth));
+        const pitch = live.current?.pitch ?? startPitch(viewWidthOf(el.clientWidth));
+        const to = scrollToShow(next, el.scrollLeft, viewWidthOf(el.clientWidth), pitch);
         if (to !== el.scrollLeft) el.scrollLeft = to;
       }}
       onScroll={() => {
-        if (frame.current) return;
+        // ピンチの間は自分で位置を決めている
+        if (frame.current || pinchRef.current) return;
         frame.current = requestAnimationFrame(() => {
           frame.current = 0;
           const el = scrollRef.current;
-          if (el) setScroll(el.scrollLeft);
+          const z = live.current;
+          if (!el || !z || pinchRef.current) return;
+          // 自分で入れた位置の知らせ（端数の丸め）では描き直さない
+          if (Math.abs(el.scrollLeft - z.scroll) > 1)
+            show({ pitch: z.pitch, scroll: el.scrollLeft });
         });
       }}
     />
@@ -829,14 +1173,16 @@ export function useBarsChart(
 
   const [ui, setUi] = useState<BarsUi>(BARS_UI_START);
   // 別の取引を開いた: 選ぶ足を初めに戻す（スクロールは BarsChart が読んだ足ごとに寄せ直す）
+  // 時間足を替えたときも（番号は足の並びの中の位置なので、ほかの時間足では別の時刻になる）。入れた LC は変えない（#441）
+  const shownFrame = load.phase === 'ready' ? load.data.timeframe : null;
   useEffect(() => {
     setUi(BARS_UI_START);
-  }, [tradeId]);
+  }, [tradeId, shownFrame]);
 
   const current =
     load.phase !== 'idle' && load.id === tradeId ? load : ({ phase: 'idle' } as const);
   const view = barsViewOf(summary, current, facts);
-  // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・作成待ちの読み直し。#431）
+  // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・裏で作った・読み直した。#431）
   const without = useRef<string | null>(null);
   if (tradeId !== null && summary === null) without.current = tradeId;
   else if (tradeId !== null && without.current !== tradeId) without.current = null;
@@ -857,9 +1203,13 @@ export function useBarsChart(
     prefix,
     ui,
     bands,
+    ...(tradeId === null ? {} : { tradeId }),
+    switcher: current.phase === 'ready' ? (current.switcher ?? null) : null,
+    onFrame: (tf) => void controller.pick(tf),
     ...(arriving ? { arriving, arrived } : {}),
     onInput: (input) => {
       if (view.kind !== 'chart') return;
+      if (input.type !== 'focus') controller.dismissNote();
       const r = barsStep(ui, input, view, { pick: mode === 'pick' });
       setUi(r.ui);
       if (r.action) onLc?.(r.action);

@@ -15,6 +15,7 @@ import {
   BarsChart,
   type BarsChartProps,
   BarsChartView,
+  ZOOM_TEXT,
 } from '../../ui/src/components/BarsChart';
 import {
   BARS_FAILED,
@@ -216,7 +217,7 @@ describe('AC-1 表示の条件（D1〜D6）', () => {
     const tree = view(c, bc);
     expect(chartDrawn(tree)).toBe(true);
     expect(hasShots(tree)).toBe(true);
-    expect(fake.calls.filter((x) => x.path.endsWith('/bars')).map((x) => x.method)).toEqual([
+    expect(fake.calls.filter((x) => x.path.includes('/bars?')).map((x) => x.method)).toEqual([
       'GET',
     ]);
   });
@@ -307,7 +308,8 @@ describe('AC-1 表示の条件（D1〜D6）', () => {
     expect(all(tree, (e) => cls(e).includes('bars__frame--wait'))).toHaveLength(1);
     // 枠は「足を押すと…」の行の分も含めた高さ（読み終わっても下の LC の欄が動かない。#431）
     expect(all(tree, (e) => cls(e).includes('bars--pick'))).toHaveLength(1);
-    expect(all(tree, (e) => cls(e).includes('bars__pickrow'))).toEqual([]);
+    // 「足を押すと…」の行は空のまま場所を取る（時間足の行と順番が替わらない。#441）
+    expect(all(tree, (e) => cls(e).includes('bars__pickrow')).map(text)).toEqual(['']);
     expect(text(tree)).toContain('足のデータを読み込んでいます…');
     fake.release();
     await p;
@@ -782,12 +784,12 @@ describe('デザインレビューの直し（押せることの 1 行・‹ ›
     expect(c.getState().draft.lc).toBe(String(B[B.length - 1]?.low));
   });
 
-  it('印: エントリー・決済の時刻に縦の点線と札「イン」「決済」、価格に三角（L のイン ▲・決済 ▼。S は逆）。価格の帯に「イン 100.6」', async () => {
+  it('印: エントリー・決済の時刻に縦の点線と札（近いので 1 枚「イン・決済」）、価格に三角（L のイン ▲・決済 ▼。S は逆）。価格の帯に「イン 100.6」', async () => {
     const { c, bc } = await open(D1);
     const tree = view(c, bc);
     const vlines = all(tree, (e) => cls(e).includes('bars__vline'));
     expect(vlines.map((e) => e.props.x1)).toEqual([2 * 8 + 4, 4 * 8 + 4]);
-    expect(text(all(tree, (e) => cls(e).includes('bars__mtag')))).toBe('イン決済');
+    expect(text(all(tree, (e) => cls(e).includes('bars__mtag')))).toBe('イン・決済');
     const dirs = all(tree, (e) => e.props['data-dir'] !== undefined).map((e) => [
       e.props['data-mark'],
       e.props['data-dir'],
@@ -823,8 +825,14 @@ describe('デザインレビューの直し（押せることの 1 行・‹ ›
     expect(all(tree, (e) => e.props['data-hover'] === 1)).toHaveLength(1);
     const b = B[1] as (typeof B)[number];
     expect(text(all(tree, (e) => cls(e).includes('bars__readout'))[0] as El)).toBe(
+      `09:05 高 ${b.high} 安 ${b.low}`,
+    );
+    const wide = expand(BarsChartView({ ...props, scroll: 0, width: 640, hover: 1 }));
+    expect(text(all(wide, (e) => cls(e).includes('bars__readout'))[0] as El)).toBe(
       `09:05 O ${b.open} H ${b.high} L ${b.low} C ${b.close}`,
     );
+    // 押すと LC に入る値だけ太く（L は安値）
+    expect(all(wide, (e) => cls(e).includes('bars__readlc')).map(text)).toEqual([` L ${b.low}`]);
   });
 
   it('高さ 280（広い形）: 時刻の帯は下の 28px・押せるのは帯の上まで', async () => {
@@ -980,6 +988,12 @@ describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC
   }
   const bands = (tree: Node[]) =>
     all(tree, (e) => e.type === 'rect' && cls(e).includes('bars__band'));
+  /** 足 1 本の幅を 16px に広げた図（画面では拡大したとき。View の pitch は BarsChart が持つので、ここで足す） */
+  const widened = <T extends object>(p: T) => Object.assign({}, p, { pitch: 16 });
+  const bandTags = (tree: Node[]) =>
+    all(tree, (e) => e.type === 'text' && cls(e).includes('bars__bandtag')).map((e) =>
+      e.children.join(''),
+    );
   /** M1: L・イン 100.6（09:12 = 足 2）・決済 100.3（09:22 = 足 4） */
   const M1 = () => plainPending('m1');
   const answer = (c: EditController, lc: string) =>
@@ -1005,12 +1019,9 @@ describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC
     // 横は最初のエントリーの足（2）〜決済の足（4）
     expect(rects[0]?.props.x).toBe(16);
     expect(rects[0]?.props.width).toBe(24);
-    // 札「−1R」（物差しの言葉）
-    expect(
-      all(tree, (e) => e.type === 'text' && cls(e).includes('bars__bandtag')).map((e) =>
-        e.children.join(''),
-      ),
-    ).toEqual(['−1R']);
+    // 札「−1R」（物差しの言葉）は、保有の区間が 40px 以上に広がったときだけ（狭いとイン・決済の足に重なる。#441）
+    expect(bandTags(tree)).toEqual([]);
+    expect(bandTags(view(c, bc, { bars: widened(withBands(c, bc)) }))).toEqual(['−1R']);
   });
 
   it('越えた帯: 決済が決めた LC を越えた（持ち続けた = B）→ 計画の帯と越えた帯（崩れの塗り）。足・印より下に描く', async () => {
@@ -1028,18 +1039,17 @@ describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC
       [100.3, 100.4],
     ]);
     // 札: 計画の帯 = 「−1R」・越えた帯 = 物差しと同じ「0.5R 超え」（決済 −1.5R）
-    expect(
-      all(tree, (e) => e.type === 'text' && cls(e).includes('bars__bandtag')).map((e) =>
-        e.children.join(''),
-      ),
-    ).toEqual(['−1R', '0.5R 超え']);
+    const wide = view(c, bc, { bars: widened(withBands(c, bc)) });
+    expect(bandTags(wide)).toEqual(['−1R', '0.5R 超え']);
     // 越えた足の印（LC 100.4 を初めて越えた足 = 安値が 100.4 より下の最初の足）
     const mark = all(tree, (e) => cls(e).includes('bars__bandmark'))[0];
     const k = B.findIndex((x, i) => i >= 2 && x.low < 100.4);
     expect(mark?.props['data-band-mark']).toBe(k);
     expect(rects[1]?.props.x).toBe(k * 8);
     // 描く順: 帯 → 選んだ足の柱 → 印の縦の点線 → 足 → 帯の札（同じ svg の子の並び）
-    const picked = view(c, bc, { bars: withBands(c, bc, { selected: 3, announce: '' }) });
+    const picked = view(c, bc, {
+      bars: widened(withBands(c, bc, { selected: 3, announce: '' })),
+    });
     const svg = all(picked, (e) => e.type === 'svg' && cls(e).includes('bars__plot'))[0] as El;
     const kinds = ['bars__bandset', 'bars__sel', 'bars__vline', 'bars__bar', 'bars__bandtags'];
     const order = svg.children
@@ -1082,5 +1092,83 @@ describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC
     expect(a).toEqual(b);
     expect(a.got).toEqual({ type: 'pick', index: 1 });
     expect(a.lc).toBe(String(B[1]?.low));
+  });
+});
+
+describe('#441 時間足の行と「時間の範囲」の入れ替え・［取引 ›］', () => {
+  const none = { state: 'none', reason: 'noSymbol' } as const;
+  const saved = { state: 'saved' } as const;
+  const run = async (over: Partial<Parameters<typeof BarsChartView>[0]>) => {
+    const { c, bc } = await open(D1);
+    const props = barsProps(c, bc);
+    if (!props) throw new Error('出ない');
+    return expand(BarsChartView({ ...props, scroll: 0, width: 360, ...over }));
+  };
+  const switcher = (frames: Record<string, unknown>) =>
+    ({
+      states: { '5m': saved, '15m': none, '1h': none, '4h': none, '1d': none, ...frames },
+      base: '5m',
+      current: '5m',
+      busy: null,
+      note: null,
+      fresh: false,
+    }) as unknown as NonNullable<Parameters<typeof BarsChartView>[0]['switcher']>;
+  const press = (e: El | undefined, ev: unknown = {}) => {
+    if (!e) throw new Error('ボタンが無い');
+    (e.props.onClick as (x: unknown) => void)(ev);
+  };
+  const button = (tree: Node[], label: string) =>
+    all(tree, (e) => e.type === 'button' && e.props['aria-label'] === label)[0];
+
+  it('開くと同じ行が − ＋ 戻す に替わり、同じボタンで閉じる。取れない時間足は押せて理由の名前つき', async () => {
+    const asked: boolean[] = [];
+    const ops: string[] = [];
+    const s = switcher({ '4h': saved });
+    const closed = await run({ switcher: s, onZoomOpen: (o) => asked.push(o) });
+    const tabs = all(closed, (e) => cls(e).includes('bars__frametab'));
+    expect(tabs.map((t) => t.props['aria-label'])).toEqual([
+      '5 分足',
+      '15 分足（取れません。押すと理由）',
+      '1 時間足（取れません。押すと理由）',
+      '4 時間足',
+      '日足（取れません。押すと理由）',
+    ]);
+    expect(tabs.every((t) => !t.props.disabled)).toBe(true);
+    press(button(closed, ZOOM_TEXT.open));
+    const opened = await run({
+      switcher: s,
+      zoomOpen: true,
+      onZoomOpen: (o) => asked.push(o),
+      onZoom: (o) => ops.push(o),
+    });
+    expect(all(opened, (e) => cls(e).includes('bars__frametab'))).toEqual([]);
+    for (const l of [ZOOM_TEXT.out, ZOOM_TEXT.in, ZOOM_TEXT.reset]) press(button(opened, l));
+    const toggle = button(opened, ZOOM_TEXT.close);
+    expect(toggle?.props.id).toBe(button(closed, ZOOM_TEXT.open)?.props.id);
+    press(toggle);
+    expect([asked, ops]).toEqual([
+      [true, false],
+      ['out', 'in', 'reset'],
+    ]);
+    // 図の枠の中には無い（足を隠さない）
+    const frame = all(opened, (e) => cls(e).includes('bars__frame'));
+    expect(frame.flatMap((f) => all([f], (e) => cls(e).includes('bars__zoompad')))).toEqual([]);
+  });
+
+  it('ほかの時間足が全部取れないと確定した取引は、列の代わりに「5分足」', async () => {
+    const tree = await run({ switcher: switcher({}) });
+    expect(all(tree, (e) => cls(e).includes('bars__frametab'))).toEqual([]);
+    expect(text(all(tree, (e) => cls(e).includes('bars__onlyframe')))).toBe('5分足');
+  });
+
+  it('［取引 ›］ は取引が窓の外の間だけ。キーで押したかを渡す', async () => {
+    const keys: boolean[] = [];
+    const onBack = (k: boolean) => keys.push(k);
+    expect(button(await run({ onBack }), ZOOM_TEXT.back)).toBeUndefined();
+    const away = button(await run({ onBack, pitch: 32, scroll: 400 }), ZOOM_TEXT.back);
+    expect(away && text(away)).toBe('‹ 取引');
+    press(away, { detail: 0 });
+    press(away, { detail: 1 });
+    expect(keys).toEqual([true, false]);
   });
 });

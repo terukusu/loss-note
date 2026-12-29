@@ -1,4 +1,4 @@
-// 待ちの見せ方（#431・ui-guidelines 10.7）: 作っている間の枠・結果の枠・作成待ち・できたチャートの現れ方の要素と、CSS の約束
+// 待ちの見せ方（#431・ui-guidelines 10.7）: 作っている間の枠・結果の枠・できたチャートの現れ方の要素と、CSS の約束
 // （動きは transform と opacity だけ・動きを減らす設定で止まる）。値はすべて架空
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -55,20 +55,19 @@ describe('作っている間（押した瞬間から）', () => {
   });
 });
 
-describe('結果と作成待ちは動かさない', () => {
+describe('結果は動かさない', () => {
   it.each([
-    ['作れなかった', { kind: 'requested', tried: 'unavailable' }, null, 'still', 0, 'もう一度作る'],
-    ['作成待ち', { kind: 'requested', tried: 'noSymbol' }, null, 'outline', 1, '取り消す'],
-    ['送れなかった', { kind: 'ready' }, 'E', 'still', 0, 'チャートを作る'],
+    ['作れなかった', { kind: 'again', reason: 'unavailable' }, null, 'もう一度作る'],
+    ['直す前', { kind: 'mismatch', reason: 'currencyMismatch' }, null, 'もう一度作る'],
+    ['送れなかった', { kind: 'ready' }, 'E', 'チャートを作る'],
   ] as const)(
     '%s: 同じ枠のまま影を止め、文は枠の中・操作は見出しの行',
-    (_n, state, error, look, queue, label) => {
+    (_n, state, error, label) => {
       const tree = render({ state, error, framed: true });
       expect(count(tree, 'bars__frame--wait')).toBe(1);
-      expect(count(tree, `wait__candles--${look}`)).toBe(1);
+      expect(count(tree, 'wait__candles--still')).toBe(1);
       for (const c of ['wait__candles--moving', 'wait__spin', 'wait__dot'])
         expect(count(tree, c)).toBe(0);
-      expect(count(tree, 'wait__queue')).toBe(queue);
       expect((byId(tree, IDS.section) as El).props['aria-busy']).toBeUndefined();
       const head = all(tree, hasClass('bars__reqhead'))[0] as El;
       expect(
@@ -77,33 +76,36 @@ describe('結果と作成待ちは動かさない', () => {
     },
   );
 
-  it('価格が合わない: 直す場所が主の操作・［取り消す］ は見出しの行・［もう一度作る］ なし', () => {
+  it('価格が合わない: 直す場所が見出しの行・［もう一度作る］ なし・直すとどうなるかの 1 行', () => {
     const fix = { label: 'イン・決済を直す', press: () => {} };
     const tree = render({
-      state: { kind: 'requested', tried: 'priceMismatch' },
+      state: { kind: 'mismatch', reason: 'priceMismatch' },
       framed: true,
       fix,
     });
-    const acts = all(tree, hasClass('bars__waitacts'))[0] as El;
-    expect(all([acts], (e) => e.type === 'button').map(text)).toEqual(['イン・決済を直す']);
-    expect(text(byId(tree, IDS.action) as El)).toBe('取り消す');
+    expect(all(tree, (e) => e.type === 'button').map(text)).toContain('イン・決済を直す');
+    expect(byId(tree, IDS.action)).toBeUndefined();
     expect(text(byId(tree, IDS.line) as El)).toBe(
-      '作成待ち、このデータの価格は、イン・決済と合いません別のデータで作り、できたらここに表示します入力違いなら、直すとすぐ試せます',
+      'このデータの価格は、イン・決済と合いません入力違いなら、直すとすぐ試せます',
     );
   });
 
-  it('開き直した作成待ちは行だけ（枠なし）・札と点は題の横（押した直後と同じ）', () => {
-    const state = { kind: 'requested', tried: 'noSymbol' } as const;
-    const tree = render({ state });
-    expect(count(tree, 'bars__frame--wait')).toBe(0);
-    for (const t of [tree, render({ state, framed: true })]) {
-      const head = all(t, hasClass('bars__reqhead'))[0] as El;
-      expect(all([head], hasClass('bars__reqbadge')).map(text)).toEqual(['作成待ち']);
-      expect(all([head], hasClass('wait__queue'))).toHaveLength(1);
+  it('アプリでは作れない: 言い切る文と理由・［スクショを入れる］・待ちに見える印は無い（#441）', () => {
+    const state = { kind: 'cannot', reason: 'noSymbol', product: 'option' } as const;
+    const shot = { press: () => {} };
+    for (const framed of [false, true]) {
+      const t = render({ state, shot, framed });
+      expect(count(t, 'bars__frame--wait')).toBe(framed ? 1 : 0);
+      for (const c of ['wait__candles--moving', 'wait__spin', 'wait__dot', 'bars__reqbadge'])
+        expect(count(t, c)).toBe(0);
+      expect(text(byId(t, IDS.shot) as El)).toBe('スクショを入れる');
+      expect(byId(t, IDS.action)).toBeUndefined();
+      expect(text(byId(t, IDS.line) as El)).toBe(
+        'この取引のチャートは、アプリでは作れませんオプションに対応する相場データがありません',
+      );
     }
-    expect(text(byId(tree, IDS.line) as El)).toBe(
-      '作成待ち、この銘柄のチャートは、すぐには作れませんチャートができたら、ここに表示します',
-    );
+    // スクショがもうある取引は道を出さない
+    expect(byId(render({ state }), IDS.shot)).toBeUndefined();
   });
 });
 
@@ -164,16 +166,15 @@ describe('動きの約束（CSS）', () => {
   ).replace(/\/\*[\s\S]*?\*\//g, '');
   it('動かすのは transform と opacity だけ', () => {
     const frames = [...css.matchAll(/@keyframes [\w-]+ \{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? '');
-    expect(frames).toHaveLength(4);
+    expect(frames).toHaveLength(3);
     const props = new Set(
       frames.flatMap((f) => [...f.matchAll(/^\s+([a-z-]+):/gm)].map((m) => m[1])),
     );
     expect([...props].sort()).toEqual(['opacity', 'transform']);
   });
-  it('動きを減らす設定では、動く 4 つをすべて止める', () => {
+  it('動きを減らす設定では、動く 3 つをすべて止める', () => {
     const reduced = css.slice(css.indexOf('prefers-reduced-motion'));
-    for (const c of ['.wait__candle', '.wait__dot', '.wait__spin', '.wait__queue'])
-      expect(reduced).toContain(c);
+    for (const c of ['.wait__candle', '.wait__dot', '.wait__spin']) expect(reduced).toContain(c);
     expect(reduced).toContain('animation: none');
   });
 });

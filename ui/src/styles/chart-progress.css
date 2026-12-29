@@ -15,7 +15,7 @@
   block-size: 56px;
 }
 
-/* 終わった分は濃く（できた = 塗り・作成待ち = 輪郭・取引と合わない・作れなかった = 斜線。一覧の印と同じ形）、残りは弱く */
+/* 終わった分は濃く（できた = 塗り・アプリで作れない = 輪郭・取引と合わない・もう一度作れる = 斜線。一覧の印と同じ形）、残りは弱く */
 .chartprog__candle {
   fill: var(--ink);
   stroke: var(--ink);
@@ -27,7 +27,7 @@
   vector-effect: non-scaling-stroke;
 }
 
-.chartprog__candle--waiting,
+.chartprog__candle--cannot,
 .chartprog__candle--failed {
   fill: none;
   stroke: var(--ink-2);

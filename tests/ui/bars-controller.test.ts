@@ -15,7 +15,7 @@ function setup(over: Partial<FakeOptions> = {}) {
 }
 
 describe('足の読み出し', () => {
-  it('200: GET /api/trades/{id}/bars を 1 回読み、検査した足を持つ', async () => {
+  it('200: GET /api/trades/{id}/bars?timeframe=4h を 1 回読み、検査した足を持つ', async () => {
     const { fake, c } = setup();
     const seen: string[] = [];
     c.subscribe((s) => seen.push(s.phase));
@@ -26,8 +26,10 @@ describe('足の読み出し', () => {
     expect(s.id).toBe('d1');
     expect(s.data.bars).toEqual(B);
     expect(seen).toEqual(['idle', 'loading', 'ready']);
-    expect(fake.calls.map((x) => `${x.method} ${x.path}`)).toEqual(['GET /api/trades/d1/bars']);
-    expect(barsPath('a/b')).toBe('/api/trades/a%2Fb/bars');
+    expect(fake.calls.map((x) => `${x.method} ${x.path}`)).toEqual([
+      'GET /api/trades/d1/bars?timeframe=4h',
+    ]);
+    expect(barsPath('a/b')).toBe('/api/trades/a%2Fb/bars?timeframe=4h');
   });
 
   const failures: readonly [string, Partial<FakeOptions>, string][] = [

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { barsFramesStep } from '../bars-frames.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
   expectPollAsync,
@@ -59,6 +60,10 @@ import {
  * 置き換え RP1・詳細と編集の「i」DI1・T-D1〜T-D3・H58・判定のピクトグラム D68・D131・物差しを主役に R231・1 つ下と同じ行き先へ戻る BK326・
  * 当時の足（見るだけ）T-D4・足の依頼 T-D5
  */
+/** 当時の足の 1 本の幅（px） */
+const pitchOf = (p) =>
+  p.evaluate(() => Number(document.getElementById('detail-bars-surface').dataset.pitch));
+
 export const id = 'detail';
 export const title = '取引の詳細';
 
@@ -1631,7 +1636,7 @@ export async function flows(kit) {
             const box = el.getBoundingClientRect();
             const viewW = el.clientWidth - 52;
             const seenAt = (i) => {
-              const x = i * 8 + 4 - el.scrollLeft;
+              const x = (i + 0.5) * Number(el.dataset.pitch) - el.scrollLeft;
               return x >= 0 && x <= viewW;
             };
             const idx = (k) =>
@@ -1686,7 +1691,7 @@ export async function flows(kit) {
           const k = PENDING_BARS_ENTRY_INDEX - 5;
           await p
             .locator('#detail-bars-surface')
-            .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+            .click({ position: { x: (k + 0.5) * (await pitchOf(p)) - left, y: 100 } });
           await expectPollAsync(
             async () => (await p.locator(`#detail-bars [data-selected="${k}"]`).count()) === 1,
             `${tag} 押した足を選ぶ`,
@@ -1694,7 +1699,7 @@ export async function flows(kit) {
           await shotOf(p)('detail-bars-picked', w, h, theme);
           const readout = await p.locator('#detail-bars .bars__readout').textContent();
           expectEq(
-            (readout ?? '').includes(`L ${bars[k].low}`),
+            /(安|L) /.test(readout ?? '') && (readout ?? '').includes(`${bars[k].low}`),
             true,
             `${tag} 図の中の読み出し（${readout}）`,
           );
@@ -1763,11 +1768,24 @@ export async function flows(kit) {
           await lookOf(p, seen)(`${tag} 崩れの帯`, w);
           await shotOf(p)('detail-bars-break', w, h, theme);
           // 札（物差しの言葉）と LC を初めて越えた足の印
-          expectEq(
-            (await p.locator('#detail-bars .bars__bandtag').allTextContents()).join(','),
-            '−1R,1.2R 超え',
-            `${tag} 崩れ: 帯の札`,
-          );
+          // 札は保有の区間が 40px 以上のときだけ（狭いとイン・決済の足に重なる。#441）。狭ければ ＋ で広げると出る
+          const LABELS = '−1R,1.2R 超え';
+          const labels = async () =>
+            (await p.locator('#detail-bars .bars__bandtag').allTextContents()).join(',');
+          const bandW = async () =>
+            Number(await p.locator('#detail-bars .bars__band--plan').getAttribute('width'));
+          const w0 = await bandW();
+          expectEq(await labels(), w0 >= 40 ? LABELS : '', `${tag} 崩れ: 帯の札（幅 ${w0}px）`);
+          await p.locator('#detail-bars-zoom').click();
+          const pad = p.locator('#detail-bars-zoompad button');
+          for (let i = 0; i < 6 && (await bandW()) < 40; i++) {
+            await pad.nth(1).click();
+            await settle(p);
+          }
+          expectEq(await labels(), LABELS, `${tag} 崩れ: 広げた後の帯の札`);
+          await pad.nth(2).click();
+          await p.locator('#detail-bars-zoom').click();
+          await settle(p);
           expectEq(
             await p.locator('#detail-bars .bars__bandmark').count(),
             1,
@@ -1781,7 +1799,7 @@ export async function flows(kit) {
             );
             await p
               .locator('#detail-bars-surface')
-              .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+              .click({ position: { x: (k + 0.5) * (await pitchOf(p)) - left, y: 100 } });
             await expectPollAsync(
               async () =>
                 (await p.locator(`#detail-bars .bars__sel[data-selected="${k}"]`).count()) === 1,
@@ -1912,7 +1930,7 @@ export async function flows(kit) {
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。上の帯は「決済 2026/11/05」だけ・すべての欄は「· 時刻なし」`;
   });
 
-  // T-D6（#431・C128）: ［チャートを作る］ の待ちの見せ方（作成中・4 秒超え・できた・作れない・作成待ち。中身は bars-making.mjs）
+  // T-D6（#431・C128）: ［チャートを作る］ の待ちの見せ方（作成中・4 秒超え・できた・一時の失敗・アプリでは作れない。中身は bars-making.mjs）
   await check('T-D6', () =>
     barsMakingStep(kit, {
       prefix: 'detail',
@@ -1923,20 +1941,32 @@ export async function flows(kit) {
     }),
   );
 
+  // T-D7（#441・C131）: 当時のチャートの時間足の切り替えと時間の範囲（本物の 2 本指まで。中身は bars-frames.mjs）
+  await check('T-D7', () =>
+    barsFramesStep(kit, {
+      prefix: 'detail',
+      trade: ANSWERED_WITH_BARS,
+      url: (id) => `/trades/${id}`,
+      below: 'main .dwhy',
+      pick: false,
+    }),
+  );
+
   // T-D5（#404・設計書 C121・AC-6）: 足の要約の無い取引の詳細の足の依頼の段。(a) 時刻のある取引（tx-req）: 並び
-  // verdict,charts,request,why・段の上端がチャートの並びの下端より下・［チャートを作る］ を押すと PUT 1 本・「チャートを依頼中」・
-  // フォーカスは見出しへ・再読み込みしても依頼中・［取り消す］ で DELETE 1 本・［チャートを作る］ に戻る。(b) 付けられなかった
+  // verdict,charts,request,why・段の上端がチャートの並びの下端より下・［チャートを作る］ を押すと PUT 1 本・「アプリでは作れません」・
+  // フォーカスは見出しへ・再読み込みしても同じ文・［スクショを入れる］ は編集の画面のチャートへ（#441）。(b) 付けられなかった
   // （tx-reqf）: 理由の文・見出しの行に ［イン・決済を直す］・理由の下に ［もう一度作る］（#428）。(c) 日付だけ（t-day）: 文だけ・ボタン 0。(d) 要約のある取引（tx-bars）: 依頼の段 0。
   // (e) 編集の画面に .bars--request が 0。360×780・844×390・1440×900 × ダーク / ライトで横 0・当たり 0・はみ出し 0。
-  // --shots は detail-bars-request-ready / -requested / -failed / -notime。#417（C125・AC-2・AC-3）: 札「依頼中」は状態の行の頭・
+  // --shots は detail-bars-request-ready / -requested / -failed / -notime。#417（C125・AC-2・AC-3）:
   // 付けられなかったは理由の下に次にすること・どの状態も見出しの行が 1 行（操作の上端 < 題の下端）
   await check('T-D5', async () => {
     const seen = [];
     const SEC = '#detail-bars-request';
     const ACT = '#detail-bars-request-action';
     const LINE = '#detail-bars-request-line';
-    // 状態の行の textContent = 札 + 文（#417 R2）
-    const REQUESTED_LINE = '作成待ち、チャートができたら、ここに表示します';
+    const CANNOT_LINE =
+      'この取引のチャートは、アプリでは作れませんアプリから使える相場データがありません';
+    const SHOT = '#detail-bars-request-shot';
     const firstScreen = [];
     for (const [w, h] of [
       [360, 780],
@@ -1999,7 +2029,7 @@ export async function flows(kit) {
             );
         };
         try {
-          // (a) 出せる → 依頼中 → 取り消す
+          // (a) 作れる → アプリでは作れない
           await p.goto(`${base}/trades/tx-req`);
           await waitDetail(p);
           await p.locator(SEC).waitFor({ timeout: 15000 });
@@ -2068,13 +2098,14 @@ export async function flows(kit) {
           await look(`${tag} 出せる`);
           await shot('detail-bars-request-ready');
           await p.locator(ACT).click();
-          await expectPollAsync(async () => (await lineText()) === REQUESTED_LINE, `${tag} 依頼中`);
+          await expectPollAsync(async () => (await lineText()) === CANNOT_LINE, `${tag} 作れない`);
           expectEq(reqs('PUT'), 1, `${tag} PUT`);
-          expectEq(await actText(), '取り消す', `${tag} 依頼中のボタン`);
+          expectEq(await p.locator(ACT).count(), 0, `${tag} 作れない取引の操作`);
+          expectEq(await p.locator(`${SEC} .badge--pending`).count(), 0, `${tag} 札は無い`);
           expectEq(
-            ((await p.locator(`${SEC} .bars__reqhead .badge--pending`).textContent()) ?? '').trim(),
-            '作成待ち',
-            `${tag} 依頼中の札（題の横）`,
+            await p.locator(SHOT).getAttribute('href'),
+            '/trades/tx-req/edit?part=charts',
+            `${tag} スクショを入れる道`,
           );
           expectEq(await p.locator(`${SEC} .bars__frame--wait`).count(), 1, `${tag} 結果も同じ枠`);
           expectEq(
@@ -2082,24 +2113,19 @@ export async function flows(kit) {
             'detail-bars-request-title',
             `${tag} フォーカス（押したボタンは枠に替わる。#431）`,
           );
-          await look(`${tag} 依頼中`);
-          await shot('detail-bars-request-requested');
+          await look(`${tag} 作れない`);
+          await shot('detail-bars-request-cannot');
           await p.reload();
           await waitDetail(p);
           await p.locator(SEC).waitFor({ timeout: 15000 });
-          expectEq(await lineText(), REQUESTED_LINE, `${tag} 開き直しても依頼中`);
+          expectEq(await lineText(), CANNOT_LINE, `${tag} 開き直しても同じ文`);
           expectEq(
             await p.locator(`${SEC} .bars__frame--wait`).count(),
             0,
             `${tag} 開き直したら行だけ`,
           );
-          await headOneLine(`${tag} 依頼中`);
-          await p.locator(ACT).click();
-          await expectPollAsync(
-            async () => (await actText()) === 'チャートを作る',
-            `${tag} 取り消す`,
-          );
-          expectEq(reqs('DELETE'), 1, `${tag} DELETE`);
+          await headOneLine(`${tag} 作れない`, SHOT);
+          expectEq(reqs('DELETE'), 0, `${tag} DELETE`);
           expectEq(reqs('PUT'), 1, `${tag} PUT は 1 本のまま`);
           // (b) 付けられなかった
           await p.goto(`${base}/trades/tx-reqf`);
@@ -2165,6 +2191,6 @@ export async function flows(kit) {
           await c.close();
         }
       }
-    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。並び verdict,charts,request,why・押すと PUT 1 本で依頼中（フォーカスは見出し・開き直しても依頼中）・取り消すで DELETE 1 本・理由の文・日付だけは文と ［時刻を入れる］・要約ありと編集の画面に段なし・依頼の段の上端（${[...new Set(firstScreen)].join(' / ')}）`;
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0。並び verdict,charts,request,why・押すと PUT 1 本で「アプリでは作れません」（フォーカスは見出し・開き直しても同じ・スクショを入れる道）・理由の文・日付だけは文と ［時刻を入れる］・要約ありと編集の画面に段なし・依頼の段の上端（${[...new Set(firstScreen)].join(' / ')}）`;
   });
 }

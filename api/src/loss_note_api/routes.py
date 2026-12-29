@@ -89,6 +89,7 @@ from loss_note_api import (
     accounts,
     ai_usage,
     allowlist,
+    bar_frames,
     bars,
     bars_request,
     bars_write,
@@ -738,8 +739,58 @@ def make_blueprint(
             return error(404, "not_found")
         return trade_response(trade_id, doc)
 
+    # 時間足を選ぶ（#441・C131・ADR-0038）: ?timeframe= はチャートで選べる 5 つだけ。重ねた指定・ほかの値は 400
+    def asked_timeframe() -> str | None:
+        got = request.args.getlist("timeframe")
+        return got[0] if len(got) == 1 and got[0] in bar_frames.TIMEFRAMES else None
+
+    def frame_response(trade_id: str, trade: dict, timeframe: str, tried: str | None = None) -> Response | dict:
+        """その時間足の足（無ければ初めの 1 枚）と、5 つの時間足の状態。tried = 今取れなかった一時の理由"""
+        place = bar_frames.place_of(trade, timeframe)
+        doc = store.get_bar_frame(g.uid, trade_id, timeframe) if place == "frame" else None
+        if doc is None:
+            doc = store.get_bars(g.uid, trade_id)
+        if doc is None:
+            return error(404, "not_found")
+        try:
+            res = bars.bars_response(doc)
+        except bars.UnknownBarsVersion:
+            log_event(event="bars_unknown_version")
+            return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
+        instrument = store.get_instrument(g.uid, trade["record"].get("instrumentId") or "") if chart_sources else None
+        res["base"] = trade[bars.KEY]["timeframe"]  # 初めの 1 枚（5 つの外の時間足のときに画面が戻る道を出す）
+        res["frames"] = chart_make.frame_states(chart_sources, trade, instrument, clock())
+        if tried is not None:
+            res["tried"] = tried
+        return res
+
+    @bp.put("/trades/<path:trade_id>/bars-frames")
+    def put_bars_frame(trade_id: str):
+        """選んだ時間足を取って足す（本文は読まない）。取れなくても 200 で、理由は frames か tried"""
+        timeframe = asked_timeframe()
+        if timeframe is None:
+            return invalid([{"field": "timeframe", "kind": "invalid"}])
+        trade = store.get_trade(g.uid, trade_id) if valid_id(trade_id) else None
+        if trade is None or not trade.get(bars.KEY):
+            return error(404, "not_found")
+        if not trade_version.is_known(trade):
+            return unknown_version()
+        trade, tried = chart_make.make_frame(
+            store, chart_sources, chart_limiter, g.uid, trade_id, trade, timeframe, clock)  # fmt: skip
+        if trade is None or not trade.get(bars.KEY):
+            return error(404, "not_found")
+        return frame_response(trade_id, trade, timeframe, tried)
+
     @bp.get("/trades/<path:trade_id>/bars")
     def get_bars(trade_id: str):
+        if request.args.getlist("timeframe"):
+            timeframe = asked_timeframe()
+            if timeframe is None:
+                return invalid([{"field": "timeframe", "kind": "invalid"}])
+            trade = store.get_trade(g.uid, trade_id) if valid_id(trade_id) else None
+            if trade is None or not trade.get(bars.KEY):
+                return error(404, "not_found")
+            return frame_response(trade_id, trade, timeframe)
         doc = store.get_bars(g.uid, trade_id) if valid_id(trade_id) else None
         if doc is None:
             return error(404, "not_found")
@@ -776,6 +827,9 @@ def make_blueprint(
         if autos and autos != ["true"]:
             return invalid([{"field": "auto", "kind": "invalid"}])
         left = False  # 何もしない（読んだ文書のまま返す）
+        # 同じ取引のチャートを作っている間の 2 本目か（別の画面・2 回の押下）。印を書く前に押さえる（#441）
+        job = chart_make.job_of(g.uid, trade_id)
+        mine = bool(chart_sources) and chart_limiter.claim(job)
 
         def mutate(doc: dict) -> dict:
             nonlocal left
@@ -787,6 +841,8 @@ def make_blueprint(
             left = bool(autos) and (not chart_sources or not bars_request.auto_open(doc))
             if left:
                 return doc
+            if chart_sources and not mine and bars_request.is_untried(doc):
+                return doc  # 1 本目が、この印に足か理由を付ける。書き換えると 1 本目が捨てられる
             # 出し直しは前の印（理由も）を捨てる
             now = clock()
             return {**bars_request.without(doc), bars_request.KEY: bars_request.request_of(now),
@@ -796,9 +852,16 @@ def make_blueprint(
         def make(doc: dict) -> dict | None:
             if left:
                 return doc
+            if not mine:
+                # 取りに行かない。保存はせず、応答だけ「混んでいる」（少し待って頼み直すと 1 本目の結果が見つかる）
+                return {**doc, bars_request.KEY: bars_request.tried_of(doc[bars_request.KEY], "busy", clock())}
             return chart_make.make_chart(store, chart_sources, chart_limiter, g.uid, trade_id, doc, clock)
 
-        return write_bars_request(trade_id, mutate, make if chart_sources else None)
+        try:
+            return write_bars_request(trade_id, mutate, make if chart_sources else None)
+        finally:
+            if mine:
+                chart_limiter.release(job)
 
     @bp.delete("/trades/<path:trade_id>/bars-request")
     def delete_bars_request(trade_id: str):
@@ -1330,6 +1393,7 @@ def make_unconfigured_blueprint() -> Blueprint:
     @bp.route("/trades/<path:_id>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/trades/<path:_id>/charts/<_slot>", methods=["GET", "PUT", "DELETE"])
     @bp.route("/trades/<path:_id>/bars", methods=["GET", "PUT"])
+    @bp.route("/trades/<path:_id>/bars-frames", methods=["PUT"])
     @bp.route("/trades/<path:_id>/bars-request", methods=["PUT", "DELETE"])
     @bp.route("/instruments", methods=["GET", "POST"])
     @bp.route("/instruments/<path:_id>", methods=["GET", "PUT", "DELETE"])

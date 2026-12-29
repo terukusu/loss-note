@@ -3,6 +3,7 @@
 通信はしない: 公開 API の応答は架空の値で作り、urllib の ``open`` の代わりを差し込む。値・時刻・取引はすべて架空。
 """
 
+import contextlib
 import io
 import json
 import urllib.error
@@ -102,6 +103,14 @@ def make(api, now: int, *, ago: int = 2 * DAY, hold: int = HOUR, price: float = 
     return res.get_json()["id"], entry
 
 
+def mid_bar(clock) -> int:
+    """いつ流しても同じになるよう、時計を 4 時間足の区切りの 2 時間後まで戻す（進めるとトークンの期限が切れる）"""
+    clock.advance(-((clock() - 2 * HOUR) % (4 * HOUR)))
+    now = clock()
+    assert 2 * HOUR <= now % (4 * HOUR) < 2 * HOUR + MIN
+    return now
+
+
 def press(api, tid: str) -> dict:
     res = api.put(f"/api/trades/{tid}/bars-request", A)
     assert res.status_code == 200, res.get_json()
@@ -124,13 +133,14 @@ def test_makes_chart_in_the_same_request(chart_api, clock, up):
     tid, entry = make(chart_api, now)
     res = press(chart_api, tid)
     assert "barsRequest" not in res
-    assert res["bars"]["timeframe"] == "5m"
+    assert res["bars"]["timeframe"] == "4h"  # 開いたときの時間足（#441）
     got = chart_api.get(f"/api/trades/{tid}/bars", A).get_json()
     assert (got["symbol"], got["source"]) == ("xyz:JP225", "Hyperliquid")
     rows = got["bars"]
     i = max(k for k, r in enumerate(rows) if r["time"] <= entry)
-    # 前 200 本・保有 1 時間（12 本）・後 50 本
-    assert i == 200 and len(rows) == 200 + 1 + 12 + 50
+    # 前 450 本・後は今あるだけ（決済は 2 日前 = 最大 12 本。形成中の足は入れない）
+    assert i == 450 and 450 + 10 < len(rows) <= 450 + 1 + 13
+    assert rows[-1]["time"] + 4 * HOUR <= now + MIN
     assert len(up.requests) == 1
 
 
@@ -143,29 +153,37 @@ def test_sends_only_symbol_timeframe_and_period(chart_api, clock, up):
     assert set(body) == {"type", "req"} and body["type"] == "candleSnapshot"
     assert set(body["req"]) == {"coin", "interval", "startTime", "endTime"}
     # 期間は足の区切りに丸める（エントリー・決済の時刻そのものを送らない）
-    assert body["req"]["startTime"] % M5 == 0 and body["req"]["endTime"] % M5 == 0
+    assert body["req"]["startTime"] % (4 * HOUR) == 0 and body["req"]["endTime"] % (4 * HOUR) == 0
     assert "50001" not in req.data.decode()
 
 
-def test_old_trade_uses_longer_timeframe(chart_api, clock, up):
-    """E6: 30 日前の 1 時間の保有 → 5 分足は 5,000 本（約 17 日）の外なので、要求を送らずに 15 分足"""
-    tid, _ = make(chart_api, clock(), ago=30 * DAY)
-    assert press(chart_api, tid)["bars"]["timeframe"] == "15m"
-    assert [b["req"]["interval"] for b in up.bodies] == ["15m"]
+def test_very_old_trade_uses_days(chart_api, clock, up):
+    """E6: 3 年前 → 4 時間足は 5,000 本（約 830 日）の外なので、要求を送らずに日足"""
+    tid, _ = make(chart_api, clock(), ago=3 * 365 * DAY)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "1d"
+    assert [b["req"]["interval"] for b in up.bodies] == ["1d"]
 
 
-def test_timeframe_of_the_trade_is_used(chart_api, clock, up):
-    tid, _ = make(chart_api, clock(), timeframe="1h")
-    assert press(chart_api, tid)["bars"]["timeframe"] == "1h"
+@pytest.mark.parametrize("ago", [30 * DAY, 2 * DAY])
+def test_four_hours_come_first(chart_api, clock, up, ago):
+    """取引の時間足によらず 4 時間足（#441・C131）"""
+    tid, _ = make(chart_api, clock(), ago=ago, timeframe="1h")
+    assert press(chart_api, tid)["bars"]["timeframe"] == "4h"
+    assert [b["req"]["interval"] for b in up.bodies] == ["4h"]
 
 
-def test_listing_gap_steps_up(chart_api, clock, up):
-    """エントリーの時刻の足だけ欠けた: 1 段長い足（時刻を含む足がある）で作る"""
-    now = clock()
-    # エントリー・決済を 15 分の区切りの 7 分後に置く（欠けた 5 分足は 15 分足の区切りと重ならない）
-    tid, entry = make(chart_api, now, ago=now % (15 * MIN) - 7 * MIN + 2 * DAY)
-    up.gaps = {entry - entry % M5}
-    assert press(chart_api, tid)["bars"]["timeframe"] == "15m"
+def test_just_closed_trade_uses_the_short_bars(chart_api, clock, up):
+    """E7: 決済の 4 時間足がまだ途中 → 短い足で作る（待たせない）"""
+    now = mid_bar(clock)
+    tid, _ = make(chart_api, now, ago=HOUR)
+    assert press(chart_api, tid)["bars"]["timeframe"] == "5m"
+
+
+def test_listing_gap_steps_to_another_timeframe(chart_api, clock, up):
+    """エントリーの時刻の 4 時間足だけ欠けた: 時刻を含む足がある時間足で作る"""
+    tid, entry = make(chart_api, mid_bar(clock))
+    up.gaps = {entry - entry % (4 * HOUR)}
+    assert press(chart_api, tid)["bars"]["timeframe"] == "5m"
 
 
 def test_exit_date_only_is_not_forming(chart_api, clock, up):
@@ -372,6 +390,47 @@ def test_cancel_while_fetching(chart_api, clock, up, price, capsys):
         assert '"changed"' in out.out + out.err
 
 
+def test_second_press_while_fetching_does_not_fetch(chart_api, clock, up):
+    """再レビュー RN3: 作っている間の 2 本目は取らず、保存もしない（1 本目が付く）。応答だけ busy"""
+    tid, _ = make(chart_api, clock())
+    inner = []
+
+    def again():
+        up.on_call = None
+        before = raw(chart_api, tid)
+        inner.append(press(chart_api, tid))
+        assert raw(chart_api, tid) == before
+
+    up.on_call = again
+    assert "bars" in press(chart_api, tid)
+    assert inner[0]["barsRequest"]["tried"]["reason"] == "busy" and len(up.requests) == 1
+    assert chart_api.put(f"/api/trades/{tid}/bars-request", A).status_code == 409  # hasBars
+
+
+def test_cancel_and_press_again_while_fetching(chart_api, clock, up):
+    """取り消して押し直した印は残り、1 本目の足は付かない。もう一度押せば作れる"""
+    tid, _ = make(chart_api, clock())
+
+    def again():
+        up.on_call = None
+        chart_api.delete(f"/api/trades/{tid}/bars-request", A)
+        press(chart_api, tid)
+
+    up.on_call = again
+    res = press(chart_api, tid)
+    assert "bars" not in res and set(res["barsRequest"]) == {"requestedAt"}
+    assert "bars" in press(chart_api, tid)
+
+
+def test_job_is_released_after_an_error(chart_api, clock, up, monkeypatch):
+    tid, _ = make(chart_api, clock())
+    with monkeypatch.context() as m, contextlib.suppress(ZeroDivisionError):
+        m.setattr(chart_make, "collect", lambda *_a, **_k: 1 / 0)
+        chart_api.put(f"/api/trades/{tid}/bars-request", A)
+    assert "bars" in press(chart_api, tid)
+    assert chart_api.put("/api/trades/nothing/bars-request", A).status_code == 404
+
+
 def test_edit_while_fetching(chart_api, clock, up):
     tid, _ = make(chart_api, clock())
 
@@ -397,6 +456,7 @@ def test_delete_while_fetching_is_404(chart_api, clock, up):
 
 class Fixed:
     available_bars = 4_990
+    bundles = False
 
     def __init__(self, name, sym, rows=None):
         self.name, self.sym, self.rows, self.calls = name, sym, rows, 0
@@ -410,7 +470,7 @@ class Fixed:
     def available_until(self, now):
         return now
 
-    def fetch(self, coin, timeframe, start, end, deadline):
+    def fetch(self, coin, timeframe, start, end, deadline, need=None):
         self.calls += 1
         if self.rows is None:
             raise SourceUnavailable("unreachable")

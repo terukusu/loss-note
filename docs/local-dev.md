@@ -151,7 +151,7 @@ mise exec -- npm run readme:shots -- --only hero,chat  # 名前に含む画像�
 
 ## ［チャートを作る］ をその場で試す
 
-`LOSS_NOTE_CHART_SOURCES`（コンマ区切り・試す順）を付けて `npm run dev:api` を起動すると、対応する銘柄は公開の相場データから足を取って、その場でチャートになります。未設定・空なら外へつながず、作成待ちになります。知らない名前は使わずに、ログ `chart_source_unknown` を出します。
+`LOSS_NOTE_CHART_SOURCES`（コンマ区切り・試す順）を付けて `npm run dev:api` を起動すると、対応する銘柄は公開の相場データから足を取って、その場でチャートになります。未設定・空なら外へつながず、「この取引のチャートは、アプリでは作れません」と表示されます。知らない名前は使わずに、ログ `chart_source_unknown` を出します。
 
 ```
 LOSS_NOTE_CHART_SOURCES=hyperliquid npm run dev:api

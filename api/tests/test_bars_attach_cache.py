@@ -143,7 +143,7 @@ def test_cache_reused_across_workdirs_e1(tmp_path):
     want = other.users[A]["trades"]["T1"]["bars"]
     assert (got["count"], got["firstTime"], got["lastTime"], got["timeframe"]) == (
         want["count"], want["firstTime"], want["lastTime"], want["timeframe"])  # fmt: skip
-    assert got["count"] == 266
+    assert got["count"] == 516  # 前 450 本 + 保有 16 本 + 後 50 本
     # KEEP-4: 出力は件数だけ（取引の ID・記号・価格を出さない）
     assert "T1" not in out.text and SYM not in out.text and "49990" not in out.text and "49,990" not in out.text
 

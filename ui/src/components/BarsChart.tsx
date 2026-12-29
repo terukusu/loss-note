@@ -15,6 +15,9 @@
 // 時間足の切り替えと時間の範囲（#441・C131）: 図の下に 5分・15分・1時間・4時間・日足（開いたときは 4 時間足）と「時間の範囲」。取っている間は
 // 影の動き、できたら左から右へ現れる。取れない時間足は押すと理由の 1 行（図の中の下の端に重ねる = 高さを変えない）。広げる・縮めるは
 // 2 本の指・Ctrl とホイール（lib/bars-gesture.ts）・「時間の範囲」の − ＋・キーの ＋ − 0。足 1 本の幅 pitch は BarsChart が持つ
+// 全画面（#447・C135）: 見出しの行のボタンで、同じ図・同じ操作を窓いっぱいの層（Sheet の chart）に出す。図はいつも 1 つだけ描き、全画面の
+// 間はページの中のカードに同じ高さの空の枠を残す（id が重ならない・見え方の状態が 1 つ）。開く・閉じる・向きを変えるでは、本人が最後に
+// 決めた見え方（made）から見えている範囲を保って計算し直す（bars-zoom.ts の rescale）。足は読み直さない
 import '../styles/bars.css';
 import type { JSX, RefObject } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -29,6 +32,7 @@ import {
   BARS_ARRIVED,
   BARS_ARRIVED_MS,
   BARS_ARRIVED_SHORT,
+  BARS_FULL_LABEL,
   BARS_LOADING,
   BARS_NEXT_LABEL,
   BARS_PREV_LABEL,
@@ -38,6 +42,7 @@ import {
   BARS_UI_START,
   BARS_VIEW_SURFACE_LABEL,
   type BarsBands,
+  type BarsData,
   type BarsInput,
   type BarsUi,
   type BarsView,
@@ -46,6 +51,7 @@ import {
   barAtX,
   barIndexAt,
   barsHint,
+  barsLayout,
   barsLoadTarget,
   barsReadout,
   barsSourceBody,
@@ -70,10 +76,9 @@ import {
   markPricesIn,
   PLOT_TOP,
   parseBarsSummary,
-  pickBottomOf,
-  plotHOf,
   plotWidthOf,
   priceScale,
+  priceTickMax,
   priceTicks,
   type ReadoutPart,
   scrollToShow,
@@ -98,11 +103,13 @@ import { frameNoteText, frameTabs, onlyFrame } from '../lib/bars-frames';
 import { attachZoom } from '../lib/bars-gesture';
 import { BARS_REQUEST_TEXT } from '../lib/bars-request';
 import {
+  type BarsLook,
   type BarsZoom,
   clampPitch,
   fitPitch,
   glyphXs,
   markTagsOf,
+  rescale,
   scrollForBar,
   ZOOM_STEP,
   zoomAnchor,
@@ -115,6 +122,7 @@ import { type ApiFn, createRequest } from '../lib/request';
 import { IconButton } from './Button';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
+import { Sheet } from './Sheet';
 import { CandleShadow, WaitDots, WaitSpin } from './Waiting';
 
 /** 置く画面（id の接頭辞。#387） */
@@ -135,6 +143,8 @@ export function barsIds(prefix: BarsPrefix) {
     zoom: `${base}-zoom`,
     zoomPad: `${base}-zoompad`,
     back: `${base}-back`,
+    full: `${base}-full`,
+    fullSheet: `${base}-fullsheet`,
   } as const;
 }
 
@@ -201,6 +211,12 @@ export interface BarsChartViewProps {
   readonly arrived?: boolean;
   /** 保存中（押せない） */
   readonly disabled?: boolean;
+  /** 全画面で開いている（図は層の中。ページの中のカードには同じ高さの空の枠だけ。#447） */
+  readonly full?: boolean;
+  /** 全画面で開く */
+  readonly onFull?: () => void;
+  /** できた動きを見せ終えた図か（全画面との行き来で描き直しても、もう一度は動かさない） */
+  readonly settled?: boolean;
   readonly scrollRef?: RefObject<HTMLDivElement>;
   readonly onInput: (input: BarsInput) => void;
   readonly onScroll?: (left: number) => void;
@@ -222,17 +238,120 @@ const KEYS: Readonly<Record<string, 'ArrowLeft' | 'ArrowRight' | 'Enter'>> = {
   ' ': 'Enter',
 };
 
-/** 当時の足のチャート（hook を持たない） */
+/** 動きをつける図か: ここでできたチャート・今作った時間足（見せ終えた図は動かさない） */
+const revealing = (p: BarsChartViewProps) =>
+  p.settled !== true && (p.arriving === true || p.switcher?.fresh === true);
+const sectionClass = (p: BarsChartViewProps) =>
+  `bars ${p.mode === 'view' ? 'bars--view' : 'bars--pick'}${revealing(p) ? ' bars--arriving' : ''}`;
+
+/** 当時の足のチャート（ページの中のカード。hook を持たない） */
 export function BarsChartView(p: BarsChartViewProps) {
   const v = p.view;
   const ids = barsIds(p.prefix ?? 'answer');
-  const viewOnly = p.mode === 'view';
   const [tf, ...meta] = v.sub;
   const switcher = p.switcher ?? null;
-  // 切り替えの行は読み込み中から場所を取る（足を読んだ後に下が動かない）
-  const tabbed = switcher !== null || v.kind === 'loading';
   const chart = v.kind === 'chart' ? v : null;
   const sourceBody = chart ? barsSourceBody(chart.data) : null;
+  return (
+    <section class={sectionClass(p)} id={ids.section} aria-labelledby={ids.title}>
+      {/* 見出しの行は図のカードの中の上端（ほかの部分と同じ組み）。押せることの 1 行もカードの中の下端（待ちの間は同じ場所に待ちの文。#431） */}
+      <div class="bars__card">
+        <div class="bars__head bars__head--chart">
+          <h2 class="bars__title" id={ids.title} tabIndex={-1}>
+            {BARS_TITLE}
+          </h2>
+          {/* 時間足は下の切り替えが言う（#441）。切り替えの無いときだけ札で */}
+          {tf && !tabbedOf(p) ? <span class="bars__tf">{tf}</span> : null}
+          {/* 公開の相場データ（別の市場の値）で描いたチャートだけ、値の出どころを「i」で（#431） */}
+          {sourceBody ? (
+            <InfoTip
+              label={BARS_SOURCE_LABEL}
+              body={sourceBody}
+              id={`info-${ids.section}-source`}
+            />
+          ) : null}
+          {v.kind === 'loading' && (p.arriving || switcher?.busy === 'make') ? <WaitSpin /> : null}
+          {/* できた知らせは回る印のあった所に。数秒で出どころに替わる（読み上げは下の role="status"） */}
+          {chart && p.arrived ? (
+            <span class="bars__arrived" aria-hidden="true">
+              <Icon name="check" />
+              {BARS_ARRIVED_SHORT}
+            </span>
+          ) : meta.length > 0 ? (
+            <p class="bars__sub">{sourceParts(meta)}</p>
+          ) : null}
+        </div>
+        {/* 全画面で開く（#447）。読み込み中も場所を取る（読んだ後に見出しの行が動かない） */}
+        {v.kind !== 'message' ? (
+          <IconButton
+            id={ids.full}
+            icon="fullscreen"
+            label={BARS_FULL_LABEL}
+            class="bars__zoombtn bars__fullbtn"
+            {...(p.onFull ? { onClick: p.onFull } : {})}
+          />
+        ) : null}
+        {p.full ? (
+          <>
+            <div class="bars__frame" />
+            {tabbedOf(p) && v.kind !== 'message' ? <div class="bars__tools" /> : null}
+            {p.mode === 'view' ? null : <div class="bars__pickrow" />}
+          </>
+        ) : (
+          <BarsStage {...p} />
+        )}
+      </div>
+      {p.arriving ? (
+        <p class="sr-only" role="status">
+          {p.arrived && chart ? BARS_ARRIVED : ''}
+        </p>
+      ) : null}
+      {p.full ? null : <BarsViewStatus {...p} />}
+    </section>
+  );
+}
+
+/** 出どころ（記号 · 提供元） */
+const sourceParts = (parts: readonly string[]) =>
+  parts.map((s, i) => (
+    // 添えの並びは固定（記号と出どころが同じ文字でも key が重ならない）
+    <span key={i} class="bars__subpart">
+      {i > 0 ? ' · ' : ''}
+      {s}
+    </span>
+  ));
+
+/** 全画面の層の中身（#447。hook を持たない）: 図・時間足の行・押した後の行。題と ✕ は層の見出しの行 */
+export function BarsFullView(p: BarsChartViewProps) {
+  return (
+    <div class={`${sectionClass(p)} bars--full`}>
+      <BarsStage {...p} />
+      <BarsViewStatus {...p} />
+    </div>
+  );
+}
+
+/** 見るだけ（取引の詳細）の読み上げ */
+function BarsViewStatus(p: BarsChartViewProps) {
+  return p.view.kind === 'chart' && p.mode === 'view' ? (
+    <p class="sr-only" id={barsIds(p.prefix ?? 'answer').status} role="status">
+      {p.ui.announce}
+    </p>
+  ) : null;
+}
+
+/** 切り替えの行は読み込み中から場所を取る（足を読んだ後に下が動かない） */
+const tabbedOf = (p: BarsChartViewProps) =>
+  (p.switcher ?? null) !== null || p.view.kind === 'loading';
+
+/** 図・時間足の行・押せる 1 行（ページの中のカードと全画面で同じもの） */
+function BarsStage(p: BarsChartViewProps) {
+  const v = p.view;
+  const ids = barsIds(p.prefix ?? 'answer');
+  const viewOnly = p.mode === 'view';
+  const [tf] = v.sub;
+  const switcher = p.switcher ?? null;
+  const chart = v.kind === 'chart' ? v : null;
   const sel = p.ui.selected;
   // 図の中の左上の読み出し: マウスで指した足（優先）。見るだけでは、押した・← → で選んだ足も（指・キーで読む道。#387）。
   // 見出しの行には置かない = 指す・押す前後で見出しの行の高さと出どころが変わらない（#415）
@@ -254,124 +373,74 @@ export function BarsChartView(p: BarsChartViewProps) {
   // 押した後（選んだ足があり、読み上げの文がある）は ‹ › で隣の足へ（端では同じ足のまま。押せなくはしない = 理由の要る disabled を作らない）
   const picked = chart !== null && sel !== null && p.ui.announce !== '';
   return (
-    <section
-      class={`bars ${viewOnly ? 'bars--view' : 'bars--pick'}${p.arriving || p.switcher?.fresh ? ' bars--arriving' : ''}`}
-      id={ids.section}
-      aria-labelledby={ids.title}
-    >
-      {/* 見出しの行は図のカードの中の上端（ほかの部分と同じ組み）。押せることの 1 行もカードの中の下端（待ちの間は同じ場所に待ちの文。#431） */}
-      <div class="bars__card">
-        <div class="bars__head">
-          <h2 class="bars__title" id={ids.title} tabIndex={-1}>
-            {BARS_TITLE}
-          </h2>
-          {/* 時間足は下の切り替えが言う（#441）。切り替えの無いときだけ札で */}
-          {tf && !tabbed ? <span class="bars__tf">{tf}</span> : null}
-          {/* 公開の相場データ（別の市場の値）で描いたチャートだけ、値の出どころを「i」で（#431） */}
-          {sourceBody ? (
-            <InfoTip
-              label={BARS_SOURCE_LABEL}
-              body={sourceBody}
-              id={`info-${ids.section}-source`}
+    <>
+      {v.kind === 'loading' ? (
+        <div class="bars__frame bars__frame--wait bars__frame--tabbed" aria-busy="true">
+          <CandleShadow look="moving" />
+          <div class="bars__waitbody">
+            <p class="bars__loading" role="status">
+              {switcher?.busy === 'make'
+                ? `${tf ?? ''}のチャートを作っています`
+                : switcher?.busy === 'read'
+                  ? ZOOM_TEXT.read
+                  : p.arriving
+                    ? BARS_REQUEST_TEXT.making
+                    : BARS_LOADING}
+              <WaitDots />
+            </p>
+          </div>
+        </div>
+      ) : v.kind === 'message' ? (
+        <p class="field__hint bars__message" role="status">
+          {v.text}
+        </p>
+      ) : (
+        <BarsSurface
+          {...p}
+          view={v}
+          readout={
+            hoverBar && hover !== null
+              ? barsReadout(
+                  hoverBar,
+                  label(hover),
+                  lcActionOf(v.data, hover, v.facts)?.which,
+                  p.width > 0 ? p.width : DEFAULT_WIDTH,
+                )
+              : null
+          }
+        />
+      )}
+      {tabbedOf(p) && v.kind !== 'message' ? <FrameRow {...p} ids={ids} /> : null}
+      {v.kind === 'loading' && !viewOnly ? <div class="bars__pickrow" /> : null}
+      {chart && !viewOnly ? (
+        <div class="bars__pickrow">
+          {/* 押す前は文を左の端からそろえる。押した後に ‹ › が並んでも行の高さは変えない（CSS の .bars__hint の 2 行分の高さ。#415） */}
+          {picked ? (
+            <IconButton
+              id={ids.prev}
+              icon="back"
+              label={BARS_PREV_LABEL}
+              class="bars__nudge"
+              disabled={p.disabled}
+              onClick={() => p.onInput({ type: 'nudge', dir: -1 })}
             />
           ) : null}
-          {v.kind === 'loading' && (p.arriving || switcher?.busy === 'make') ? <WaitSpin /> : null}
-          {/* できた知らせは回る印のあった所に。数秒で出どころに替わる（読み上げは下の role="status"） */}
-          {chart && p.arrived ? (
-            <span class="bars__arrived" aria-hidden="true">
-              <Icon name="check" />
-              {BARS_ARRIVED_SHORT}
-            </span>
-          ) : meta.length > 0 ? (
-            <p class="bars__sub">
-              {meta.map((s, i) => (
-                // 添えの並びは固定（記号と出どころが同じ文字でも key が重ならない）
-                <span key={i} class="bars__subpart">
-                  {i > 0 ? ' · ' : ''}
-                  {s}
-                </span>
-              ))}
-            </p>
+          <p class="field__hint bars__hint" id={ids.status} role="status">
+            {p.ui.announce !== '' ? p.ui.announce : barsHint(chart.facts)}
+          </p>
+          {picked ? (
+            <IconButton
+              id={ids.next}
+              icon="chevron"
+              label={BARS_NEXT_LABEL}
+              class="bars__nudge"
+              disabled={p.disabled}
+              onClick={() => p.onInput({ type: 'nudge', dir: 1 })}
+            />
           ) : null}
         </div>
-        {v.kind === 'loading' ? (
-          <div class="bars__frame bars__frame--wait bars__frame--tabbed" aria-busy="true">
-            <CandleShadow look="moving" />
-            <div class="bars__waitbody">
-              <p class="bars__loading" role="status">
-                {switcher?.busy === 'make'
-                  ? `${tf ?? ''}のチャートを作っています`
-                  : switcher?.busy === 'read'
-                    ? ZOOM_TEXT.read
-                    : p.arriving
-                      ? BARS_REQUEST_TEXT.making
-                      : BARS_LOADING}
-                <WaitDots />
-              </p>
-            </div>
-          </div>
-        ) : v.kind === 'message' ? (
-          <p class="field__hint bars__message" role="status">
-            {v.text}
-          </p>
-        ) : (
-          <BarsSurface
-            {...p}
-            view={v}
-            readout={
-              hoverBar && hover !== null
-                ? barsReadout(
-                    hoverBar,
-                    label(hover),
-                    lcActionOf(v.data, hover, v.facts)?.which,
-                    p.width > 0 ? p.width : DEFAULT_WIDTH,
-                  )
-                : null
-            }
-          />
-        )}
-        {tabbed && v.kind !== 'message' ? <FrameRow {...p} ids={ids} /> : null}
-        {v.kind === 'loading' && !viewOnly ? <div class="bars__pickrow" /> : null}
-        {chart && !viewOnly ? (
-          <div class="bars__pickrow">
-            {/* 押す前は文を左の端からそろえる。押した後に ‹ › が並んでも行の高さは変えない（CSS の .bars__hint の 2 行分の高さ。#415） */}
-            {picked ? (
-              <IconButton
-                id={ids.prev}
-                icon="back"
-                label={BARS_PREV_LABEL}
-                class="bars__nudge"
-                disabled={p.disabled}
-                onClick={() => p.onInput({ type: 'nudge', dir: -1 })}
-              />
-            ) : null}
-            <p class="field__hint bars__hint" id={ids.status} role="status">
-              {p.ui.announce !== '' ? p.ui.announce : barsHint(chart.facts)}
-            </p>
-            {picked ? (
-              <IconButton
-                id={ids.next}
-                icon="chevron"
-                label={BARS_NEXT_LABEL}
-                class="bars__nudge"
-                disabled={p.disabled}
-                onClick={() => p.onInput({ type: 'nudge', dir: 1 })}
-              />
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-      {p.arriving ? (
-        <p class="sr-only" role="status">
-          {p.arrived && chart ? BARS_ARRIVED : ''}
-        </p>
       ) : null}
-      {chart && viewOnly ? (
-        <p class="sr-only" id={ids.status} role="status">
-          {p.ui.announce}
-        </p>
-      ) : null}
-    </section>
+    </>
   );
 }
 
@@ -448,9 +517,8 @@ function BarsSurface(
   const n = bars.length;
   const width = p.width > 0 ? p.width : DEFAULT_WIDTH;
   const chartH = p.height !== undefined && p.height > 0 ? p.height : CHART_H;
-  const plotH = plotHOf(chartH);
-  const baseY = pickBottomOf(plotH);
-  const timeY = baseY + (chartH - baseY) / 2;
+  // plotH・priceY = 価格の図の高さと下の端、baseY = 図の下の端（時刻の帯の上。縦の点線・保有の面・選んだ足・押す範囲はここまで）
+  const { plotH, priceY, baseY, timeY } = barsLayout(chartH);
   const viewW = viewWidthOf(width);
   const pitch = p.pitch ?? BAR_PITCH;
   const body = bodyWidthOf(pitch);
@@ -484,7 +552,7 @@ function BarsSurface(
       ...(exitTagY !== null ? [{ key: 'exit', y: exitTagY }] : []),
     ],
     AXIS_TAG_HALF,
-    baseY - AXIS_TAG_HALF,
+    priceY - AXIS_TAG_HALF,
   );
   const tagYs = [...stacked.values()];
   // 価格の帯の札の文字（幅は札ごと）。いちばん広い札の左までを価格の帯にする = 足が札の下に潜らない（#415 のデザインレビュー 5）。
@@ -507,8 +575,8 @@ function BarsSurface(
     width,
     [entryText, exitText, lcText].filter((t): t is string => t !== null),
   );
-  const ticks = shownPriceTicks(priceTicks(scale.min, scale.max), y, tagYs);
-  const gridTicks = priceTicks(scale.min, scale.max);
+  const gridTicks = priceTicks(scale.min, scale.max, priceTickMax(plotH));
+  const ticks = shownPriceTicks(gridTicks, y, tagYs);
   const cx = (i: number) => (i + 0.5) * pitch;
   const items: JSX.Element[] = [];
   for (let i = from; i <= to; i++) {
@@ -550,7 +618,7 @@ function BarsSurface(
   // 横は保有の区間（越えた帯は LC を初めて越えた足から）、縦は価格の区間を図の中で切る
   const tier = p.bands?.tier ?? 'neutral';
   const bandShapes = (p.bands?.items ?? [])
-    .map((b) => ({ b, g: bandGeometry(b, model, bars, y, PLOT_TOP, baseY, pitch) }))
+    .map((b) => ({ b, g: bandGeometry(b, model, bars, y, PLOT_TOP, priceY, pitch) }))
     .filter((x): x is { b: (typeof x)['b']; g: NonNullable<(typeof x)['g']> } => x.g !== null);
   const bandFaces = bandShapes.map(({ b, g }) => (
     <g key={`band-${b.kind}`} class="bars__bandset">
@@ -915,7 +983,7 @@ function BarsSurface(
       </p>
       {/* できたときの現れ方（#431）: 作っている間と同じ所の影を左から右へ拭い、下の本物の足に替える（何も無いコマを作らない）。価格の
           目盛りと札は拭わずに薄く現れる（文字が途中で切れない） */}
-      {p.arriving || p.switcher?.fresh ? (
+      {revealing(p) ? (
         <div class="bars__reveal" key={data.timeframe} aria-hidden="true">
           <CandleShadow look="still" />
         </div>
@@ -947,7 +1015,8 @@ export type BarsChartProps = Pick<
  * スクロールの位置と入れ物の幅を持つ部品（払う間の描き直しはこの部品の中だけ・1 フレームに 1 回）。描き始めた（読み終えた・範囲の
  * 中に戻った・別の足を読んだ）ときだけ、初めの位置（barsStartScroll。押して LC = エントリーを左から 70% から決済 + 3 本が入るまで右へ・
  * 見るだけ = イン〜決済の区間）へ寄せる（描いている間にエントリーの時刻を範囲の中で
- * 直しても寄せ直さない = 本人が払って見ている位置を動かさない）。キー・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす
+ * 直しても寄せ直さない = 本人が払って見ている位置を動かさない）。大きさが変わったとき（全画面を開く・閉じる・向き）は、見えている範囲を
+ * 保って描き直す（#447）。キー・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす
  */
 export function BarsChart(p: BarsChartProps) {
   const chart = p.view.kind === 'chart' ? p.view : null;
@@ -976,39 +1045,71 @@ export function BarsChart(p: BarsChartProps) {
   const frame = useRef(0);
   const pinchRef = useRef(false);
   /** 今の見え方（描き直しを待たずに続けて広げる・縮める） */
-  const live = useRef<BarsZoom | null>(null);
+  const live = useRef<BarsLook | null>(null);
+  /** 本人が最後に決めた見え方と、その足の並び。大きさが変わったらここから計算し直す（幅の上限で切られても、戻せば元のまま） */
+  const made = useRef<(BarsLook & { readonly data: BarsData }) | null>(null);
   /** 時間足を替える前の、基準の時刻（見えていれば最初のエントリー、無ければ窓の中央）と窓の中の位置 */
-  const keep = useRef<{ id?: string; time: number; x: number; pitch: number } | null>(null);
+  const keep = useRef<{
+    id?: string;
+    time: number;
+    x: number;
+    pitch: number;
+    viewW: number;
+  } | null>(null);
+  const [full, setFull] = useState(false);
+  /** 全画面との行き来のときに見せていた図（できた動きをもう一度見せない） */
+  const settled = useRef<BarsData | null>(null);
   const look = useRef({ n, entryIndex, startAt, data, id: p.tradeId });
   look.current = { n, entryIndex, startAt, data, id: p.tradeId };
 
-  const show = (next: BarsZoom) => {
-    live.current = next;
-    setAt(next);
+  const place = (at: BarsZoom, viewW: number) => {
+    live.current = { at, viewW };
+    setAt(at);
+  };
+  /** 本人が決めた見え方 */
+  const show = (at: BarsZoom, viewW: number) => {
+    const d = look.current.data;
+    if (d) made.current = { at, viewW, data: d };
+    place(at, viewW);
+  };
+  /** 入れ物の大きさを測り、見え方を合わせる（初めて描く・大きさが変わった） */
+  const measure = () => {
+    const el = scrollRef.current;
+    const now = look.current;
+    if (!now.data || !el || el.clientWidth <= 0) return;
+    const viewW = viewWidthOf(el.clientWidth);
+    setWidth(el.clientWidth);
+    // 高さは入れ物の中身の高さ（広い形は CSS の --bars-h = 280px。横のスクロールバーの分を除く = 時刻の帯が隠れない）
+    setHeight(el.clientHeight);
+    if (made.current?.data === now.data) {
+      if (live.current?.viewW !== viewW) place(rescale(made.current, now.n, viewW), viewW);
+      return;
+    }
+    const before = keep.current?.id === now.id ? keep.current : null;
+    const index = before ? barIndexAt(now.data.bars, now.data.timeframe, before.time) : null;
+    if (before && index !== null) {
+      // 時間足を替えている間に大きさも変わった（作っている間に全画面を閉じた）なら、その比で
+      const k = viewW / before.viewW;
+      const pitch = fitPitch(clampPitch(before.pitch * k, now.n, viewW), now.n, viewW);
+      show({ pitch, scroll: scrollForBar(index, before.x * k, now.n, viewW, pitch) }, viewW);
+    } else show(now.startAt(viewW), viewW);
   };
 
+  // 別の取引に替わったら全画面を閉じる
+  useEffect(() => setFull(false), [p.tradeId]);
+
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!data || !el) {
+    if (!data) {
       live.current = null;
       setAt(null);
       return;
     }
-    const w = el.clientWidth;
-    const viewW = viewWidthOf(w);
-    setWidth(w);
-    // 高さは入れ物の中身の高さ（広い形は CSS の --bars-h = 280px。横のスクロールバーの分を除く = 時刻の帯が隠れない）
-    setHeight(el.clientHeight);
-    const before = keep.current?.id === p.tradeId ? keep.current : null;
-    const index = before ? barIndexAt(data.bars, data.timeframe, before.time) : null;
-    if (before && index !== null) {
-      const pitch = fitPitch(clampPitch(before.pitch, n, viewW), n, viewW);
-      show({ pitch, scroll: scrollForBar(index, before.x, n, viewW, pitch) });
-    } else show(startAt(viewW));
+    measure();
     return () => {
       // 替わる前の見え方を覚える（次の時間足の足が届いたら同じ所へ）
-      const z = live.current;
-      if (!z) return;
+      const now = live.current;
+      if (!now) return;
+      const { at: z, viewW } = now;
       const x = (entryIndex + 0.5) * z.pitch - z.scroll;
       const seen = x >= 0 && x <= viewW;
       const i = seen ? entryIndex : barAtX(z.scroll + viewW / 2, n, z.pitch);
@@ -1018,119 +1119,146 @@ export function BarsChart(p: BarsChartProps) {
         time: entry ?? (data.bars[i]?.time as number),
         x: (i + 0.5) * z.pitch - z.scroll,
         pitch: z.pitch,
+        viewW,
       };
     };
-  }, [data, p.tradeId]);
+  }, [data, p.tradeId, full]);
   // 描いた幅に合わせてから位置を入れる（縮めた・広げた後の中身の幅で切られない）
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && at && Math.abs(el.scrollLeft - at.scroll) > 0.01) el.scrollLeft = at.scroll;
-  }, [at, data]);
+  }, [at, data, full]);
+  // 大きさの変わり（窓・向き・全画面の行の折り返し）
   useEffect(() => {
-    if (!data) return;
-    const onResize = () => {
-      const el = scrollRef.current;
-      if (!el) return;
-      setWidth(el.clientWidth);
-      setHeight(el.clientHeight);
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [data]);
+    const el = scrollRef.current;
+    if (!data || !el) return;
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [data, full]);
   useEffect(() => {
     const el = scrollRef.current;
     if (!data || !el) return;
     return attachZoom(el, {
-      now: () =>
-        live.current
-          ? { at: live.current, n: look.current.n, viewW: viewWidthOf(el.clientWidth) }
-          : null,
-      apply: show,
+      now: () => (live.current ? { ...live.current, n: look.current.n } : null),
+      apply: (next) => show(next, live.current?.viewW ?? viewWidthOf(el.clientWidth)),
       pinching: (on) => {
         pinchRef.current = on;
         setPinching(on);
       },
     });
-  }, [data]);
+  }, [data, full]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   const zoom = (op: ZoomOp) => {
     const el = scrollRef.current;
-    const z = live.current;
-    if (!el || !z) return;
-    const viewW = viewWidthOf(el.clientWidth);
+    if (!el || !live.current) return;
+    const { at: z, viewW } = live.current;
     if (op === 'reset') {
-      show(startAt(viewW));
+      show(startAt(viewW), viewW);
       return;
     }
     const x = zoomAnchor(z, viewW, [p.ui.selected, chart ? entryIndex : null]);
-    show(zoomAt(z, op === 'in' ? z.pitch * ZOOM_STEP : z.pitch / ZOOM_STEP, x, n, viewW));
+    show(zoomAt(z, op === 'in' ? z.pitch * ZOOM_STEP : z.pitch / ZOOM_STEP, x, n, viewW), viewW);
   };
 
   /** 取引の所へ戻す（足の幅はそのまま。イン 〜 決済の真ん中を窓の中央へ） */
   const back = (byKey: boolean) => {
     const el = scrollRef.current;
-    const z = live.current;
-    if (!el || !z) return;
-    const viewW = viewWidthOf(el.clientWidth);
+    if (!el || !live.current) return;
+    const { at: z, viewW } = live.current;
     const mid = (entryIndex + (exitIndex ?? entryIndex)) / 2;
     const fits = Math.abs((exitIndex ?? entryIndex) - entryIndex) * z.pitch < viewW * 0.8;
-    show({
-      pitch: z.pitch,
-      scroll: scrollForBar(fits ? mid : entryIndex, viewW / 2, n, viewW, z.pitch),
-    });
+    show(
+      {
+        pitch: z.pitch,
+        scroll: scrollForBar(fits ? mid : entryIndex, viewW / 2, n, viewW, z.pitch),
+      },
+      viewW,
+    );
     // ボタンは消えるので、キーで押したときは図へ
     if (byKey) el.focus({ preventScroll: true });
   };
 
   const w = width > 0 ? width : DEFAULT_WIDTH;
   const first = startAt(viewWidthOf(w));
-  return (
-    <BarsChartView
-      {...p}
-      scroll={at?.scroll ?? first.scroll}
-      pitch={at?.pitch ?? first.pitch}
-      pinching={pinching}
-      zoomOpen={zoomOpen}
-      onZoomOpen={setZoomOpen}
-      onZoom={zoom}
-      onBack={back}
-      width={width}
-      height={height}
-      hover={hover}
-      onHover={setHover}
-      scrollRef={scrollRef}
-      onInput={(input) => {
-        p.onInput(input);
-        // キー（← →）・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす（押した足はもう見えている）
+  const toggle = (on: boolean) => {
+    settled.current = data;
+    setHover(null);
+    setFull(on);
+  };
+  const ids = barsIds(p.prefix ?? 'answer');
+  const view: BarsChartViewProps = {
+    ...p,
+    settled: data !== null && settled.current === data,
+    scroll: at?.scroll ?? first.scroll,
+    pitch: at?.pitch ?? first.pitch,
+    pinching,
+    zoomOpen,
+    onZoomOpen: setZoomOpen,
+    onZoom: zoom,
+    onBack: back,
+    width,
+    height,
+    hover,
+    onHover: setHover,
+    scrollRef,
+    onInput: (input) => {
+      p.onInput(input);
+      // キー（← →）・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす（押した足はもう見えている）
+      const el = scrollRef.current;
+      if (!el || n === 0) return;
+      const start = p.ui.selected ?? entryIndex;
+      const next =
+        input.type === 'nudge'
+          ? Math.min(n - 1, Math.max(0, start + input.dir))
+          : input.type === 'key' && input.key !== 'Enter'
+            ? stepSelection(start, input.key, n)
+            : null;
+      if (next === null) return;
+      const pitch = live.current?.at.pitch ?? startPitch(viewWidthOf(el.clientWidth));
+      const to = scrollToShow(next, el.scrollLeft, viewWidthOf(el.clientWidth), pitch);
+      if (to !== el.scrollLeft) el.scrollLeft = to;
+    },
+    onScroll: () => {
+      // ピンチの間は自分で位置を決めている
+      if (frame.current || pinchRef.current) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
         const el = scrollRef.current;
-        if (!el || n === 0) return;
-        const start = p.ui.selected ?? entryIndex;
-        const next =
-          input.type === 'nudge'
-            ? Math.min(n - 1, Math.max(0, start + input.dir))
-            : input.type === 'key' && input.key !== 'Enter'
-              ? stepSelection(start, input.key, n)
-              : null;
-        if (next === null) return;
-        const pitch = live.current?.pitch ?? startPitch(viewWidthOf(el.clientWidth));
-        const to = scrollToShow(next, el.scrollLeft, viewWidthOf(el.clientWidth), pitch);
-        if (to !== el.scrollLeft) el.scrollLeft = to;
-      }}
-      onScroll={() => {
-        // ピンチの間は自分で位置を決めている
-        if (frame.current || pinchRef.current) return;
-        frame.current = requestAnimationFrame(() => {
-          frame.current = 0;
-          const el = scrollRef.current;
-          const z = live.current;
-          if (!el || !z || pinchRef.current) return;
-          // 自分で入れた位置の知らせ（端数の丸め）では描き直さない
-          if (Math.abs(el.scrollLeft - z.scroll) > 1)
-            show({ pitch: z.pitch, scroll: el.scrollLeft });
-        });
-      }}
-    />
+        const now = live.current;
+        // 大きさが変わった直後の、ブラウザが寄せた位置の知らせは見ない（measure が決める）
+        if (!el || !now || pinchRef.current || viewWidthOf(el.clientWidth) !== now.viewW) return;
+        const { at: z, viewW } = now;
+        // 自分で入れた位置の知らせ（端数の丸め）では描き直さない
+        if (Math.abs(el.scrollLeft - z.scroll) > 1)
+          show({ pitch: z.pitch, scroll: el.scrollLeft }, viewW);
+      });
+    },
+  };
+  const [, ...source] = p.view.sub;
+  return (
+    <>
+      <BarsChartView
+        {...view}
+        full={full}
+        onFull={() => {
+          // Safari は押したボタンにフォーカスを移さない: 閉じたら戻る先（開いた要素）にする
+          document.getElementById(ids.full)?.focus();
+          toggle(true);
+        }}
+      />
+      <Sheet
+        id={ids.fullSheet}
+        kind="chart"
+        open={full}
+        title={BARS_TITLE}
+        actions={source.length > 0 ? <p class="bars__sub">{sourceParts(source)}</p> : null}
+        onDismiss={() => toggle(false)}
+      >
+        {full ? <BarsFullView {...view} /> : null}
+      </Sheet>
+    </>
   );
 }
 

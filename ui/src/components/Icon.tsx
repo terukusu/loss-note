@@ -32,6 +32,7 @@ export type IconName =
   | 'plus'
   | 'minus'
   | 'timeRange'
+  | 'fullscreen'
   | 'close'
   | 'chevron'
   | 'more'
@@ -103,6 +104,8 @@ const SHAPES: Readonly<Record<IconName, () => JSX.Element>> = {
   minus: () => <path d="M5 12h14" />,
   // 横に広げる・縮める（当時のチャートの時間の範囲。#441）
   timeRange: () => <path d="M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3" />,
+  // 全画面で開く（四隅。当時のチャート。#447）
+  fullscreen: () => <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />,
   // 全画面のシートのキャンセル・下のシートの閉じる（✕）
   close: () => <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
   edit: () => <path d="M4.5 19.5h4l10-10a2.8 2.8 0 0 0-4-4l-10 10v4zM13 7l4 4" />,

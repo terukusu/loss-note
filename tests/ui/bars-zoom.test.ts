@@ -9,6 +9,7 @@ import {
   startPitch,
 } from '../../ui/src/lib/bars-chart';
 import {
+  type BarsLook,
   type BarsZoom,
   clampPitch,
   fitPitch,
@@ -21,6 +22,7 @@ import {
   PITCH_MIN,
   pinchOf,
   pinchZoom,
+  rescale,
   scrollForBar,
   wheelFactor,
   ZOOM_STEP,
@@ -232,5 +234,73 @@ describe('印の重なり（4 時間足でイン・決済が同じ足）', () =>
     expect((a + b) / 2).toBe(100);
     expect(glyphXs([e, { ...x, top: 90, bottom: 100 }])).toEqual([100, 100]);
     expect(glyphXs([e])).toEqual([100]);
+  });
+});
+
+// 全画面を開く・閉じる・向きを変える（#447・設計書 C135 の R1〜R3）
+describe('見えている範囲を保って窓に合わせる', () => {
+  const range = (z: BarsZoom, viewW: number) => [z.scroll / z.pitch, (z.scroll + viewW) / z.pitch];
+  const look = (pitch: number, scroll: number, viewW: number): BarsLook => ({
+    at: { pitch, scroll },
+    viewW,
+  });
+
+  it('E1: 幅 256px に見えている足 101〜195（95 本）は、幅 1280px でも同じ 95 本（1 本の幅は 5 倍）', () => {
+    const pitch = 256 / 95;
+    const z = rescale(look(pitch, 101 * pitch, 256), 400, 1280);
+    expect(z.pitch).toBeCloseTo(pitch * 5, 9);
+    expect(range(z, 1280)[0]).toBeCloseTo(101, 6);
+    expect(range(z, 1280)[1]).toBeCloseTo(196, 6);
+  });
+
+  it('E2: 大きさが同じなら、見え方はそのまま（同じ値）', () => {
+    const from = look(3.7, 123.4, 300);
+    expect(rescale(from, 400, 300)).toBe(from.at);
+  });
+
+  it('E4・E5: 幅の上限で切れるときは真ん中の足が真ん中に残り、元の見え方から計算し直すので戻せば元のまま', () => {
+    // 1 本 20px・見える幅 300px = 15 本（足 100〜114。真ん中は 107.5）→ 80px は上限を越える
+    const from = look(20, 2000, 300);
+    const wide = rescale(from, 400, 1200);
+    expect(wide.pitch).toBe(PITCH_MAX);
+    expect((wide.scroll + 600) / wide.pitch).toBeCloseTo(107.5, 9);
+    expect(rescale(from, 400, 300)).toEqual({ pitch: 20, scroll: 2000 });
+  });
+
+  it('右端を見ていたら右端のまま・足が少なければ窓を埋めて左の端から', () => {
+    const at = { pitch: 4, scroll: 400 * 4 - 300 };
+    const z = rescale({ at, viewW: 300 }, 400, 900);
+    expect(z.scroll + 900).toBeCloseTo(plotWidthOf(400, z.pitch), 6);
+    // 日足 24 本
+    expect(rescale(look(11, 0, 300), 24, 1200)).toEqual({ pitch: PITCH_MAX, scroll: 0 });
+  });
+
+  it('幅 0・壊れた幅では動かさない（NaN を出さない）', () => {
+    const from = look(5, 100, 300);
+    expect(rescale(from, 400, 0)).toBe(from.at);
+    expect(rescale(look(5, 100, 0), 400, 300)).toEqual({ pitch: 5, scroll: 100 });
+    expect(rescale(from, 0, 600).scroll).toBe(0);
+  });
+
+  it('性質: 幅の上限・下限にも端にも掛からなければ、見えている最初と最後の足が同じ', () => {
+    const next = rng(447);
+    let kept = 0;
+    for (let k = 0; k < 500; k++) {
+      const n = 100 + Math.floor(next() * 900);
+      const [a, b] = [200 + next() * 800, 200 + next() * 1600];
+      const pitch = clampPitch(2 + next() * 20, n, a);
+      const scroll = Math.max(0, plotWidthOf(n, pitch) - a) * next();
+      const z = rescale({ at: { pitch, scroll }, viewW: a }, n, b);
+      expect(Number.isFinite(z.pitch) && Number.isFinite(z.scroll)).toBe(true);
+      expect(z.pitch).toBeLessThanOrEqual(PITCH_MAX);
+      expect(z.scroll).toBeGreaterThanOrEqual(0);
+      const free = (pitch * b) / a;
+      if (free > PITCH_MAX || free < minPitch(n, b) || n * pitch < a) continue;
+      kept++;
+      const [r0, r1] = [range({ pitch, scroll }, a), range(z, b)];
+      expect(r1[0]).toBeCloseTo(r0[0] as number, 6);
+      expect(r1[1]).toBeCloseTo(r0[1] as number, 6);
+    }
+    expect(kept).toBeGreaterThan(200);
   });
 });

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
+import { barsFullStep } from '../bars-full.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
   expectPollAsync,
@@ -1948,6 +1949,16 @@ export async function flows(kit) {
       trade: ANSWERED_WITH_BARS,
       url: (id) => `/trades/${id}`,
       below: 'main .dwhy',
+      pick: false,
+    }),
+  );
+
+  // T-D8（#447・C135）: 当時のチャートの全画面（中身は bars-full.mjs）
+  await check('T-D8', () =>
+    barsFullStep(kit, {
+      prefix: 'detail',
+      trade: ANSWERED_WITH_BARS,
+      url: (id) => `/trades/${id}`,
       pick: false,
     }),
   );

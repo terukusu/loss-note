@@ -34,6 +34,24 @@ export const fitPitch = (pitch: number, n: number, viewW: number) =>
 export const clampScroll = (scroll: number, n: number, viewW: number, pitch: number) =>
   Math.min(Math.max(0, plotWidthOf(n, pitch) - viewW), Math.max(0, scroll));
 
+/** 見え方と、それを決めたときの足の見える幅（px） */
+export interface BarsLook {
+  readonly at: BarsZoom;
+  readonly viewW: number;
+}
+
+/**
+ * 見える幅が viewW に変わった後の見え方（全画面を開く・閉じる・向きを変える。#447・設計書 C135）: 見えている範囲（最初の足〜最後の足）を
+ * 保ち、足 1 本の幅を窓に合わせる。幅の上限・下限で切れるときは真ん中の足を真ん中に残す
+ */
+export function rescale(from: BarsLook, n: number, viewW: number): BarsZoom {
+  const { at } = from;
+  if (!(viewW > 0) || !(from.viewW > 0) || viewW === from.viewW) return at;
+  const pitch = fitPitch(clampPitch((at.pitch * viewW) / from.viewW, n, viewW), n, viewW);
+  const mid = (at.scroll + from.viewW / 2) / at.pitch;
+  return { pitch, scroll: clampScroll(mid * pitch - viewW / 2, n, viewW, pitch) };
+}
+
 /** at の見え方で窓の x にある時刻を、幅 pitch で窓の toX に置く（toX を省くと同じ所 = 中心が動かない） */
 export function zoomAt(
   at: BarsZoom,

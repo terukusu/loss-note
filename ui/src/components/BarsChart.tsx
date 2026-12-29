@@ -34,7 +34,6 @@ import {
   BARS_ARRIVED,
   BARS_ARRIVED_MS,
   BARS_ARRIVED_SHORT,
-  BARS_FULL_LABEL,
   BARS_LOADING,
   BARS_NEXT_LABEL,
   BARS_PREV_LABEL,
@@ -42,7 +41,6 @@ import {
   BARS_SURFACE_LABEL,
   BARS_TITLE,
   BARS_UI_START,
-  BARS_VIEW_SURFACE_LABEL,
   type BarsBands,
   type BarsData,
   type BarsInput,
@@ -53,6 +51,7 @@ import {
   bandGeometry,
   barAtX,
   barIndexAt,
+  barsFullLabel,
   barsHint,
   barsLayout,
   barsLoadTarget,
@@ -60,7 +59,9 @@ import {
   barsReadout,
   barsSourceBody,
   barsStep,
+  barsTitle,
   barsViewOf,
+  barsViewSurfaceLabel,
   barTimeLabel,
   bodyWidthOf,
   CHART_H,
@@ -218,6 +219,8 @@ export type ZoomOp = 'in' | 'out' | 'reset';
 
 export interface BarsChartViewProps {
   readonly view: BarsView;
+  /** 図の題（何の値動きかを言う取引だけ = 日経平均VI の先物。C143。既定は「当時のチャート」） */
+  readonly title?: string;
   /** pick = 押して LC（答え・編集。既定）/ view = 見るだけ（取引の詳細。#387） */
   readonly mode?: 'pick' | 'view';
   /** id の接頭辞（既定 answer） */
@@ -311,10 +314,12 @@ export function BarsChartView(p: BarsChartViewProps) {
       <div class="bars__card">
         <div class="bars__head bars__head--chart">
           <h2 class="bars__title" id={ids.title} tabIndex={-1}>
-            {BARS_TITLE}
+            {p.title ?? BARS_TITLE}
           </h2>
-          {/* 時間足は下の切り替えが言う（#441）。切り替えの無いときだけ札で */}
-          {!arrived && !tabbedOf(p) ? <span class="bars__tf">{v.frame}</span> : null}
+          {/* 時間足は下の切り替えが言う（#441）。切り替えの無いときだけ札で。題の長い取引は、ボタンのある間は出さない（幅 360px で 1 行） */}
+          {!arrived && !tabbedOf(p) && (p.title === undefined || v.kind === 'message') ? (
+            <span class="bars__tf">{v.frame}</span>
+          ) : null}
           {/* 値の出どころ（#431・#462）。できた知らせを出している間は場所を譲る（幅 360px で 1 行に収める） */}
           {sourceBody && !arrived ? (
             <InfoTip
@@ -328,7 +333,7 @@ export function BarsChartView(p: BarsChartViewProps) {
           {arrived ? (
             <span class="bars__arrived" aria-hidden="true">
               <Icon name="check" />
-              {BARS_ARRIVED_SHORT}
+              {p.title === undefined ? BARS_ARRIVED_SHORT : null}
             </span>
           ) : null}
         </div>
@@ -347,7 +352,7 @@ export function BarsChartView(p: BarsChartViewProps) {
             <IconButton
               id={ids.full}
               icon="fullscreen"
-              label={BARS_FULL_LABEL}
+              label={barsFullLabel(p.title ?? BARS_TITLE)}
               class="bars__zoombtn"
               {...(p.onFull ? { onClick: p.onFull } : {})}
             />
@@ -957,7 +962,7 @@ function BarsSurface(
         // biome-ignore lint/a11y/noNoninteractiveTabindex: 足を ← → で選び Enter で LC に入れる押す面（R5。取引の詳細の見るだけは ← → で選んで読むだけ）
         tabIndex={0}
         role="group"
-        aria-label={viewOnly ? BARS_VIEW_SURFACE_LABEL : BARS_SURFACE_LABEL}
+        aria-label={viewOnly ? barsViewSurfaceLabel(p.title ?? BARS_TITLE) : BARS_SURFACE_LABEL}
         aria-describedby={ids.status}
         aria-disabled={p.disabled === true ? 'true' : undefined}
         data-count={n}
@@ -1168,6 +1173,7 @@ function BarsSurface(
 export type BarsChartProps = Pick<
   BarsChartViewProps,
   | 'view'
+  | 'title'
   | 'mode'
   | 'prefix'
   | 'ui'
@@ -1465,8 +1471,9 @@ export function BarsChart(p: BarsChartProps) {
         id={ids.fullSheet}
         kind="chart"
         open={full}
-        title={p.name ?? BARS_TITLE}
-        titleSpoken={p.name ? ` の${BARS_TITLE}` : undefined}
+        // 題の長い取引（C143）は、何の値動きかを先に見せる（長い名前は後ろから切れる）
+        title={p.title ? [p.title, p.name].filter(Boolean).join(' · ') : (p.name ?? BARS_TITLE)}
+        titleSpoken={p.name && !p.title ? ` の${BARS_TITLE}` : undefined}
         onDismiss={() => toggle(false)}
       >
         {full ? (
@@ -1550,9 +1557,11 @@ export function useBarsChart(
   }, [drawn, tradeId]);
   if (view === null) return null;
   const shape = chartShape(settings, pnl);
+  const title = barsTitle(derivative);
   const { mode, bands: shownBands } = barsLook(view, derivative, onLc !== undefined, bands);
   return {
     view,
+    ...(title ? { title } : {}),
     mode,
     prefix,
     ui,

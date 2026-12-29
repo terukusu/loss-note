@@ -83,6 +83,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from loss_note_api import identity_token as id_token
 from loss_note_api import read_limits, statement_profile
+from loss_note_api.lazy_sdk import load_claude_sdk
 from loss_note_api.logs import log_event
 from loss_note_api.store import Store
 
@@ -160,7 +161,7 @@ _WARM_TIMINGS = {"age_ms": "warm_age_ms", "ready_ms": "warm_ready_ms", "end_ms":
 def sdk_available() -> bool:
     """claude_agent_sdk を import できるか（依存グループ ai。確認コマンド・CI では入れない）"""
     try:
-        import claude_agent_sdk  # noqa: F401
+        load_claude_sdk()
     except ImportError:
         return False
     return True

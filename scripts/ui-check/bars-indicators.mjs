@@ -373,7 +373,10 @@ export async function barsIndicatorsStep(kit, { trade }) {
         await p.mouse.click(cloud.left + 120, cloud.firstPane - 40);
         await p.locator('#detail-bars .bars__sel').waitFor({ timeout: 5000 });
         const values = await look('一目の足を選んだ所');
-        if (!/([\d.]+.*){3}/.test(values.rows[1]) || !/1 [\d.]+ .*2 [\d.]+/.test(values.rows[2]))
+        if (
+          !/([\d.]+.*){3}/.test(values.rows[1]) ||
+          !/^(上昇|下降)の雲.*1.*[\d.]+.*2.*[\d.]+/.test(values.rows[2])
+        )
           throw new Error(`${tag}: 一目の値（${values.rows[1]} / ${values.rows[2]}）`);
         expectEq(
           /転換線 [\d.]+、基準線 [\d.]+、.*の雲/.test(

@@ -477,7 +477,8 @@ function ichimokuRows(c: IchimokuLines, a: RowAt, rows: 1 | 2): readonly LegendR
   }
   return [
     row('ichimoku', names, c.main),
-    row('cloud', [cloud || '雲', cloud || '雲', '雲', ''], c.spans),
+    // 雲の向きは、値を縮めても残す（面の見分けを文字でも言う）
+    row('cloud', cloud ? [cloud] : ['雲', '雲', '雲', ''], c.spans),
   ];
 }
 

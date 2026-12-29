@@ -502,6 +502,9 @@ describe('一目均衡表（#477・設計書 C145）', () => {
             };
             const [, ...got] = legendRowsOf(ind, at, { ...shapeOf(ON), ichimoku: ichi });
             expect(got).toHaveLength(ichi);
+            // 雲の向きは、狭い幅でも縮めない
+            const name = ind.ichimoku ? cloudName(ind.ichimoku, n - 30) : '';
+            if (ichi === 2 && name) expect(words(got[1] as never)).toContain(name);
             for (const row of got)
               expect(row.width, `${base} ${width} ${words(row)}`).toBeLessThanOrEqual(width);
             expect(got.flatMap((r) => r.parts).filter((p) => p.kind === 'swatch')).toHaveLength(5);

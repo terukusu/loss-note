@@ -72,7 +72,7 @@ export function StreakCard({
                   <dd>
                     {s.cost ? (
                       <span class="winrun__value">
-                        <span class="insight__sub">{s.cost.lead}</span>
+                        {s.cost.lead ? <span class="insight__sub">{s.cost.lead}</span> : null}
                         {s.cost.value ? <span class="num winrun__num">{s.cost.value}</span> : null}
                       </span>
                     ) : null}

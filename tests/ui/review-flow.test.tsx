@@ -239,15 +239,15 @@ describe('AC-1（#162 の値を保つ）: E1 の心理の順位図', () => {
     expect(rows.map((e) => e.props['data-emotion'])).toEqual(['calm', 'recoup']);
     expect(rows[0]?.props.class).toContain('insight__row--base');
     expect(rows.map((e) => text(all([e], hasClass('sr-only'))))).toEqual([
-      '平常心（基準） 5 件、計画どおり率 100%（5 / 5）、規律コスト 崩れなし ±0.0R',
-      '取り戻したい 5 件、計画どおり率 0%（0 / 5）、規律コスト 崩れで −1.8R',
+      '平常心（基準） 5 件、計画どおり率 100%（5 / 5）、余計に失った分 なし',
+      '取り戻したい 5 件、計画どおり率 0%（0 / 5）、余計に失った分 −1.8R',
     ]);
     const cells = rows.map((e) => all([e], hasClass('insight__cells'))[0] as El);
     expect(cells.every((c) => c.props['aria-hidden'] === 'true')).toBe(true);
     expect(cells.map((c) => text(c))).toEqual([
-      '平常心基準5 件 · 100%（5 / 5）崩れなし±0.0R',
+      '平常心基準5 件 · 100%（5 / 5）なし',
       // R の出ない取引（t9 の C）は 1 行目の添え（#228 のレビュー 8）
-      '取り戻したい5 件 · 0%（0 / 5） · R なし 1 件崩れで−1.8R',
+      '取り戻したい5 件 · 0%（0 / 5） · R なし 1 件余計に−1.8R',
     ]);
     // 棒は 0 と 100%（取り戻したいがいちばん多く失った）
     const fills = rows.map((e) => all([e], hasClass('insight__fill')).map((f) => f.props.width));
@@ -260,7 +260,7 @@ describe('AC-1（#162 の値を保つ）: E1 の心理の順位図', () => {
     expect(all([card], (e) => e.type === 'a')).toEqual([]);
     const buttons = all([card], (e) => e.type === 'button');
     expect(buttons.map((b) => b.props['aria-label'])).toEqual([
-      '「規律コスト」の説明',
+      '「LC を守らず余計に失った分」の説明',
       '「計画どおり率」の説明',
       '「行の件数の和」の説明',
     ]);
@@ -269,7 +269,7 @@ describe('AC-1（#162 の値を保つ）: E1 の心理の順位図', () => {
   it('凡例の 1 行（棒の長さ・率）は 1 回だけ', () => {
     const key = all([card], hasClass('insight__key'));
     expect(key).toHaveLength(1);
-    expect(text(key)).toContain('棒の長さは規律コスト');
+    expect(text(key)).toContain('棒の長さは余計に失った分');
     expect(text(key)).toContain('率は計画どおり率');
   });
 
@@ -336,13 +336,13 @@ describe('#228 のレビュー 8: 崩れの R が 0 の行の言い方', () => {
     const rows = all([all([r], hasClass('why'))[0] as El], hasClass('insight__row'));
     const cells = rows.map((e) => text(all([e], hasClass('insight__cells'))[0] as El));
     expect(cells).toEqual([
-      '平常心基準5 件 · 100%（5 / 5）崩れなし±0.0R',
-      '都合よく解釈5 件 · 80%（4 / 5） · R なし 1 件崩れで±0.0R',
+      '平常心基準5 件 · 100%（5 / 5）なし',
+      '都合よく解釈5 件 · 80%（4 / 5） · R なし 1 件なし',
     ]);
     for (const c of cells) expect(c).not.toContain('R で測れる崩れ');
     // 読み上げの全文は前のまま（KEEP-1）
     expect(text(all([rows[1] as El], hasClass('sr-only')))).toBe(
-      '都合よく解釈 5 件、計画どおり率 80%（4 / 5）、規律コスト R で測れる崩れ ±0.0R',
+      '都合よく解釈 5 件、計画どおり率 80%（4 / 5）、余計に失った分 なし（R なし 1 件）',
     );
   });
 });
@@ -364,7 +364,7 @@ describe('AC-4: 切り替え More / Good', () => {
     const rows = all([card], hasClass('insight__row'));
     expect(rows.map((e) => e.props['data-topic'])).toEqual(['oversized']);
     expect(text(all([rows[0] as El], hasClass('sr-only')))).toBe(
-      '数量が多すぎた 5 件、計画どおり率 0%（0 / 5）、規律コスト 崩れで −1.8R',
+      '数量が多すぎた 5 件、計画どおり率 0%（0 / 5）、余計に失った分 −1.8R',
     );
     const g = render(slot(SEVEN, ready(R1), 'good', R1_HIDDEN), R1);
     const gcard = all([g], hasClass('why'))[0] as El;

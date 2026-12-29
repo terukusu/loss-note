@@ -12,7 +12,7 @@ import { backOutOfRecord, toReview } from '../helpers.mjs';
 
 /**
  * 画面の検査の単位「ホーム」: ホームの画面（口座 2 つ・直近の流れ ST1・今月の取引ありの文字の拡大）と、
- * ホームの行 T-H1・1 画面 HM1・押せるカード HM2・両建てのまとまりを 1 件 / 1 点に数える HG1（#268）・入る前の計算 PL1（#6）・
+ * ホームの行 T-H1・1 画面 HM1・押せるカード HM2・失った分が 0 の月 HM3（#470）・両建てのまとまりを 1 件 / 1 点に数える HG1（#268）・入る前の計算 PL1（#6）・
  * 保有中の確認と誘惑ガード PL2（#7）
  */
 export const id = 'home';
@@ -231,6 +231,45 @@ export async function flows(kit) {
     }
     if (fails.length > 0) throw new Error(fails.join(' / '));
     return out.join(' / ');
+  });
+
+  // HM3（#470・C144）: 余計に失った分が 0 の月は数字を出さず「なし」と合計。R の出ない取引があれば件数を添える。縦の 1 画面・横 0
+  await check('HM3', async () => {
+    const clean = homeMonthTrades().filter((t) => t.id !== 'rv-3');
+    for (const [name, trades, noR] of [
+      ['zero', clean.filter((t) => t.id !== 'rv-5'), false],
+      ['zero-nor', clean, true],
+    ]) {
+      for (const [w, h, theme] of [
+        [360, 780, 'dark'],
+        [390, 844, 'dark'],
+        [1440, 900, 'light'],
+      ]) {
+        const { c, p, errors } = await recordContext({ trades });
+        try {
+          await setupContext(c, theme);
+          await p.setViewportSize({ width: w, height: h });
+          await p.goto(`${base}/`);
+          await waitReady(p, 'ホーム');
+          await p.locator('.homemonth__lines').last().waitFor({ timeout: 15000 });
+          await settle(p);
+          const t = (await p.locator('.homemonth__stat').last().textContent()) ?? '';
+          if (!t.startsWith('余計に失った分なし合計 ') || t.includes('R なし 1 件') !== noR)
+            throw new Error(`${name} ${w}: ${t}`);
+          const over = await p.evaluate(() => [
+            document.documentElement.scrollWidth - innerWidth,
+            document.scrollingElement.scrollHeight - innerHeight,
+          ]);
+          expectEq(over.join(','), '0,0', `${name} ${w}x${h} の横・縦のスクロール`);
+          if (opts.shots)
+            await p.screenshot({ path: join(opts.shots, `${w}x${h}-${theme}-home-${name}.png`) });
+          expectEq(errors.length, 0, 'ページのエラー');
+        } finally {
+          await c.close();
+        }
+      }
+    }
+    return '0 の月は「なし」と合計・R の出ない件数。横 0・縦 0';
   });
 
   // HM2（#128 AC-6）: ホームの押せるカード。直近の流れ（点の上を押す）→ 取引のタブ、今月の規律（数字の上を押す）→ 振り返りの

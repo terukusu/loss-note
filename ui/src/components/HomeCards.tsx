@@ -19,6 +19,7 @@ import {
 } from '../lib/home-view';
 import { PLAN_TEXT } from '../lib/plan-form';
 import { curveGeometry } from '../lib/review-chart';
+import { COST_SHORT } from '../lib/review-view';
 import { Link } from '../lib/router';
 import type { TradeRow } from '../lib/trade-view';
 import '../styles/home.css';
@@ -214,24 +215,19 @@ export function MonthCard(
               <p class="homemonth__sub">{c.rateSub}</p>
             </div>
             <div class="homemonth__stat">
-              <p class="homemonth__label">規律コスト</p>
+              <p class="homemonth__label">{COST_SHORT}</p>
               <p class="homemonth__value">
                 {c.cost ? (
-                  <>
-                    {/* 差は 0 だが R の出ない取引がある（振り返りの「R で測れる崩れ」と同じ ×。読み上げは下の文。N6） */}
-                    {c.costMeasured ? <Icon name="cross" class="homemonth__measured" /> : null}
-                    <SplitNum value={c.cost.value} unit={c.cost.unit} tier="title" />
-                  </>
+                  <SplitNum value={c.cost.value} unit={c.cost.unit} tier="title" />
                 ) : (
-                  <span class="homemonth__missing">—</span>
+                  <span class="homemonth__missing">{c.costText}</span>
                 )}
               </p>
-              {/* 語の塊ごとに 1 行（「守っていれば −3.1R」「実際 −3.7R」。語の途中で折らない。デザイン a3） */}
+              {/* 語の塊ごとに 1 行（「合計 −3.7R」「守っていれば −3.1R」。語の途中で折らない。デザイン a3） */}
               <p class="homemonth__sub homemonth__lines">
                 {c.costLines.map((t) => (
                   <span key={t}>{t}</span>
                 ))}
-                {c.costMeasured ? <span class="sr-only">R で測れない取引があります</span> : null}
               </p>
             </div>
           </div>

@@ -84,19 +84,19 @@ describe('絞り方の URL', () => {
 });
 
 describe('AC-2・AC-3: 心理の行 → 期間の取引（例 A）', () => {
-  it('L1: 取り戻したい = T11 · T9 · T8 · T7 · T6、要約「5 件 · 0%（0 / 5）· 崩れで −1.8R」', () => {
+  it('L1: 取り戻したい = T11 · T9 · T8 · T7 · T6、要約「5 件 · 0%（0 / 5）· 余計に失った分 −1.8R」', () => {
     const m = model(recoup);
     expect(m.title).toBe('取り戻したい');
     expect(ids(m)).toEqual(['t11', 't9', 't8', 't7', 't6']);
-    expect(m.summary).toBe('5 件 · 0%（0 / 5）· 崩れで −1.8R');
+    expect(m.summary).toBe('5 件 · 0%（0 / 5）· 余計に失った分 −1.8R');
     expect(m.empty).toBe(false);
     expect(m.rows.map((r) => r.href)).toEqual(ids(m).map((id) => `/trades/${id}`));
   });
 
-  it('L2: 取り込みを含める = I1 · T11 · T9 · T8 · T7 · T6、「6 件 · 0%（0 / 6）· 崩れで −2.3R」', () => {
+  it('L2: 取り込みを含める = I1 · T11 · T9 · T8 · T7 · T6、「6 件 · 0%（0 / 6）· 余計に失った分 −2.3R」', () => {
     const m = model(recoup, { includeImports: true });
     expect(ids(m)).toEqual(['i1', 't11', 't9', 't8', 't7', 't6']);
-    expect(m.summary).toBe('6 件 · 0%（0 / 6）· 崩れで −2.3R');
+    expect(m.summary).toBe('6 件 · 0%（0 / 6）· 余計に失った分 −2.3R');
   });
 
   it('L3: 調子に乗った（件数が少ない行）= T8、「1 件 · 件数が少ない」', () => {
@@ -195,7 +195,7 @@ describe('名前つきの要約・行の心理の添え・上限の印（#185 �
     expect(model(recoup).summaryParts).toEqual([
       '5 件',
       '計画どおり率 0%（0 / 5）',
-      '規律コスト 崩れで −1.8R',
+      '余計に失った分 −1.8R',
     ]);
     expect(model({ kind: 'emotion', id: 'overconfident' }).summaryParts).toEqual([
       '1 件',
@@ -566,7 +566,7 @@ describe('Issue #228 AC-5: 崩れの取引（`&tier=off`）', () => {
     expect(m.title).toBe('崩れの取引');
     expect(ids(m)).toEqual(['t11', 't9', 't8', 't7', 't6']);
     // 手計算: t6 B −1.6 → −0.6、t7 B −2.0 → −1.0、t11 B −1.2 → −0.2、t8 危ない勝ち（運。差なし）、t9 C は LC なし（R が出ない）
-    expect(m.summaryParts).toEqual(['5 件', '計画どおり率 0%（0 / 5）', '規律コスト 崩れで −1.8R']);
+    expect(m.summaryParts).toEqual(['5 件', '計画どおり率 0%（0 / 5）', '余計に失った分 −1.8R']);
     // 行の添えは心理（絞った心理が無いので、付いている心理をそのまま一覧の順に）
     expect(m.notes.t8).toBe('調子に乗った・取り戻したい');
     // 取り込みを含めると i1（B）が入る

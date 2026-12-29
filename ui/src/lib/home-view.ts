@@ -11,7 +11,7 @@ import { splitNumUnit } from './num-tier';
 import type { PeriodRange, PeriodSelection } from './period';
 import { monthSelection, reviewHref, ymdOf, ymdText } from './period';
 import type { ReviewState } from './review-controller';
-import { NO_CURVE, type ReviewModel } from './review-view';
+import { NO_COST, NO_CURVE, type ReviewModel } from './review-view';
 import { quietR } from './risky-win';
 import type { TradeRow } from './trade-view';
 
@@ -75,20 +75,16 @@ export interface MonthCard {
   readonly rate: BigNumber | null;
   /** 率の下の 1 行（「4 / 7 件」・率が出ないときは「あと 2 件で表示」） */
   readonly rateSub: string;
-  /** 規律コスト（R が出る取引が無ければ null） */
+  /** 規律コスト（0・R が出る取引が無ければ null） */
   readonly cost: BigNumber | null;
-  /** 規律コストの下の 1 行（「守っていれば +0.9R · 実際 +0.3R」・曲線が無ければ「R が出る取引がありません」） */
-  readonly costSub: string;
+  /** 規律コストの数の代わりの文（0 は「なし」、R が出る取引が無ければ「—」。数があれば null。#470・C144） */
+  readonly costText: string | null;
   /**
-   * costSub を語の塊に分けたもの（「守っていれば +0.9R」「実際 +0.3R」。#128 デザイン a3）。画面は塊ごとに 1 行にして、
-   * 語の途中で折らない
+   * 規律コストの下の行（語の塊ごとに 1 行。語の途中で折らない。#128 デザイン a3・#470）: 実際の成績を先に「合計 +0.3R」、失った分が
+   * あれば「守っていれば +0.9R」、0 で R の出ない取引があれば「R なし 1 件」（守れたと読めないように）。曲線が無ければ
+   * 「R が出る取引がありません」
    */
   readonly costLines: readonly string[];
-  /**
-   * 差は 0 だが R の出ない取引（LC の無い C など）が曲線の外にある（振り返りの見出しの「R で測れる崩れ」と同じ。#128 コードの N6）。
-   * ホームは数の前に × の記号を出し、「崩れなし」に見せない
-   */
-  readonly costMeasured: boolean;
   /** 小さな曲線の点（無ければ空） */
   readonly curve: readonly CurvePoint[];
 }
@@ -124,9 +120,8 @@ export function monthCard(model: ReviewModel, range: PeriodRange, sel: PeriodSel
       rate: null,
       rateSub: '',
       cost: null,
-      costSub: '',
+      costText: null,
       costLines: [],
-      costMeasured: false,
       curve: [],
     };
   }
@@ -142,13 +137,19 @@ export function monthCard(model: ReviewModel, range: PeriodRange, sel: PeriodSel
       model.rateText === null
         ? `あと ${Math.max(0, MIN_JUDGED_FOR_RATE - v.judged)} 件で表示`
         : model.rateCountText,
-    cost: curve.length === 0 ? null : splitUnit(model.costText),
-    costSub: curve.length === 0 ? NO_CURVE : model.subline,
+    cost: v.cost < 0 && curve.length > 0 ? splitUnit(model.costText) : null,
+    costText: curve.length === 0 ? '—' : v.cost < 0 ? null : NO_COST,
     costLines:
       curve.length === 0
         ? [NO_CURVE]
-        : [`守っていれば ${model.plannedText}`, `実際 ${model.actualText}`],
-    costMeasured: model.headline?.kind === 'measured',
+        : [
+            `合計 ${model.actualText}`,
+            ...(v.cost < 0
+              ? [`守っていれば ${model.plannedText}`]
+              : v.noR > 0
+                ? [`R なし ${v.noR} 件`]
+                : []),
+          ],
     curve,
   };
 }

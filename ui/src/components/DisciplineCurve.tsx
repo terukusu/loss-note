@@ -9,6 +9,7 @@ import type { JSX } from 'preact';
 import type { CurvePoint } from '../../../core/review';
 import type { TierSymbol } from '../lib/badge';
 import { curveGeometry } from '../lib/review-chart';
+import { COST_SHORT } from '../lib/review-view';
 
 export interface DisciplineCurveProps {
   readonly curve: readonly CurvePoint[];
@@ -221,7 +222,7 @@ export function CurveLegend({
               fill={`url(#${HATCH_ID})`}
             />
           </svg>
-          差（崩れで失った R）
+          差（{COST_SHORT}）
         </li>
       ) : null}
     </ul>

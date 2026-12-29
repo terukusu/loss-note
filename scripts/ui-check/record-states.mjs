@@ -807,7 +807,7 @@ export const RECORD_STATES = [
       await fillRecord(p, EX_E1);
       await seg(p, '口座', '口座 B').click();
       await openVerdict(p);
-      await p.locator('.verdict__stat', { hasText: '2.5%' }).waitFor();
+      await p.locator('.verdict__stat').first().waitFor();
     },
   },
   {

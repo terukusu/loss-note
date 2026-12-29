@@ -237,7 +237,13 @@ def _base(source, symbol: Symbol, rows: list[dict], record: dict, currency: str 
     entry = bars.first_entry_time(record) or 0
     if slicing.bars_before(rows, entry) < slicing.MIN_BEFORE:
         return NotMade("noBars")
-    issue = checks.trade_issue(rows, record, tf, symbol.currency, currency, tolerance=symbol.tolerance)
+    if slicing.containing(rows, entry, tf) is None:  # 価格の無いエントリー（C108）は下の検査が見ない
+        return NotMade("noBarAtTime")
+    if symbol.tolerance is None:
+        # オプション（#443・C137）: 見るのはエントリーの足だけ（決済は満期など取引時間の外が普通にある）
+        issue = checks.currency_issue(symbol.currency, currency)
+    else:
+        issue = checks.trade_issue(rows, record, tf, symbol.currency, currency, tolerance=symbol.tolerance)
     if issue:
         return NotMade(issue)
     return Made(_body(symbol, source, tf, slicing.slice_for(rows, entry, _exit_time(record, entry), tf)))
@@ -457,37 +463,43 @@ def make_chart(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
     return bars_write.note_try(store, uid, trade_id, request, result.reason, clock, result.sources)
 
 
-def can_make_now(sources: tuple[ChartSource, ...], store: Store, uid: str, doc: dict) -> bool:
-    """印のある取引が、今その場で作れる銘柄か（要求は送らない）。1 件の取引を返すときに画面の ［チャートを作る］ を
-    出すか決める。見るのは、その場で試していない印と、試した後に取り出し元が増えた ``noSymbol``・``noBars`` の印
-    （記号の決まる取り出し元のうち、まだ試していないものがあるとき。同じ結果になるだけのものには出さない）。
-    手元の道具が ``noSymbol``・``noBars`` で付けられなかった依頼も、アプリの取り出し元で作れるなら出す（#441）"""
-    kind = bars_request.kind_of(doc)
-    if not sources or kind is None:
+def can_make_now(sources: tuple[ChartSource, ...], instrument_of: Callable[[str], dict | None], doc: dict) -> bool:
+    """印のある取引が、今その場で作れる銘柄か（要求は送らない）。取引を返すときに画面の ［チャートを作る］ を
+    出すか・一覧に「作れない」の印を出すかを決める。見るのは、その場で試していない印と、試した後に作れるようになった
+    ``noSymbol``・``noBars`` の印（記号の決まる取り出し元のうち、まだ試していないものがあるとき。同じ結果になるだけの
+    ものには出さない）。取り出し元が増えたときと、対象の銘柄が増えたとき（#443）のどちらも同じ見方で拾う。
+    手元の道具が ``noSymbol``・``noBars`` で付けられなかった依頼も、アプリの取り出し元で作れるなら出す（#441）。
+    instrument_of は銘柄の ID → 文書（一覧では同じ銘柄を 1 回だけ読む）"""
+    if not sources or bars_request.kind_of(doc) is None:
         return False
-    if kind == "failed" and doc[bars_request.KEY]["failure"].get("reason") not in ("noSymbol", "noBars"):
+    reason = bars_request.result_of(doc)
+    if reason not in (None, "noSymbol", "noBars") or bars_request.issue_of(doc) is not None:
         return False
-    tried = doc[bars_request.KEY].get("tried")
-    done: tuple | list = ()
-    if tried:
-        if tried.get("reason") not in ("noSymbol", "noBars"):
-            return False
-        if tried["reason"] == "noBars":
-            done = tried.get("sources") or _TRIED_BEFORE
-    if bars_request.issue_of(doc) is not None:
-        return False
-    instrument = store.get_instrument(uid, (doc.get("record") or {}).get("instrumentId") or "")
+    tried = doc[bars_request.KEY].get("tried") or {}
+    done = (tried.get("sources") or _TRIED_BEFORE) if tried.get("reason") == "noBars" else ()
+    instrument = instrument_of((doc.get("record") or {}).get("instrumentId") or "")
     return any(s.name not in done and s.symbol_for(doc, instrument) is not None for s in sources)
 
 
-def can_make_auto(sources: tuple[ChartSource, ...], store: Store, uid: str, doc: dict) -> bool:
+def can_retry_auto(sources: tuple[ChartSource, ...], instrument_of: Callable[[str], dict | None], doc: dict) -> bool:
+    """結果の出た印のうち、自動でもう一度試してよいもの（#443・C137）: 前は「作れない」（``noSymbol``・``noBars``）で、
+    今は作れる取引。試すと結果か試した取り出し元の名前が残るので、同じ取り出し元で繰り返さない"""
+    if doc.get(bars_request.AUTO_OFF) is True or bars_request.result_of(doc) is None:
+        return False
+    return can_make_now(sources, instrument_of, doc)
+
+
+def can_make_auto(sources: tuple[ChartSource, ...], instrument_of: Callable[[str], dict | None], doc: dict) -> bool:
     """答えの画面を開いたときに、押さなくても作り始めてよい取引か（要求は送らない。#439・C130）: 振り返り待ちで、足も
-    作成待ちの印も無く、本人が取り消していず、記号の決まる取り出し元がある。1 度作り始めると印か足が付くので 1 回だけ"""
+    作成待ちの印も無く、本人が取り消していず、記号の決まる取り出し元がある。1 度作り始めると印か足が付くので 1 回だけ。
+    前は「作れない」だった印は、作れるようになった後に 1 回（``can_retry_auto``）"""
     if not sources or (doc.get("record") or {}).get("pendingReview") is not True:
         return False
-    if bars_request.KEY in doc or not bars_request.auto_open(doc) or bars_request.issue_of(doc) is not None:
+    if bars_request.KEY in doc:
+        return can_retry_auto(sources, instrument_of, doc)
+    if not bars_request.auto_open(doc) or bars_request.issue_of(doc) is not None:
         return False
-    instrument = store.get_instrument(uid, doc["record"].get("instrumentId") or "")
+    instrument = instrument_of(doc["record"].get("instrumentId") or "")
     return any(s.symbol_for(doc, instrument) is not None for s in sources)
 
 

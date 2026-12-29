@@ -47,6 +47,7 @@ import {
   barIndexAt,
   barsHint,
   barsLoadTarget,
+  barsLook,
   barsReadout,
   barsSourceBody,
   barsStep,
@@ -58,6 +59,7 @@ import {
   DRAW_MARGIN,
   type DraftFacts,
   dateMark,
+  derivativeOf,
   type FrameSwitcher,
   firstEntryTime,
   lcActionOf,
@@ -233,7 +235,7 @@ export function BarsChartView(p: BarsChartViewProps) {
   // 切り替えの行は読み込み中から場所を取る（足を読んだ後に下が動かない）
   const tabbed = switcher !== null || v.kind === 'loading';
   const chart = v.kind === 'chart' ? v : null;
-  const sourceBody = chart ? barsSourceBody(chart.data) : null;
+  const sourceBody = chart ? barsSourceBody(chart.data, chart.derivative, !viewOnly) : null;
   const sel = p.ui.selected;
   // 図の中の左上の読み出し: マウスで指した足（優先）。見るだけでは、押した・← → で選んだ足も（指・キーで読む道。#387）。
   // 見出しの行には置かない = 指す・押す前後で見出しの行の高さと出どころが変わらない（#415）
@@ -324,7 +326,7 @@ export function BarsChartView(p: BarsChartViewProps) {
                 ? barsReadout(
                     hoverBar,
                     label(hover),
-                    lcActionOf(v.data, hover, v.facts)?.which,
+                    v.timesOnly ? undefined : lcActionOf(v.data, hover, v.facts)?.which,
                     p.width > 0 ? p.width : DEFAULT_WIDTH,
                   )
                 : null
@@ -347,7 +349,7 @@ export function BarsChartView(p: BarsChartViewProps) {
               />
             ) : null}
             <p class="field__hint bars__hint" id={ids.status} role="status">
-              {p.ui.announce !== '' ? p.ui.announce : barsHint(chart.facts)}
+              {p.ui.announce !== '' ? p.ui.announce : (chart.farPrice ?? barsHint(chart.facts))}
             </p>
             {picked ? (
               <IconButton
@@ -360,6 +362,9 @@ export function BarsChartView(p: BarsChartViewProps) {
               />
             ) : null}
           </div>
+        ) : null}
+        {chart?.farPrice && viewOnly ? (
+          <p class="field__hint bars__message">{chart.farPrice}</p>
         ) : null}
       </div>
       {p.arriving ? (
@@ -1181,7 +1186,8 @@ export function useBarsChart(
 
   const current =
     load.phase !== 'idle' && load.id === tradeId ? load : ({ phase: 'idle' } as const);
-  const view = barsViewOf(summary, current, facts);
+  const derivative = derivativeOf(trade);
+  const view = barsViewOf(summary, current, facts, derivative);
   // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・裏で作った・読み直した。#431）
   const without = useRef<string | null>(null);
   if (tradeId !== null && summary === null) without.current = tradeId;
@@ -1196,13 +1202,13 @@ export function useBarsChart(
     return () => clearTimeout(t);
   }, [drawn, tradeId]);
   if (view === null) return null;
-  const mode = onLc ? 'pick' : 'view';
+  const { mode, bands: shownBands } = barsLook(view, derivative, onLc !== undefined, bands);
   return {
     view,
     mode,
     prefix,
     ui,
-    bands,
+    bands: shownBands,
     ...(tradeId === null ? {} : { tradeId }),
     switcher: current.phase === 'ready' ? (current.switcher ?? null) : null,
     onFrame: (tf) => void controller.pick(tf),

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { barsFramesStep } from '../bars-frames.mjs';
+import { barsIndexStep } from '../bars-index.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import {
   expectPollAsync,
@@ -1465,6 +1466,15 @@ export async function flows(kit) {
       url: (id) => `/trades/${id}/answer`,
       below: '.record__lc',
       pick: true,
+    }),
+  );
+
+  // A443（#443・C137）: 先物・オプションの取引を日経225 の値で描いたチャート（中身は bars-index.mjs）
+  await check('A443', () =>
+    barsIndexStep(kit, {
+      prefix: 'answer',
+      trade: PENDING_WITH_BARS,
+      url: (id) => `/trades/${id}/answer`,
     }),
   );
 

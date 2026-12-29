@@ -74,11 +74,58 @@ const SOURCE_BODY: ReadonlyMap<string, string> = new Map([
 const SYMBOL_NOTE: ReadonlyMap<string, string> = new Map([
   ['VOLIDXUSD', 'VIX 指数そのものではなく、期近の VIX 先物に近い値です。'],
 ]);
+/** 先物・オプションの取引に、元の指数の値を当てる記号 → 画面の名前（API の chart_symbols.PROXY_TOLERANCE の物。#443・C137） */
+const INDEX_NAME: ReadonlyMap<string, string> = new Map([
+  ['xyz:JP225', '日経225'],
+  ['JPNIDXJPY', '日経225'],
+]);
+/** 指数の値を当てる取引の種類: premium = 足を持たないオプション（記録の価格はプレミアムかもしれない） */
+export type Derivative = 'future' | 'option' | 'premium';
+
+/** 取引の種類（先物・オプションでなければ null。商品の形は記録したときの値） */
+export function derivativeOf(
+  t: Pick<StoredTrade, 'record' | 'snapshot'> | null,
+): Derivative | null {
+  if (t === null) return null;
+  const form = t.snapshot?.instrument?.productForm;
+  if (t.record.legs !== undefined) return 'option';
+  if (form === 'option') return 'premium';
+  return form === 'future' || t.record.contractMonth !== undefined ? 'future' : null;
+}
+
+/** 取引した先物・オプションそのものではなく、指数の値で描いた足か。その指数の名前（違えば null） */
+export function indexNameOf(
+  data: Pick<BarsData, 'symbol' | 'source'>,
+  derivative: Derivative | null,
+): string | null {
+  if (derivative === null || !SOURCE_BODY.has(data.source ?? '')) return null;
+  return INDEX_NAME.get(data.symbol) ?? null;
+}
+
+const DERIVATIVE_NOTE: Readonly<Record<Derivative, (name: string) => string>> = {
+  future: (n) => `${n} の値で、取引した先物そのものの値ではないので、少しずれます。`,
+  option: (n) =>
+    `${n} の値で、オプションの価格ではありません。原資産の価格を入れていない取引は、イン・決済の時刻だけを線で示します。`,
+  premium: (n) =>
+    `${n} の値で、オプションの価格ではありません。記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。`,
+};
+
 /** 「i」の文（公開の相場データでなければ null）。記号もここで言う（見出しの行には出さない = 幅 360px で 1 行に収め、できた前後で高さを変えない） */
-export function barsSourceBody(data: Pick<BarsData, 'symbol' | 'source'>): string | null {
+export function barsSourceBody(
+  data: Pick<BarsData, 'symbol' | 'source'>,
+  derivative: Derivative | null = null,
+  /** 足を押して LC に入れられる画面か（入る値も指数の値だと言う） */
+  pick = false,
+): string | null {
   const body = SOURCE_BODY.get(data.source ?? '');
   if (body === undefined) return null;
-  return `${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は ${data.symbol} です。`;
+  const index = indexNameOf(data, derivative);
+  const note = derivative !== null && index !== null ? DERIVATIVE_NOTE[derivative](index) : '';
+  const lc =
+    pick && note !== ''
+      ? `足を押して LC に入る値も${index} の値です。取引した価格に合わせて直せます。`
+      : '';
+  return `${note}${lc}${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は ${data.symbol} です。`;
 }
 
 /** 押す面の読み上げの名前 */
@@ -1071,16 +1118,29 @@ export const barsAnnounce = {
   /** 足を動かした: 「09:00 · 高値 100.4 · 安値 99.8」 */
   move: (bar: Bar, label: string) =>
     `${label} · 高値 ${formatPlain(bar.high)} · 安値 ${formatPlain(bar.low)}`,
-  /** LC に入れた: 「09:00 の足の安値 99.8 を LC に入れました」 */
-  pick: (label: string, which: 'low' | 'high', value: number) =>
-    `${label} の足の${which === 'low' ? '安値' : '高値'} ${formatPlain(value)} を LC に入れました`,
+  /**
+   * LC に入れた: 「09:00 の足の安値 99.8 を LC に入れました」。先物・オプションの取引を指数の値で描いたときは、値の後ろに
+   * 「（日経225 の値）」（#443。行の高さの 2 行に収めるため「の足」を省く）
+   */
+  pick: (label: string, which: 'low' | 'high', value: number, index: string | null = null) => {
+    const name = which === 'low' ? '安値' : '高値';
+    return index === null
+      ? `${label} の足の${name} ${formatPlain(value)} を LC に入れました`
+      : `${label} の${name} ${formatPlain(value)}（${index} の値）を LC に入れました`;
+  },
 };
 
-/** 見出しの添え（「5 分足 · EXAMPLE:IDX1! · TradingView」。記号・出どころが無ければ省く） */
+/**
+ * 見出しの添え（「5 分足 · EXAMPLE:IDX1! · TradingView」。記号・出どころが無ければ省く）。先物・オプションの取引を指数の値で描いたときは
+ * 出どころの代わりに「日経225 の値」（出どころの名前は「i」に。#443・C137）
+ */
 export function barsSubLine(
   timeframe: Timeframe,
   data?: Pick<BarsData, 'symbol' | 'source'>,
+  derivative: Derivative | null = null,
 ): readonly string[] {
+  const index = data ? indexNameOf(data, derivative) : null;
+  if (index !== null) return [TIMEFRAME_NAME[timeframe], `${index} の値`];
   const symbol = data && barsSourceBody(data) === null ? data.symbol : '';
   return [TIMEFRAME_NAME[timeframe], symbol, data?.source ?? ''].filter((x) => x !== '');
 }
@@ -1124,8 +1184,94 @@ export type BarsView =
       readonly sub: readonly string[];
       readonly data: BarsData;
       readonly model: BarsChartModel;
+      /** 描いた事実（指数の値に価格を重ねられない取引では、価格と LC を落としたもの） */
       readonly facts: DraftFacts;
+      /** 先物・オプションの取引か（「i」の文。#443） */
+      readonly derivative?: Derivative | null;
+      /** イン・決済の時刻だけを示す（足を持たないオプション。LC の線・帯・LC に入れる操作なし） */
+      readonly timesOnly?: true;
+      /** 記録した原資産の価格が指数の値と離れている（価格の印・帯を描かない。#443） */
+      readonly farPrice?: string;
     };
+
+/** 記録した原資産の価格が指数の値と離れているときの 1 行 */
+export const farPriceText = (index: string) => `記録した原資産の価格が${index} の値と離れています`;
+
+/**
+ * 原資産の価格を描かない境（その時刻の足の高値・安値から外れた幅 ÷ 終値）。先の限月・配当の差（1.5% まで = 先物の照合の許容）の 3 倍
+ * 余り。オプションは価格を照らさずに足を付けるので、桁の誤り・プレミアムの打ち間違いがここへ来る。値幅に入れると足がつぶれる
+ */
+export const FAR_PRICE = 0.05;
+
+/** 時刻の足（無ければ直前の足）から離れた価格か */
+function isFar(bars: readonly Bar[], time: number | undefined, price: number | undefined): boolean {
+  if (time === undefined || price === undefined) return false;
+  let at: Bar | undefined;
+  for (const b of bars) {
+    if (b.time > time) break;
+    at = b;
+  }
+  if (at === undefined) return false;
+  return Math.max(at.low - price, price - at.high, 0) > Math.abs(at.close) * FAR_PRICE;
+}
+
+/**
+ * 離れた価格を落とした事実（離れていなければ同じもの）。離れた印は時刻の縦線だけにし、LC は離れているときだけ線を描かない（足を押して
+ * 入れた LC は指数の値なので残る）
+ */
+export function withoutFarPrices(bars: readonly Bar[], f: DraftFacts): DraftFacts {
+  const near = <T extends { readonly time?: number; readonly price?: number }>(p: T) =>
+    isFar(bars, p.time, p.price) ? { ...(p.time === undefined ? {} : { time: p.time }) } : p;
+  const entries = f.entries.map(near);
+  const exit = near(f.exit);
+  if (exit === f.exit && entries.every((e, i) => e === f.entries[i])) return f;
+  const lcFar = f.lc !== null && isFar(bars, firstEntryTime(f), f.lc);
+  return { ...f, entries, exit, lc: lcFar ? null : f.lc };
+}
+
+/** 時間足 1 つの足の本数の上限（API の bar_frames.MAX_FRAME_BARS）。この本数なら後ろが切れているので、最後の足は決済の直前と限らない */
+const MAX_FRAME_BARS = 2000;
+/** 最後の足の後の決済を、その足に付ける間（週末と祝日） */
+const SNAP_MS = 4 * DAY_MS;
+
+/** オプションの決済（満期など）が最後の足より後のとき、直前の足 = 最後の足に印を付ける */
+function snapExit(
+  model: BarsChartModel,
+  bars: readonly Bar[],
+  timeframe: Timeframe,
+  exit: DraftFacts['exit'],
+): BarsChartModel {
+  const last = bars[bars.length - 1];
+  if (model.exit !== null || !last || exit.time === undefined) return model;
+  const after = exit.time - (last.time + BAR_MS[timeframe]);
+  if (after < 0 || after > SNAP_MS || bars.length >= MAX_FRAME_BARS) return model;
+  const price = exit.price === undefined ? {} : { price: exit.price };
+  return { ...model, exit: { index: bars.length - 1, ...price } };
+}
+
+/**
+ * 画面の形（hook の層が使う）: 足を持たないオプションを指数の値で描いたときは見るだけで帯なし（読んでいる間も同じ形 = 押せる行の場所を
+ * 取らない）。価格の離れた取引は帯なし（LC に入れる操作は残す）
+ */
+export function barsLook(
+  view: BarsView,
+  derivative: Derivative | null,
+  canPick: boolean,
+  bands: BarsBands | null,
+): { readonly mode: 'pick' | 'view'; readonly bands: BarsBands | null } {
+  const timesOnly = view.kind === 'chart' ? view.timesOnly === true : derivative === 'premium';
+  const far = view.kind === 'chart' && view.farPrice !== undefined;
+  return {
+    mode: canPick && !timesOnly ? 'pick' : 'view',
+    bands: timesOnly || far ? null : bands,
+  };
+}
+
+/** 価格と LC を落とした事実（プレミアムを指数の値の目盛りに置かない。#443） */
+export function timesOnlyFacts(f: DraftFacts): DraftFacts {
+  const timeOf = (p: { readonly time?: number }) => (p.time === undefined ? {} : { time: p.time });
+  return { ...f, entries: f.entries.map(timeOf), exit: timeOf(f.exit), lc: null };
+}
 
 /**
  * 取引の要約・足の読み込みの状態・今の下書きの事実 → 描くもの（要約が無ければ null = 部品ごと無い）。範囲は読み出した足の
@@ -1134,7 +1280,8 @@ export type BarsView =
 export function barsViewOf(
   summary: BarsSummary | null,
   load: BarsLoad,
-  facts: DraftFacts,
+  given: DraftFacts,
+  derivative: Derivative | null = null,
 ): BarsView | null {
   if (summary === null) return null;
   if (load.phase === 'failed') {
@@ -1143,16 +1290,28 @@ export function barsViewOf(
   if (load.phase !== 'ready') return { kind: 'loading', sub: barsSubLine(summary.timeframe) };
   const { data } = load;
   if (load.switcher?.busy) return { kind: 'loading', sub: barsSubLine(load.switcher.current) };
-  const sub = barsSubLine(data.timeframe, data);
+  const sub = barsSubLine(data.timeframe, data, derivative);
+  const index = indexNameOf(data, derivative);
+  const timesOnly = derivative === 'premium' && index !== null;
+  const near =
+    derivative === 'option' && index !== null ? withoutFarPrices(data.bars, given) : given;
+  const facts = timesOnly ? timesOnlyFacts(given) : near;
   if (barsAvailability(data.bars, data.timeframe, facts) === 'outOfRange') {
     return { kind: 'message', text: BARS_OUT_OF_RANGE, sub };
   }
+  const model = barsChartModel(data.bars, data.timeframe, facts);
   return {
     kind: 'chart',
     sub,
     data,
-    model: barsChartModel(data.bars, data.timeframe, facts),
+    model:
+      index !== null && derivative !== 'future'
+        ? snapExit(model, data.bars, data.timeframe, facts.exit)
+        : model,
     facts,
+    derivative,
+    ...(timesOnly ? { timesOnly } : {}),
+    ...(index !== null && near !== given ? { farPrice: farPriceText(index) } : {}),
   };
 }
 
@@ -1242,7 +1401,15 @@ export function barsStep(
   return {
     ui: {
       selected: pickAt,
-      announce: freshAnnounce(ui.announce, barsAnnounce.pick(label(pickAt), hit.which, hit.value)),
+      announce: freshAnnounce(
+        ui.announce,
+        barsAnnounce.pick(
+          label(pickAt),
+          hit.which,
+          hit.value,
+          indexNameOf(data, view.derivative ?? null),
+        ),
+      ),
     },
     action: hit.action,
   };

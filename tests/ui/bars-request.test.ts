@@ -210,7 +210,7 @@ describe('barsRequestView（#417 AC-2 の表）', () => {
       { kind: 'cannot', reason: 'noSymbol', product: 'option' },
       null,
       'この取引のチャートは、アプリでは作れません',
-      'オプションに対応する相場データがありません',
+      'このオプションに対応する相場データがありません',
     ],
     [
       '2-3 付けられなかった（priceMismatch）',

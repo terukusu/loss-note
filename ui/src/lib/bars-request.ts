@@ -167,8 +167,8 @@ export const BARS_REQUEST_TEXT = {
 export function cannotText(reason: CannotReason, product: CannotProduct): string {
   if (reason === 'noSource') return 'アプリから使える相場データがありません';
   if (reason === 'noBars') return 'この時期の相場データが残っていません';
-  if (product === 'option') return 'オプションに対応する相場データがありません';
-  if (product === 'future') return '限月つきの先物に対応する相場データがありません';
+  if (product === 'option') return 'このオプションに対応する相場データがありません';
+  if (product === 'future') return 'この先物に対応する相場データがありません';
   return 'この銘柄に対応する相場データがありません';
 }
 
@@ -189,7 +189,7 @@ export const BARS_REQUEST_POLL_GAP_MS = 5_000;
 /** 「i」（4 つの状態すべて。常に出すのは状態の 1 行だけ = ui-guidelines P1・C70） */
 export const BARS_REQUEST_INFO = {
   label: '当時のチャート',
-  body: '公開されている相場のデータから、この取引のチャートを作ります。約定の履歴から取り込んだ取引は自動で作り、ほかの取引は［チャートを作る］を押すと作ります。オプション・限月つきの先物・日本の株や、データの残っていない時期の取引は、アプリでは作れません。代わりにスクショを入れて振り返れます。通信の失敗などで作れなかったときは、もう一度作れます。',
+  body: '公開されている相場のデータから、この取引のチャートを作ります。約定の履歴から取り込んだ取引は自動で作り、ほかの取引は［チャートを作る］を押すと作ります。日経225 の先物・オプションは、日経225 の値で作ります。ほかの先物・オプション、日本の株や、データの残っていない時期の取引は、アプリでは作れません。代わりにスクショを入れて振り返れます。通信の失敗などで作れなかったときは、もう一度作れます。',
 } as const;
 
 /** 送れなかったときの文（状態の文の下の赤の 1 行。ボタンは残す） */

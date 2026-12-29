@@ -102,6 +102,13 @@
   color: var(--ink-2);
 }
 
+.prem__rowhead {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  text-align: end;
+}
+
 .prem__rows {
   display: grid;
   gap: var(--sp-1);

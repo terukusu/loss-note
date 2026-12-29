@@ -233,7 +233,7 @@ describe('選ぶ（AC-3）', () => {
 describe('出せないとき（AC-5）', () => {
   const row = (view: OpenPnlView) => expand(OpenPnlRow({ view, id: 'r' }));
   const count = (s: string, w: string) => s.split(w).length - 1;
-  const BOTH = '保有中の含み損益・プレミアムの推移';
+  const BOTH = '保有中の含み損益・オプションのプレミアムの推移';
 
   it.each([
     ['取得元なし', openPnlStart({ ...trade(), optionPrices: 'noSource' }, true), 'noSource'],
@@ -254,7 +254,7 @@ describe('出せないとき（AC-5）', () => {
     const tree = row(view);
     expect(all(tree, (e) => e.type === 'h3').map(text)).toEqual([
       '保有中の含み損益',
-      'プレミアムの推移',
+      'オプションのプレミアムの推移',
     ]);
     expect(count(text(tree), openPnlReasonText('fewQuotes'))).toBe(1);
   });

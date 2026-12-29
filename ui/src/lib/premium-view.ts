@@ -15,11 +15,13 @@ import { type PriceScale, priceTicks, stackTagYs } from './bars-chart';
 import { formatPlain, formatPrice } from './format';
 import { LEG_SIDE_LABEL } from './legs-form';
 
-export const PREMIUM_TITLE = 'プレミアムの推移';
+/** 原資産の値の図と取り違えないよう、題と行の見出しだけでオプションの価格だと分かる言葉にする */
+export const PREMIUM_TITLE = 'オプションのプレミアムの推移';
+export const PREMIUM_VALUE_HEAD = 'プレミアム（円）';
 export const PREMIUM_INFO =
-  '足ごとの、1 時間ごとの気配の仲値（売値と買値の真ん中）です。実線は買い、破線は売りの足で、○ はイン、● は決済です。約定の価格は売値か買値に近いので、線と少し離れます。線の切れた所は気配がありません。立会の無い時間は詰めています。1 時間の途中の値は入りません。判定と集計には使いません。';
+  '原資産（先物）の値ではなく、オプションの価格の図です。足ごとの、1 時間ごとの気配の仲値（売値と買値の真ん中）です。実線は買い、破線は売りの足で、○ はイン、● は決済です。約定の価格は売値か買値に近いので、線と少し離れます。線の切れた所は気配がありません。立会の無い時間は詰めています。1 時間の途中の値は入りません。判定と集計には使いません。';
 export const PREMIUM_SURFACE_LABEL =
-  'プレミアムの推移。← → で時刻を選ぶと、その時刻の足ごとの値を読み上げます';
+  'オプションのプレミアムの推移。← → で時刻を選ぶと、その時刻の足ごとの値を読み上げます';
 
 /** 図の元（chart = 気配を読む前・出せないときは null） */
 export interface PremiumView {

@@ -11,6 +11,7 @@ import {
   PREMIUM_INFO,
   PREMIUM_SURFACE_LABEL,
   PREMIUM_TITLE,
+  PREMIUM_VALUE_HEAD,
   type PremiumView,
   premiumHeight,
   premiumPath,
@@ -204,6 +205,7 @@ export function PremiumChartView(
           <span>{whenText(p.exit)}</span>
         </p>
       </div>
+      <p class="prem__rowhead">{PREMIUM_VALUE_HEAD}</p>
       <ul class="prem__rows">
         {rows.map((r) => (
           <li key={r.key} class="prem__row">

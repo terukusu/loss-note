@@ -6,7 +6,7 @@
 .bars {
   /* 図の高さ（部品が入れ物の高さを測って描く）。広い形は幅に合わせて高く */
   --bars-price: 200px;
-  /* 指標（#446）の分の高さ: 移動平均の名前の行（価格の図の上の端）と、段（--bars-panes = 段の数）。段 1 つ = 足を描く高さ（--bars-price −
+  /* 指標（#446）の分の高さ: 移動平均・一目均衡表の名前の行（価格の図の上の端）と、段（--bars-panes = 段の数）。段 1 つ = 足を描く高さ（--bars-price −
      上の端と時刻の帯の 36px）の 1/3（4 つなら 1/4）、下限 54px（bars-chart.ts の barsLayout・PANE_MIN と同じ式。足を描く高さは指標の有無で変わらない） */
   --bars-legend: 0px;
   --bars-panes: 0;
@@ -32,8 +32,17 @@
   --bars-foot: calc(var(--sp-2) + var(--tap));
 }
 
+/* 名前の行が 1〜3 行（移動平均 1 行・一目均衡表 2 行。#477） */
 .bars--legend {
   --bars-legend: 20px;
+}
+
+.bars--legend2 {
+  --bars-legend: 40px;
+}
+
+.bars--legend3 {
+  --bars-legend: 60px;
 }
 
 .bars--panes1 {
@@ -676,27 +685,53 @@
 }
 
 .ind--sky {
-  stroke: var(--ind-sky);
+  color: var(--ind-sky);
+  stroke: currentColor;
 }
 
 .ind--blue {
-  stroke: var(--ind-blue);
+  color: var(--ind-blue);
+  stroke: currentColor;
 }
 
 .ind--purple {
-  stroke: var(--ind-purple);
+  color: var(--ind-purple);
+  stroke: currentColor;
 }
 
 .ind--magenta {
-  stroke: var(--ind-magenta);
+  color: var(--ind-magenta);
+  stroke: currentColor;
 }
 
 .ind--pink {
-  stroke: var(--ind-pink);
+  color: var(--ind-pink);
+  stroke: currentColor;
 }
 
 .ind--gray {
-  stroke: var(--ind-gray);
+  color: var(--ind-gray);
+  stroke: currentColor;
+}
+
+/* 一目均衡表（#477・C145）: 基準線は太く、先行スパンと遅行スパンは細く。雲は線の色の薄い面で、下降の雲だけ斜線（色だけに頼らない） */
+.ind--bold {
+  stroke-width: 2.25;
+}
+
+.ind--thin {
+  stroke-width: 1;
+}
+
+.ind__cloud {
+  fill: currentColor;
+  opacity: 0.14;
+  stroke: none;
+}
+
+.ind__hatch {
+  opacity: 0.45;
+  stroke-width: 1.5;
 }
 
 .ind__edge {

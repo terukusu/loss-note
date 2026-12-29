@@ -262,7 +262,7 @@ export const withPnlPane = <T extends BarsShape | undefined>(
   v: OpenPnlView | null,
 ): T | BarsShape =>
   hasPnlPane(v)
-    ? { legend: shape?.legend ?? false, panes: (shape?.panes ?? 0) + 1, pnl: true }
+    ? { ...(shape ?? { legend: false, panes: 0 }), panes: (shape?.panes ?? 0) + 1, pnl: true }
     : shape;
 
 /** 設定（読めなければ null）と含み損益 → 図の下に足す段の形。含み損益の段も設定で外せる（#462・C140。下の 3 つの数は残る） */

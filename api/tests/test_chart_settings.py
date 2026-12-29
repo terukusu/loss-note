@@ -20,6 +20,7 @@ def test_lists_match_screen():
     assert list(chart_settings.COLORS) == F["colors"]
     assert list(chart_settings.COLOR_KEYS) == F["colorKeys"]
     assert {k: list(v) for k, v in chart_settings.PERIODS.items()} == F["periods"]
+    assert {k: list(v) for k, v in chart_settings.LATER.items()} == F["later"]
 
 
 @pytest.mark.parametrize("value", F["valid"])
@@ -100,6 +101,20 @@ def test_pnl_choice_survives_older_screen(api):
     assert api.put(PATH, A, {"settings": edited, "base": hidden}).get_json() == {"settings": kept}
     res = api.put(PATH, A, {"settings": old, "base": old})
     assert (res.status_code, res.get_json()) == (409, {"error": "conflict", "settings": kept})
+
+
+def test_ichimoku_choice_survives_older_screen(api):
+    """一目均衡表の鍵（#477）を知らない前の画面が RSI を消して保存しても、出すこと・期間・色は消えない（E9）"""
+    old, mine = F["withoutIchimoku"], F["valid"][1]
+    assert schema.validate_chart_settings({"settings": old, "base": None}) == (old, [])
+    assert api.put(PATH, A, {"settings": old, "base": None}).get_json() == {"settings": old}
+    assert api.put(PATH, A, {"settings": mine, "base": old}).get_json() == {"settings": mine}
+    edited = old | {"show": old["show"] | {"rsi": False}}
+    kept = mine | {"show": mine["show"] | {"rsi": False}}
+    for _ in range(2):  # 応答が届かずに送り直しても成功
+        res = api.put(PATH, A, {"settings": edited, "base": mine})
+        assert (res.status_code, res.get_json()) == (200, {"settings": kept})
+    assert api.get(PATH, A).get_json() == {"settings": kept}
 
 
 def test_needs_login(api):

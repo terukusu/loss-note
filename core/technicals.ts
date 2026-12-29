@@ -1,6 +1,7 @@
 /**
  * テクニカル指標の計算（#446・設計書 C136・ADR-0039）。副作用の無い純関数で、option-simulator（同じ作者・MIT）の model/technicals.ts から
- * 移した。値の並びは入力と同じ長さで、足が足りない位置は null（NaN を返さない）。どの値もその位置までの足だけで決まる（先読みしない）。
+ * 移した。値の並びは入力と同じ長さで、足が足りない位置は null（NaN を返さない）。どの値もその位置までの足だけで決まる（先読みしない。
+ * 一目均衡表の遅行スパンだけは、先の足の終値を前に置く線なので別）。
  *
  * - EMA(n): α = 2 / (n + 1)。最初の n 個の単純平均で始める（TA-Lib と同じ）。最初の値は n 本目
  * - RSI(n): Wilder の平滑。最初の n 個の変化の上げ・下げの単純平均で始め、以後 avg = (avg・(n − 1) + x) / n。
@@ -8,6 +9,8 @@
  * - MACD(短期, 長期, シグナル): MACD = EMA(短期) − EMA(長期)、シグナル = MACD の EMA、棒 = MACD − シグナル
  * - スロー・ストキャスティクス(k, 平滑, d): 生の %K = 100・(終値 − k 本の最安値) / (k 本の最高値 − 最安値)（幅 0 なら 50）、
  *   %K = 生の %K の単純平均、%D = %K の単純平均
+ * - 一目均衡表(転換, 基準, 先行 2, ずらし)（#477・設計書 C145）: 転換線・基準線 = その本数の（最高値 + 最安値）/ 2、先行スパン 1 =（転換線 +
+ *   基準線）/ 2、先行スパン 2 = 先行 2 の本数の中値。先行スパンは先へ・遅行スパン（終値）は前へ、ずらし − 1 本（当日を含めて数える）
  *
  * 判定・R・集計には使わない（チャートに描くだけ）。
  */
@@ -141,4 +144,56 @@ export function stochastic(
   }
   const k = sma(raw, smooth);
   return { k, d: sma(k, dPeriod) };
+}
+
+type HighLow = { readonly high: number; readonly low: number };
+
+/** 期間の中値（period 本の最高値と最安値の真ん中） */
+export function midpoints(bars: readonly HighLow[], period: number): Series {
+  const out = nulls(bars.length);
+  if (!(period >= 1)) return out;
+  for (let i = period - 1; i < bars.length; i++) {
+    let hi = Number.NEGATIVE_INFINITY;
+    let lo = Number.POSITIVE_INFINITY;
+    for (let j = i - period + 1; j <= i; j++) {
+      const b = bars[j] as HighLow;
+      if (b.high > hi) hi = b.high;
+      if (b.low < lo) lo = b.low;
+    }
+    out[i] = (hi + lo) / 2;
+  }
+  return out;
+}
+
+export interface IchimokuSeries {
+  readonly tenkan: Series;
+  readonly kijun: Series;
+  readonly spanA: Series;
+  readonly spanB: Series;
+  readonly lagging: Series;
+}
+
+/** 一目均衡表。どの並びも「その足の位置に描く値」（ずらした後）。最後の足より先に出る先行スパンは返さない */
+export function ichimoku(
+  bars: readonly (HighLow & { readonly close: number })[],
+  tenkanPeriod: number,
+  kijunPeriod: number,
+  spanPeriod: number,
+  shift: number,
+): IchimokuSeries {
+  const tenkan = midpoints(bars, tenkanPeriod);
+  const kijun = midpoints(bars, kijunPeriod);
+  const wide = midpoints(bars, spanPeriod);
+  const by = shift - 1;
+  return {
+    tenkan,
+    kijun,
+    spanA: bars.map((_, i) => {
+      const t = tenkan[i - by];
+      const k = kijun[i - by];
+      return typeof t === 'number' && typeof k === 'number' ? (t + k) / 2 : null;
+    }),
+    spanB: bars.map((_, i) => wide[i - by] ?? null),
+    lagging: bars.map((_, i) => bars[i + by]?.close ?? null),
+  };
 }

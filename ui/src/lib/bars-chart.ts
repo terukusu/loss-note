@@ -1101,6 +1101,8 @@ export const PICK_BOTTOM = PLOT_TOP + PLOT_H;
 /** 図に足すもの（#446・C136）: 移動平均の名前の行と、指標の段の数 */
 export interface BarsShape {
   readonly legend: boolean;
+  /** 一目均衡表の名前の行の数（#477・C145。移動平均の行の下。省く = 出さない） */
+  readonly ichimoku?: 1 | 2;
   /** 段の数（含み損益の段も数える） */
   readonly panes: number;
   /** 一番上の段が含み損益（取引の詳細。#445・C138） */
@@ -1109,6 +1111,10 @@ export interface BarsShape {
 export const NO_SHAPE: BarsShape = { legend: false, panes: 0 };
 /** 移動平均の名前の行の高さ（px。価格の図の上の端、読み出し「時刻 O H L C」の行の下。bars.css の --bars-legend と同じ値） */
 export const LEGEND_H = 20;
+/** 価格の図の上の端に並ぶ名前の行の数（移動平均・一目均衡表） */
+export const legendRowsIn = (s: BarsShape): number => (s.legend ? 1 : 0) + (s.ichimoku ?? 0);
+/** 一目均衡表の名前を 1 行にまとめられる図の幅（px。5 つの値が入る） */
+export const ICHIMOKU_ROW_W = 600;
 /** 段 1 つの高さの下限（px。名前の行 18px + 線を描く所 36px。bars.css の --bars-under と同じ値） */
 export const PANE_MIN = 54;
 /**
@@ -1123,15 +1129,22 @@ const underOf = (n: number): number => n / Math.max(n + 3, 2 * n);
 
 /**
  * 全画面の図に足すもの（#445・C138）: 含み損益の段は、足しても価格の図が半分を保てる高さでだけ足す（足を描く高さと段の合計が
- * 段の下限 × 段の数 × 2 から。指標 3 つなら 432px）。足りなければ含み損益の段を外す = 指標の割り付けは含み損益の無い図と同じ
+ * 段の下限 × 段の数 × 2 から。指標 3 つなら 432px）。足りなければ含み損益の段を外す = 指標の割り付けは含み損益の無い図と同じ。
+ * 一目均衡表の名前の行は、幅があれば 1 行にまとめる（#477。低い窓で足の高さを取らない）
  */
-export function fullShape(chartH: number, shape: BarsShape): BarsShape {
+export function fullShape(chartH: number, given: BarsShape, width = 0): BarsShape {
+  const shape: BarsShape =
+    given.ichimoku === 2 && width >= ICHIMOKU_ROW_W ? { ...given, ichimoku: 1 } : given;
   if (!shape.pnl) return shape;
   const n = shape.panes;
-  const room = plotHOf(chartH - (shape.legend ? LEGEND_H : 0));
+  const room = plotHOf(chartH - legendRowsIn(shape) * LEGEND_H);
   return room >= Math.max(2 * n * PANE_MIN, PAGE_MIN + n * PANE_MIN)
     ? shape
-    : { legend: shape.legend, panes: n - 1 };
+    : {
+        legend: shape.legend,
+        ...(shape.ichimoku ? { ichimoku: shape.ichimoku } : {}),
+        panes: n - 1,
+      };
 }
 
 /** 図の縦の割り付け（px。上の端から） */
@@ -1139,9 +1152,9 @@ export interface BarsLayout {
   /** 価格の図の高さと、その下の端 */
   readonly plotH: number;
   readonly priceY: number;
-  /** 価格の図の上の端で、足を描かずに空ける高さ（読み出しの行 + 移動平均の名前の行） */
+  /** 価格の図の上の端で、足を描かずに空ける高さ（読み出しの行 + 移動平均・一目均衡表の名前の行） */
   readonly topRoom: number;
-  /** 移動平均の名前の行の文字の中心（無ければ null） */
+  /** 価格の図の名前の行の、1 行目の文字の中心（無ければ null。次の行は LEGEND_H ずつ下） */
   readonly legendY: number | null;
   /** 指標の段（上から） */
   readonly panes: readonly { readonly y: number; readonly h: number }[];
@@ -1157,7 +1170,7 @@ export interface BarsLayout {
  * 図の高さを同じ式で足すので、足を描く高さは指標の有無で変わらない）
  */
 export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLayout {
-  const legendH = shape.legend ? LEGEND_H : 0;
+  const legendH = legendRowsIn(shape) * LEGEND_H;
   const room = plotHOf(chartH - legendH);
   const n = shape.panes;
   const low = room < PAGE_MIN + n * PANE_MIN - 1;
@@ -1171,7 +1184,7 @@ export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLay
     plotH,
     priceY,
     topRoom: TOP_ROOM + legendH,
-    legendY: shape.legend ? PLOT_TOP + TOP_ROOM + 1 : null,
+    legendY: legendH > 0 ? PLOT_TOP + TOP_ROOM + 1 : null,
     panes: Array.from({ length: n }, (_, i) => ({ y: priceY + i * h, h })),
     baseY,
     timeY: baseY + (chartH - baseY) / 2,

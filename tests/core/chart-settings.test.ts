@@ -4,6 +4,7 @@ import {
   DEFAULT_CHART_SETTINGS as D,
   IND_COLORS,
   INDICATORS,
+  LATER_KEYS,
   mergeChartSettings,
   PERIOD_KEYS,
   parseChartSettings,
@@ -22,6 +23,7 @@ describe('chart-settings', () => {
     expect(fixture.periods).toEqual(
       Object.fromEntries(PERIOD_KEYS.map((k) => [k, [...periodRange(k)]])),
     );
+    expect(fixture.later).toEqual(LATER_KEYS);
     expect(fixture.valid[0]).toEqual(D);
   });
   it('正しい設定は往復し、誤りは null', () => {
@@ -35,9 +37,46 @@ describe('chart-settings', () => {
   });
   it('#462 E7: 含み損益の鍵の無い前からの設定は「出す」。知らない値は既定に戻す', () => {
     const old = fixture.withoutPnl;
-    expect(parseChartSettings(old)).toEqual({ ...old, show: { ...old.show, pnl: true } });
+    expect(parseChartSettings(old)).toEqual({
+      show: { ...old.show, pnl: true, ichimoku: false },
+      periods: { ...D.periods, ...old.periods },
+      colors: { ...D.colors, ...old.colors },
+    });
     expect(parseChartSettings({ ...D, show: { ...D.show, pnl: false } })?.show.pnl).toBe(false);
     expect(parseChartSettings({ ...D, show: { ...D.show, pnl: null } })).toBeNull();
+  });
+  it('#477 E8: 一目均衡表の鍵の無い前からの設定は「出さない」と初めの値。ほかの値はそのまま。知らない値は既定に戻す', () => {
+    const old = fixture.withoutIchimoku;
+    const got = parseChartSettings(old);
+    expect(got).toEqual({
+      show: { ...old.show, ichimoku: false },
+      periods: { ...D.periods, ...old.periods },
+      colors: { ...D.colors, ...old.colors },
+    });
+    // 一部だけ無くても、その鍵だけが初めの値
+    const { ichiSpan: _, ...some } = { ...D.periods, ichiTenkan: 7 };
+    expect(parseChartSettings({ ...D, periods: some })?.periods).toEqual({
+      ...D.periods,
+      ichiTenkan: 7,
+    });
+    expect(parseChartSettings({ ...D, show: { ...D.show, ichimoku: null } })).toBeNull();
+    expect(parseChartSettings({ ...D, colors: { ...D.colors, ichiSpanA: 'red' } })).toBeNull();
+  });
+  it('#477 E10: 一目均衡表を出した端末と、RSI を消した端末の両方が残る', () => {
+    const mine = {
+      show: { ...D.show, ichimoku: true },
+      periods: { ...D.periods, ichiShift: 30 },
+      colors: { ...D.colors, ichiSpanA: 'purple' as const },
+    };
+    const theirs = parseChartSettings({
+      ...fixture.withoutIchimoku,
+      show: { ...fixture.withoutIchimoku.show, rsi: false },
+    });
+    if (!theirs) throw new Error('形');
+    const got = mergeChartSettings(D, mine, theirs);
+    expect(got.show).toEqual({ ...theirs.show, ichimoku: true });
+    expect(got.periods).toEqual({ ...theirs.periods, ichiShift: 30 });
+    expect(got.colors).toEqual({ ...theirs.colors, ichiSpanA: 'purple' });
   });
   it('#462 E9: 含み損益だけを変えた端末と、RSI だけを変えた端末の両方が残る', () => {
     const mine = { ...D, show: { ...D.show, pnl: false } };

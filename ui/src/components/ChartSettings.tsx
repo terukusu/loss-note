@@ -22,12 +22,14 @@ import {
   AXIS_W,
   barsLayout,
   bodyWidthOf,
+  LEGEND_H,
+  legendRowsIn,
   priceScale,
   TIME_BAND,
   withTopRoom,
   yOf,
 } from '../lib/bars-chart';
-import { type Indicators, indicatorsOf, shapeOf } from '../lib/bars-indicators';
+import { type Indicators, indicatorsOf, shapeClass, shapeOf } from '../lib/bars-indicators';
 import { type ChartTune, ChartTuneContext, useChartSettings } from '../lib/chart-settings-context';
 import type { ChartSettingsState } from '../lib/chart-settings-controller';
 import {
@@ -45,7 +47,7 @@ import {
   periodErrorText,
   SAMPLE_BARS,
 } from '../lib/chart-settings-view';
-import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
+import { IchimokuPlot, IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { Button, Chip } from './Button';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
@@ -76,13 +78,18 @@ export function ChartSampleView(p: {
   const { width, height } = p;
   const bandX = Math.max(0, width - AXIS_W);
   // 時刻の帯は要らないので、その分だけ高い図の下を切る
-  const full = barsLayout(height + TIME_BAND, shapeOf(p.settings));
-  // 見本は足を選ばないので、読み出しの行を空けず、移動平均の名前の行を上の端に置く
+  const shape = shapeOf(p.settings);
+  const full = barsLayout(height + TIME_BAND, shape);
+  // 見本は足を選ばないので、読み出しの行を空けず、名前の行を上の端に置く
   const layout = full.legendY === null ? full : { ...full, legendY: 10 };
   const n = SAMPLE_BARS.length;
   const from = Math.max(0, n - Math.floor(bandX / SAMPLE_PITCH));
   const range = { from, to: n - 1 };
-  const scale = withTopRoom(priceScale(SAMPLE_BARS, range), layout.plotH, full.legendY ? 14 : 0);
+  const scale = withTopRoom(
+    priceScale(SAMPLE_BARS, range),
+    layout.plotH,
+    full.legendY ? legendRowsIn(shape) * LEGEND_H - 6 : 0,
+  );
   const y = (v: number) => yOf(scale, v, layout.plotH);
   const body = bodyWidthOf(SAMPLE_PITCH);
   const shift = bandX - n * SAMPLE_PITCH;
@@ -90,6 +97,15 @@ export function ChartSampleView(p: {
     <svg class="chartsample__svg" width={width} height={height} aria-hidden="true">
       <svg x={0} y={0} width={bandX} height={height} overflow="hidden" aria-hidden="true">
         <g transform={`translate(${shift} 0)`}>
+          <IchimokuPlot
+            ind={p.ind}
+            layout={layout}
+            scale={scale}
+            draw={range}
+            pitch={SAMPLE_PITCH}
+            width={n * SAMPLE_PITCH}
+            id="chartsample-hatch"
+          />
           {SAMPLE_BARS.slice(from).map((b, k) => {
             const x = (from + k + 0.5) * SAMPLE_PITCH;
             const top = y(Math.max(b.open, b.close));
@@ -120,6 +136,7 @@ export function ChartSampleView(p: {
       <IndicatorOver
         ind={p.ind}
         layout={layout}
+        shape={shape}
         scale={scale}
         range={range}
         index={null}
@@ -146,7 +163,7 @@ function ChartSample({ settings }: { readonly settings: ChartSettings }) {
   return (
     <figure class="chartsample">
       <figcaption class="chartsample__name">見本</figcaption>
-      <div class="chartsample__box" ref={box}>
+      <div class={`chartsample__box${shapeClass(shapeOf(settings))}`} ref={box}>
         {size.width > 0 ? <ChartSampleView settings={settings} ind={ind} {...size} /> : null}
       </div>
     </figure>
@@ -268,7 +285,7 @@ export function ChartSettingsView(p: ChartSettingsHandle & Pick<Picking, 'onPick
             </h2>
             {s.settings.show[g.id] ? null : <span class="chartset__off">{CHART_HIDDEN}</span>}
           </div>
-          <div class="chartset__grid">
+          <div class={`chartset__grid${g.periods.length === 4 ? ' chartset__grid--two' : ''}`}>
             {g.periods.map(({ key, label }) => {
               const error = periodErrorText(key, s.errors[key]);
               return (

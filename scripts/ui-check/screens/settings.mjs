@@ -569,7 +569,7 @@ export async function flows(kit) {
   });
   // SET7（#446・C136・AC-7・AC-8）: 設定「チャート」。期間・色・表示を変えると見本がその場で変わって保存され、開き直しても同じ値。
   // 短期 ≥ 長期は欄の下に理由・保存しない。初期値に戻す。縦の形はスクロールしても見本が上に残り、欄に被らない。
-  // --shots は chart-set / -error / -colors / -scrolled
+  // --shots は chart-set / -error / -colors / -scrolled / -ichimoku
   await check('SET7', async () => {
     const S = '.chartsample__svg';
     const done = [];
@@ -624,9 +624,9 @@ export async function flows(kit) {
               (await p.evaluate(() => document.activeElement?.id)) === 'settings-chart-color-ema1',
             `${tag} 色のボタンへフォーカスが戻る`,
           );
-          // 表示の切り替え（#462）はいちばん上に 5 つ
+          // 表示の切り替え（#462・一目均衡表は #477）はいちばん上に 6 つ
           const chips = p.locator('.chartset .chips button');
-          expectEq(await chips.count(), 5, `${tag} 表示の切り替え`);
+          expectEq(await chips.count(), 6, `${tag} 表示の切り替え`);
           await chips.filter({ hasText: '含み損益' }).click();
           await chips.filter({ hasText: 'RSI' }).click();
           await expectPollAsync(
@@ -637,6 +637,18 @@ export async function flows(kit) {
             const s = fake.chartSettings;
             return s?.periods.ema1 === 15 && s.colors.ema1 === 'gray' && !s.show.rsi && !s.show.pnl;
           }, `${tag} 保存`);
+          // 一目均衡表（#477）: 見本に 5 本。期間も保存する
+          await chips.filter({ hasText: '一目均衡表' }).click();
+          await expectPollAsync(
+            async () => (await p.locator(`${S} [data-ind^="ichi"]`).count()) === 5,
+            `${tag} 見本の一目均衡表`,
+          );
+          await p.locator('#settings-chart-ichiKijun').fill('30');
+          await expectPollAsync(async () => {
+            const s = fake.chartSettings;
+            return s?.show.ichimoku === true && s.periods.ichiKijun === 30;
+          }, `${tag} 一目均衡表の保存`);
+          await look('ichimoku');
           // 誤り
           const n = puts().length;
           await p.locator('#settings-chart-macdFast').fill('26');

@@ -42,8 +42,8 @@
 }
 
 .chartsample__box {
-  /* 移動平均の名前の行と足 90px + 段 3 つ × 54px + 端（components/ChartSettings.tsx の SAMPLE_H と同じ値） */
-  height: 254px;
+  /* 移動平均の名前の行と足 90px + 段 3 つ × 54px + 端（components/ChartSettings.tsx の SAMPLE_H と同じ値）。一目均衡表の名前の行の分だけ高く */
+  height: max(254px, 234px + var(--bars-legend, 0px));
   min-width: 0;
   overflow: hidden;
 }

@@ -81,6 +81,7 @@ import {
   MARK_TRI_W,
   markGlyphDir,
   markPricesIn,
+  NO_SHAPE,
   PLOT_TOP,
   parseBarsSummary,
   plotWidthOf,
@@ -110,9 +111,9 @@ import { frameNoteText, frameTabs, onlyFrame } from '../lib/bars-frames';
 import { attachZoom } from '../lib/bars-gesture';
 import {
   type Indicators,
-  indicatorRow,
   indicatorSpeech,
   indicatorsOf,
+  legendRowsOf,
   shapeClass,
 } from '../lib/bars-indicators';
 import { BARS_REQUEST_TEXT } from '../lib/bars-request';
@@ -151,7 +152,7 @@ import { readOptionPrices } from '../lib/option-prices';
 import { TIMEFRAME_NAME } from '../lib/reasons';
 import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest, type RequestFn } from '../lib/request';
-import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
+import { IchimokuPlot, IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { IconButton } from './Button';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
@@ -180,6 +181,8 @@ export function barsIds(prefix: BarsPrefix) {
     full: `${base}-full`,
     fullSheet: `${base}-fullsheet`,
     indicators: `${base}-indicators`,
+    /** 下降の雲の斜線の模様（#477） */
+    hatch: `${base}-hatch`,
     pnl: openPnlId(prefix),
     pnlStatus: `${base}-pnl-status`,
     tune: `${base}-tune`,
@@ -385,7 +388,7 @@ export function BarsChartView(p: BarsChartViewProps) {
 export function BarsFullView(props: BarsChartViewProps) {
   // 低い窓では含み損益の段を外す（#445）。段の数のクラスも、読む間の影の高さも同じ形から決まる
   const h = props.height !== undefined && props.height > 0 ? props.height : CHART_H;
-  const p = props.shape ? { ...props, shape: fullShape(h, props.shape) } : props;
+  const p = props.shape ? { ...props, shape: fullShape(h, props.shape, props.width) } : props;
   return (
     <div class={`${sectionClass(p)} bars--full`}>
       <BarsStage {...p} />
@@ -924,21 +927,20 @@ function BarsSurface(
   const valueAt = hover ?? (p.ui.announce !== '' ? sel : null);
   const ids = barsIds(p.prefix ?? 'answer');
   const viewOnly = p.mode === 'view';
-  // 含み損益の段を外した低い窓の全画面（#445）: 移動平均の名前の行の右の空きに 1 行
+  // 含み損益の段を外した低い窓の全画面（#445）: 価格の図の 1 行目の名前の行（移動平均・無ければ一目均衡表）の右の空きに 1 行
+  const legendAt = { index: valueAt, range, width: bandX - 2, scale };
+  const firstRow =
+    drawnPnl && !pnl && ind
+      ? legendRowsOf(ind, { ...legendAt, count: ind.count }, p.shape ?? NO_SHAPE)[0]
+      : undefined;
   const note =
-    drawnPnl && !pnl && ind && ind.emas.length > 0 && layout.legendY !== null
+    drawnPnl && firstRow && layout.legendY !== null
       ? {
           view: drawnPnl,
           pane: pnlPane,
           index: valueAt,
           y: layout.legendY,
-          from: indicatorRow('EMA', ind.emas, {
-            count: ind.count,
-            range,
-            index: valueAt,
-            width: bandX - 2,
-            scale,
-          }).width,
+          from: firstRow.width,
           to: bandX,
         }
       : null;
@@ -1020,6 +1022,17 @@ function BarsSurface(
           {gridTicks.map((t) => (
             <line key={t} class="bars__grid" x1={0} x2={plotW + AXIS_W} y1={y(t)} y2={y(t)} />
           ))}
+          {ind?.ichimoku ? (
+            <IchimokuPlot
+              ind={ind}
+              layout={layout}
+              scale={scale}
+              draw={{ from, to }}
+              pitch={pitch}
+              width={plotW}
+              id={ids.hatch}
+            />
+          ) : null}
           {holdFace}
           {bandFaces}
           {sel !== null && sel >= 0 && sel < n ? (
@@ -1102,6 +1115,7 @@ function BarsSurface(
           <IndicatorOver
             ind={ind}
             layout={indLayout}
+            shape={p.shape ?? NO_SHAPE}
             scale={scale}
             range={range}
             index={valueAt}

@@ -19,6 +19,7 @@ export const CHART_NOT_SAVED = '指標の設定を保存できず、前の設定
 export const CHART_SHOW_TITLE = '表示';
 export const CHART_SHOW: readonly { readonly key: ShowKey; readonly label: string }[] = [
   { key: 'ema', label: '移動平均' },
+  { key: 'ichimoku', label: '一目均衡表' },
   { key: 'rsi', label: 'RSI' },
   { key: 'stoch', label: 'ストキャスティクス' },
   { key: 'macd', label: 'MACD' },
@@ -32,7 +33,8 @@ export const CHART_TUNE_TITLE = '指標の設定';
 export const CHART_SETTINGS_INFO = {
   label: '指標の計算',
   body: [
-    '指標は、選んだ時間足の終値（ストキャスティクスは高値と安値も）から計算します。EMA は 2 ÷（期間 + 1）の重みで最初の期間の平均から始め、RSI は Wilder の平滑、ストキャスティクスはスローです。',
+    '指標は、選んだ時間足の終値（ストキャスティクスと一目均衡表は高値と安値も）から計算します。EMA は 2 ÷（期間 + 1）の重みで最初の期間の平均から始め、RSI は Wilder の平滑、ストキャスティクスはスローです。',
+    '一目均衡表の転換線・基準線・先行スパン2 は、期間の最高値と最安値の真ん中です。ずらし 26 は当日を含めて数えるので、先行スパンは 25 本先、遅行スパンは 25 本前に置きます。先行スパン1 が 2 より上なら上昇の雲（先行1 の色）、下なら下降の雲（先行2 の色に斜線）です。最後の足より先の雲は表示しません。',
     '計算の始まりに近い足では値が大きくずれるので、落ち着くまでの足には線を出しません（RSI 14 は 43 本目から、MACD 12/26 は 46 本目から）。取り出し元が違うと、ほかのチャートの値とは少し違います。判定・R には使いません。',
   ],
   id: 'settings-chart-info',
@@ -72,6 +74,23 @@ export const CHART_GROUPS: readonly ChartGroup[] = [
       { key: 'ema1', label: '1 本目' },
       { key: 'ema2', label: '2 本目' },
       { key: 'ema3', label: '3 本目' },
+    ],
+  },
+  {
+    id: 'ichimoku',
+    title: '一目均衡表',
+    periods: [
+      { key: 'ichiTenkan', label: '転換線' },
+      { key: 'ichiKijun', label: '基準線' },
+      { key: 'ichiSpan', label: '先行スパン2' },
+      { key: 'ichiShift', label: 'ずらし' },
+    ],
+    colors: [
+      { key: 'ichiTenkan', label: '転換線' },
+      { key: 'ichiKijun', label: '基準線' },
+      { key: 'ichiLagging', label: '遅行', dash: true },
+      { key: 'ichiSpanA', label: '先行1' },
+      { key: 'ichiSpanB', label: '先行2', dash: true },
     ],
   },
   {

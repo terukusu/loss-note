@@ -164,7 +164,8 @@ export async function barsOpenPnlStep(kit, { trade }) {
             const l = g?.getBoundingClientRect().left ?? 0;
             return { t: g?.textContent ?? '', over: (ema?.getBoundingClientRect().right ?? 0) > l };
           });
-          if (!/含み損益.*最大/.test(note.t) || note.over)
+          // 前に選んだ足（保有の外なら「–」）の値が出る
+          if (!/含み損益.*(R|–)/.test(note.t) || note.over)
             throw new Error(`${tag}: 全画面の 1 行（${JSON.stringify(note)}）`);
         }
         if (theme === 'dark') ratios.push(`${w}×${h}: ${Math.round(share * 100)}%`);

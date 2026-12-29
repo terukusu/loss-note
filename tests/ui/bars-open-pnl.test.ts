@@ -102,7 +102,9 @@ describe('値と理由', () => {
     expect(itemsText(viewOf(ANSWERED, up))[0]).toEqual(['最大の含み損', '含み損なし']);
     // エントリーの足では逆行していたかもしれないとき（99.5 → −0.25R）は言い切らない
     const may = { ...up, bars: up.bars.map((b, i) => (i === 0 ? { ...b, low: 99.5 } : b)) };
-    expect(itemsText(viewOf(ANSWERED, may))[0]).toEqual(['最大の含み損', 'ほぼなし', true]);
+    expect(itemsText(viewOf(ANSWERED, may))[0]).toEqual(['最大の含み損', '確かな含み損なし', true]);
+    // 段の名前の行は「約 ±0.0R」と出さない（小さいと読める）
+    expect(pnlRow(viewOf(ANSWERED, may) as Drawn, null, null, 320)).toMatch(/^最大 – \/ /);
   });
 
   it('計算できない理由。記録だけで分かる理由は段を作らず、足を見て分かる理由は段を保つ', () => {
@@ -120,6 +122,9 @@ describe('値と理由', () => {
     expect(none).toMatchObject({ phase: 'none', reason: 'notCovered' });
     expect(hasPnlPane(none)).toBe(true);
     expect(pnlRow(none, null, null, 300)).toBe('計算できません');
+    // 入らない幅では出さない（低い窓の全画面の 1 行が、移動平均の名前の行に重ならない）
+    expect(pnlRow(none, null, null, 100)).toBe('');
+    expect(pnlRow(openPnlStart(ANSWERED, true) as Drawn, null, null, 100)).toBe('');
     const short = { ...E1, timeframe: '1h' as const, bars: [bar(0, 97, 104)] };
     expect(viewOf(ANSWERED, short)).toMatchObject({ phase: 'none', reason: 'tooShort' });
     // 今は読めなかっただけのときは、足が無い・保有が短いと言わない
@@ -357,6 +362,10 @@ describe('controller の finest', () => {
     const { c } = setup(() => ({ reason: 'unavailable' }));
     await c.load('p2');
     expect(await c.finest(HOLD)).toMatchObject({ data: { timeframe: '4h' }, missed: true });
+    // 同じ取引で計算し直しても（心理のタグを付けたなど）、読めなかったことは変わらない
+    expect(await c.finest(HOLD)).toMatchObject({ data: { timeframe: '4h' }, missed: true });
+    await c.load('p2');
+    expect((await c.finest(HOLD))?.missed).toBe(true);
   });
 
   it('届く足が無ければ null。読んでいない・閉じた後は undefined', async () => {

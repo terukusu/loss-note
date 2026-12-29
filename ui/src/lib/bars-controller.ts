@@ -83,6 +83,8 @@ export function createBarsController(deps: {
   let asked = 0;
   let disposed = false;
   let cache = new Map<Timeframe, BarsData>();
+  /** finest が今は読めなかった時間足（同じ取引で計算し直しても、「データが無い」と言い換えない） */
+  const missedFrames = new Set<Timeframe>();
   /** finest が足を取りに行った取引の読み込み（1 回まで） */
   let fetched = -1;
   /** 途中の要求（鍵 = メソッドとパス）。行き来して同じ時間足を選んでも、同じものを 2 本送らない（#441 のレビュー N2） */
@@ -197,6 +199,7 @@ export function createBarsController(deps: {
       const my = ++gen;
       const turn = ++asked;
       cache = new Map();
+      missedFrames.clear();
       going.clear();
       set({ phase: 'loading', id });
       const got = await read(barsPath(id));
@@ -272,7 +275,10 @@ export function createBarsController(deps: {
         let data = cache.get(tf);
         if (!data) {
           if (how === 'ready') {
-            if (fetched === my) continue;
+            if (fetched === my) {
+              missed ||= missedFrames.has(tf);
+              continue;
+            }
             // すぐ閉じた・次の取引へ移った画面では取りに行かない
             await wait(FRAME_DWELL_MS);
             if (!mine()) return undefined;
@@ -287,7 +293,10 @@ export function createBarsController(deps: {
           }
           data = cache.get(tf);
           // 続けて頼めば取れるかもしれない（返事が無い・一時の理由）
-          if (!data && (got === null || got.tried !== null)) missed = true;
+          if (!data && (got === null || got.tried !== null)) {
+            missedFrames.add(tf);
+            missed = true;
+          }
         }
         if (data && coversHold(hold, data.bars, BAR_MS[data.timeframe])) return { data, missed };
       }

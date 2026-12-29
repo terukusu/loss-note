@@ -339,7 +339,9 @@ export async function flows(kit) {
         throw new Error('360 でエントリーの時刻が見える');
       await p.setViewportSize({ width: 1440, height: 900 });
       // 1440 は取引のタブの分割（#135）で詳細を描き直すので、読み込み終わるまで待つ
-      await p.locator('.detail__entry').waitFor({ state: 'visible', timeout: 15000 });
+      await p
+        .locator('.split__detail .detail__entry')
+        .waitFor({ state: 'visible', timeout: 15000 });
       const wide = (await p.locator('.detail__entry').textContent()) ?? '';
       if (!(await p.locator('.detail__entry').isVisible()) || !wide.startsWith('エントリー 2026/'))
         throw new Error(`1440 のエントリーの時刻: ${wide}`);

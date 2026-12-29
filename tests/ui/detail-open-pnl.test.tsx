@@ -79,14 +79,13 @@ describe('段とカードの下の行', () => {
   });
 
   it('低い窓の全画面: 段を外し、移動平均の名前の行の右に同じ 1 行。幅が無ければ出さない', () => {
-    const pnl = READY as OpenPnlView;
     const view = barsViewOf(
       parseBarsSummary(TRADE),
       { phase: 'ready', id: 'p1', data: DATA },
       storedFacts(TRADE),
     );
     if (!view) throw new Error('描けるはず');
-    const at = (width: number, height: number) =>
+    const at = (width: number, height: number, pnl: OpenPnlView = READY as OpenPnlView) =>
       expand(
         BarsFullView({
           view,
@@ -111,6 +110,13 @@ describe('段とカードの下の行', () => {
       '含み損益最大 約 −0.5R / +1.0R',
     );
     expect(count(at(300, 345), 'data-pnl-note')).toBe(0);
+    // 計算の途中・計算できないときの 1 行も、入る幅でだけ
+    const wait = openPnlStart(TRADE, true) as OpenPnlView;
+    const none = openPnlDone(wait, { data: null, missed: false }, null) as OpenPnlView;
+    for (const v of [wait, none]) {
+      expect(count(at(300, 345, v), 'data-pnl-note')).toBe(0);
+      expect(count(at(844, 345, v), 'data-pnl-note')).toBe(1);
+    }
     const tall = at(844, 690);
     expect([count(tall, 'data-pnl-pane'), count(tall, 'data-pane')]).toEqual([1, 3]);
     expect(count(tall, 'data-pnl-note')).toBe(0);
@@ -152,7 +158,12 @@ describe('段とカードの下の行', () => {
         />,
       );
     expect(byId(request(true), IDS.pnl)).toBeDefined();
-    expect(byId(request(false), IDS.pnl)).toBeUndefined();
+    const holds = (making: boolean) =>
+      all(request(making), (e) => e.props.class === 'pnl__hold').length;
+    expect(holds(true)).toBe(0);
+    // 作れなかった後は、見えない形で場所だけ残す（下の欄が動かない）
+    expect(byId(request(false), IDS.pnl)).toBeDefined();
+    expect(holds(false)).toBe(1);
   });
 });
 

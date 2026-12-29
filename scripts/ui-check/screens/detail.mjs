@@ -6,6 +6,7 @@ import { barsIndexStep } from '../bars-index.mjs';
 import { barsIndicatorsStep } from '../bars-indicators.mjs';
 import { barsMakingStep } from '../bars-making.mjs';
 import { barsOpenPnlStep } from '../bars-open-pnl.mjs';
+import { barsOptionPnlStep } from '../bars-option-pnl.mjs';
 import {
   expectPollAsync,
   measure,
@@ -1985,6 +1986,9 @@ export async function flows(kit) {
 
   // T-D10（#445・C138）: 保有中の含み損益（中身は bars-open-pnl.mjs）
   await check('T-D10', () => barsOpenPnlStep(kit, { trade: ANSWERED_WITH_BARS }));
+
+  // T-D11（#445・C138）: オプションのポジションの含み損益（中身は bars-option-pnl.mjs）
+  await check('T-D11', () => barsOptionPnlStep(kit, { trade: ANSWERED_WITH_BARS }));
 
   // D443（#443・C137）: 先物・オプションの取引を日経225 の値で描いたチャート（中身は bars-index.mjs）
   await check('D443', () =>

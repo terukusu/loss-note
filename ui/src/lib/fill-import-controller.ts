@@ -40,8 +40,6 @@ import {
   importAccountCurrency,
   importList,
   isAwaiting,
-  recordedCounts,
-  recordedKeyOf,
   savedRangesOf,
   selectedCandidates,
 } from './fill-import';
@@ -56,6 +54,13 @@ import {
 } from './fill-import-additions';
 import type { PositionEdit } from './fill-import-option';
 import type { SaveFailure, UnreadGroup } from './fill-import-view';
+import {
+  extraRecorded,
+  findRecorded,
+  type KeyRecord,
+  recordedCounts,
+  takeRecorded,
+} from './fill-recorded';
 import { resolveInstrument } from './instrument-resolve';
 import type { ZoneMemory } from './record-controller';
 import {
@@ -237,6 +242,10 @@ const EMPTY: ImportState = {
   error: null,
 };
 
+/** 候補の約定の中身（銘柄を足した後の組み直しで変わっていないか） */
+const factsKey = (c: AnyCandidate): string =>
+  JSON.stringify([c.body.entries, c.body.exit, c.body.legs ?? null]);
+
 export function createImportController(deps: {
   readonly api: ApiFn;
   readonly zoneMemory?: ZoneMemory;
@@ -267,8 +276,11 @@ export function createImportController(deps: {
   let edits: PositionEdit[] = [];
   /** lastEdit が指す操作の後の edits の長さ（取り消すのはこの長さのときだけ = 間に別の操作・組み直しがあれば戻さない） */
   let lastEditAt = -1;
-  /** 最初の ［取り込む］ で送る直前の保存済みの鍵ごとの件数（［もう一度］ で届いていた作成を見分ける。多重集合。N1） */
-  let baseAtSave = new Map<string, number>();
+  /** 最初の ［取り込む］ で送る直前の保存済みの取引（［もう一度］ で届いていた作成を見分ける。多重集合。N1） */
+  let baseAtSave: StoredTrade[] = [];
+  /** 「一部記録済み」で最初から外した候補（重なりが無くなれば選んだ状態に戻す）と、外すかを 1 度決めた候補（C134） */
+  let autoOff = new Set<string>();
+  let overlapSeen = new Set<string>();
   let readGen = 0;
   /**
    * password の段で待っている読み（1 周目の結果）。results = ファイルの順の読めた行（null = 読めない・鍵が要る）・reasons =
@@ -315,6 +327,38 @@ export function createImportController(deps: {
     return new Set([...state.excluded].filter((id) => ids.has(id)));
   };
 
+  /**
+   * 足の一部だけが記録済みのポジションを、最初の 1 回だけ「取り込まない」にする（C134）。本人が選び直した印は保ち、分けて重なりが
+   * 無くなったら選んだ状態に戻す
+   */
+  const withOverlap = (model: ImportModel, base: ReadonlySet<string>): ReadonlySet<string> => {
+    const out = new Set(base);
+    // 組み直して無くなった候補は決め直す（分けて記録済みになった候補が ［元に戻す］ で戻ったら、また外す）
+    const ids = new Set(model.positions.map((c) => c.id));
+    for (const id of [...overlapSeen]) {
+      if (ids.has(id)) continue;
+      overlapSeen.delete(id);
+      autoOff.delete(id);
+    }
+    for (const c of model.positions) {
+      if (c.overlap) {
+        if (overlapSeen.has(c.id)) continue;
+        overlapSeen.add(c.id);
+        if (out.has(c.id)) continue;
+        autoOff.add(c.id);
+        out.add(c.id);
+      } else {
+        overlapSeen.delete(c.id);
+        if (autoOff.delete(c.id)) out.delete(c.id);
+      }
+    }
+    return out;
+  };
+  const resetOverlap = () => {
+    autoOff = new Set();
+    overlapSeen = new Set();
+  };
+
   /** 組んだ取引の範囲の保存済みの取引を読む（覆っていれば読まない。force = 必ず読み直す） */
   const loadSaved = async (model: ImportModel, force: boolean): Promise<boolean> => {
     const span = model.exitSpan;
@@ -353,7 +397,7 @@ export function createImportController(deps: {
     const ok = await loadSaved(model, force);
     if (!ok) return false;
     model = rebuild();
-    set({ model, error: null });
+    set({ model, excluded: withOverlap(model, state.excluded), error: null });
     return true;
   };
 
@@ -401,7 +445,9 @@ export function createImportController(deps: {
     pending = null;
     const before = keep
       ? {
-          excluded: state.excluded,
+          // 自動で外した印は本人の選択ではないので、保てなかった数に入れない
+          excluded: new Set([...state.excluded].filter((id) => !autoOff.has(id))),
+          marks: state.excluded,
           positions: new Set((state.model?.positions ?? []).map((c) => c.id)),
         }
       : null;
@@ -414,14 +460,17 @@ export function createImportController(deps: {
         : null;
     reads = results.map((r) => r ?? EMPTY_READ);
     readCount = results.filter((r) => r !== null).length;
-    if (!keep) edits = [];
+    if (!keep) {
+      edits = [];
+      resetOverlap();
+    }
     dropLastEdit();
     dropPasswordKeys();
     dropRestored();
     set({
       phase: 'confirm',
       unread: groupUnread([...reasons], names),
-      excluded: before ? before.excluded : new Set(),
+      excluded: before ? before.marks : new Set(),
       ...(again ? { askAgain: again.locked.length } : {}),
     });
     await refresh(true);
@@ -430,7 +479,7 @@ export function createImportController(deps: {
     // ときなど）。残る印はそのまま
     const model = state.model;
     const excluded = pruneExcluded(model);
-    const lostExcluded = before.excluded.size - excluded.size;
+    const lostExcluded = [...before.excluded].filter((id) => !excluded.has(id)).length;
     const ids = new Set(model.positions.map((c) => c.id));
     const lostEdits = edits.filter(
       (e) => before.positions.has(e.position) && !ids.has(e.position),
@@ -523,7 +572,8 @@ export function createImportController(deps: {
       again = null;
       dropLastEdit();
       dropPasswordKeys();
-      baseAtSave = new Map();
+      baseAtSave = [];
+      resetOverlap();
       set({
         phase: 'reading',
         files: files.length,
@@ -654,7 +704,9 @@ export function createImportController(deps: {
     setAccount(id) {
       if (state.accountId === id || !state.accounts.some((a) => a.id === id)) return;
       set({ accountId: id });
-      if (state.phase === 'confirm') set({ model: rebuild() });
+      if (state.phase !== 'confirm') return;
+      const model = rebuild();
+      set({ model, excluded: withOverlap(model, state.excluded) });
     },
 
     toggle(id) {
@@ -662,11 +714,13 @@ export function createImportController(deps: {
       const next = new Set(state.excluded);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      autoOff.delete(id);
       set({ excluded: next });
     },
 
     setAll(on) {
       if (state.phase !== 'confirm') return;
+      autoOff = new Set();
       set({
         // 乗数待ちの候補には印を付けない（押せない行なので、乗数を入れた後は選んだ状態で数に入る。#390 のレビュー F4）
         excluded: on
@@ -689,9 +743,17 @@ export function createImportController(deps: {
       // 取り込まないにした行を分けたら、分けた側も取り込まないのまま（外したはずの足を保存しない）
       const excluded = new Set(pruneExcluded(model));
       const splitId = `${position}~${leg}`;
-      if (state.excluded.has(position) && model.positions.some((c) => c.id === splitId))
+      if (
+        state.excluded.has(position) &&
+        !autoOff.has(position) &&
+        model.positions.some((c) => c.id === splitId)
+      )
         excluded.add(splitId);
-      set({ model, excluded, lastEdit: { kind: 'split', position, legs: 1 } });
+      set({
+        model,
+        excluded: withOverlap(model, excluded),
+        lastEdit: { kind: 'split', position, legs: 1 },
+      });
     },
 
     merge(position) {
@@ -703,7 +765,7 @@ export function createImportController(deps: {
       const model = rebuild();
       set({
         model,
-        excluded: pruneExcluded(model),
+        excluded: withOverlap(model, pruneExcluded(model)),
         lastEdit: { kind: 'merge', position, legs: p.view.next.legs },
       });
     },
@@ -714,7 +776,7 @@ export function createImportController(deps: {
       edits = edits.slice(0, -1);
       dropLastEdit();
       const model = rebuild();
-      set({ model, excluded: pruneExcluded(model) });
+      set({ model, excluded: withOverlap(model, pruneExcluded(model)) });
     },
 
     dismissEdit() {
@@ -750,8 +812,8 @@ export function createImportController(deps: {
         dropRestored();
       }
       const prevSaved = state.saved;
-      // 組んだときの保存済みの件数（最初の ［取り込む］ で、その後にほかの画面で保存された分を見分ける）
-      const before = recordedCounts(saved);
+      const before = saved;
+      // 組んだときの保存済み（最初の ［取り込む］ で、その後にほかの画面で保存された分を見分ける）
       const total = asked.length;
       set({ phase: 'saving', saving: { done: 0, total }, error: null });
       // 送る候補が使う銘柄を取引より先に 1 つずつ足す（#390 の R5。409 は一覧を取り直して名前で当てる）
@@ -822,29 +884,30 @@ export function createImportController(deps: {
         if (f === undefined && now === undefined && recordable > 0) {
           recordable--;
           vanished++;
-        } else if (f !== undefined || now === undefined || isPendingId(now.instrumentId)) {
-          // 足せなかった・409 の先の銘柄が形の違う銘柄で当たらなかった
+        } else if (
+          f !== undefined ||
+          now === undefined ||
+          isPendingId(now.instrumentId) ||
+          factsKey(now) !== factsKey(c)
+        ) {
+          // 足せなかった・409 の先の銘柄が形の違う銘柄で当たらなかった・組み直しで約定の中身が変わった（確かめた画面と違うものは
+          // 保存しない。C134）
           failed.push(c);
           reasons[c.id] = f ?? 'instrument';
         } else wanted.push(now);
       }
-      const now = recordedCounts(saved);
-      if (!retry) baseAtSave = now;
-      // 鍵ごとに、あるはずの件数（最初 = 組んだときの件数、［もう一度］ = 送る直前の件数 + この取り込みで保存できた件数）より
-      // 多く保存済みにある分は送らない（多重集合。同じ鍵の取引が 2 件あっても欠けず、2 件にもならない）
-      const savedHereCounts = recordedCounts(retry ? savedHere : []);
-      const extra = new Map<string, number>();
-      for (const [k, n] of now) {
-        const expected = retry
-          ? (baseAtSave.get(k) ?? 0) + (savedHereCounts.get(k) ?? 0)
-          : (before.get(k) ?? 0);
-        if (n > expected) extra.set(k, n - expected);
-      }
+      if (!retry) baseAtSave = saved;
+      // 台帳の鍵ごとに、あるはずの数（最初 = 組んだときの保存済み、［もう一度］ = 送る直前の保存済み + この取り込みで保存できた分）より
+      // 多く保存済みにある分は送らない（多重集合。同じ取引が 2 件あっても欠けず、2 件にもならない）。どれも今の銘柄の一覧で数える
+      const count = (ts: readonly StoredTrade[]) => recordedCounts(ts, state.instruments);
+      const extra = extraRecorded(
+        count(saved),
+        ...(retry ? [count(baseAtSave), count(savedHere)] : [count(before)]),
+      );
       const targets: AnyCandidate[] = [];
       for (const c of wanted) {
-        const k = recordedKeyOf(c.body as Parameters<typeof recordedKeyOf>[0]);
-        const left = k === null ? 0 : (extra.get(k) ?? 0);
-        if (k !== null && left > 0) extra.set(k, left - 1);
+        const hit = findRecorded(extra, c.body as KeyRecord, state.instruments);
+        if (hit.state === 'all') takeRecorded(extra, hit);
         else targets.push(c);
       }
       // 送らなかった分: 最初は「記録済み」（ほかの画面で保存された）、［もう一度］ は前の要求が届いていた = 保存できた数。

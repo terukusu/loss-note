@@ -913,6 +913,16 @@ export function pnlUnreadText(candidates: readonly { readonly pnlUnread?: true }
   return n === 0 ? null : `差損益を読めなかった取引 ${n} 件 · 明細の損益なしで取り込みます`;
 }
 
+/** 足の一部だけが記録済みのポジションの札と読み上げ・足の印（C134） */
+export const OVERLAP_BADGE = '一部記録済み';
+export const LEG_RECORDED = '記録済み';
+
+/** 足の一部だけが記録済みのポジションの 1 行（無ければ null。「一部の足が記録済み 1 件 · 最初は選んでいません」） */
+export function overlapText(positions: readonly { readonly overlap?: true }[]): string | null {
+  const n = positions.filter((c) => c.overlap).length;
+  return n === 0 ? null : `一部の足が記録済み ${n} 件 · 最初は選んでいません`;
+}
+
 /**
  * 聞き直して開けた PDF を足して組み直したときに、保てなかった印・直しの知らせ（#391 の再レビュー R1。どちらも 0 なら null）。
  * 「PDF を読んだので、取り込まないにした取引 1 件の選択を元に戻しました」

@@ -74,9 +74,12 @@ import {
   IMPORT_TITLE,
   importAccountSelect,
   importDays,
+  LEG_RECORDED,
   legsSheetTitle,
   mergeLabel,
   nextPositionLine,
+  OVERLAP_BADGE,
+  overlapText,
   PASSWORD_REASONS,
   PNL_UNKNOWN,
   PNL_UNREAD_BADGE,
@@ -584,6 +587,7 @@ function ImportConfirm(p: RecordImportViewProps) {
   const pnlUnread = pnlUnreadText(
     (model?.candidates ?? []).filter((c) => !state.excluded.has(c.id)),
   );
+  const overlap = overlapText(model?.positions ?? []);
   const skipRow = summary.skip ? (
     <button
       type="button"
@@ -782,6 +786,7 @@ function ImportConfirm(p: RecordImportViewProps) {
             </h2>
             {skipRow}
             {pnlUnread ? <p class="fimport__note">{pnlUnread}</p> : null}
+            {overlap ? <p class="fimport__note">{overlap}</p> : null}
             {/* 聞き直しで保てなかった印・直しの知らせ（#391 の再レビュー R1）。読み上げの領域は常に置く */}
             <p class={restored ? 'fimport__restored' : 'fimport__restored sr-only'} role="status">
               {restored ?? ''}
@@ -1086,12 +1091,15 @@ function PositionRow(
         />
         <CheckBox on={on} />
         <span class="sr-only" id={`${c.id}-detail`}>
-          {awaiting ? `${v.detail} · ${ADDITION_MSG.awaiting}` : v.detail}
+          {[v.detail, c.overlap ? OVERLAP_BADGE : null, awaiting ? ADDITION_MSG.awaiting : null]
+            .filter((x) => x !== null)
+            .join(' · ')}
         </span>
         <span class="fimport__rowtext" aria-hidden="true">
           <span class="fimport__rowhead">
             <span class="fimport__clock num">{v.clock}</span>
             <span class="fimport__name">{v.head}</span>
+            {c.overlap ? <span class="fimport__tag">{OVERLAP_BADGE}</span> : null}
           </span>
         </span>
         <span class="fimport__pnl" aria-hidden="true">
@@ -1145,7 +1153,15 @@ function PositionLegs(p: RecordImportViewProps & { readonly position: PositionCa
           return (
             <li key={l.key} class="fimport__leg">
               <span class="fimport__legtext">
-                <span class="fimport__leghead num">{v.head}</span>
+                <span class="fimport__leghead num">
+                  {v.head}
+                  {l.recorded ? (
+                    <>
+                      {' '}
+                      <span class="fimport__tag">{LEG_RECORDED}</span>
+                    </>
+                  ) : null}
+                </span>
                 {/* 時刻と価格の間で折れる（どちらの塊も中では折らない） */}
                 <span class="fimport__legsub">
                   <span class="num">{v.times}</span> · <span class="num">{v.prices}</span>

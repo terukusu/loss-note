@@ -265,7 +265,7 @@ export function Review() {
           <EmptyState
             art="noReview"
             title="まだ取引がありません"
-            description="取引を記録すると、期間ごとの計画どおり率と規律コストがここに表示されます。"
+            description="取引を記録すると、期間ごとの計画どおり率と、LC を守らず余計に失った分がここに表示されます。"
           />
         }
       />

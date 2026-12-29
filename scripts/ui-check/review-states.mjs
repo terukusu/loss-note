@@ -90,7 +90,9 @@ export function reviewStates(recApi) {
       '.curve',
       'review-info',
       async (pg) => {
-        await pg.locator('.review button[aria-label="「規律コスト」の説明"]').click();
+        await pg
+          .locator('.review button[aria-label="「LC を守らず余計に失った分」の説明"]')
+          .click();
         await pg.locator('dialog.sheet[open] .info__lead').first().waitFor();
       },
     ],

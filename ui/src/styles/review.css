@@ -183,7 +183,8 @@
   gap: var(--sp-3);
 }
 
-/* 一言の見出し: 1 行目 = 崩れで失った R（主役）、2 行目 = 守っていれば · 実際。曲線の直前に置き、数を図で確かめる流れにする */
+/* 1 枚目の見出し（#470・C144）: 名前 → 余計に失った R（主役の数字。0 なら文）→ 期間の合計（すべて LC を守っていれば）→ R が出ない
+   件数。曲線の直前に置き、数を図で確かめる流れにする */
 .review__head {
   display: flex;
   flex-direction: column;
@@ -199,30 +200,26 @@
   line-height: 1.1;
 }
 
-/* 見出しの前の記号（状態を形と段の色で。数は無色） */
+/* 数字の前の △（余計に失った分があるときだけ。数は無色） */
 .review__headmark.icon {
   flex: none;
   width: 20px;
   height: 20px;
+  color: var(--tier-break-ink);
   stroke-width: 2.6;
 }
 
-.review__headline--gap .review__headmark {
-  color: var(--tier-break-ink);
-}
-
-.review__headline--none .review__headmark {
-  color: var(--tier-plan-ink);
-}
-
-.review__headline--measured .review__headmark {
-  color: var(--tier-worst-ink);
-}
-
-.review__lead {
+/* 0 のときの文（数字の段も祝う色も使わない） */
+.review__zero {
   color: var(--ink);
   font-size: var(--fs-lg);
   font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+/* 語の塊: 塊の間でだけ折る */
+.review__phrase {
+  display: inline-block;
 }
 
 .review__subline {

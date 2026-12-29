@@ -57,15 +57,15 @@ describe('reviewItemOf: 一覧と同じ判定の計算', () => {
 });
 
 describe('reviewModel: 例の表', () => {
-  it('S1（AC-5）: 57%・4 / 7 件・内訳・−0.6R・守っていれば +0.9R（実際 +0.3R）・運・R なし', () => {
+  it('S1（AC-5）: 57%・4 / 7 件・内訳・−0.6R・期間の合計 +0.3R（守っていれば +0.9R）・運・R なし', () => {
     const m = model(S1);
     expect(m.empty).toBe(false);
     expect(m.countText).toBe('7 件');
     expect(m.rateText).toBe('57%');
     expect(m.rateCountText).toBe('4 / 7 件');
     expect(m.costText).toBe('−0.6R');
-    expect(m.headline).toEqual({ kind: 'gap', lead: '崩れで', value: '−0.6R' });
-    expect(m.subline).toBe('守っていれば +0.9R · 実際 +0.3R');
+    expect(m.headline).toEqual({ kind: 'gap', value: '−0.6R' });
+    expect(m.totals).toEqual(['期間の合計 +0.3R', '（すべて LC を守っていれば +0.9R）']);
     expect(m.legend.map((l) => [l.label, l.count, l.tier])).toEqual([
       ['A いい損失', 2, 'plan'],
       ['計画どおりの勝ち', 2, 'plan'],
@@ -74,7 +74,7 @@ describe('reviewModel: 例の表', () => {
       ['C 極悪な損失', 1, 'worst'],
     ]);
     expect(m.luckText).toBe('危ない勝ち 1 件 +0.5R は運です');
-    expect(m.noRText).toBe('LC が無い 1 件は曲線に入れていません');
+    expect(m.noRText).toBe('LC が無い 1 件は R が出ないので入っていません');
     expect(m.imports).toBeNull();
     expect(m.importsNote).toBeNull();
     // 内訳の帯: 判定の順に並び、幅の和は 1
@@ -151,19 +151,21 @@ describe('reviewModel: 例の表', () => {
     });
   });
 
-  it('S5: B −0.5R → 規律コスト ±0.0R、守っていれば −0.5R', () => {
+  it('S5: B −0.5R → 0 は文だけ・期間の合計 −0.5R を 1 回だけ', () => {
     const m = model([S5]);
     expect(m.costText).toBe('±0.0R');
-    expect(m.subline).toBe('守っていれば −0.5R · 実際 −0.5R');
-    // C も無い期間の差 0 は「崩れなし ±0.0R」
-    expect(m.headline).toEqual({ kind: 'none', lead: '崩れなし', value: '±0.0R' });
+    expect(m.totals).toEqual(['期間の合計 −0.5R']);
+    expect(m.headline).toEqual({
+      kind: 'none',
+      phrases: ['LC を守らず', '余計に失った分はありません'],
+    });
   });
 
   it('S6: B −1.25R → 規律コスト −0.3R（0 から遠い側に丸める）', () => {
     const m = model([S6]);
     expect(m.costText).toBe('−0.3R');
-    expect(m.subline).toBe('守っていれば −1.0R · 実際 −1.3R');
-    expect(m.headline).toEqual({ kind: 'gap', lead: '崩れで', value: '−0.3R' });
+    expect(m.totals).toEqual(['期間の合計 −1.3R', '（すべて LC を守っていれば −1.0R）']);
+    expect(m.headline).toEqual({ kind: 'gap', value: '−0.3R' });
   });
 
   it('S7: S1 の 3 番を消して [元に戻す] を待つ間 → 6 件・67%（4 / 6 件）・規律コスト ±0.0R', () => {
@@ -187,8 +189,9 @@ describe('reviewModel: 例の表', () => {
     const noR = model([S1[4] as (typeof S1)[number]]);
     expect(noR.curve).toEqual([]);
     expect(noR.rows).toEqual([]);
-    expect(noR.noRText).toBe('LC が無い 1 件は曲線に入れていません');
+    expect(noR.noRText).toBe('LC が無い 1 件は R が出ないので入っていません');
     expect(noR.headline).toBeNull();
+    expect(noR.totals).toEqual([]);
     expect(NO_CURVE).toBe('R が出る取引がありません');
   });
 });
@@ -220,12 +223,14 @@ describe('reviewModelFor: 読み終えた範囲と今の期間', () => {
 });
 
 describe('差が無い期間', () => {
-  it('差 0 の書き分け: C（曲線の外）があれば「R で測れる崩れ」、無ければ「崩れなし」', () => {
-    // S7: 差は 0 だが LC の無い C（曲線の外）がある → 「崩れなし」と言い切らない（R で測れる崩れ ±0.0R）
+  it('差 0 の書き分け: C（曲線の外）があれば「R が出た取引では…」、無ければ「LC を守らず…」（#470・C144）', () => {
+    // S7: 差は 0 だが LC の無い C（曲線の外）がある → 全部守れたと読める言い方にしない
     const s7 = model(S1, { hidden: new Set(['s1-3']) });
     expect(s7.noGapText).toBeNull();
-    expect(s7.headline).toEqual({ kind: 'measured', lead: 'R で測れる崩れ', value: '±0.0R' });
-    // C も除くと「崩れなし」
+    expect(s7.headline).toEqual({
+      kind: 'measured',
+      phrases: ['R が出た取引では、', '余計に失った分はありません'],
+    });
     const clean = model(S1, { hidden: new Set(['s1-3', 's1-5']) });
     expect(clean.noGapText).toBe(NO_GAP);
     expect(clean.headline?.kind).toBe('none');

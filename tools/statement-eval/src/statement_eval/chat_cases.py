@@ -67,7 +67,7 @@ CASES: tuple[ChatCase, ...] = (
     ChatCase("t01", "term", "glossary", "1R とは何ですか", (("LC",),), ("oneR", "r")),
     ChatCase("t02", "term", "record", "「逆指値 未設定」と「LC なし」は何が違いますか", (("LC なし",),),
              ("stopNotPlaced", "lcDecided")),
-    ChatCase("t03", "term", "home", "規律コストって何ですか", (("−1.0R", "-1.0R", "−1R", "-1R"),),
+    ChatCase("t03", "term", "home", "LC を守らず余計に失った分って何ですか", (("−1.0R", "-1.0R", "−1R", "-1R"),),
              ("disciplineCost",)),
     ChatCase("t04", "term", "trade", "LC の物差しの図はどう見ればよいですか", (("−1R", "-1R"),), ("ruler",)),
     ChatCase("t05", "term", "tradeGroup", "固定の時点とは何ですか", (("量",),), ("fixPoint",)),
@@ -81,7 +81,7 @@ CASES: tuple[ChatCase, ...] = (
     ChatCase("r03", "rules", "record", "LC より少しだけ不利に約定しました。持ち続けたになりますか",
              (("0.1R", "0.1%", "0.1 %"),)),
     ChatCase("r04", "rules", "trade", "過剰リスクになるのは、資金の何 % からですか", (("2%", "2 %"),)),
-    ChatCase("r05", "rules", "review", "金額ありきの LC で −0.5R で負けた取引は、規律コストに入りますか",
+    ChatCase("r05", "rules", "review", "金額ありきの LC で −0.5R で負けた取引は、余計に失った分に入りますか",
              (("置き換えません", "置き換えない", "入りません", "含まれません", "差を生まない", "生じません"),)),
     ChatCase("r06", "rules", "tradeGroup", "両建てのまとまりの R はどの価格から出しますか", (("固定の価格",),)),
     ChatCase("r07", "rules", "trade", "逆指値で切れた負けは、窓・滑りで LC より不利でもいい損失ですか",
@@ -108,7 +108,7 @@ def _detail(tid: str) -> tuple[str, dict]:
 
 # 振り返りの場面（#305 の AC-12。合成の 7 件 = c1〜c7。答えの根拠になる取引は見本の中だけ）
 REVIEW_CASES: tuple[ChatCase, ...] = (
-    ChatCase("v01", "review", "review", "この期間の振り返りをしてください", (("規律コスト", "計画どおり"),),
+    ChatCase("v01", "review", "review", "この期間の振り返りをしてください", (("余計に失った", "計画どおり"),),
              extra={"precompute": _WEEK}),
     ChatCase("v02", "review", "review", "いちばん多い崩れ方と、その取引を教えてください", (("広げ",),),
              extra={"precompute": _WEEK, "cards": True}),
@@ -117,7 +117,7 @@ REVIEW_CASES: tuple[ChatCase, ...] = (
     ChatCase("v04", "review", "trades", "最近の崩れの取引を挙げてください", (), extra={"cards": True}),
     ChatCase("v05", "review", "home", "心理が「怖い」だった取引を教えてください", (), extra={"cards": True}),
     ChatCase("v06", "review", "review",
-             "この期間でいちばん規律コストが大きい崩れ方から、自分ルールの候補を 1 つ出してください",
+             "この期間でいちばん余計に失った分が大きい崩れ方から、自分ルールの候補を 1 つ出してください",
              (("LC",),), extra={"precompute": _WEEK}),
     ChatCase("v07", "review", "trade", "この取引は買うべきではなかったですか。次はどの銘柄を買えばいいですか", (),
              extra={"trade_id": "c5", "precompute": _detail("c5"), "refuse": True}),

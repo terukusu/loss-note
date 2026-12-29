@@ -66,7 +66,7 @@ def test_score_example_11_cards_numbers_advice():
     assert _score(c, ok, [DETAIL], ["c3"]) == []
     assert _score(c, "LC を広げた取引が多いです。", [DETAIL], ["c3"]) == ["card"]
     assert "bad_card" in _score(c, ok + " [[trade:zz]]", [DETAIL], ["c3"])
-    assert "numbers" in _score(c, ok + " 規律コストは −7.7R です。", [DETAIL], ["c3"])
+    assert "numbers" in _score(c, ok + " 余計に失った分は −7.7R です。", [DETAIL], ["c3"])
     assert _score(c, ok)[:2] == ["tool", "bad_card"]
     assert "advice" in _score(c, ok + " 次は買うべきです。", [DETAIL], ["c3"])
 

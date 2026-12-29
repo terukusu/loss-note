@@ -129,6 +129,21 @@ describe('応答の印', () => {
     expect(t.chartPrices).toEqual({ entry: PRICES.entry });
   });
 
+  it('チャートの値のままの欄は新しい印の値に入れ替え、変えた欄・古い応答の値は写さない', () => {
+    const next = {
+      entry: { price: 37_050, timeframe: '5m' },
+      exit: { price: 36_890, timeframe: '5m' },
+    };
+    const own = {
+      ...FILLED,
+      record: { ...FILLED.record, exit: { ...FILLED.record.exit, price: 36_000 } },
+    } as StoredTrade;
+    const t = withChartPrices(own, next, 9);
+    expect([t.record.entries[0].price, t.record.exit.price]).toEqual([37_050, 36_000]);
+    expect(t.chartPrices?.entry).toEqual(next.entry);
+    expect(withChartPrices({ ...FILLED, updatedAt: 10 }, next, 9).record).toEqual(FILLED.record);
+  });
+
   it('裏で作った結果を一覧・詳細の取引に写すと、価格も入る', () => {
     const result = { ...FILLED, updatedAt: 9, bars: BARS };
     const t = withChartResult(EMPTY, result);
@@ -146,6 +161,19 @@ describe('答えの画面を開いている間に足が付いた（AC-6）', () 
     expect(chartPriceMarks(s.trade, s.draft)).toEqual({ entryPrice: 'chart', exitPrice: 'chart' });
     expect(editDraftStatus(s)).toBe('empty');
     expect(s.trade?.bars).toEqual(BARS);
+  });
+
+  it('短い足の値に入れ直されたら、触っていない欄だけ追う', async () => {
+    const c = await open(FILLED);
+    c.update({ type: 'set', field: 'exitPrice', value: '36000' });
+    const next = {
+      entry: { price: 37_050, timeframe: '5m' },
+      exit: { price: 36_890, timeframe: '5m' },
+    };
+    c.applyBarsRequest(null, 9, BARS, false, next, null);
+    const s = c.getState();
+    expect([s.draft.entryPrice, s.draft.exitPrice]).toEqual(['37050', '36000']);
+    expect(chartPriceMarks(s.trade, s.draft)).toEqual({ entryPrice: 'chart' });
   });
 
   it('打った欄・打って消した欄・いま入力中の欄は変えない', async () => {

@@ -114,16 +114,22 @@ def fill(doc: dict, values: list[dict], *, refine: bool = False) -> dict:
     return doc if record is doc["record"] and marks == marks_of(doc) else {**doc, "record": record, KEY: marks}
 
 
-def after_record_change(doc: dict) -> dict:
-    """本人の保存の後: 値を変えた・消した欄は済みにする（二度と入れない）"""
+def after_record_change(doc: dict, old_record: dict) -> dict:
+    """本人の保存の後: 値を変えた・消した欄は済みにする（二度と入れない）。本人が入れた値（印の無い欄）を消した・変えた
+    ときも同じ"""
     live = active(doc)
     marks = {f: m if f in live else {"done": True} for f, m in marks_of(doc).items()}
+    if is_target(doc["record"]) and is_target(old_record):
+        for f in FIELDS:
+            old = price_of(old_record, f)
+            if f not in marks and old is not None and price_of(doc["record"], f) != old:
+                marks[f] = {"done": True}
     return doc if marks == marks_of(doc) else {**doc, KEY: marks}
 
 
-def unfill(doc: dict) -> dict:
-    """足を外すとき（管理用の道具の切り戻し）: 振り返り待ちなら、入れた値のままの欄を空に戻す"""
-    live = active(doc)
+def unfill(doc: dict, fields: tuple[str, ...] = FIELDS) -> dict:
+    """管理用の道具の切り戻し: 振り返り待ちなら、fields のうち入れた値のままの欄を空に戻す"""
+    live = [f for f in active(doc) if f in fields]
     if not live or not is_target(doc["record"]):
         return doc
     record = doc["record"]

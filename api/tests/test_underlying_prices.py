@@ -190,6 +190,15 @@ def test_user_changes_remove_the_mark_for_good(api, clock):
     assert "chartPrices" not in api.put(f"/api/trades/{tid}", A, record).get_json()
 
 
+def test_removing_an_own_value_is_respected(api, clock):
+    """印の無い、本人が入れた値を消した・変えた欄にも入れない"""
+    tid = add(api, body(option(api), prices=(50_500, None)))
+    record = view(api, tid)["record"]
+    del record["entries"][0]["price"]
+    assert api.put(f"/api/trades/{tid}", A, record).status_code == 200
+    assert got(put_bars(api, tid)) == (None, 50_000)
+
+
 def test_answer_keeps_the_mark_and_value(api, clock):
     """E7: 値を変えずに答えを保存すると印が残り、足を付け直しても値は同じ"""
     iid = option(api)
@@ -282,6 +291,17 @@ def test_chart_stays_when_refining_fails(chart_api, clock, up):  # noqa: F811
     assert {m["timeframe"] for m in res["chartPrices"].values()} == {"4h"}
 
 
+def test_chart_stays_on_an_unexpected_error(chart_api, clock, up, monkeypatch, capsys):  # noqa: F811
+    def boom(*_a, **_k):
+        raise RuntimeError("中身は出さない")
+
+    monkeypatch.setattr(chart_make, "make_frame", boom)
+    res = press(chart_api, make_option(chart_api, clock()))
+    assert "bars" in res and got(res) != (None, None)
+    err = capsys.readouterr().err
+    assert '"exc":"RuntimeError"' in err.replace(" ", "") and "中身は出さない" not in err
+
+
 def test_refining_leaves_room_for_charts():
     """取り込みの後の自動（3 秒に 1 件）は、入れ直しを足しても 1 分の上限に当たらない"""
     now = [0.0]
@@ -350,3 +370,40 @@ def test_tool_fills_saved_charts_once(api, clock, tmp_path):
     assert main(args, EMU_ENV, deps) == 0
     assert out.lines == ["対象 2 件・入れた 0 件（イン 0 欄・決済 0 欄）・変わらない 2 件"]
     assert view(api, tid) == first and tid not in out.text and "50000" not in out.text
+    # 2 回目の後も記録が残り、--undo は入れた値のままの欄だけを空に戻す
+    path = tmp_path / "w" / "fill-underlying.json"
+    assert json.loads(path.read_text()) == [{"tradeId": tid, "fields": ["entry", "exit"]}]
+    record = deepcopy(first["record"])
+    record["entries"][0]["price"] = 50_010
+    assert api.put(f"/api/trades/{tid}", A, record).status_code == 200
+    out.lines.clear()
+    assert main([*args, "--undo", "--dry-run"], EMU_ENV, deps) == 0
+    assert got(view(api, tid)) == (50_010, 50_000)
+    assert main([*args, "--undo"], EMU_ENV, deps) == 0
+    assert out.lines == ["空に戻す（試し） 1 件・そのまま（変えた・答えあり） 0 件・取引が無い 0 件",
+                         "空に戻した 1 件・そのまま（変えた・答えあり） 0 件・取引が無い 0 件"]  # fmt: skip
+    after = view(api, tid)
+    assert got(after) == (50_010, None) and "bars" in after and json.loads(path.read_text()) == []
+    assert got(view(api, done)) == (50_500, 50_600)
+
+
+def test_tool_keeps_the_record_when_it_stops(api, clock, tmp_path, monkeypatch):
+    iid = option(api)
+    tids = [add(api, body(iid)) for _ in range(2)]
+    for tid in tids:
+        put_bars(api, tid)
+        api.store.set_emotion_tags(A, [tid], underlying_prices.unfill)
+    real, calls = bars_write.fill_prices, []
+
+    def stops(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise RuntimeError("止まった")
+        return real(*args)
+
+    monkeypatch.setattr(bars_write, "fill_prices", stops)
+    deps, _out = make_deps(api.store, tmp_path)
+    args = ["fill-underlying", "--target", "emulator", "--uid", A, "--dir", str(tmp_path / "w")]
+    assert main(args, EMU_ENV, deps) != 0
+    written = {m["tradeId"] for m in json.loads((tmp_path / "w" / "fill-underlying.json").read_text())}
+    assert written == set(tids)  # 書けたか分からない 2 件目も残す（--undo は印のある欄だけを外す）

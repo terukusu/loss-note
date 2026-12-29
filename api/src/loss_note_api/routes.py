@@ -634,7 +634,7 @@ def make_blueprint(
             }
             new = bars_request.after_record_change(new, doc["record"])
             # チャートの値で入れた原資産の価格（#459・C139）: 本人が変えた欄は印を外し、二度と入れない
-            new = underlying_prices.after_record_change(new)
+            new = underlying_prices.after_record_change(new, doc["record"])
             return with_chart_summary(new, chart_docs) if chart_docs else new
 
         def regroup(group: dict, old: dict, new: dict) -> dict | None:

@@ -44,7 +44,7 @@ export function withChartResult(t: StoredTrade, result: StoredTrade | undefined)
     chartNow: _n,
     chartAuto: _a,
     ...rest
-  } = withChartPrices(t, result.chartPrices);
+  } = withChartPrices(t, result.chartPrices, result.updatedAt);
   return {
     ...rest,
     updatedAt: result.updatedAt,

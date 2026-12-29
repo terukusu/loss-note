@@ -131,6 +131,22 @@ def fill_prices(store: Store, uid: str, trade_id: str, read: dict, values: list[
     return "missing" if docs is None else "filled"
 
 
+def unfill_prices(store: Store, uid: str, trade_id: str, fields: tuple[str, ...], clock: Callable[[], int]) -> str:
+    """管理用の道具（``fill_prices`` の切り戻し）: 入れた値のままの欄だけを空に戻す（足は残す）。戻り値 ``"unfilled"`` /
+    ``"kept"``（本人が変えた・答えのある取引 = 触らない）/ ``"missing"``"""
+    def mutate(doc: dict) -> dict:
+        new = underlying_prices.unfill(doc, fields)
+        if new is doc:
+            raise NotTarget("changedSinceRead")
+        return {**new, "updatedAt": next_updated_at(clock(), doc.get("updatedAt"))}
+
+    try:
+        docs = store.set_emotion_tags(uid, [trade_id], mutate)
+    except (NotTarget, UnknownSchemaVersion):
+        return "kept"
+    return "missing" if docs is None else "unfilled"
+
+
 def fail_request(store: Store, uid: str, trade_id: str, read_request: dict, reason: str,
                  clock: Callable[[], int]) -> str:  # fmt: skip
     """管理用の道具（#404 の PR-C・C122）: 依頼の取引に付けられなかった理由を印に書く。

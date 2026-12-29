@@ -2534,6 +2534,11 @@ a.chip.chip--selected:active,
   color: var(--ink-2);
 }
 
+/* 札「約」は名前の行の高さに数えない（直して札が消えても、下の欄が動かない） */
+.record__pair--prices:has(+ .record__chartnote) .field__mark {
+  margin-block: -4px;
+}
+
 /* 確かめてほしい読み取りの札（限月の年を推定した など。誤りではない。#118） */
 .field__mark--warn {
   border-color: var(--warn-line);

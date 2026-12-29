@@ -94,21 +94,25 @@ export function parseChartPrices(v: unknown): ChartPrices | null {
   return { ...(entry ? { entry } : {}), ...(exit ? { exit } : {}) };
 }
 
-/** 画面を開いている間に足が付いた: 応答の印の値を、読み込み済みの振り返り待ちの空の価格に写す（値のある欄は変えない） */
+/**
+ * 画面を開いている間に足が付いた・短い足の値に入れ直された: 応答の印の値を、読み込み済みの振り返り待ちの空の価格と、チャートの値の
+ * ままの価格に写す（本人の値は変えない）。updatedAt = 応答の取引の時刻。手元の取引より古い応答の値は写さない
+ */
 export function withChartPrices(
   t: StoredTrade,
   prices: ChartPrices | null | undefined,
+  updatedAt?: number,
 ): StoredTrade {
   if (!prices || !isPendingReview(t.record) || t.record.legs === undefined) return t;
+  if (updatedAt !== undefined && updatedAt < t.updatedAt) return t;
   let record = t.record;
   const marks: { entry?: ChartPrice; exit?: ChartPrice } = { ...t.chartPrices };
   for (const f of FIELDS) {
     const mark = prices[f];
     if (mark === undefined) continue;
-    const now = priceOf({ record }, f);
-    if (now !== undefined && now !== mark.price) continue;
+    const now = priceOf(t, f);
+    if (now !== undefined && now !== mark.price && !isChartPrice(t, f)) continue;
     marks[f] = mark;
-    if (now !== undefined) continue;
     record =
       f === 'entry'
         ? { ...record, entries: [{ ...record.entries[0], price: mark.price }] }
@@ -117,9 +121,7 @@ export function withChartPrices(
   return { ...t, record, chartPrices: marks };
 }
 
-/** withChartPrices で値の入った下書きの欄 */
+/** withChartPrices で値の替わった下書きの欄 */
 export function filledFields(before: StoredTrade, after: StoredTrade): readonly PriceDraftField[] {
-  return FIELDS.filter(
-    (f) => priceOf(before, f) === undefined && priceOf(after, f) !== undefined,
-  ).map((f) => DRAFT_FIELD[f]);
+  return FIELDS.filter((f) => priceOf(before, f) !== priceOf(after, f)).map((f) => DRAFT_FIELD[f]);
 }

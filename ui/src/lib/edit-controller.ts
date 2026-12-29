@@ -318,8 +318,8 @@ export interface EditController {
   dismissLegAdd(): void;
   /**
    * 足の依頼を送れた（#404・C121。答えの画面）: 保存した取引の最上位の barsRequest（null = 外した）と updatedAt だけを差し替える
-   * （下書き・判定・チャートは変えない。取引が無ければ何もしない）。prices = 足と一緒に入った原資産の価格（#459）: 空のままで本人が
-   * 触っていない欄だけ下書きにも入れる（書きかけに数えない）。typing = いま入力中の欄（空でも入れない）
+   * （下書き・判定・チャートは変えない。取引が無ければ何もしない）。prices = 足と一緒に入った原資産の価格（#459）: 空の欄と
+   * チャートの値のままの欄のうち、本人が触っていない欄だけ下書きにも入れる（書きかけに数えない）。typing = いま入力中の欄（空でも入れない）
    */
   applyBarsRequest(
     req: BarsRequest | null,
@@ -1641,7 +1641,7 @@ export function createEditController(deps: {
     applyBarsRequest(req, updatedAt, bars, chartNow, prices, typing) {
       const before = state.trade;
       if (disposed || before === null) return;
-      const trade = withChartPrices(before, prices);
+      const trade = withChartPrices(before, prices, updatedAt);
       const { barsRequest: _old, chartNow: _now, chartAuto: _auto, ...kept } = trade;
       // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
       const rest = bars ? { ...kept, bars } : kept;
@@ -1657,8 +1657,8 @@ export function createEditController(deps: {
       if (state.phase === 'editing') {
         const stored = factsDraftOf(next.record, []);
         for (const f of filledFields(before, next)) {
-          const empty = state.draft[f].trim() === '' && state.initial[f].trim() === '';
-          if (empty && !touched.has(f) && f !== typing) values[f] = stored[f];
+          if (state.draft[f] === state.initial[f] && !touched.has(f) && f !== typing)
+            values[f] = stored[f];
         }
       }
       if (Object.keys(values).length === 0) {

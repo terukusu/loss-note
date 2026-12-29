@@ -294,7 +294,7 @@ export function createTradeDetailController(deps: {
         chartNow: _now,
         chartAuto: _auto,
         ...kept
-      } = withChartPrices(state.trade, prices);
+      } = withChartPrices(state.trade, prices, updatedAt);
       // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
       const rest = bars ? { ...kept, bars } : kept;
       // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）

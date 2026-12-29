@@ -1059,8 +1059,10 @@ export async function flows(kit) {
           expectEq(put?.body.exit?.price, 36880, `${tag} 残した決済`);
           expectEq('chartPrices' in (put?.body ?? {}), false, `${tag} 本文に印が無い`);
           expectEq(
-            await p.getByText('イン 37,100 → 決済 約 36,880').count(),
-            1,
+            (await p.locator('.answer__saved').textContent())?.includes(
+              'イン 37,100 → 決済 約 36,880',
+            ),
+            true,
             `${tag} 保存の後の文`,
           );
           expectEq(errors.length, 0, `${tag} ページのエラー ${errors[0] ?? ''}`);

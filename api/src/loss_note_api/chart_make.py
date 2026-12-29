@@ -44,7 +44,7 @@ from loss_note_api.bars_attach.symbols import price_currency_of
 from loss_note_api.chart_source import ChartSource, SourceOverBudget, SourceTooWide, SourceUnavailable
 from loss_note_api.chart_symbols import Symbol
 from loss_note_api.logs import log_event
-from loss_note_api.store import InvalidRecord, Store, StoreUnavailable, UnknownSchemaVersion
+from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
 
 MAX_FETCHES = 3
 # collect の失敗のうち、同じ取引でも後で作れるもの（一時）。値は印に残す理由（TRY_REASONS）。ここに無い失敗
@@ -468,13 +468,14 @@ def _refine(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter, ui
             instrument: dict | None, clock: Callable[[], int], started: float, monotonic) -> dict | None:  # fmt: skip
     """チャートを作った直後: 長い足の値で入れた原資産の価格を、短い足の値に入れ直す（#459・C139）。取れなければ doc の
     まま。1 分足からまとめて組む取り出し元は、短い足があれば初めから付いているので頼まない"""
-    single = tuple(s for s in sources if not s.bundles)
-    tf = _finer(single, doc, instrument, clock())
-    if tf is None:
-        return doc
     try:
+        single = tuple(s for s in sources if not s.bundles)
+        tf = _finer(single, doc, instrument, clock())
+        if tf is None:
+            return doc
         return make_frame(store, single, limiter, uid, trade_id, doc, tf, clock, monotonic, refine_since=started)[0]
-    except StoreUnavailable:
+    except Exception as e:  # チャートは保存済み。入れ直しの失敗で、できたという応答を失敗にしない
+        log_event(event="chart_refine", exc=type(e).__name__, ms=_ms(started, monotonic))
         return doc
 
 

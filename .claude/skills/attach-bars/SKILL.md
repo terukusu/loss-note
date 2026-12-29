@@ -123,6 +123,8 @@ $BA fill-underlying --target <…> [--uid …] --dir <作業ディレクトリ> 
 $BA fill-underlying --target <…> [--uid …] --dir <作業ディレクトリ>
 ```
 
+入れた取引と欄は `<作業ディレクトリ>/fill-underlying.json` に足し合わせて残る（同じ `--dir` を使う）。戻すときは `$BA fill-underlying --undo …`（その記録の取引で、入れた値のままの欄だけを空に戻す。足は残る）。限月の先物（mini）の足は SQ の前日で終わるので、満期（SQ）で決済したポジションの決済の価格は、この道具の足では空のまま（画面で作る Hyperliquid・Dukascopy の足なら入る）。
+
 `detach` は、入れた値のままの価格も空に戻す（本人が直した価格と、答えのある取引の価格は残る）。
 
 ## 切り戻し

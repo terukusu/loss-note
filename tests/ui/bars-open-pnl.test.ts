@@ -65,8 +65,8 @@ const ANSWERED = of(answeredPlain('p1', { lc: 98, entries }));
 const PENDING = of(plainPending('p2', { entries }));
 
 type Drawn = Extract<OpenPnlView, { readonly trade: unknown }>;
-const viewOf = (t: StoredTrade, data: BarsData | null = E1): Drawn => {
-  const v = openPnlDone(openPnlStart(t, true), data, null);
+const viewOf = (t: StoredTrade, data: BarsData | null = E1, missed = false): Drawn => {
+  const v = openPnlDone(openPnlStart(t, true), { data, missed }, null);
   if (!v || v.phase === 'blocked') throw new Error('段のある取引のはず');
   return v;
 };
@@ -100,6 +100,9 @@ describe('値と理由', () => {
   it('E12: 一度も下回らなければ「含み損なし」', () => {
     const up = { ...E1, bars: E1.bars.map((b) => ({ ...b, low: Math.max(b.low, 100) })) };
     expect(itemsText(viewOf(ANSWERED, up))[0]).toEqual(['最大の含み損', '含み損なし']);
+    // エントリーの足では逆行していたかもしれないとき（99.5 → −0.25R）は言い切らない
+    const may = { ...up, bars: up.bars.map((b, i) => (i === 0 ? { ...b, low: 99.5 } : b)) };
+    expect(itemsText(viewOf(ANSWERED, may))[0]).toEqual(['最大の含み損', 'ほぼなし', true]);
   });
 
   it('計算できない理由。記録だけで分かる理由は段を作らず、足を見て分かる理由は段を保つ', () => {
@@ -111,7 +114,7 @@ describe('値と理由', () => {
     expect(blocked).toEqual({ phase: 'blocked', reason: 'exitTime' });
     expect(openPnlReasonText('exitTime')).toBe('決済の時刻が無いため、計算できません');
     expect(hasPnlPane(blocked)).toBe(false);
-    expect(openPnlDone(blocked, E1, null)).toBe(blocked);
+    expect(openPnlDone(blocked, { data: E1, missed: false }, null)).toBe(blocked);
 
     const none = viewOf(ANSWERED, null);
     expect(none).toMatchObject({ phase: 'none', reason: 'notCovered' });
@@ -119,6 +122,11 @@ describe('値と理由', () => {
     expect(pnlRow(none, null, null, 300)).toBe('計算できません');
     const short = { ...E1, timeframe: '1h' as const, bars: [bar(0, 97, 104)] };
     expect(viewOf(ANSWERED, short)).toMatchObject({ phase: 'none', reason: 'tooShort' });
+    // 今は読めなかっただけのときは、足が無い・保有が短いと言わない
+    expect(viewOf(ANSWERED, null, true)).toMatchObject({ phase: 'none', reason: 'unread' });
+    expect(viewOf(ANSWERED, short, true)).toMatchObject({ phase: 'none', reason: 'unread' });
+    expect(viewOf(ANSWERED, E1, true).phase).toBe('ready');
+    expect(openPnlReasonText('unread')).toBe('チャートのデータを読めませんでした');
     expect(openPnlReasonText('tooShort')).toBe('保有が短く、足からは計算できません');
   });
 
@@ -139,11 +147,26 @@ describe('「i」', () => {
   });
   it('指数の値で描いた先物は、いつもおおよそで、そう言う', () => {
     const index = { ...E1, symbol: 'xyz:JP225', source: 'Hyperliquid' };
-    const v = openPnlDone(openPnlStart(ANSWERED, true), index, 'future') as Drawn;
+    const v = openPnlDone(
+      openPnlStart(ANSWERED, true),
+      { data: index, missed: false },
+      'future',
+    ) as Drawn;
     if (v.phase !== 'ready') throw new Error('計算できるはず');
     expect(v.index).toBe('日経225');
     expect([v.result.loss.approx, v.result.profit.approx]).toEqual([true, true]);
     expect(openPnlInfo(v)).toContain('取引した先物そのものの値ではありません');
+    // 全画面ではカードの下の行が見えない。名前の行・選んだ足の値・読み上げにも、どの幅でも印
+    const pane = pnlPane(v, index);
+    expect(pnlRow(v, pane, null, 300)).toBe('最大 約 −1.5R / 約 +2.0R');
+    expect(pnlRow(v, pane, 1, 300)).toBe('約 −0.5R −10円');
+    expect(pnlSpeech(v, pane, 1)).toBe('足の終わりの含み損益 おおよそ −0.5R、−10円');
+    for (let w = 0; w <= 320; w++)
+      for (const i of [null, 1]) {
+        const row = pnlRow(v, pane, i, w);
+        if (row !== '') expect(row.split('約')).toHaveLength(i === null ? 3 : 2);
+      }
+    expect(pnlRow(v, pane, 5, 300)).toBe('–');
   });
 });
 
@@ -169,8 +192,8 @@ describe('段', () => {
     expect(pnlPane(viewOf(PENDING), E1)?.risk).toBe(false);
   });
   it('名前の行: 選ばなければ最大、選べばその足の値。狭ければ短く', () => {
-    expect(pnlRow(v, pane, null, 300)).toBe('最大 −1.5R / +2.0R');
-    expect(pnlRow(v, pane, null, 170)).toBe('−1.5R / +2.0R');
+    expect(pnlRow(v, pane, null, 300)).toBe('最大 −1.5R / 約 +2.0R');
+    expect(pnlRow(v, pane, null, 180)).toBe('−1.5R / 約 +2.0R');
     expect(pnlRow(v, pane, 1, 300)).toBe('−0.5R −10円');
     expect(pnlRow(v, pane, 5, 300)).toBe('–');
     expect(pnlRow(openPnlStart(ANSWERED, true) as Drawn, null, null, 300)).toBe('計算しています');
@@ -199,27 +222,34 @@ describe('段の割り付け（価格 → 含み損益 → 指標）', () => {
           for (const p of l.panes) expect(p.h).toBeGreaterThanOrEqual(PANE_MIN - 1e-9);
         }
   });
-  it('全画面: 4 段でも価格の図が半分以上', () => {
-    for (const h of [600, 690, 800]) {
-      const l = barsLayout(h, { legend: true, panes: 4, pnl: true });
-      expect(l.panes).toHaveLength(4);
-      expect((l.plotH - LEGEND_H) / (h - 36 - LEGEND_H)).toBeGreaterThanOrEqual(0.5 - 1e-9);
-    }
-  });
-  it('低い窓（横のスマホ）: 入らない指標を下から省き、価格 84px・段 54px を保つ。含み損益は最後まで残す', () => {
-    for (let h = 130; h <= 420; h++) {
-      const l = barsLayout(h, { legend: true, panes: 4, pnl: true });
-      expect(l.panes.length).toBeGreaterThanOrEqual(1);
-      const price = l.plotH - LEGEND_H;
-      if (l.panes.length > 1) {
-        expect(price).toBeGreaterThanOrEqual(83);
-        expect(l.panes[0]?.h).toBeGreaterThanOrEqual(PANE_MIN);
+  it('全画面: 高さによらず価格の図が半分以上で、窓が高くなって小さくならない。入らない指標は下から省く', () => {
+    for (const legend of [true, false])
+      for (let n = 1; n <= 4; n++) {
+        let before = 0;
+        let count = 0;
+        for (let h = 250; h <= 900; h++) {
+          const top = legend ? LEGEND_H : 0;
+          const l = barsLayout(h, { legend, panes: n, pnl: true }, true);
+          const price = l.plotH - top;
+          expect(price / (h - 36 - top), `${h}`).toBeGreaterThanOrEqual(0.5 - 1e-9);
+          expect(price, `${h}`).toBeGreaterThanOrEqual(before);
+          expect(l.panes.length).toBeGreaterThanOrEqual(Math.max(1, count));
+          if (l.panes.length > 1) expect(l.panes[0]?.h).toBeGreaterThanOrEqual(PANE_MIN - 1e-6);
+          const last = l.panes.at(-1);
+          if (last) expect(last.y + last.h).toBeLessThanOrEqual(h - 28 + 1e-6);
+          before = price;
+          count = l.panes.length;
+        }
+        expect(count).toBe(n);
       }
-      const last = l.panes.at(-1);
-      if (last) expect(last.y + last.h).toBeLessThanOrEqual(h - 28 + 1e-6);
-    }
-    // 含み損益の無い図は、今までどおり指標を省かない
-    expect(shownPanes(100, { legend: true, panes: 3 })).toBe(3);
+    // 4 段（54 × 4 = 216px）が半分に入るのは、足を描く高さと段の合計が 432px から
+    expect([431, 432].map((room) => shownPanes(room, 4))).toEqual([3, 4]);
+  });
+  it('全画面でも、含み損益の無い図（答え・編集）は今までどおり', () => {
+    for (const h of [250, 345, 690])
+      expect(barsLayout(h, { legend: true, panes: 3 }, true)).toEqual(
+        barsLayout(h, { legend: true, panes: 3 }),
+      );
   });
   it('指標の設定がまだ無くても、段は 1 つ', () => {
     const start = openPnlStart(ANSWERED, true);
@@ -281,20 +311,20 @@ describe('controller の finest', () => {
     const { c, puts } = setup((tf) => ({ doc: docOf(tf as Timeframe, 20) }));
     await c.load('p2');
     const data = await c.finest(HOLD);
-    expect(data?.timeframe).toBe('5m');
+    expect(data).toMatchObject({ data: { timeframe: '5m' }, missed: false });
     expect(puts()).toHaveLength(1);
     const s = c.getState();
     if (s.phase !== 'ready') throw new Error('ready のはず');
     expect(s.data.timeframe).toBe('4h');
     expect(s.switcher).toMatchObject({ current: '4h', busy: null, note: null });
-    expect((await c.finest(HOLD))?.timeframe).toBe('5m');
+    expect((await c.finest(HOLD))?.data?.timeframe).toBe('5m');
     expect(puts()).toHaveLength(1);
   });
 
   it('取れなければ、もう取りに行かず、保存してある足を使う', async () => {
     const { c, puts } = setup(() => ({ reason: 'noBars' }));
     await c.load('p2');
-    expect((await c.finest(HOLD))?.timeframe).toBe('4h');
+    expect((await c.finest(HOLD))?.data?.timeframe).toBe('4h');
     expect(puts()).toHaveLength(1);
   });
 
@@ -304,19 +334,95 @@ describe('controller の finest', () => {
       '15m': docOf('15m', 20),
     });
     await c.load('p2');
-    expect((await c.finest(HOLD))?.timeframe).toBe('15m');
+    expect((await c.finest(HOLD))?.data?.timeframe).toBe('15m');
     expect(puts()).toHaveLength(0);
+  });
+
+  it('混雑・通信の失敗で短い足を読めなければ missed', async () => {
+    const { c } = setup(() => ({ reason: 'unavailable' }));
+    await c.load('p2');
+    expect(await c.finest(HOLD)).toMatchObject({ data: { timeframe: '4h' }, missed: true });
   });
 
   it('届く足が無ければ null。読んでいない・閉じた後は undefined', async () => {
     const { c } = setup(() => ({ reason: 'noBars' }));
     expect(await c.finest(HOLD)).toBeUndefined();
     await c.load('p2');
-    expect(await c.finest({ entry: at(2), exit: at(60 * 24 * 30) })).toBeNull();
+    expect(await c.finest({ entry: at(2), exit: at(60 * 24 * 30) })).toEqual({
+      data: null,
+      missed: false,
+    });
     const closed = setup((tf) => ({ doc: docOf(tf as Timeframe, 20) })).c;
     await closed.load('p2');
     const late = closed.finest(HOLD);
     closed.dispose();
     expect(await late).toBeUndefined();
+  });
+});
+
+describe('E11: 保有 30 日を 5 つの時間足で見る', () => {
+  const DAY = 86_400_000;
+  const EXIT = T0 + 30 * DAY;
+  const price = (t: number) => 100 + 3 * Math.sin((t - T0) / DAY / 2);
+  /** API と同じ範囲（エントリーの前 451 本から 2,000 本まで）の足。値は決まった曲線の上 */
+  const frame = (tf: Timeframe): BarsData => {
+    const step = BAR_MS[tf];
+    const start = T0 - (T0 % step) - 451 * step;
+    const count = Math.min(2000, Math.ceil((EXIT - start) / step) + 50);
+    const bars = Array.from({ length: count }, (_, i) => {
+      const time = start + i * step;
+      const p = Array.from({ length: 49 }, (_, k) => price(time + (k * step) / 48));
+      return {
+        time,
+        open: p[0] as number,
+        high: Math.max(...p),
+        low: Math.min(...p),
+        close: p[48] as number,
+      };
+    });
+    return { timeframe: tf, symbol: 'EXAMPLE', bars };
+  };
+  const trade = {
+    ...ANSWERED,
+    record: {
+      ...ANSWERED.record,
+      entries: [{ price: 100, quantity: 10, time: T0 }],
+      exit: { ...ANSWERED.record.exit, time: EXIT, price: price(EXIT) },
+    },
+  } as StoredTrade;
+
+  it('最大は決済まで届く 1 時間足で決まり、どの時間足でも同じ。届かない足の最後は、その足の終わりの値', async () => {
+    const all = ['5m', '15m', '1h', '4h', '1d'] as const;
+    const fake = createFakeApi({
+      trades: [PENDING],
+      bars: { p2: frame('4h') },
+      frames: { p2: { docs: Object.fromEntries(all.map((tf) => [tf, frame(tf)])) } },
+    });
+    const c = createBarsController({ request: createRequest(fake.api), wait: async () => {} });
+    await c.load('p2');
+    const got = await c.finest({ entry: T0, exit: EXIT });
+    expect(got?.data?.timeframe).toBe('1h');
+    const v = openPnlDone(openPnlStart(trade, true), got as NonNullable<typeof got>, null);
+    if (v?.phase !== 'ready') throw new Error('計算できるはず');
+    const text = JSON.stringify(openPnlItems(v));
+    for (const tf of all) {
+      await c.pick(tf);
+      const s = c.getState();
+      if (s.phase !== 'ready') throw new Error('ready のはず');
+      expect(s.data.timeframe).toBe(tf);
+      const pane = pnlPane(v, s.data);
+      expect(JSON.stringify(openPnlItems(v))).toBe(text);
+      expect(pnlRow(v, pane, null, 300)).toBe(pnlRow(v, null, null, 300));
+      const reaches = tf !== '5m' && tf !== '15m';
+      const last = (pane?.points ?? []).reduce((at, p, i) => (p === null ? at : i), -1);
+      const b = s.data.bars[last] as Bar;
+      const close = reaches ? price(EXIT) : b.close;
+      // R = (値 − 100) × 10 ÷ 20
+      expect(pane?.points[last]?.close, tf).toBeCloseTo((close - 100) / 2, 6);
+      expect(
+        pane?.marks.some((m) => m.kind === 'exit'),
+        tf,
+      ).toBe(reaches);
+    }
   });
 });

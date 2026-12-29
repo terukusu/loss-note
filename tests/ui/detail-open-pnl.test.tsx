@@ -48,7 +48,7 @@ function chart(pnl: OpenPnlView | null, selected: number | null = null) {
     />,
   );
 }
-const READY = openPnlDone(openPnlStart(TRADE, true), DATA, null);
+const READY = openPnlDone(openPnlStart(TRADE, true), { data: DATA, missed: false }, null);
 const row = (tree: ReturnType<typeof expand>) =>
   text(all(tree, (e) => e.props['data-pnl-row'] !== undefined));
 
@@ -56,8 +56,8 @@ describe('段とカードの下の行', () => {
   it('段は 1 つ・名前の行に最大・カードの下に最大の含み損 / 含み益 / 決済', () => {
     const tree = chart(READY);
     expect(all(tree, (e) => e.props['data-pnl-pane'] !== undefined)).toHaveLength(1);
-    // 含み損 = 決済 (100.3 − 100.6) ÷ 0.6 = −0.5R、含み益 = (101.2 − 100.6) ÷ 0.6 = +1.0R
-    expect(row(tree)).toContain('最大 −0.5R / +1.0R');
+    // 含み損 = 決済 (100.3 − 100.6) ÷ 0.6 = −0.5R（決済の足の安値 100.1 を入れると −0.8R なので「約」）、含み益 = (101.2 − 100.6) ÷ 0.6 = +1.0R
+    expect(row(tree)).toContain('最大 約 −0.5R / +1.0R');
     const list = byId(tree, IDS.pnl) as El;
     const names = all([list], (e) => e.type === 'dt').map((e) => text(e));
     expect(names).toEqual(['最大の含み損', '最大の含み益', '決済']);

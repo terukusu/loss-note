@@ -372,7 +372,7 @@ const sourceParts = (parts: readonly string[]) =>
 export function BarsFullView(p: BarsChartViewProps) {
   return (
     <div class={`${sectionClass(p)} bars--full`}>
-      <BarsStage {...p} />
+      <BarsStage {...p} full />
       <FarPriceNote {...p} />
       <BarsViewStatus {...p} />
     </div>
@@ -599,7 +599,7 @@ function BarsSurface(
   const width = p.width > 0 ? p.width : DEFAULT_WIDTH;
   const chartH = p.height !== undefined && p.height > 0 ? p.height : CHART_H;
   // plotH・priceY = 価格の図の高さと下の端、baseY = 図の下の端（時刻の帯の上。縦の点線・保有の面・選んだ足・押す範囲はここまで）
-  const layout = barsLayout(chartH, p.shape);
+  const layout = barsLayout(chartH, p.shape, p.full === true);
   const { plotH, priceY, baseY, timeY } = layout;
   const ind = p.ind ?? null;
   // 含み損益の段（#445）は一番上。指標はその下の段から
@@ -1572,8 +1572,8 @@ function useOpenPnl(
     if (key === null || !ready || asked.current === key || start?.phase !== 'wait') return;
     asked.current = key;
     const entry = start.trade.entries[0]?.time as number;
-    void controller.finest({ entry, exit: start.trade.exit.time }).then((data) => {
-      const view = data === undefined ? null : openPnlDone(start, data, derivative);
+    void controller.finest({ entry, exit: start.trade.exit.time }).then((got) => {
+      const view = got && openPnlDone(start, got, derivative);
       if (view && asked.current === key) setDone({ key, view });
     });
   }, [controller, key, ready]);

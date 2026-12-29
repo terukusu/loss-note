@@ -4,8 +4,14 @@
 //   API の bar_frames.window と同じ式）が決済まで届くときだけ候補にする
 import type { Hold } from '../../../core/open-pnl';
 import type { Timeframe } from '../../../core/trade';
-import { BAR_MS } from './bars-chart';
+import { BAR_MS, type BarsData } from './bars-chart';
 import { FRAMES, type FrameStates, isFrame } from './bars-frames';
+
+/** 使う足（bars-controller.ts の finest の結果）。missed = それより短い足が、通信・混雑などで今は読めなかった（データが無いのとは違う） */
+export interface Finest {
+  readonly data: BarsData | null;
+  readonly missed: boolean;
+}
 
 /** API の bar_frames.MAX_FRAME_BARS と、エントリーの前に取る本数 slicing.KEEP_BEFORE */
 const MAX_FRAME_BARS = 2000;

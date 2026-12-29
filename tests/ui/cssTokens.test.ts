@@ -1312,6 +1312,10 @@ describe('#415 当時の足の足（設計書 C123）', () => {
     expect(of('.bars--legend', '--bars-legend')).toBe(`${LEGEND_H}px`);
     expect(of('.bars', '--bars-under')).toContain(`${PLOT_TOP + TIME_BAND}px`);
     expect(of('.bars', '--bars-under')).toContain(`${PANE_MIN}px`);
+    // 含み損益の段のある全画面は、段の下限で価格の図を縮めない（barsLayout の full）
+    const reveal = of('.bars--full.bars--pnl .bars__reveal .wait__candles', 'block-size');
+    expect(reveal).toContain('2 * var(--bars-panes)');
+    expect(reveal).not.toContain('54px');
     // 段が 4 つ以上（含み損益 + 指標 3 つ。#445）は、合わせて足を描く高さと同じ
     expect(of('.bars', '--bars-under')).toContain('max(3, var(--bars-panes))');
     for (let n = 1; n <= 4; n++) expect(of(`.bars--panes${n}`, '--bars-panes')).toBe(String(n));

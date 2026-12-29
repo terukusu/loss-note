@@ -26,6 +26,7 @@ import {
 } from './bars-chart';
 import { textW } from './bars-indicators';
 import { formatMoney, formatR } from './format';
+import type { Finest } from './open-pnl-frame';
 import { TIMEFRAME_NAME } from './reasons';
 
 /** カードの下の行の ID（作っている間の枠と、できたチャートで同じ） */
@@ -37,16 +38,22 @@ export const OPEN_PNL_PANE = '含み損益';
 export const OPEN_PNL_WAIT = '計算しています';
 export const OPEN_PNL_NONE = '計算できません';
 export const APPROX = 'おおよそ';
+/** 段の名前の行の短い形 */
+const ABOUT = '約 ';
 
-const REASON: Readonly<Record<OpenPnlReason, string>> = {
+/** unread = 今は足を読めなかった（通信・混雑。もう一度開けば出ることがある） */
+export type PnlReason = OpenPnlReason | 'unread';
+
+const REASON: Readonly<Record<PnlReason, string>> = {
   exitTime: '決済の時刻が無いため、計算できません',
   entryTime: 'エントリーの時刻が無いため、計算できません',
   noUnit: 'LC と為替が無いため、計算できません',
   tooShort: '保有が短く、足からは計算できません',
   notCovered: '決済までの足が無いため、計算できません',
   farPrice: '足の価格が記録と離れているため、計算できません',
+  unread: 'チャートのデータを読めませんでした',
 };
-export const openPnlReasonText = (r: OpenPnlReason): string => REASON[r];
+export const openPnlReasonText = (r: PnlReason): string => REASON[r];
 
 /** 計算の元（取引と、口座の通貨） */
 interface Source {
@@ -59,7 +66,7 @@ export type OpenPnlView =
   | { readonly phase: 'blocked'; readonly reason: OpenPnlReason }
   | ({ readonly phase: 'wait' } & Source)
   /** 足を見て計算できなかった（段の場所は保つ） */
-  | ({ readonly phase: 'none'; readonly reason: OpenPnlReason } & Source)
+  | ({ readonly phase: 'none'; readonly reason: PnlReason } & Source)
   | ({
       readonly phase: 'ready';
       readonly result: Extract<OpenPnl, { readonly ok: true }>;
@@ -80,18 +87,25 @@ export function openPnlStart(trade: StoredTrade | null, shown: boolean): OpenPnl
     : { phase: 'blocked', reason: got.reason };
 }
 
-/** 足が決まった後の形（data = 決済まで届くいちばん短い時間足。無ければ null） */
+/**
+ * 足が決まった後の形（bars-controller.ts の finest の結果）。短い足を今は読めなかったせいで計算できないときは、「足が無い」
+ * 「保有が短い」と言わない
+ */
 export function openPnlDone(
   start: OpenPnlView | null,
-  data: BarsData | null,
+  { data, missed }: Finest,
   derivative: Derivative | null,
 ): OpenPnlView | null {
   if (start === null || start.phase === 'blocked') return start;
   const { trade, currency } = start;
-  if (data === null) return { phase: 'none', reason: 'notCovered', trade, currency };
+  if (data === null)
+    return { phase: 'none', reason: missed ? 'unread' : 'notCovered', trade, currency };
   const index = indexNameOf(data, derivative);
   const r = openPnl(trade, data.bars, BAR_MS[data.timeframe], index !== null);
-  if (!r.ok) return { phase: 'none', reason: r.reason, trade, currency };
+  if (!r.ok) {
+    const reason = missed && r.reason === 'tooShort' ? 'unread' : r.reason;
+    return { phase: 'none', reason, trade, currency };
+  }
   return {
     phase: 'ready',
     trade,
@@ -173,7 +187,8 @@ export function openPnlItems(v: Extract<OpenPnlView, Source>): readonly PnlItem[
     value:
       p.move === 0
         ? {
-            main: key === 'loss' ? '含み損なし' : '含み益なし',
+            // 約定の足ではあったかもしれないとき（おおよそ）は、無いと言い切らない
+            main: p.approx ? 'ほぼなし' : key === 'loss' ? '含み損なし' : '含み益なし',
             isMoney: true,
             money: null,
             time: null,
@@ -298,7 +313,10 @@ function pointText(v: Extract<OpenPnlView, Source>, pane: PnlPane | null, index:
   return [t.r, t.money].filter((x): x is string => x !== null);
 }
 
-/** 段の名前の行の値: 足を選んでいればその足の終わりの値、いなければ最大。幅に入る所まで */
+/**
+ * 段の名前の行の値: 足を選んでいればその足の終わりの値、いなければ最大。幅に入る所まで。おおよその値には「約」を付ける（全画面では
+ * カードの下の行が見えないので、ここだけが印。どの幅でも省かない）。指数の値で描いた先物は、選んだ足の値もおおよそ
+ */
 export function pnlRow(
   v: Extract<OpenPnlView, Source>,
   pane: PnlPane | null,
@@ -311,10 +329,12 @@ export function pnlRow(
   const longest = (texts: readonly string[]) => texts.find((t) => textW(t) <= room) ?? '';
   if (index !== null) {
     const parts = pointText(v, pane, index);
-    return longest([parts.join(' '), parts[0] as string]);
+    const about = v.index !== null && pane?.points[index] ? ABOUT : '';
+    return longest([about + parts.join(' '), about + (parts[0] as string)]);
   }
   const { loss, profit } = v.result;
-  const [a, b] = [mainText(pnlText(v, loss.move)), mainText(pnlText(v, profit.move))];
+  const text = (p: OpenPnlPeak) => (p.approx ? ABOUT : '') + mainText(pnlText(v, p.move));
+  const [a, b] = [text(loss), text(profit)];
   return longest([`最大 ${a} / ${b}`, `${a} / ${b}`]);
 }
 
@@ -326,6 +346,6 @@ export function pnlSpeech(
 ): string {
   if (v?.phase !== 'ready' || index === null) return '';
   return pane?.points[index]
-    ? `足の終わりの含み損益 ${pointText(v, pane, index).join('、')}`
+    ? `足の終わりの含み損益 ${v.index !== null ? `${APPROX} ` : ''}${pointText(v, pane, index).join('、')}`
     : 'この足では保有していません';
 }

@@ -31,7 +31,7 @@ import {
   parseFrames,
   parseTried,
 } from './bars-frames';
-import { pnlFrames } from './open-pnl-frame';
+import { type Finest, pnlFrames } from './open-pnl-frame';
 import type { RequestFn } from './request';
 
 export type BarsState = BarsLoad;
@@ -43,8 +43,8 @@ export interface BarsController {
   load(tradeId: string): Promise<void>;
   /** 時間足を選ぶ */
   pick(tf: Timeframe): Promise<void>;
-  /** 決済まで届く、いちばん短い時間足の足（無ければ null。別の取引に替わったら undefined） */
-  finest(hold: Hold): Promise<BarsData | null | undefined>;
+  /** 決済まで届く、いちばん短い時間足の足（別の取引に替わったら undefined） */
+  finest(hold: Hold): Promise<Finest | undefined>;
   /** 理由の 1 行を消す */
   dismissNote(): void;
   dispose(): void;
@@ -267,6 +267,7 @@ export function createBarsController(deps: {
       const my = gen;
       const mine = () => !disposed && my === gen;
       const base = switcher?.base ?? shown.timeframe;
+      let missed = false;
       for (const { tf, how } of pnlFrames(switcher?.states ?? null, base, hold)) {
         let data = cache.get(tf);
         if (!data) {
@@ -285,10 +286,12 @@ export function createBarsController(deps: {
             if (how === 'ready' && got.states) patch({ states: got.states });
           }
           data = cache.get(tf);
+          // 続けて頼めば取れるかもしれない（返事が無い・一時の理由）
+          if (!data && (got === null || got.tried !== null)) missed = true;
         }
-        if (data && coversHold(hold, data.bars, BAR_MS[data.timeframe])) return data;
+        if (data && coversHold(hold, data.bars, BAR_MS[data.timeframe])) return { data, missed };
       }
-      return null;
+      return { data: null, missed };
     },
     dismissNote() {
       if (ready()?.switcher?.note) patch({ note: null });

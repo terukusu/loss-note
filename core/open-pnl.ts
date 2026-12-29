@@ -303,7 +303,9 @@ export function openPnlLine(
   return bars.map((b, i) => {
     const end = b.time + barMs;
     if (!entry || end <= entry.time || i > last) return null;
-    if (i === last) return { close: moveAt(t.side, t.entries, t.exit.price), range: null };
+    // 決済の値にするのは、決済の時刻を含む足だけ（保有の長い取引の短い時間足は、決済の前で切れている）
+    if (i === last && t.exit.time < end)
+      return { close: moveAt(t.side, t.entries, t.exit.price), range: null };
     const held = t.entries.filter((e) => e.time < end);
     const close = moveAt(t.side, held, b.close + shiftAt(shifts, Math.min(end, t.exit.time)));
     const whole = b.time > entry.time && held.every((e) => e.time < b.time);

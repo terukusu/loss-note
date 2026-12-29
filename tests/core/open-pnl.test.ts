@@ -308,6 +308,38 @@ describe('足ごとの含み損益', () => {
       null,
     ]);
   });
+  it('決済の前で切れている足の最後は、決済の値ではなく、その足の終わりの値と幅（レビューの再現）', () => {
+    // L・イン 100（10:02）・数量 10・LC 98・決済 110（15:00）。11:00 で切れる 5 分足
+    const t = facts({
+      exit: { time: at(300), price: 110, orderType: 'unknown', reason: 'other' },
+    });
+    const bars = Array.from({ length: 12 }, (_, i) => bar(i * 5, 99.5, 100.5, 99.8));
+    const last = openPnlLine(t, bars, M5, []).at(-1);
+    // (99.8 − 100) × 10 = −2
+    expect(last?.close).toBeCloseTo(-2, 9);
+    expect(last?.range).toEqual({ lo: -5, hi: 5 });
+    // 足の抜けた時間に決済したときも、直前の足を決済の値にしない
+    const gap = [...bars, bar(400, 109, 111)];
+    const line = openPnlLine(t, gap, M5, []);
+    expect(line[11]?.close).toBeCloseTo(-2, 9);
+    expect(line[12]).toBeNull();
+  });
+  it('インより後から始まる足の最初は、丸ごと保有した足として終わりの値と幅', () => {
+    const t = facts();
+    expect(openPnlLine(t, E1.slice(2), M5, [])[0]).toEqual({
+      close: -10,
+      range: { lo: -30, hi: 10 },
+    });
+    // 買い増しの後から始まる足は、両方の建玉で数える
+    const added = facts({
+      entries: [
+        { time: at(2), price: 100, quantity: 10 },
+        { time: at(7), price: 98, quantity: 10 },
+      ],
+    });
+    // 終値 100.25: (0.25 + 2.25) × 10 = 25
+    expect(openPnlLine(added, E1.slice(3), M5, [])[0]?.close).toBeCloseTo(25, 9);
+  });
   it('1 本の足の中で建てて決済した粗い時間足でも、決済の値を出す', () => {
     const t = facts();
     expect(openPnlLine(t, [bar(0, 97, 105)], 60 * M, [])).toEqual([{ close: 30, range: null }]);

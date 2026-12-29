@@ -167,8 +167,8 @@ export async function barsIndicatorsStep(kit, { trade }) {
         const full = await look('全画面');
         if (!(full.paneH[0] >= a.paneH[0] && (w === 844 || full.paneH[0] > a.paneH[0])))
           throw new Error(`${tag}: 全画面の段が高くならない（${a.paneH[0]} → ${full.paneH[0]}）`);
-        // AC-3: 全画面の 1 段の高さの下限
-        const least = w === 844 ? 54 : w === 1440 ? 90 : w === 390 ? 70 : 60;
+        // AC-3: 全画面の 1 段の高さの下限（含み損益の段と合わせて 4 段。#445）
+        const least = w === 844 ? 54 : w === 1440 ? 80 : w === 390 ? 70 : 60;
         if (full.paneH[0] < least)
           throw new Error(`${tag}: 全画面の段が ${full.paneH[0]}px（下限 ${least}）`);
         if (theme === 'dark') heights.push(`${w}: ${a.paneH[0]}→${full.paneH[0]}`);
@@ -247,7 +247,9 @@ export async function barsIndicatorsStep(kit, { trade }) {
         const off = await look('すべて出さない');
         expectEq(off.ids, '', `${tag} 出さない`);
         // 足を描く高さは同じ（指標の分だけ図が高い）
-        const plus = 20 + 3 * Math.max(54, (off.h - 36) / 3);
+        // どちらにも含み損益の段がある（#445）ので、出さない形の高さから価格の高さを戻して比べる
+        const price = Math.min(off.h - 54, (off.h * 3 + 36) / 4);
+        const plus = 20 + 4 * Math.max(54, (price - 36) / 4) - (off.h - price);
         if (Math.abs(a.h - off.h - plus) > 1.5)
           throw new Error(`${tag}: 図の高さ ${off.h} → ${a.h}（足す分 ${plus}）`);
         await shot('off');

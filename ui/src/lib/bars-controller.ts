@@ -9,9 +9,18 @@
 // - pick(tf): 読んだもの → すぐ / 保存してある → GET / 取れる → PUT …/bars-frames / 取れない → 理由。続けて別の時間足を選んだら、
 //   前の答えは入れ物にだけ入れて画面は替えない
 // - 描いた後に、保存してあるほかの時間足を 1 つずつ先に読む（電波が切れても切り替えられる・要求は画面を開いている間だけ）
+// - finest(hold): 保有中の含み損益（#445・C138）に使う、決済まで届くいちばん短い時間足。見ている時間足は替えない。まだ保存していない
+//   足を取りに行くのは 1 取引 1 回まで（取れなければ、保存してある次に短い足）
 // - 前の要求の答えは捨てる（別の取引を読み始めた・dispose の後）
+import { coversHold, type Hold } from '../../../core/open-pnl';
 import type { Timeframe } from '../../../core/trade';
-import { type BarsData, type BarsLoad, type FrameSwitcher, parseBarsResponse } from './bars-chart';
+import {
+  BAR_MS,
+  type BarsData,
+  type BarsLoad,
+  type FrameSwitcher,
+  parseBarsResponse,
+} from './bars-chart';
 import {
   asTimeframe,
   DEFAULT_FRAME,
@@ -22,6 +31,7 @@ import {
   parseFrames,
   parseTried,
 } from './bars-frames';
+import { pnlFrames } from './open-pnl-frame';
 import type { RequestFn } from './request';
 
 export type BarsState = BarsLoad;
@@ -33,6 +43,8 @@ export interface BarsController {
   load(tradeId: string): Promise<void>;
   /** 時間足を選ぶ */
   pick(tf: Timeframe): Promise<void>;
+  /** 決済まで届く、いちばん短い時間足の足（無ければ null。別の取引に替わったら undefined） */
+  finest(hold: Hold): Promise<BarsData | null | undefined>;
   /** 理由の 1 行を消す */
   dismissNote(): void;
   dispose(): void;
@@ -71,6 +83,8 @@ export function createBarsController(deps: {
   let asked = 0;
   let disposed = false;
   let cache = new Map<Timeframe, BarsData>();
+  /** finest が足を取りに行った取引の読み込み（1 回まで） */
+  let fetched = -1;
   /** 途中の要求（鍵 = メソッドとパス）。行き来して同じ時間足を選んでも、同じものを 2 本送らない（#441 のレビュー N2） */
   const going = new Map<string, Promise<Got | null>>();
 
@@ -117,6 +131,17 @@ export function createBarsController(deps: {
     set({ ...s, data: data ?? s.data, switcher: { ...s.switcher, ...next } });
   };
 
+  /** 時間足を作る要求（混んでいれば、wanted の間だけ間を空けて送り直す） */
+  const put = (path: string, wanted: () => boolean) =>
+    share(`PUT ${path}`, async () => {
+      for (let i = 1; ; i++) {
+        const res = await ask(path, { method: 'PUT' }, FRAME_LIMIT_MS);
+        if (res?.tried !== 'busy' || i >= FRAME_BUSY_TRIES || !wanted()) return res;
+        await wait(FRAME_BUSY_MS);
+        if (!wanted()) return res;
+      }
+    });
+
   const make = async (id: string, tf: Timeframe, my: number): Promise<void> => {
     const turn = ++asked;
     const mine = () => !disposed && my === gen;
@@ -125,14 +150,7 @@ export function createBarsController(deps: {
     const path = barsFramePath(id, tf);
     // 混んでいる間の取り直しも 1 つの列で。ほかの時間足へ移っていたらやめる（戻ってきていれば続ける）
     const wanted = () => mine() && ready()?.switcher?.current === tf;
-    const got = await share(`PUT ${path}`, async () => {
-      for (let i = 1; ; i++) {
-        const res = await ask(path, { method: 'PUT' }, FRAME_LIMIT_MS);
-        if (res?.tried !== 'busy' || i >= FRAME_BUSY_TRIES || !wanted()) return res;
-        await wait(FRAME_BUSY_MS);
-        if (!wanted()) return res;
-      }
-    });
+    const got = await put(path, wanted);
     if (!mine()) return;
     if (got) {
       cache.set(got.data.timeframe, got.data);
@@ -242,6 +260,35 @@ export function createBarsController(deps: {
       if (turn !== asked) return;
       if (got?.data.timeframe === tf) patch({ busy: null }, got.data);
       else back(tf, 'unavailable');
+    },
+    async finest(hold) {
+      if (state.phase !== 'ready') return undefined;
+      const { id, data: shown, switcher } = state;
+      const my = gen;
+      const mine = () => !disposed && my === gen;
+      const base = switcher?.base ?? shown.timeframe;
+      for (const { tf, how } of pnlFrames(switcher?.states ?? null, base, hold)) {
+        let data = cache.get(tf);
+        if (!data) {
+          if (how === 'ready') {
+            if (fetched === my) continue;
+            // すぐ閉じた・次の取引へ移った画面では取りに行かない
+            await wait(FRAME_DWELL_MS);
+            if (!mine()) return undefined;
+            fetched = my;
+          }
+          const got =
+            how === 'saved' ? await read(barsPath(id, tf)) : await put(barsFramePath(id, tf), mine);
+          if (!mine()) return undefined;
+          if (got) {
+            cache.set(got.data.timeframe, got.data);
+            if (how === 'ready' && got.states) patch({ states: got.states });
+          }
+          data = cache.get(tf);
+        }
+        if (data && coversHold(hold, data.bars, BAR_MS[data.timeframe])) return data;
+      }
+      return null;
     },
     dismissNote() {
       if (ready()?.switcher?.note) patch({ note: null });

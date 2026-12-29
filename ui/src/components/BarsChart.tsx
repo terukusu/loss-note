@@ -15,6 +15,7 @@
 // 時間足の切り替えと時間の範囲（#441・C131）: 図の下に 5分・15分・1時間・4時間・日足（開いたときは 4 時間足）と「時間の範囲」。取っている間は
 // 影の動き、できたら左から右へ現れる。取れない時間足は押すと理由の 1 行（図の中の下の端に重ねる = 高さを変えない）。広げる・縮めるは
 // 2 本の指・Ctrl とホイール（lib/bars-gesture.ts）・「時間の範囲」の − ＋・キーの ＋ − 0。足 1 本の幅 pitch は BarsChart が持つ
+// 保有中の含み損益（#445・C138。取引の詳細だけ）: 価格の図のすぐ下の段と、カードの下の「最大の含み損・最大の含み益・決済」（部品 OpenPnl.tsx）
 // 全画面（#447・C135）: 見出しの行のボタンで、同じ図・同じ操作を窓いっぱいの層（Sheet の chart）に出す。図はいつも 1 つだけ描き、全画面の
 // 間はページの中のカードに同じ高さの空の枠を残す（id が重ならない・見え方の状態が 1 つ）。開く・閉じる・向きを変えるでは、本人が最後に
 // 決めた見え方（origin）から、変えた範囲・位置だけを引き継いで計算し直す（bars-zoom.ts の refit。時間足の切り替えと同じ決まり）。足は読み直さない
@@ -64,6 +65,7 @@ import {
   bodyWidthOf,
   CHART_H,
   clampTagX,
+  type Derivative,
   DRAW_MARGIN,
   type DraftFacts,
   dateMark,
@@ -101,7 +103,7 @@ import {
   withTopRoom,
   yOf,
 } from '../lib/bars-chart';
-import { type BarsState, createBarsController } from '../lib/bars-controller';
+import { type BarsController, type BarsState, createBarsController } from '../lib/bars-controller';
 import { frameNoteText, frameTabs, onlyFrame } from '../lib/bars-frames';
 import { attachZoom } from '../lib/bars-gesture';
 import {
@@ -132,6 +134,15 @@ import { ChartTuneContext, useChartSettings } from '../lib/chart-settings-contex
 import { CHART_NOT_SAVED, CHART_TUNE_TITLE } from '../lib/chart-settings-view';
 import { ChartFullContext } from '../lib/form-context';
 import { formatPlain } from '../lib/format';
+import {
+  type OpenPnlView,
+  openPnlDone,
+  openPnlId,
+  type PnlPane,
+  pnlPane,
+  pnlSpeech,
+  withPnlPane,
+} from '../lib/open-pnl-view';
 import { TIMEFRAME_NAME } from '../lib/reasons';
 import type { DraftAction } from '../lib/record-form';
 import { type ApiFn, createRequest } from '../lib/request';
@@ -139,6 +150,7 @@ import { IndicatorOver, IndicatorPlots } from './BarsIndicators';
 import { IconButton } from './Button';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
+import { OpenPnlOver, OpenPnlPlot, OpenPnlRow } from './OpenPnl';
 import { Sheet } from './Sheet';
 import { CandleShadow, WaitDots, WaitSpin } from './Waiting';
 
@@ -163,6 +175,8 @@ export function barsIds(prefix: BarsPrefix) {
     full: `${base}-full`,
     fullSheet: `${base}-fullsheet`,
     indicators: `${base}-indicators`,
+    pnl: openPnlId(prefix),
+    pnlStatus: `${base}-pnl-status`,
     tune: `${base}-tune`,
     tuneSheet: `${base}-tunesheet`,
   } as const;
@@ -228,6 +242,9 @@ export interface BarsChartViewProps {
   /** 指標（#446。計算した値）と、図の下に足す段の形（読み込み中も同じ高さにする）。無ければ指標なし */
   readonly ind?: Indicators | null;
   readonly shape?: BarsShape;
+  /** 保有中の含み損益（#445。取引の詳細だけ）と、見ている時間足の段の形 */
+  readonly pnl?: OpenPnlView | null;
+  readonly pnlPane?: PnlPane | null;
   /** この画面を開いている間にできたチャート（#431）: 読む間は作っている間と同じ形・描いたら左から右へ現れる */
   readonly arriving?: boolean;
   /** できた知らせを出している間（見出しの行の右端の 1 語と読み上げ） */
@@ -328,6 +345,8 @@ export function BarsChartView(p: BarsChartViewProps) {
           <BarsStage {...p} />
         )}
         <FarPriceNote {...p} />
+        {/* 保有中の含み損益（#445）: 最大の含み損・含み益と決済。全画面の間も場所を保つ */}
+        {p.pnl && v.kind !== 'message' ? <OpenPnlRow view={p.pnl} id={ids.pnl} /> : null}
       </div>
       {p.arriving ? (
         <p class="sr-only" role="status">
@@ -381,6 +400,11 @@ function BarsViewStatus(p: BarsChartViewProps) {
       {p.ind ? (
         <p class="sr-only" id={ids.indicators} role="status">
           {indicatorSpeech(p.ind, p.ui.announce !== '' ? p.ui.selected : null)}
+        </p>
+      ) : null}
+      {p.pnl ? (
+        <p class="sr-only" id={ids.pnlStatus} role="status">
+          {pnlSpeech(p.pnl, p.pnlPane ?? null, p.ui.announce !== '' ? p.ui.selected : null)}
         </p>
       ) : null}
     </>
@@ -578,6 +602,11 @@ function BarsSurface(
   const layout = barsLayout(chartH, p.shape);
   const { plotH, priceY, baseY, timeY } = layout;
   const ind = p.ind ?? null;
+  // 含み損益の段（#445）は一番上。指標はその下の段から
+  const pnl = p.pnl && p.pnl.phase !== 'blocked' && p.shape?.pnl ? p.pnl : null;
+  const pnlBox = pnl ? layout.panes[0] : undefined;
+  const pnlPane = p.pnlPane ?? null;
+  const indLayout = pnl ? { ...layout, panes: layout.panes.slice(1) } : layout;
   const viewW = viewWidthOf(width);
   const pitch = p.pitch ?? BAR_PITCH;
   const body = bodyWidthOf(pitch);
@@ -979,10 +1008,19 @@ function BarsSurface(
           ) : null}
           {markLines}
           {items}
+          {pnlBox ? (
+            <OpenPnlPlot
+              pane={pnlPane}
+              box={pnlBox}
+              draw={{ from, to }}
+              pitch={pitch}
+              width={plotW}
+            />
+          ) : null}
           {ind ? (
             <IndicatorPlots
               ind={ind}
-              layout={layout}
+              layout={indLayout}
               scale={scale}
               range={range}
               draw={{ from, to }}
@@ -1026,13 +1064,23 @@ function BarsSurface(
         {ind ? (
           <IndicatorOver
             ind={ind}
-            layout={layout}
+            layout={indLayout}
             scale={scale}
             range={range}
             index={hover ?? (p.ui.announce !== '' ? sel : null)}
             width={width}
             bandX={bandX}
             between={lcLine}
+          />
+        ) : null}
+        {pnl && pnlBox ? (
+          <OpenPnlOver
+            view={pnl}
+            pane={pnlPane}
+            box={pnlBox}
+            index={hover ?? (p.ui.announce !== '' ? sel : null)}
+            width={width}
+            bandX={bandX}
           />
         ) : null}
         {entryTagY !== null && entryText !== null
@@ -1099,6 +1147,7 @@ export type BarsChartProps = Pick<
   | 'onFrame'
   | 'shape'
   | 'chartNote'
+  | 'pnl'
 > & {
   /** どの取引か（「US30 · L」。全画面の題。無ければ「当時のチャート」） */
   readonly name?: string;
@@ -1125,6 +1174,7 @@ export function BarsChart(p: BarsChartProps) {
     () => (data && settings ? indicatorsOf(data.bars, settings) : null),
     [data, settings],
   );
+  const pnlPaneNow = useMemo(() => (data && p.pnl ? pnlPane(p.pnl, data) : null), [data, p.pnl]);
   const entryIndex = chart?.model.entryIndex ?? 0;
   const exitIndex = chart?.model.exit?.index ?? null;
   // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）から、区間が収まれば決済 + 3 本が右端に入るまで右へ
@@ -1311,6 +1361,7 @@ export function BarsChart(p: BarsChartProps) {
   const view: BarsChartViewProps = {
     ...p,
     ind,
+    pnlPane: pnlPaneNow,
     settled: data !== null && settled.current === data,
     scroll: at?.scroll ?? first.scroll,
     pitch: at?.pitch ?? first.pitch,
@@ -1411,6 +1462,8 @@ export function useBarsChart(
     readonly name?: string;
     /** 物差しの帯（#415 R5。barsBandsOf。無ければ帯なし） */
     readonly bands?: BarsBands | null;
+    /** 保有中の含み損益（#445。openPnlStart の形。見せない画面・取引は null）。計算し直すのは trade の updatedAt が替わったとき */
+    readonly pnl?: OpenPnlView | null;
   },
 ): Omit<BarsChartProps, 'disabled'> | null {
   const { api, onLc, prefix, name, bands = null } = deps;
@@ -1449,6 +1502,7 @@ export function useBarsChart(
     drawable?.kind === 'chart' && chart?.pending
       ? { kind: 'loading', sub: drawable.sub }
       : drawable;
+  const pnl = useOpenPnl(controller, current, deps.pnl ?? null, trade, derivative);
   // 要約の無かった取引に、画面を開いている間に要約が付いた = ここでできた（押した・裏で作った・読み直した。#431）
   const without = useRef<string | null>(null);
   if (tradeId !== null && summary === null) without.current = tradeId;
@@ -1463,6 +1517,7 @@ export function useBarsChart(
     return () => clearTimeout(t);
   }, [drawn, tradeId]);
   if (view === null) return null;
+  const shape = withPnlPane(settings ? shapeOf(settings) : undefined, pnl);
   const { mode, bands: shownBands } = barsLook(view, derivative, onLc !== undefined, bands);
   return {
     view,
@@ -1471,7 +1526,9 @@ export function useBarsChart(
     ui,
     bands: shownBands,
     ...(name ? { name } : {}),
-    ...(settings ? { settings, shape: shapeOf(settings) } : {}),
+    ...(settings ? { settings } : {}),
+    ...(shape ? { shape } : {}),
+    pnl,
     // 設定の画面を離れた後に保存の失敗が分かったときも、図で知らせる（押す・動かすと消える）
     chartNote: chart?.phase === 'ready' && chart.error !== null ? CHART_NOT_SAVED : null,
     ...(tradeId === null ? {} : { tradeId }),
@@ -1489,4 +1546,36 @@ export function useBarsChart(
       if (r.action) onLc?.(r.action);
     },
   };
+}
+
+/**
+ * 保有中の含み損益（#445・C138）: 初めの足を読めたら、決済まで届くいちばん短い時間足を 1 回だけ読み（bars-controller.ts の finest）、
+ * 最大を計算する。同じ取引を見ている間は計算し直さない = 時間足を切り替えても変わらない
+ */
+function useOpenPnl(
+  controller: BarsController,
+  load: BarsState,
+  start: OpenPnlView | null,
+  trade: StoredTrade | null,
+  derivative: Derivative | null,
+): OpenPnlView | null {
+  const key = trade && start?.phase === 'wait' ? `${trade.id}@${trade.updatedAt}` : null;
+  const [done, setDone] = useState<{ readonly key: string; readonly view: OpenPnlView } | null>(
+    null,
+  );
+  // 4 時間足を作っている間は待つ（同じ取引の 2 つの取得を同時に頼まない）
+  const ready = load.phase === 'ready' && !load.switcher?.busy;
+  const asked = useRef<string | null>(null);
+  // 取引が替わった・足を読み直した後は、もう一度計算する
+  if (asked.current !== key || load.phase !== 'ready') asked.current = null;
+  useEffect(() => {
+    if (key === null || !ready || asked.current === key || start?.phase !== 'wait') return;
+    asked.current = key;
+    const entry = start.trade.entries[0]?.time as number;
+    void controller.finest({ entry, exit: start.trade.exit.time }).then((data) => {
+      const view = data === undefined ? null : openPnlDone(start, data, derivative);
+      if (view && asked.current === key) setDone({ key, view });
+    });
+  }, [controller, key, ready]);
+  return done !== null && done.key === key ? done.view : start;
 }

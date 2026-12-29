@@ -125,7 +125,7 @@ export function barsSourceBody(
     pick && note !== ''
       ? `足を押して LC に入る値も${index} の値です。取引した価格に合わせて直せます。`
       : '';
-  return `${note}${lc}${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は ${data.symbol} です。`;
+  return `${note}${lc}${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
 }
 
 /** 押す面の読み上げの名前 */
@@ -1074,7 +1074,10 @@ export const PICK_BOTTOM = PLOT_TOP + PLOT_H;
 /** 図に足すもの（#446・C136）: 移動平均の名前の行と、指標の段の数 */
 export interface BarsShape {
   readonly legend: boolean;
+  /** 段の数（含み損益の段も数える） */
   readonly panes: number;
+  /** 一番上の段が含み損益（取引の詳細。#445・C138） */
+  readonly pnl?: boolean;
 }
 export const NO_SHAPE: BarsShape = { legend: false, panes: 0 };
 /** 移動平均の名前の行の高さ（px。価格の図の上の端、読み出し「時刻 O H L C」の行の下。bars.css の --bars-legend と同じ値） */
@@ -1087,6 +1090,18 @@ export const PANE_MIN = 54;
  */
 const PAGE_MIN = 84;
 const PANES_MAX = 0.6;
+/** 含み損益の段しか入らない低い窓で、その段に使う割合 */
+const PNL_MAX = 0.4;
+
+/**
+ * 出す段の数: 含み損益の段があり、窓が低くて全部は下限の高さに入らないときは、下の指標から省く（価格の図と含み損益を読める高さに
+ * 保つ。#445・C138）。含み損益の無い図は、指標をすべて出して縮める（#446 のまま）
+ */
+export function shownPanes(room: number, shape: BarsShape): number {
+  if (!shape.pnl) return shape.panes;
+  const fit = Math.floor((room - PAGE_MIN + 1) / PANE_MIN);
+  return Math.max(1, Math.min(shape.panes, fit));
+}
 
 /** 図の縦の割り付け（px。上の端から） */
 export interface BarsLayout {
@@ -1106,15 +1121,20 @@ export interface BarsLayout {
 }
 
 /**
- * 図の高さ → 縦の割り付け（ページの中の図も全画面も・段の有無もここだけで決める）。段 1 つ = 足を描く高さの 1/3（下限 PANE_MIN）で、
- * 段の種類がいくつでも同じ式（bars.css の --bars-under がページの中の図の高さを同じ式で足すので、足を描く高さは指標の有無で変わらない）
+ * 図の高さ → 縦の割り付け（ページの中の図も全画面も・段の有無もここだけで決める）。段 1 つ = 足を描く高さの 1/3（段が 4 つ以上なら、合わせて
+ * 足を描く高さと同じ = 価格の図が半分。下限 PANE_MIN）で、段の種類がいくつでも同じ式（bars.css の --bars-under がページの中の図の高さを同じ式で足すので、足を描く高さは指標の有無で変わらない）
  */
 export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLayout {
   const legendH = shape.legend ? LEGEND_H : 0;
-  const n = shape.panes;
   const room = plotHOf(chartH - legendH);
+  const n = shownPanes(room, shape);
   const low = room < PAGE_MIN + n * PANE_MIN - 1;
-  const paneH = n === 0 ? 0 : low ? (room * PANES_MAX) / n : Math.max(PANE_MIN, room / (n + 3));
+  const paneH =
+    n === 0
+      ? 0
+      : low
+        ? (room * (shape.pnl ? PNL_MAX : PANES_MAX)) / n
+        : Math.max(PANE_MIN, room / Math.max(n + 3, 2 * n));
   const plotH = Math.max(40, room - n * paneH) + legendH;
   const priceY = PLOT_TOP + plotH;
   const baseY = n === 0 ? priceY : Math.max(priceY, chartH - TIME_BAND);

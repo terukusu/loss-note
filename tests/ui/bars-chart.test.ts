@@ -260,10 +260,10 @@ describe('R1 表示の条件（barsAvailability・barsViewOf）', () => {
   });
   it('値の出どころの「i」: 公開の相場データだけ・VIX は指数そのものではないと言う', () => {
     expect(barsSourceBody({ symbol: 'xyz:JP225', source: 'Hyperliquid' })).toBe(
-      '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は xyz:JP225 です。',
+      '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。証券会社の値とは少し違うことがあります。記録した損益と判定には使いません。データの記号は xyz:JP225 です。',
     );
     expect(barsSourceBody({ symbol: 'USA30IDXUSD', source: 'Dukascopy' })).toBe(
-      'スイスの銀行 Dukascopy が公開している値（売値）で描いています。証券会社の値とは少し違うことがあります。損益と判定には使いません。データの記号は USA30IDXUSD です。',
+      'スイスの銀行 Dukascopy が公開している値（売値）で描いています。証券会社の値とは少し違うことがあります。記録した損益と判定には使いません。データの記号は USA30IDXUSD です。',
     );
     expect(barsSourceBody({ symbol: 'VOLIDXUSD', source: 'Dukascopy' })).toContain(
       'VIX 指数そのものではなく、期近の VIX 先物に近い値です。',

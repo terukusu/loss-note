@@ -174,6 +174,9 @@ describe('振り返り待ちに答えを入れる画面の単位（#370）', () 
       'ui/src/styles/bars.css',
     ])
       expect(unitsForChanges([f]).units, f).toEqual(['detail', 'edit', 'answer', 'forms']);
+    // 保有中の含み損益（#445・C138）: 取引の詳細と形の単位
+    for (const f of ['ui/src/components/OpenPnl.tsx', 'core/open-pnl.ts'])
+      expect(unitsForChanges([f]).units, f).toEqual(['detail', 'forms']);
     // 足の依頼（#404・C121）: 取引の詳細・答えの画面と形の単位（編集の画面には出さない）
     for (const f of [
       'ui/src/components/BarsRequest.tsx',

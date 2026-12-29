@@ -18,6 +18,7 @@ import type { AnySlot } from './charts';
 import { DRAFT_DOT_TEXT } from './drafts';
 import { EDIT_PART_PARAM, type EditPart } from './edit-screen';
 import { formatPrice, formatQuantity, totalQuantity } from './format';
+import { type OpenPnlView, openPnlStart } from './open-pnl-view';
 import type { DetailState, GroupDetail } from './trade-detail-controller';
 import { type ChartSlotView, factPnlText } from './trade-view';
 
@@ -223,6 +224,15 @@ export function singleVerdictShown(group: GroupDetail | undefined): boolean {
 export function detailBarsBands(state: DetailState): BarsBands | null {
   if (state.phase !== 'ready' || isPendingReview(state.trade.record)) return null;
   return barsBandsOf(state.summary, singleVerdictShown(state.group));
+}
+
+/**
+ * 保有中の含み損益（#445・C138）を足を読む前の形で。両建てのまとまりのメンバーには出さない（固定した後の片方だけの含み損は意味が無い。
+ * まとまりを読めるまでも出さない。崩れたまとまりは単独の取引と同じ）
+ */
+export function detailOpenPnl(state: DetailState): OpenPnlView | null {
+  if (state.phase !== 'ready') return null;
+  return openPnlStart(state.trade, singleVerdictShown(state.group));
 }
 
 /** 詳細の次の画面の URL（#131。「すべての欄」「総評」） */

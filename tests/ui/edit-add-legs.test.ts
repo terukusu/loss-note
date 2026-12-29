@@ -642,3 +642,41 @@ describe('#339: 編集の画面で読んだ明細の画像と ✕', () => {
     expect(previews[0]?.closed()).toBe(true);
   });
 });
+
+describe('#449（C133）: 日経 225 のオプションは、この取引の計算に使う乗数が明細の 1 枚と違えば追加しない', () => {
+  it.each([
+    // 記録したときの乗数, 一覧の今の乗数, 今の値にする, 追加する
+    [1_000, 1_000, false, true],
+    [1_000, 100, false, true],
+    [100, 1_000, false, false],
+    [100, 100, false, false],
+    [100, 1_000, true, true],
+    [1_000, 100, true, false],
+  ])('記録 %d・一覧 %d・今の値 %s → %s', async (stored, listed, refresh, added) => {
+    const inst = { ...XYZ, name: '日経225オプション', underlying: '日経225', multiplier: listed };
+    const t = storedTrade();
+    const trade: StoredTrade = {
+      ...t,
+      snapshot: { ...t.snapshot, instrument: { ...t.snapshot.instrument, multiplier: stored } },
+    };
+    const fake = createFakeApi({
+      trades: [trade],
+      instruments: [inst],
+      accounts: ACCOUNTS,
+      reads: [read([{ ...ADD_C, underlying: '225ＯＰ' }])],
+    });
+    const c = createEditController({
+      api: fake.api,
+      id: trade.id,
+      prepare: async () => ({ ok: true, image: preparedImage(fakePreview()) }),
+    });
+    await c.load();
+    if (refresh) {
+      c.setRefresh(true);
+      expect(c.getState().refresh).toBe(true);
+    }
+    await c.addLegsFromStatement(file());
+    expect(strikes(c)).toHaveLength(added ? 3 : 2);
+    if (!added) expect(c.getState().legAdd?.notice).toBe(ADD_LEGS_MSG.multiplier);
+  });
+});

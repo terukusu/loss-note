@@ -49,6 +49,8 @@ export interface MemberOpts {
   readonly priceCurrency?: string;
   readonly capitalYen?: number | null;
   readonly riskTolerancePct?: number;
+  /** 明細の損益（口座の通貨。手数料込み） */
+  readonly statementPnlYen?: number;
   readonly fees?: number;
   readonly source?: RecordSource;
   readonly emotionTags?: readonly EmotionTagId[];
@@ -86,6 +88,7 @@ export function tradeOf(id: string, o: MemberOpts): GroupTrade {
       gapSlip: o.gapSlip ?? 'unanswered',
       ...(o.fxRate === undefined ? {} : { fxRate: o.fxRate }),
     },
+    ...(o.statementPnlYen === undefined ? {} : { statementPnlYen: o.statementPnlYen }),
     fees: o.fees === undefined ? [] : [{ amountYen: o.fees }],
     ...(o.legs
       ? {

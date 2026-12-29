@@ -423,7 +423,7 @@ describe('追加する銘柄の欄の添えと通貨の選ぶ欄（#390 のデ�
     },
   };
   const COMMON = ['GBP', 'AUD', 'NZD', 'CAD', 'CHF', 'CNH', 'HKD'];
-  it('乗数の空ならどうなるかを添えに。オプションの乗数は待つ間だけ「入力が必要です」。価格の通貨は添えを置かない', () => {
+  it('乗数の空ならどうなるかを添えに。オプションの乗数は待つ間だけ乗数が何かの 1 行。価格の通貨は添えを置かない', () => {
     // 先物は倍率のある先物を入れることを添える（#428 のレビュー F1）。現物・CFD は「空なら 1」のまま
     expect(additionHints(fut, { awaiting: false })).toEqual({
       multiplier: '空なら 1（倍率のある先物は入力）',
@@ -436,7 +436,9 @@ describe('追加する銘柄の欄の添えと通貨の選ぶ欄（#390 のデ�
       ),
     ).toEqual({ multiplier: '空なら 1' });
     expect(additionHints(stock, { awaiting: false })).toEqual({ multiplier: '空なら 1' });
-    expect(additionHints(opt, { awaiting: true })).toEqual({ multiplier: '入力が必要です' });
+    expect(additionHints(opt, { awaiting: true })).toEqual({
+      multiplier: '価格が 1 動いたときの 1 枚の損益',
+    });
     expect(additionHints(opt, { awaiting: false }).multiplier).toBeNull();
   });
   it('通貨の選択肢は口座の通貨・一覧の価格の通貨・よく使う通貨を重ねずに出た順', () => {

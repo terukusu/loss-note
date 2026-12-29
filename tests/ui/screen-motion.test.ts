@@ -176,6 +176,23 @@ describe('糊（例の表 #14・#15 と AC-2・AC-3 の約束）', () => {
     expect([n, d.starts]).toEqual([1, 0]);
   });
 
+  it('全画面の後に 1 列のまま保った詳細から一覧へは、右だけの替わりではない = 動かす（#447 レビュー N1）', () => {
+    const d = new FakeDoc();
+    const m = createScreenMotion(Object.assign(d, { form: () => 'landscape' as const }));
+    const back: ScreenChange = {
+      ...FORWARD,
+      from: { ...FORWARD.to, route: { name: 'trade', id: 'a' } },
+      to: { ...FORWARD.from, route: { name: 'trades' } },
+      via: 'pop',
+      cause: 'browser',
+    };
+    m.run(back, () => {}, {});
+    expect(d.starts).toBe(0);
+    m.held({ form: 'compact', href: '/trades/a', open: false });
+    m.run(back, () => {}, {});
+    expect(d.starts).toBe(1);
+  });
+
   it('AC-2: 撮影へ進む（update の Promise が解ける）のは、その画面の描き終わりの知らせの後', async () => {
     const d = new FakeDoc();
     const m = createScreenMotion(d);

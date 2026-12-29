@@ -10,6 +10,8 @@ import {
   isSettingsPaneHref,
   isSplitForm,
   isSplitRoute,
+  nextHold,
+  type SplitHold,
   settingsRowNav,
   settingsSplitOf,
   splitDeleteNav,
@@ -247,5 +249,82 @@ describe('当時のチャートの全画面の間は 1 列 ⇄ 分割を替え�
     expect(splitFormOf('landscape', at('compact', false), '/trades/t1')).toBe('compact');
     expect(splitFormOf('compact', at('landscape', false), '/trades/t1')).toBe('compact');
     expect(splitFormOf('landscape', at('compact', false), '/trades')).toBe('landscape');
+  });
+});
+
+describe('nextHold: 全画面を開く・回す・閉じる・移るの並び（#447 レビュー B1）', () => {
+  type Step = ['open' | 'close'] | ['turn', FormFactor] | ['go', string];
+  /** 殻と同じ順で移す。返すのは各段の後の「1 列か分割か」と、保っているか */
+  const run = (first: FormFactor, steps: readonly Step[], path = '/trades/t1') => {
+    let form = first;
+    let href = path;
+    let hold: SplitHold | null = null;
+    return steps.map((step) => {
+      const [type] = step;
+      if (type === 'open') hold = nextHold(hold, { type, form, href });
+      else if (type === 'close') hold = nextHold(hold, { type });
+      else {
+        if (step[0] === 'turn') form = step[1];
+        else if (step[0] === 'go') href = step[1];
+        hold = nextHold(hold, { type: 'screen', form, href });
+      }
+      const route: Route = href === '/trades' ? LIST : { name: 'trade', id: href.slice(8) };
+      const split = splitOf(splitFormOf(form, hold, href), route, ['/', '/trades', href]) !== null;
+      return `${split ? '分割' : '1 列'}${hold ? (hold.open ? '・開' : '・閉') : ''}`;
+    });
+  };
+
+  it('縦で開く → 横に回す → 閉じる → もう一度開く → 閉じる: ずっと 1 列（作り直さない）', () => {
+    expect(
+      run('compact', [['open'], ['turn', 'landscape'], ['close'], ['open'], ['close'], ['open']]),
+    ).toEqual(['1 列・開', '1 列・開', '1 列・閉', '1 列・開', '1 列・閉', '1 列・開']);
+  });
+  it('縦へ戻したら忘れ、次に回すと分割', () => {
+    expect(
+      run('compact', [
+        ['open'],
+        ['turn', 'landscape'],
+        ['close'],
+        ['turn', 'compact'],
+        ['turn', 'landscape'],
+      ]),
+    ).toEqual(['1 列・開', '1 列・開', '1 列・閉', '1 列', '分割']);
+  });
+  it('分割で開く → 縦に回す: 開いている間は分割のまま、閉じると縦の 1 列。開き直しは 1 列', () => {
+    expect(
+      run('landscape', [['open'], ['turn', 'compact'], ['close'], ['open'], ['turn', 'landscape']]),
+    ).toEqual(['分割・開', '分割・開', '1 列', '1 列・開', '1 列・開']);
+  });
+  it('別の取引・一覧へ移ったら今の形に戻り、元の取引に戻っても残らない', () => {
+    const held: Step[] = [['open'], ['turn', 'landscape'], ['close']];
+    expect(run('compact', [...held, ['go', '/trades/t2'], ['go', '/trades/t1']]).slice(3)).toEqual([
+      '分割',
+      '分割',
+    ]);
+    expect(run('compact', [...held, ['go', '/trades']]).slice(3)).toEqual(['分割']);
+    // 開いたまま画面を離れた（外れるときに close も来る）
+    expect(
+      run('compact', [['open'], ['turn', 'wide'], ['go', '/trades/t2'], ['close']]).slice(2),
+    ).toEqual(['分割', '分割']);
+  });
+  it('性質: 開いている間は、どう回しても 1 列 ⇄ 分割が替わらない', () => {
+    const next = rng(4471);
+    for (let k = 0; k < 300; k++) {
+      const steps: Step[] = [];
+      let open = false;
+      for (let i = 0; i < 12; i++) {
+        if (next.next() < 0.4) {
+          steps.push([open ? 'close' : 'open']);
+          open = !open;
+        } else steps.push(['turn', FORMS[Math.floor(next.next() * 3)] as FormFactor]);
+      }
+      const seen = run(FORMS[Math.floor(next.next() * 3)] as FormFactor, steps);
+      for (let i = 1; i < seen.length; i++)
+        if (seen[i]?.endsWith('開') && seen[i - 1]?.endsWith('開'))
+          expect(seen[i]).toBe(seen[i - 1]);
+      // 開いた瞬間にも替わらない
+      for (let i = 1; i < seen.length; i++)
+        if (steps[i]?.[0] === 'open') expect(seen[i]?.slice(0, 2)).toBe(seen[i - 1]?.slice(0, 2));
+    }
   });
 });

@@ -4,8 +4,15 @@
 // （Preact には flushSync が無い）。動きを減らす設定・View Transitions が無いブラウザ・none では update() だけ（今の即時の差し替え）
 import type { FormFactor } from './form-factor';
 import { readForm } from './form-factor-watch';
+import { hrefOf } from './routes';
 import { type Motion, motionOf, type ScreenChange } from './screen-motion';
-import { isPaneChange, isSettingsPaneChange } from './split-view';
+import {
+  isPaneChange,
+  isSettingsPaneChange,
+  isSplitForm,
+  type SplitHold,
+  splitFormOf,
+} from './split-view';
 
 /** startViewTransition の返す値の最小限 */
 export interface TransitionHandle {
@@ -33,6 +40,8 @@ export interface ScreenMotion {
   run(change: ScreenChange, update: () => void, target: object): void;
   /** 画面が描き終えた（App の効果）。target は router の今の画面（useCurrent の値）。それまでに待っている撮影を解く */
   rendered(target: object): void;
+  /** 当時のチャートの全画面のために保っている形（App の効果。1 列のまま保った詳細から一覧へは、右だけの替わりではない。#447） */
+  held(hold: SplitHold | null): void;
 }
 
 /** 描き終わりの知らせが来ないときに撮影へ進むまでの時間（ms。ブラウザの更新の締め切り 4 秒より短く） */
@@ -48,6 +57,7 @@ export function createScreenMotion(env: MotionEnv): ScreenMotion {
   let next = 0;
   /** 最後に描き終えた画面の順（それ以前の画面の撮影はもう待たない） */
   let lastRendered = 0;
+  let hold: SplitHold | null = null;
 
   const waitRendered = (seq: number) =>
     new Promise<void>((ok) => {
@@ -69,8 +79,9 @@ export function createScreenMotion(env: MotionEnv): ScreenMotion {
       const seq = ++next;
       order.set(target, seq);
       const form = env.form?.();
+      const before = splitFormOf(form ?? null, hold, hrefOf(change.from.route));
       const pane =
-        isPaneChange(form, change.from.route, change.to.route) ||
+        (isSplitForm(before) && isPaneChange(form, change.from.route, change.to.route)) ||
         isSettingsPaneChange(
           form,
           change.from.route,
@@ -114,6 +125,9 @@ export function createScreenMotion(env: MotionEnv): ScreenMotion {
       handle.ready.catch(() => {});
       handle.updateCallbackDone?.catch(() => {});
       handle.finished.then(clear, clear);
+    },
+    held(next) {
+      hold = next;
     },
     rendered(target) {
       const seq = order.get(target);

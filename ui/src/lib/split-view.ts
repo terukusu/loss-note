@@ -63,6 +63,28 @@ export function splitFormOf(
   return hold.open || !isSplitForm(hold.form) ? hold.form : form;
 }
 
+export type HoldEvent =
+  /** 全画面を開いた（form = 端末の今の形） */
+  | { readonly type: 'open'; readonly form: FormFactor | null; readonly href: string }
+  /** 全画面を閉じた（画面が外れたときも） */
+  | { readonly type: 'close' }
+  /** 端末の形か画面が替わった */
+  | { readonly type: 'screen'; readonly form: FormFactor | null; readonly href: string };
+
+/**
+ * 覚える形の移り。開いたときに覚えるのは端末の形ではなく、いま描いている形（splitFormOf の結果）: 回したまま閉じた 1 列の詳細で
+ * もう一度開いても、分割に作り替えない（#447 レビュー B1）
+ */
+export function nextHold(hold: SplitHold | null, e: HoldEvent): SplitHold | null {
+  if (e.type === 'open')
+    return { form: splitFormOf(e.form, hold, e.href), href: e.href, open: true };
+  if (hold === null) return null;
+  // 分割で開いたなら、閉じた後は今の形（覚えておくものが無い）
+  if (e.type === 'close') return isSplitForm(hold.form) ? null : { ...hold, open: false };
+  if (hold.href !== e.href) return null;
+  return !hold.open && hold.form === e.form ? null : hold;
+}
+
 /**
  * AI に聞くの文脈に写す画面（#135 レビュー B2）: 分割の `/trades` では右に出している取引の詳細（tradeId・取引の詳細の先の計算・
  * ［この取引を振り返る］ が 1 列の詳細と同じに動く）。ほかは今の画面のまま

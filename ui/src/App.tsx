@@ -34,6 +34,7 @@ import {
   contextRoute,
   isPaneChange,
   isSettingsPaneChange,
+  nextHold,
   type SettingsPane,
   type SplitHold,
   settingsRowNav,
@@ -73,7 +74,7 @@ export { APP_NAME } from './lib/app-name';
 export interface AppProps {
   readonly nav: Navigator;
   /** 画面の移りの動き（#136。無ければ描き終わりを知らせない = テスト） */
-  readonly motion?: Pick<ScreenMotion, 'rendered'>;
+  readonly motion?: Pick<ScreenMotion, 'rendered' | 'held'>;
   readonly session: AuthSession;
   readonly initialTheme: Theme;
   readonly storage: StorageLike | null;
@@ -278,17 +279,16 @@ export function App(props: AppProps) {
   );
   // 当時のチャートの全画面の間は、端末を回しても 1 列 ⇄ 分割を替えない（詳細を作り直すと全画面が消える。#447）
   const [hold, setHold] = useState<SplitHold | null>(null);
-  const holdNow = useRef({ form, href: hrefOf(route) });
-  holdNow.current = { form, href: hrefOf(route) };
+  const href = hrefOf(route);
+  const holdNow = useRef({ form, href });
+  holdNow.current = { form, href };
   const chartFull = useCallback(
     (open: boolean) =>
-      setHold((h) => (open ? { ...holdNow.current, open } : h ? { ...h, open } : h)),
+      setHold((h) => nextHold(h, open ? { type: 'open', ...holdNow.current } : { type: 'close' })),
     [],
   );
-  useEffect(() => {
-    if (hold && !hold.open && (hold.form === form || hold.href !== hrefOf(route))) setHold(null);
-  }, [hold, form, route]);
-  const splitForm = splitFormOf(form, hold, hrefOf(route));
+  useEffect(() => setHold((h) => nextHold(h, { type: 'screen', form, href })), [form, href]);
+  const splitForm = splitFormOf(form, hold, href);
   const tradesSplit = splitOf(splitForm, route, mark.stack) !== null;
   // 設定の分割（#353。広いの形だけ）
   const settingsSplit = settingsSplitOf(form, route, mark.stack);
@@ -544,12 +544,14 @@ export function App(props: AppProps) {
     const undo = focusUndo.current ? document.getElementById(focusUndo.current) : null;
     focusUndo.current = null;
     // 取引のタブの分割で右だけが替わった（#135。行を押した・消して戻った）: 一覧の位置は動かさず、フォーカスは右の詳細の見出しへ
+    // 全画面の後に 1 列のまま保っていた詳細は分割ではない（#447 レビュー N1）
+    const prevForm = splitFormOf(form, hold, hrefOf(prevRoute));
     // 前の画面の分割は、前の画面と積み重ねを今の形で決め直す（形だけが替わった直後の 1 回目の押下でも合う。#135 レビュー S5）
     const pane =
       via !== 'tab' &&
       via !== 'retap' &&
       ((tradesSplit &&
-        splitOf(form, prevRoute, prevStack) !== null &&
+        splitOf(prevForm, prevRoute, prevStack) !== null &&
         isPaneChange(form, prevRoute, route)) ||
         isSettingsPaneChange(form, prevRoute, route, prevStack, mark.stack));
     if (undo) undo.focus({ preventScroll: true });
@@ -570,6 +572,7 @@ export function App(props: AppProps) {
   // 描き終えた（見出しへのフォーカス・スクロールの位置を決めた上の効果の後）: 画面の移りの動きの新しい画面の撮影へ進める
   // （#136。startViewTransition の callback の Promise を解く。view-transition.ts）
   const { motion } = props;
+  useEffect(() => motion?.held(hold), [motion, hold]);
   useEffect(() => {
     motion?.rendered(cur);
   }, [cur, motion]);

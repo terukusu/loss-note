@@ -1047,6 +1047,7 @@ export function BarsChart(p: BarsChartProps) {
   const origin = useRef<{ readonly look: BarsLook; readonly data: BarsData } | null>(null);
   /** 時間足を替える前の、引き継ぐもの（keptAfter）とそのときの見える幅 */
   const keep = useRef<{ id?: string; view: KeptView; viewW: number } | null>(null);
+  const ids = barsIds(p.prefix ?? 'answer');
   const [full, setFull] = useState(false);
   /** 全画面との行き来のときに見せていた図（できた動きをもう一度見せない） */
   const settled = useRef<BarsData | null>(null);
@@ -1112,6 +1113,13 @@ export function BarsChart(p: BarsChartProps) {
     tellFull?.(true);
     return () => tellFull?.(false);
   }, [full, tellFull]);
+  // 開いている間に読めなくなったら、閉じたときに戻るボタンが無い: 題へ（#447 レビュー N5）
+  const wasFull = useRef(false);
+  useLayoutEffect(() => {
+    if (wasFull.current && !full && !document.getElementById(ids.full))
+      document.getElementById(ids.title)?.focus({ preventScroll: true });
+    wasFull.current = full;
+  }, [full]);
   // 別の取引に替わったら全画面を閉じる
   useEffect(() => setFull(false), [p.tradeId]);
 
@@ -1195,7 +1203,6 @@ export function BarsChart(p: BarsChartProps) {
     setHover(null);
     setFull(on);
   };
-  const ids = barsIds(p.prefix ?? 'answer');
   const view: BarsChartViewProps = {
     ...p,
     settled: data !== null && settled.current === data,

@@ -7,7 +7,6 @@ import {
   barsLook,
   barsSourceBody,
   barsStep,
-  barsSubLine,
   barsViewOf,
   type Derivative,
   derivativeOf,
@@ -61,24 +60,9 @@ describe('取引の種類（derivativeOf）', () => {
   });
 });
 
-describe('見出しと「i」', () => {
-  it('先物・オプションは「日経225 の値」。現物・手元の道具の足・ほかの記号は今のまま', () => {
-    for (const d of ['future', 'option', 'premium'] as const) {
-      expect(barsSubLine('4h', HL, d)).toEqual(['4 時間足', '日経225 の値']);
-      expect(barsSubLine('4h', DUKA, d)).toEqual(['4 時間足', '日経225 の値']);
-    }
-    expect(barsSubLine('4h', HL, null)).toEqual(['4 時間足', 'Hyperliquid']);
-    expect(barsSubLine('4h', { symbol: 'xyz:EXAMPLE', source: 'Hyperliquid' }, 'future')).toEqual([
-      '4 時間足',
-      'Hyperliquid',
-    ]);
-    expect(barsSubLine('5m', { symbol: 'EXAMPLE:IDX1!', source: 'TradingView' }, 'future')).toEqual(
-      ['5 分足', 'EXAMPLE:IDX1!', 'TradingView'],
-    );
-  });
-
+describe('値の出どころの「i」', () => {
   it('「i」は取引そのものの値ではないことを先に言い、出どころと記号も言う', () => {
-    const body = (d: Derivative | null) => barsSourceBody(DUKA, d) ?? '';
+    const body = (d: Derivative | null) => barsSourceBody(DUKA, d);
     expect(body('future')).toMatch(/^日経225 の値で、取引した先物そのものの値ではない/);
     expect(body('option')).toMatch(/^日経225 の値で、オプションの価格ではありません。原資産の価格/);
     expect(body('premium')).toMatch(
@@ -89,6 +73,12 @@ describe('見出しと「i」', () => {
       expect(body(d)).toContain('JPNIDXJPY');
     }
     expect(body(null)).not.toContain('日経225');
+    // 手元の道具の足・ほかの記号は、指数の値だと言わない
+    for (const x of [
+      { symbol: 'xyz:EXAMPLE', source: 'Hyperliquid' },
+      { symbol: 'EXAMPLE:IDX1!', source: 'TradingView' },
+    ])
+      expect(barsSourceBody(x, 'future')).not.toContain('日経225');
   });
 });
 
@@ -231,7 +221,7 @@ describe('決済の時刻に足が無いオプション（レビュー 2）', ()
 
 describe('画面の形（barsLook。レビュー 8）', () => {
   const bands: BarsBands = { items: [], tier: 'good' as BarsBands['tier'] };
-  const loading = { kind: 'loading', sub: [] } as const;
+  const loading = { kind: 'loading', frame: '4 時間足' } as const;
   it('足を持たないオプションは、LC に入れられる画面でも見るだけ・帯なし（読み込み中も）', () => {
     const v = chart(formOf(answeredPlain('q2'), 'option'));
     expect(barsLook(v, 'premium', true, bands)).toEqual({ mode: 'view', bands: null });

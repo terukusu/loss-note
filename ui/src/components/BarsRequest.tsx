@@ -28,7 +28,7 @@ import '../styles/bars.css';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BarsRequest, BarsSummary, ChartPrices, StoredTrade } from '../../../core/record';
 import type { BarsShape } from '../lib/bars-chart';
-import { shapeClass, shapeOf } from '../lib/bars-indicators';
+import { shapeClass } from '../lib/bars-indicators';
 import {
   answerBarsRequestState,
   BARS_REQUEST_FAILED,
@@ -54,7 +54,7 @@ import {
 import { chartMarkWith, withChartResult } from '../lib/chart-mark';
 import { useChartQueue } from '../lib/chart-queue-context';
 import { useChartSettings } from '../lib/chart-settings-context';
-import { type OpenPnlView, openPnlId, withPnlPane } from '../lib/open-pnl-view';
+import { chartShape, type OpenPnlView, openPnlId } from '../lib/open-pnl-view';
 import { type ApiFn, createRequest } from '../lib/request';
 import { isEditableTarget } from '../lib/shortcuts';
 import { Button, buttonClass } from './Button';
@@ -399,6 +399,7 @@ export function useBarsRequest(
 
   if (state === null || tradeId === null) return null;
   const pnl = deps.pnl ?? null;
+  const shape = chart ? chartShape(chart.settings, pnl) : undefined;
   return {
     prefix,
     state,
@@ -416,7 +417,7 @@ export function useBarsRequest(
     ...(deps.timeHref ? { timeHref: deps.timeHref } : {}),
     ...(deps.onEnterTime ? { onEnterTime: deps.onEnterTime } : {}),
     shot: deps.shot ?? null,
-    ...(chart ? { shape: withPnlPane(shapeOf(chart.settings), pnl) } : {}),
+    ...(shape ? { shape } : {}),
     pnl,
     fix: failureFixOf(state, {
       ...(deps.fixHrefs ? { hrefs: deps.fixHrefs } : {}),

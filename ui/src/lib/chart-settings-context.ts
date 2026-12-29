@@ -6,9 +6,9 @@ import type { ChartSettingsController, ChartSettingsState } from './chart-settin
 
 export const ChartSettingsContext = createContext<ChartSettingsController | null>(null);
 
-/** 当時のチャートの全画面から「指標の設定」のシートを開く・閉じる口（置き場は殻の ChartTuneHost） */
+/** 当時のチャートから「指標の設定」のシートを開く・閉じる口（置き場は殻の ChartTuneHost）。pnl = 含み損益の切り替えも出すか */
 export interface ChartTune {
-  readonly open: (sheetId: string) => void;
+  readonly open: (sheetId: string, pnl: boolean) => void;
   readonly close: () => void;
 }
 export const ChartTuneContext = createContext<ChartTune | null>(null);

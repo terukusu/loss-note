@@ -126,15 +126,14 @@ const V1 = answeredPlain('v1');
 const V5 = plainPending('v5');
 
 describe('AC-1 表示の条件（V1〜V5）', () => {
-  it('V1: 答えのある L・要約あり → 描く（見出し・5 分足・記号・出どころ）。足を 1 回読む', async () => {
+  it('V1: 答えのある L・要約あり → 描く（見出し・5 分足。出どころと記号は「i」だけ）。足を 1 回読む', async () => {
     const { c, bc, fake } = await open(V1);
     const tree = view(c, bc);
     expect(drawn(tree)).toBe(true);
     const sec = byId(tree, IDS.section) as El;
     expect(text(byId(tree, IDS.title) as El)).toBe(BARS_TITLE);
     expect(text(sec)).toContain('5 分足');
-    expect(text(sec)).toContain('EXAMPLE:IDX1!');
-    expect(text(sec)).toContain('TradingView');
+    expect(JSON.stringify(sec)).not.toMatch(/EXAMPLE:IDX1!|TradingView/);
     expect(barsCalls(fake).map((x) => x.method)).toEqual(['GET']);
   });
 
@@ -403,7 +402,7 @@ describe('#415 押しても見出しの行が変わらない（AC-8・AC-9 #4）
   const within = (root: El, target: El): boolean =>
     root === target || root.children.some((c) => typeof c !== 'string' && within(c, target));
 
-  it('押す前後で見出しの行は 題・時間足・記号 · 出どころのまま、押した足の読み出しは図の枠の中', async () => {
+  it('押す前後で見出しの行は同じまま、押した足の読み出しは図の枠の中', async () => {
     const { c, bc } = await open(V1);
     const headOf = (tree: Node[]) => all(tree, hasClass('bars__head'))[0] as El;
     const before = view(c, bc);
@@ -417,8 +416,6 @@ describe('#415 押しても見出しの行が変わらない（AC-8・AC-9 #4）
     pressSurface(view(c, bc, ui, run), IDS.surface, 0);
     const after = view(c, bc, ui, run);
     expect(text(headOf(after))).toBe(text(headOf(before)));
-    expect(text(headOf(after))).toContain('EXAMPLE:IDX1!');
-    expect(text(headOf(after))).toContain('TradingView');
     const r = all(after, hasClass('bars__readout'))[0] as El;
     expect(text(r)).toBe('09:00 高 100.4 安 99.8');
     expect(within(all(after, hasClass('bars__frame'))[0] as El, r)).toBe(true);

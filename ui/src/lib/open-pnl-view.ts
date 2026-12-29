@@ -6,6 +6,8 @@
 // - 取引の記録だけで計算できないと分かる取引は、段を作らず理由の 1 行だけ。足を見て分かった理由は、段の場所を保ったまま理由を出す
 // - 値は R と金額。1R の無い取引（LC なし・振り返り待ち）は金額だけ、為替の分からない取引は R だけ
 // - 最大の値と時刻は、見ている時間足によらず 1 つの足（いちばん短い時間足）から。線と足ごとの幅は、見ている時間足の足から描く
+
+import type { ChartSettings } from '../../../core/chart-settings';
 import {
   type OpenPnl,
   type OpenPnlPeak,
@@ -37,7 +39,7 @@ import {
   indexNameOf,
   type PriceScale,
 } from './bars-chart';
-import { textW } from './bars-indicators';
+import { shapeOf, textW } from './bars-indicators';
 import { formatMoney, formatR } from './format';
 import type { Finest } from './open-pnl-frame';
 import { PREMIUM_TITLE, type PremiumView, premiumDone, premiumStart } from './premium-view';
@@ -242,6 +244,10 @@ export const withPnlPane = <T extends BarsShape | undefined>(
   hasPnlPane(v)
     ? { legend: shape?.legend ?? false, panes: (shape?.panes ?? 0) + 1, pnl: true }
     : shape;
+
+/** 設定（読めなければ null）と含み損益 → 図の下に足す段の形。含み損益の段も設定で外せる（#462・C140。下の 3 つの数は残る） */
+export const chartShape = (s: ChartSettings | null, v: OpenPnlView | null): BarsShape | undefined =>
+  withPnlPane(s ? shapeOf(s) : undefined, s?.show.pnl === false ? null : v);
 
 // ── 値の文字 ──
 

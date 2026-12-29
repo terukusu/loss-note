@@ -43,7 +43,7 @@
 当時のチャートの指標の設定（Issue #446・ADR-0039）は ``GET`` / ``PUT /api/settings/chart`` 本文 ``{settings, base}``
 （``users/{uid}/settings/chart``。未保存は ``{settings: null}`` = 既定は画面が持つ。判定・集計には使わない）。
 ``base`` は画面が最後に読んだ・保存した設定で、保存済みの値と違えば書かずに 409 と今の設定を返す
-（ほかの端末の変更を消さない）。
+（ほかの端末の変更を消さない）。含み損益の段の鍵 ``show.pnl``（#462）は任意で、無い本文は保存済みの値を残す。
 
 Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上位の ``reflection``（``record`` の外。心理のタグと同じ
 作り）。書くのは ``PUT /api/trade-reflections`` 本文 ``{tradeIds, good, more}`` だけで、取引の集合の Good / More を
@@ -1419,7 +1419,7 @@ def make_blueprint(
         written, now = store.put_chart_settings(g.uid, {"settings": value, "updatedAt": clock()}, body["base"])
         if not written:
             return error(409, "conflict", settings=chart_settings.settings_of(now))
-        return {"settings": value}
+        return {"settings": chart_settings.settings_of(now)}
 
     # ── データの書き出し（#167・ADR-0025）──
     @bp.get(export.PATH)

@@ -20,7 +20,8 @@
         "ema": true,
         "rsi": true,
         "stoch": true,
-        "macd": true
+        "macd": true,
+        "pnl": true
       },
       "periods": {
         "ema1": 5,
@@ -50,7 +51,8 @@
         "ema": false,
         "rsi": true,
         "stoch": true,
-        "macd": false
+        "macd": false,
+        "pnl": false
       },
       "periods": {
         "ema1": 2,
@@ -76,6 +78,36 @@
       }
     }
   ],
+  "withoutPnl": {
+    "show": {
+      "ema": false,
+      "rsi": true,
+      "stoch": true,
+      "macd": false
+    },
+    "periods": {
+      "ema1": 2,
+      "ema2": 100,
+      "ema3": 20,
+      "rsi": 14,
+      "stochK": 14,
+      "stochSmooth": 1,
+      "stochD": 20,
+      "macdFast": 5,
+      "macdSlow": 6,
+      "macdSignal": 9
+    },
+    "colors": {
+      "ema1": "blue",
+      "ema2": "magenta",
+      "ema3": "purple",
+      "rsi": "gray",
+      "stochK": "sky",
+      "stochD": "magenta",
+      "macd": "pink",
+      "macdSignal": "magenta"
+    }
+  },
   "invalid": [
     {
       "value": {
@@ -508,6 +540,41 @@
       },
       "field": "settings.periods",
       "kind": "unknownField"
+    },
+    {
+      "value": {
+        "show": {
+          "ema": true,
+          "rsi": true,
+          "stoch": true,
+          "macd": true,
+          "pnl": "off"
+        },
+        "periods": {
+          "ema1": 5,
+          "ema2": 25,
+          "ema3": 75,
+          "rsi": 14,
+          "stochK": 14,
+          "stochSmooth": 3,
+          "stochD": 3,
+          "macdFast": 12,
+          "macdSlow": 26,
+          "macdSignal": 9
+        },
+        "colors": {
+          "ema1": "sky",
+          "ema2": "magenta",
+          "ema3": "purple",
+          "rsi": "purple",
+          "stochK": "sky",
+          "stochD": "magenta",
+          "macd": "sky",
+          "macdSignal": "magenta"
+        }
+      },
+      "field": "settings.show.pnl",
+      "kind": "type"
     }
   ]
 }

@@ -1137,10 +1137,11 @@ class FirestoreStore:
         def body(tx):
             snap = ref.get(transaction=tx)
             now = snap.to_dict() if snap.exists else None
-            if chart_settings.settings_of(now) not in (base, doc["settings"]):
+            new = chart_settings.carried(now, doc)
+            if chart_settings.settings_of(now) not in (base, new["settings"]):
                 return False, now
-            tx.set(ref, doc)
-            return True, doc
+            tx.set(ref, new)
+            return True, new
 
         return self._transaction(body)
 

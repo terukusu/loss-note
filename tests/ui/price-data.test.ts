@@ -18,8 +18,8 @@ describe('登録した足の取り出し元', () => {
     }
   });
 
-  it('画面の知らない取り出し元なら null（抜けると上の検査が失敗する）', () => {
-    expect(barsSourceBody({ source: 'Example', symbol: 'X' })).toBeNull();
+  it('画面の知らない取り出し元は、名前を言わない一般の文になる（抜けると上の検査が失敗する）', () => {
+    expect(barsSourceBody({ source: 'Example', symbol: 'X' })).not.toContain('Example');
   });
 });
 

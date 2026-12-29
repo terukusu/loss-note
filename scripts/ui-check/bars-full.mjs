@@ -76,16 +76,11 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
       const look = async (what) => {
         await settle(p);
         const m = await measure(p, w <= 390, TAP);
-        // 全画面の題・出どころ・時間足の行・✕ が重ならない
+        // 全画面の題・時間足の行・✕ が重ならない
         const lap = await p.evaluate((q) => {
           const root = document.querySelector(`${q}[open]`);
           if (!root) return '';
-          const boxes = [
-            '.sheet__title',
-            '.sheet__actions .bars__sub',
-            '.bars__tools',
-            '.sheet__close',
-          ]
+          const boxes = ['.sheet__title', '.bars__tools', '.sheet__close']
             .map((c) => [c, root.querySelector(c)?.getBoundingClientRect()])
             .filter(([, r]) => r && r.width > 1);
           return boxes

@@ -72,6 +72,30 @@ describe('chart-settings-controller', () => {
     await c.load(true);
     expect(c.getState()).toMatchObject({ phase: 'ready', settings: MINE, error: null });
   });
+  it('#462 E7: 含み損益の鍵の無い保存済みの設定は「出す」。消すと鍵つきで保存し、base は読んだまま', async () => {
+    const { pnl: _, ...show } = D.show;
+    const old = { ...D, show } as typeof D;
+    const { c, puts, save } = make({ chartSettings: old });
+    await c.load();
+    expect(c.getState().settings.show.pnl).toBe(true);
+    c.show('pnl', false);
+    expect(c.getState().settings.show.pnl).toBe(false);
+    await save();
+    expect(puts().map((x) => x.body)).toEqual([
+      { settings: { ...D, show: { ...D.show, pnl: false } }, base: old },
+    ]);
+    expect(c.getState().error).toBeNull();
+  });
+  it('#462: 初期値に戻すは、含み損益の切り替えの無いシートからなら含み損益の選択を変えない', async () => {
+    const mine = { ...MINE, show: { ...D.show, rsi: false, pnl: false } };
+    const { c } = make({ chartSettings: mine });
+    await c.load();
+    c.restoreDefaults(false);
+    expect(c.getState().settings).toEqual({ ...D, show: { ...D.show, pnl: false } });
+    expect(c.getState().texts.rsi).toBe(String(D.periods.rsi));
+    c.restoreDefaults();
+    expect(c.getState().settings).toEqual(D);
+  });
   it('読むのが遅ければ、先に初期値で描く', async () => {
     const { c, tick } = make();
     const p = c.load();
@@ -239,6 +263,7 @@ describe('chart-settings-controller', () => {
     const again = createChartSettingsController({ request: createRequest(fake.api) });
     await again.load();
     expect(again.getState().settings.show).toEqual({
+      ...D.show,
       ema: false,
       rsi: false,
       stoch: true,

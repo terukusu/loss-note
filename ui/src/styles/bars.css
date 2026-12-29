@@ -718,9 +718,10 @@
   opacity: 0.45;
 }
 
-/* 名前の行の文字は線に重なるので、面の色で縁を取る */
+/* 名前の行の文字は線に重なることがあるので、面の色で縁を取る。大きさは固定（決まった幅の図の中に、線の見本と幅の見積もり
+   （bars-indicators.ts の textW）で並べるため。ページの拡大では図ごと大きくなる） */
 .ind__text {
-  font-size: var(--fs-xs);
+  font-size: var(--bars-label);
   fill: var(--ink-2);
   stroke: var(--s1);
   stroke-width: 3px;

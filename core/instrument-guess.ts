@@ -766,9 +766,17 @@ export function listedFutureOf(name: string): ListedProduct | null {
 }
 
 /**
- * 限月を外した先物の名前に、一覧の同じ上場の先物（同じ物・同じ大きさ・先物の形）を当てる（C133）。大きさのある日経 225 は乗数も
- * 取引所の値と同じ銘柄だけ
+ * 銘柄の乗数・価格の通貨が上場商品の値と同じか（C133）。書き方の違う名前を当てる所（取り込み・記録する画面・明細から足を追加）は
+ * すべてこれを通す。違う銘柄に黙って当てると、1R・リスクの桁が狂うため。価格の通貨の未設定は JPY とみなす
  */
+export function fitsListed(
+  i: Pick<InstrumentRecord, 'multiplier' | 'priceCurrency'>,
+  p: ListedProduct,
+): boolean {
+  return i.multiplier === p.multiplier && (i.priceCurrency ?? p.priceCurrency) === p.priceCurrency;
+}
+
+/** 限月を外した先物の名前に、一覧の同じ上場の先物（同じ物・大きさ・乗数・先物の形）を当てる（C133） */
 function listedFutureHit(
   name: string,
   instruments: readonly InstrumentRecord[],
@@ -778,22 +786,20 @@ function listedFutureHit(
   return [...instruments].sort(compareInstruments).find((i) => {
     if (i.productForm !== 'future') return false;
     const own = listedFutureOf(i.name);
-    return (
-      own?.id === want.id &&
-      own.size === want.size &&
-      (want.id !== NIKKEI225_ID || i.multiplier === want.multiplier) &&
-      (i.priceCurrency ?? want.priceCurrency) === want.priceCurrency
-    );
+    return own?.id === want.id && own.size === want.size && fitsListed(i, want);
   });
 }
 
-/** 追加する日経 225 のオプションの原資産の書き方（一覧の日経 225 の銘柄の書き方 → 「日経225」。#140 のまとまりの鍵をそろえる） */
-export function nikkei225Spelling(
+/**
+ * 追加する上場商品の原資産の書き方（一覧の同じ物の銘柄の書き方 → 「日経225」「日経平均VI」。#140 のまとまりの鍵をそろえる）
+ */
+export function listedSpelling(
+  id: ListedProduct['id'],
   instruments: readonly InstrumentRecord[],
   ref: YearMonth,
 ): string {
-  const hit = peersOf(`alias:${NIKKEI225_ID}`, instruments, ref).find(
-    (p) => p.spelling !== null && isNikkei225(idKey(p.spelling)),
+  const hit = peersOf(`alias:${id}`, instruments, ref).find(
+    (p) => p.spelling !== null && aliasOf(idKey(p.spelling))?.id === id,
   );
-  return hit?.spelling ?? '日経225';
+  return hit?.spelling ?? (id === NIKKEI225_ID ? '日経225' : '日経平均VI');
 }

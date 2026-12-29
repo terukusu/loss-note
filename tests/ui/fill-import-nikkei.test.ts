@@ -15,10 +15,17 @@ import {
   additionsStatus,
   currencyField,
 } from '../../ui/src/lib/fill-import-view';
-import { positionUnderlying, underlyingKey } from '../../ui/src/lib/statement-add-legs';
+import {
+  ADD_LEGS_MSG,
+  planAddLegs,
+  positionUnderlying,
+  underlyingKey,
+} from '../../ui/src/lib/statement-add-legs';
+import { parseReadResponse } from '../../ui/src/lib/statement-fill';
 import { optionInstrumentName } from '../../ui/src/lib/statement-positions';
 import { defaultAccount } from './helpers/accounts';
 import { type CsvFill, csvText } from './helpers/fill-csv';
+import { ADD_C, optionRowJson } from './helpers/statement-rows';
 
 const inst = (
   id: string,
@@ -257,5 +264,114 @@ describe('明細から足を追加する', () => {
     expect(keyOf(REGULAR_OP)).toEqual({ key: underlyingKey('日経225') });
     expect(keyOf(MINI)).toEqual({ key: underlyingKey('225ﾐﾆOP') });
     expect(underlyingKey('225ミニOP')).not.toBe(underlyingKey('225OP'));
+  });
+});
+
+/**
+ * 乗数の食い違う組をすり抜けない（C133）。1 行 = 銘柄の名前・乗数・明細の原資産 → 取り込みと記録する画面で当たるか（名前の当て方は
+ * 同じ関数）・明細から足を追加できるか。原資産はどれも「日経225」。「同じ名前」は本人が乗数を決めた銘柄なので当たるが、足は乗数が
+ * 違えば追加しない
+ */
+describe('乗数の表: オプション', () => {
+  const T = true;
+  const F = false;
+  it.each([
+    // 名前, 乗数, 明細の原資産, 当たる, 足を追加
+    ['日経225オプション', 1000, '225ＯＰ', T, T],
+    ['日経225オプション', 1000, '日経225OP', T, T],
+    ['日経225オプション', 1000, '225ミニＯＰ', F, F],
+    ['日経225オプション', 1000, '日経225ミニOP', F, F],
+    ['日経225オプション', 1000, '225マイクロＯＰ', F, F],
+    ['日経225オプション', 100, '225ＯＰ', F, F],
+    ['日経225オプション', 100, '日経225OP', F, F],
+    ['日経225オプション', 100, '225ミニＯＰ', F, F],
+    ['日経225オプション', 100, '日経225オプション', T, F],
+    ['日経225オプション', 100, '日経225', T, F],
+    ['日経225オプション', 1, '225ＯＰ', F, F],
+    ['日経225Mオプション', 100, '225ＯＰ', F, F],
+    ['日経225Mオプション', 100, '日経225OP', F, F],
+    ['日経225OP', 100, '日経225', F, F],
+    ['日経225OPオプション', 100, '日経225OP', F, F],
+    ['日経225', 100, '日経225OP', F, F],
+    ['日経225ミニオプション', 100, '225ミニＯＰ', T, T],
+    ['日経225ミニオプション', 100, '日経225ミニOP', T, T],
+    ['日経225ミニオプション', 100, '225ＯＰ', F, F],
+    ['日経225ミニオプション', 1000, '225ミニＯＰ', F, F],
+    ['日経225ミニオプション', 1000, '日経225ミニOP', F, F],
+    ['日経225ミニオプション', 1000, '225ＯＰ', F, F],
+    ['日経225マイクロオプション', 10, '225ＯＰ', F, F],
+    ['日経225マイクロオプション', 10, '日経225OP', F, F],
+  ] as const)('%s（%d）に %s', (name, multiplier, underlying, hit, add) => {
+    const i = inst('x', name, multiplier);
+    expect(optionInstrumentName(underlying, [i]).matched).toBe(hit);
+    // 数字で終わる原資産の CSV の名前は、年と区切れないので読まない
+    if (!/\d$/.test(underlying)) {
+      const m = build(`${underlying}27年01月限プット30,000円`, [i]);
+      expect(m.positions.some((p) => p.instrumentId === 'x')).toBe(hit);
+    }
+    const r = parseReadResponse({
+      kind: 'statement',
+      rows: [optionRowJson({ ...ADD_C, underlying })],
+    });
+    if (!r) throw new Error('応答の形');
+    const p = planAddLegs({
+      legs: [],
+      instrumentName: name,
+      instruments: [i],
+      rows: r.rows,
+      sheet: 1,
+      zone: null,
+    });
+    expect(p.kind === 'added').toBe(add);
+    if (multiplier !== 1000 && underlying === '225ＯＰ' && !name.includes('ミニ'))
+      expect(p.notice).toBe(ADD_LEGS_MSG.multiplier);
+  });
+
+  it('価格の通貨が違う銘柄にも足を追加しない', () => {
+    const usd = { ...REGULAR, priceCurrency: 'USD' };
+    const r = parseReadResponse({
+      kind: 'statement',
+      rows: [optionRowJson({ ...ADD_C, underlying: '225ＯＰ' })],
+    });
+    expect(positionUnderlying(usd.name, [usd], r?.rows ?? [])).toEqual({ reason: 'multiplier' });
+  });
+
+  it('原資産だけが日経225の銘柄（ウィークリー）より、名前で分かる銘柄を先に当てる', () => {
+    const weekly = inst('w', '日経225ウィークリーオプション', 1000);
+    expect(optionInstrumentName('225ＯＰ', [weekly, REGULAR]).name).toBe(REGULAR.name);
+    expect(optionInstrumentName('225ＯＰ', [weekly, REGULAR_OP]).name).toBe(REGULAR_OP.name);
+  });
+});
+
+describe('乗数の表: 先物（取り込みと記録する画面）', () => {
+  const VI = '日経平均VI先物';
+  it.each([
+    // 銘柄の名前, 乗数, 明細の名前, 当たる
+    [VI, 10_000, 'VI先物27年01月限', true],
+    [VI, 1, 'VI先物27年01月限', false],
+    [VI, 1000, 'VI先物27年01月限', false],
+    ['日経225ラージ', 1000, '225ラージ27年03月限', false],
+    ['日経225先物ラージ', 1000, '日経225ラージ先物27年03月限', true],
+    ['日経225先物ラージ', 100, '日経225ラージ先物27年03月限', false],
+    ['日経225mini先物', 100, '日経225ミニ先物27年03月限', true],
+    ['日経225mini先物', 1000, '日経225ミニ先物27年03月限', false],
+    ['日経225mini先物', 1, '日経225ミニ先物27年03月限', false],
+    ['日経225micro先物', 10, '日経225マイクロ先物27年03月限', true],
+    ['日経225micro先物', 100, '日経225マイクロ先物27年03月限', false],
+    ['日経225mini先物', 100, '日経225マイクロ先物27年03月限', false],
+    ['日経225先物', 1000, '日経225ラージ先物27年03月限', false],
+  ] as const)('%s（%d）に %s → %s', (name, multiplier, symbol, hit) => {
+    const i = inst('x', name, multiplier, 'future', name === VI ? '日経平均VI' : '日経225');
+    const g = guessInstrument(symbol, [i], { year: 2027, month: 1 });
+    expect(g?.kind === 'month' && g.instrument.id === 'x').toBe(hit);
+    expect(build(symbol, [i]).candidates.some((c) => c.instrumentId === 'x')).toBe(hit);
+  });
+
+  it('乗数 1 の「日経平均VI先物」しか無ければ、乗数 10000・原資産「日経平均VI」の銘柄を追加する', () => {
+    const m = build('VI先物27年01月限', [inst('x', VI, 1, 'future', '日経平均VI')]);
+    expect(m.additions[0]?.create).toMatchObject({
+      underlying: '日経平均VI',
+      defaults: { multiplier: 10_000, priceCurrency: 'JPY' },
+    });
   });
 });

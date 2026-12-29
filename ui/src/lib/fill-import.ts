@@ -27,7 +27,12 @@
 //   時刻を入れた後の保存済みにも当たる）
 import { dayEndOf, entryAfterExit, hasDateOnly, jstDayOf } from '../../../core/date-only';
 import { dedupeFills, type Fill, type MatchedTrade, matchFills } from '../../../core/fill-match';
-import { guessInstrument, listedFutureOf, yearMonthOf } from '../../../core/instrument-guess';
+import {
+  guessInstrument,
+  listedFutureOf,
+  listedSpelling,
+  yearMonthOf,
+} from '../../../core/instrument-guess';
 import { factPnlYen } from '../../../core/pending-facts';
 import {
   type AccountRecord,
@@ -416,7 +421,8 @@ export function buildImport(input: BuildInput): ImportModel {
     ms: number,
     exchange = false,
   ): { readonly instrument: InstrumentRecord | undefined; readonly contractMonth?: string } => {
-    const g = guessInstrument(symbol, known, yearMonthOf(toLocalInput(ms)));
+    const ref = yearMonthOf(toLocalInput(ms));
+    const g = guessInstrument(symbol, known, ref);
     if (g?.kind === 'exact') return { instrument: g.instrument };
     if (g?.kind === 'month') return { instrument: g.instrument, contractMonth: g.contractMonth };
     if (g?.kind === 'new' && addableName(g.name, g.create.underlying)) {
@@ -428,6 +434,10 @@ export function buildImport(input: BuildInput): ImportModel {
           ? g.create
           : {
               ...g.create,
+              // 「VI先物」の原資産を「VI」のまま足すと、後で足す「日経平均VI」と別のまとまりになる
+              ...(listed.id === 'nikkeivi' && ref !== null
+                ? { underlying: listedSpelling(listed.id, instruments, ref) }
+                : {}),
               underlyingKind: 'index',
               defaults: { multiplier: listed.multiplier, priceCurrency: listed.priceCurrency },
             };

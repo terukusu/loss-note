@@ -471,6 +471,19 @@ export function createEditController(deps: {
     statementFee: draft0.feeYen === initial.feeYen,
   });
 
+  /**
+   * ［明細から追加］ に渡す銘柄の一覧。この取引の銘柄は、計算に使う値（記録したときの値。「今の値」を選んでいれば一覧の値）で
+   * 乗数を比べる（C133）
+   */
+  const legInstruments = (): readonly InstrumentRecord[] => {
+    const trade = state.trade;
+    if (trade === null || (state.refresh && state.offer !== null)) return state.instruments;
+    const { multiplier, priceCurrency } = trade.snapshot.instrument;
+    return state.instruments.map((i) =>
+      i.id === trade.record.instrumentId ? { ...i, multiplier, priceCurrency } : i,
+    );
+  };
+
   /** 下書きを読み直して状態を置く（「窓・滑りでしたか」の問いが消えたら答えも消す。記録する画面と同じ） */
   const withDraft = (
     trade: StoredTrade,
@@ -1108,7 +1121,7 @@ export function createEditController(deps: {
       const plan = planAddLegs({
         legs,
         instrumentName: state.draft.instrumentName,
-        instruments: state.instruments,
+        instruments: legInstruments(),
         rows: f.result.rows,
         sheet: legSheets + sheets + 1,
         zone: rememberedZone(),
@@ -1138,7 +1151,7 @@ export function createEditController(deps: {
   const legRowOf = (out: StatementFetch): Partial<BatchRow> => {
     if (out.kind === 'auth') return { phase: 'failed', result: BATCH_RESULT.auth };
     if (out.kind === 'failed') return { phase: 'failed', result: statementFailText(out.message) };
-    const pos = positionUnderlying(state.draft.instrumentName, state.instruments, out.result.rows);
+    const pos = positionUnderlying(state.draft.instrumentName, legInstruments(), out.result.rows);
     const n = 'key' in pos ? pickAddRows(out.result.rows, pos.key).rows.length : 0;
     return {
       phase: 'done',
@@ -1326,7 +1339,7 @@ export function createEditController(deps: {
       const plan = planAddLegs({
         legs: state.draft.legs,
         instrumentName: state.draft.instrumentName,
-        instruments: state.instruments,
+        instruments: legInstruments(),
         rows: result.rows,
         sheet: legSheets + 1,
         zone: rememberedZone(),

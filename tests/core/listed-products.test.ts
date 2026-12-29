@@ -4,7 +4,7 @@ import {
   listedFutureOf,
   listedOptionInstrumentOf,
   listedOptionOf,
-  nikkei225Spelling,
+  listedSpelling,
 } from '../../core/instrument-guess';
 import type { InstrumentRecord } from '../../core/record';
 
@@ -119,8 +119,8 @@ describe('追加する銘柄の原資産の書き方', () => {
   });
   const ref = { year: 2027, month: 1 };
   it('一覧の日経 225 の書き方 → 無ければ「日経225」。オプションの印の残る書き方は借りない', () => {
-    expect(nikkei225Spelling([rec('先物A', '日経平均')], ref)).toBe('日経平均');
-    expect(nikkei225Spelling([rec('A', '日経225OP')], ref)).toBe('日経225');
-    expect(nikkei225Spelling([], ref)).toBe('日経225');
+    expect(listedSpelling('nikkei225', [rec('先物A', '日経平均')], ref)).toBe('日経平均');
+    expect(listedSpelling('nikkei225', [rec('A', '日経225OP')], ref)).toBe('日経225');
+    expect(listedSpelling('nikkei225', [], ref)).toBe('日経225');
   });
 });

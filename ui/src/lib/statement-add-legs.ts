@@ -8,6 +8,7 @@
 // - ポジションの時刻と注文の種類（pointAfterAdd。C54・C26）: 本人が触っていなければ、エントリーの時刻 = 足のいちばん早い建て、
 //   決済の時点を決める足が足した足なら決済の時刻 = その足の決済の時刻・注文の種類 = その行の値（逆指値なら決済の理由 = LC）
 import {
+  fitsListed,
   type ListedProduct,
   listedOptionInstrumentOf,
   listedOptionOf,
@@ -38,6 +39,8 @@ export const ADD_LEGS_MSG = {
   allPresent: 'この明細の足はすべて入っています',
   noRows: 'このポジションの原資産のオプションの行がありません',
   chooseInstrument: '先に銘柄を選んでください',
+  /** 銘柄の乗数・価格の通貨が、明細のオプションの 1 枚と違う（C133） */
+  multiplier: '銘柄の乗数か価格の通貨が、明細のオプションと違うため追加していません',
   unchanged: '足は変わっていません。',
   pnlTyped: '損益は打った値のままです',
   cancelled: '読み取りをキャンセルしました。足は変わっていません。',
@@ -71,20 +74,25 @@ const listedKey = (p: ListedProduct): string => `listed:${p.id}:${p.size}`;
 
 /**
  * 今のポジションの原資産の鍵（R2）。銘柄の欄が決まっていればその銘柄の原資産（一覧の underlying、無ければ名前）、空なら
- * 明細のオプションの行の原資産が 1 種類のときだけそれ（2 種類以上は「先に銘柄を選んでください」、0 は足す行が無い）
+ * 明細のオプションの行の原資産が 1 種類のときだけそれ（2 種類以上は「先に銘柄を選んでください」、0 は足す行が無い）。
+ * 日経 225 の銘柄は、乗数・価格の通貨が大きさの取引所の値と違えば追加しない（足は銘柄の乗数で計算するので桁が狂う。C133）
  */
 export function positionUnderlying(
   instrumentName: string,
   instruments: readonly InstrumentRecord[],
   rows: readonly ReadRow[],
-): { readonly key: string } | { readonly reason: 'chooseInstrument' | 'noRows' } {
+): { readonly key: string } | { readonly reason: 'chooseInstrument' | 'multiplier' | 'noRows' } {
   const name = instrumentName.trim();
   if (name !== '') {
     const inst = findInstrument(name, instruments);
     // ミニは名前にだけ書かれていることがある（原資産は「日経225」）ので、銘柄の全体で大きさを見る
-    const listed = inst === undefined ? null : listedOptionInstrumentOf(inst);
-    if (listed !== null) return { key: listedKey(listed) };
-    return { key: underlyingKey(inst?.underlying ?? name) };
+    const listed =
+      (inst === undefined ? null : listedOptionInstrumentOf(inst)) ??
+      listedOptionOf(inst?.underlying ?? name);
+    if (listed === null) return { key: underlyingKey(inst?.underlying ?? name) };
+    const some = rows.some((r) => listedOptionOf(r.option?.underlying ?? '') !== null);
+    if (inst !== undefined && some && !fitsListed(inst, listed)) return { reason: 'multiplier' };
+    return { key: listedKey(listed) };
   }
   const keys = new Set(
     rows

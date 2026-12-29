@@ -29,7 +29,7 @@ import {
 } from '../../../core/fill-positions';
 import {
   listedOptionOf,
-  nikkei225Spelling,
+  listedSpelling,
   underlyingKindOf,
   yearMonthOf,
 } from '../../../core/instrument-guess';
@@ -293,7 +293,7 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
                 productForm: 'option',
               }
             : {
-                underlying: nikkei225Spelling(instruments, ref),
+                underlying: listedSpelling(listed.id, instruments, ref),
                 underlyingKind: 'index',
                 productForm: 'option',
                 defaults: { multiplier: listed.multiplier, priceCurrency: listed.priceCurrency },

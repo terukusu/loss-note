@@ -45,7 +45,7 @@ export interface ChartSettingsHandle {
 }
 
 const SAMPLE_PITCH = 5;
-const SAMPLE_H = 236;
+const SAMPLE_H = 290;
 
 /** 見本の図（hook なし） */
 export function ChartSampleView(p: {

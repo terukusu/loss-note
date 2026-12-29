@@ -23,7 +23,9 @@
   top: 0;
 }
 
-:root[data-form="landscape"] .chartsample {
+/* キーボードが出ている間も残さない（打っている欄が見本の下に隠れない） */
+:root[data-form="landscape"] .chartsample,
+:root[data-keyboard] .chartsample {
   position: static;
 }
 
@@ -33,7 +35,7 @@
 }
 
 .chartsample__box {
-  height: 236px;
+  height: 290px;
   min-width: 0;
   overflow: hidden;
 }

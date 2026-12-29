@@ -14,6 +14,7 @@ import { detailOpenPnl } from '../../ui/src/lib/detail-view';
 import {
   hasPnlPane,
   type OpenPnlView,
+  openPnlDone,
   openPnlFromQuotes,
   openPnlInfo,
   openPnlItems,
@@ -141,7 +142,7 @@ describe('値と印', () => {
     const pane = pnlPane(v, DATA);
     expect(pnlRow(v, pane, null, 400)).toBe('最大 約 −1.0R / 約 +1.2R');
     expect(pnlRow(v, pane, 1, 400)).toBe('約 −0.6R −30,000円');
-    expect(pnlSpeech(v, pane, 1)).toContain('おおよそ −0.6R');
+    expect(pnlSpeech(v, pane, 1)).toContain('含み損益（プレミアムから計算） おおよそ −0.6R');
     expect(pnlRow(v, pane, 0, 400)).toBe('–');
   });
 
@@ -187,6 +188,61 @@ describe('値と印', () => {
   it('「i」に、1 時間ごとの気配からの値であることを書く', () => {
     expect(openPnlInfo(readyOf(ANSWERED))).toContain('1 時間ごとの気配の仲値');
     expect(openPnlInfo(startOf(ANSWERED))).toContain('1 時間ごとの気配の仲値');
+  });
+});
+
+describe('プレミアムから計算したことを言う（#463）', () => {
+  const rowOf = (v: OpenPnlView) => text(byId(chart(v), barsIds('detail').pnl) as El);
+
+  it('題・段の名前・「i」の先頭。値の出ないときの題は前のまま', () => {
+    for (const v of [startOf(ANSWERED), readyOf(ANSWERED)]) {
+      expect(rowOf(v)).toContain('保有中の含み損益（プレミアムから計算）');
+      const names = all(chart(v), (e) => e.props['data-pnl-row'] !== undefined);
+      expect(names.map((e) => text(e as El)).join()).toContain('含み損益（プレミアム）');
+      expect(openPnlInfo(v)).toMatch(/^プレミアム（オプション価格）から計算した/);
+      expect(openPnlInfo(v)).toContain('上のチャートは原資産の値動きで');
+    }
+    expect(rowOf(readyOf(ANSWERED, 'budget'))).not.toContain('プレミアムから計算');
+  });
+
+  it('幅 360px の図でも値が空にならない（R は両方・長い金額は含み損だけ）', () => {
+    expect(pnlRow(readyOf(ANSWERED), null, null, 283)).toBe('約 −1.0R / 約 +1.2R');
+    expect(pnlRow(readyOf(PENDING), null, null, 283)).toBe('含み損 約 −50,000円');
+  });
+
+  it('KEEP: どの状態でも、原資産の足から計算した値にならない', () => {
+    const far = {
+      ...DATA,
+      bars: DATA.bars.map((b, i) => ({
+        ...b,
+        open: 50_000 + i * 900,
+        high: 51_000 + i * 900,
+        low: 49_000 + i * 900,
+        close: 50_500 + i * 900,
+      })),
+    } as BarsData;
+    const blocked = (mark: 'noSource' | 'notTarget') =>
+      openPnlStart({ ...ANSWERED, optionPrices: mark }, true) as OpenPnlView;
+    const views: readonly (readonly [string, OpenPnlView])[] = [
+      ['読み込み中', startOf(ANSWERED)],
+      ['気配なし', readyOf(ANSWERED, quotes([], []))],
+      ['上限', readyOf(ANSWERED, 'budget')],
+      ['失敗', readyOf(ANSWERED, 'pricesUnread')],
+      ['取得元なし', blocked('noSource')],
+      ['対象外', blocked('notTarget')],
+      ['読めた', readyOf(ANSWERED)],
+    ];
+    for (const [name, v] of views) {
+      // 足を読み終えても、足からの計算へ移らない
+      for (const data of [DATA, far, null])
+        expect(openPnlDone(v, { data, missed: false }, 'option'), name).toBe(v);
+      // 足の値段を変えても、段は同じ
+      expect(pnlPane(v, far), name).toEqual(pnlPane(v, DATA));
+      if (v.phase === 'ready') continue;
+      expect(pnlPane(v, DATA), name).toBeNull();
+      // 出した値が 1 つも無い（R・金額）
+      expect(rowOf(v), name).not.toMatch(/[−+]\d|\d円/);
+    }
   });
 });
 

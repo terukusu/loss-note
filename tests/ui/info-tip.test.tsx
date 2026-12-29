@@ -287,6 +287,30 @@ describe('InfoSheetBody（説明のシートの中身。#129）', () => {
     }
   });
 
+  it('#478: 続きの文は文ごとに段落を分け、名前と説明の並びは 1 つずつ項目にする（つなげない）', () => {
+    const cost = infoContent({ term: 'disciplineCost' });
+    const t = expand(<InfoSheetBody content={cost} onLink={noop} />);
+    const paragraphs = all(t, (e) => e.type === 'p' && e.props.class === undefined);
+    expect(paragraphs.map((p) => text(p))).toEqual(cost.body.map(plainText));
+    const c = infoContent({
+      label: '恐れ',
+      body: [],
+      items: [
+        { name: '怖い', text: '架空の説明 1' },
+        { name: '不安', text: '架空の説明 2' },
+      ],
+      id: 'x',
+    });
+    const list = expand(<InfoSheetBody content={c} onLink={noop} />);
+    const li = all(all(list, hasClass('info__items')), (e) => e.type === 'li');
+    expect(li.map((e) => text(all([e], hasClass('info__name'))))).toEqual(['怖い', '不安']);
+    expect(li.map((e) => text(all([e], hasClass('info__text'))))).toEqual([
+      '架空の説明 1',
+      '架空の説明 2',
+    ]);
+    expect(all(list, (e) => e.type === 'p')).toEqual([]);
+  });
+
   it('#144: 札の言葉がすべて本文のリンクと重なれば、見出しごと出さない', () => {
     const c = infoContent({ term: 'lc' });
     expect(relatedIds(glossaryTerm('lc')).length).toBeGreaterThan(0);

@@ -157,7 +157,7 @@ describe('一覧（AC-1）', () => {
       sets.map((f) => text(all(tree, (e) => e.props.id === f.props['aria-labelledby'])[0] ?? [])),
     ).toEqual(['良い状態', '恐れ', '欲', '取り戻し', '思い込み']);
     const fear = emotionGroups().find((g) => g.group === 'fear');
-    expect(fear?.notes[0]).toBe('怖い — 含み損や値動きが怖くて判断が止まる');
+    expect(fear?.notes[0]).toEqual({ name: '怖い', text: '含み損や値動きが怖くて判断が止まる' });
   });
 });
 

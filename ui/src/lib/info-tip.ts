@@ -23,10 +23,16 @@ export function infoTrail(trail: readonly GlossaryId[], ev: TrailEvent): readonl
   return [...trail, ev.id];
 }
 
-/** 説明の出どころ: 用語のデータの ID か、言葉と文（明細の枠の補足・一覧の「—」の理由。文は段落ごとの配列でもよい。#132） */
+/** 説明の出どころ: 用語のデータの ID か、言葉と文（明細の枠の補足・一覧の「—」の理由。文は段落ごとの配列でもよい。#132。名前と説明の
+ * 並び（心理のタグなど）は items に分けて渡す。#478） */
 export type InfoSource =
   | { readonly term: GlossaryId; readonly id?: string }
-  | { readonly label: string; readonly body: string | readonly string[]; readonly id: string };
+  | {
+      readonly label: string;
+      readonly body: string | readonly string[];
+      readonly items?: readonly GlossaryItem[];
+      readonly id: string;
+    };
 
 export interface InfoContent {
   /** ボタンの名前「「〈言葉〉」の説明」（「i」の言葉。たどっても変えない） */
@@ -100,7 +106,7 @@ export function infoContent(src: InfoSource, trail: readonly GlossaryId[] = []):
     back: null,
     lead: null,
     body: typeof src.body === 'string' ? [src.body] : [...src.body],
-    items: [],
+    items: src.items ?? [],
     example: null,
     glossary: null,
     related: [],

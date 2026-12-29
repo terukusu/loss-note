@@ -99,7 +99,7 @@ function GroupBlock(p: {
         >
           {g.name}
         </h4>
-        <InfoTip label={g.name} body={g.notes} id={`${gid}-info`} />
+        <InfoTip label={g.name} body={[]} items={g.notes} id={`${gid}-info`} />
         {/* 平常心を押すとほかが外れる（逆も）ことを先に言う（R3。黙って外れたと見せない） */}
         {good ? (
           <span class="emotions__gnote" id={`${gid}-note`}>

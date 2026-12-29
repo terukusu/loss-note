@@ -3550,10 +3550,11 @@ a.chip.chip--selected:active,
   flex: none;
 }
 
+/* 名前と説明の並び: 名前の行 → 説明の行。項目の間は、名前と説明の間より広く空ける（#478） */
 .info__items {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: var(--sp-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3562,6 +3563,11 @@ a.chip.chip--selected:active,
 .info__name {
   font-weight: var(--fw-bold);
   color: var(--ink);
+}
+
+/* 並びの説明（名前の下の行） */
+.info__text {
+  display: block;
 }
 
 .info__example {
@@ -3712,7 +3718,7 @@ a.chip.chip--selected:active,
 .glossary__items {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: var(--sp-3);
   margin: 0;
   padding: 0;
   list-style: none;

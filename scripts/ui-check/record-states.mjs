@@ -149,6 +149,31 @@ export const RECORD_STATES = [
     },
   },
   {
+    // 心理のまとまりの「i」: 名前と説明が 1 つずつ区切られる（#478）
+    slug: 'record-6e-saved-info',
+    name: '保存の後・心理の説明',
+    noBar: true,
+    anchor: 'dialog.sheet--info',
+    fn: async (p) => {
+      await fillRecord(p, EX_E1);
+      await p.locator('button[type="submit"]').click();
+      const sheet = p.locator('#record-emotion-sheet[open]');
+      await sheet.waitFor();
+      await sheet.getByRole('button', { name: 'ほかの心理（17）' }).click();
+      await sheet.locator('.emotions__ghead button.info').last().click();
+      const rows = p.locator('dialog[open] .info__items > li');
+      await rows.nth(1).waitFor();
+      await settle(p);
+      const gaps = await rows.evaluateAll((els) =>
+        els.map((e) => {
+          const [name, body] = [e.querySelector('.info__name'), e.querySelector('.info__text')];
+          return body.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 1;
+        }),
+      );
+      if (gaps.includes(false)) throw new Error('心理の説明が名前の下の行に無い');
+    },
+  },
+  {
     slug: 'record-6c-saved-closed',
     name: '保存の後・シートを閉じた',
     noBar: true,

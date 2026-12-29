@@ -48,18 +48,16 @@ export function InfoSheetBody(p: InfoSheetBodyProps) {
   return (
     <div class="info__content">
       {c.lead ? <p class="info__lead">{text(c.lead)}</p> : null}
-      {c.body.length > 0 ? (
-        <p>
-          {c.body.map((b, i) => (
-            <span key={i}>{text(b)}</span>
-          ))}
-        </p>
-      ) : null}
+      {/* 文ごとに段落を分ける（1 つの段落につなげると、区切りが分からない。#478） */}
+      {c.body.map((b, i) => (
+        <p key={i}>{text(b)}</p>
+      ))}
       {c.items.length > 0 ? (
         <ul class="info__items">
           {c.items.map((i) => (
             <li key={i.name}>
-              <GradeName name={i.name} grade={i.grade} /> {text(i.text)}
+              <GradeName name={i.name} grade={i.grade} />
+              <span class="info__text">{text(i.text)}</span>
             </li>
           ))}
         </ul>

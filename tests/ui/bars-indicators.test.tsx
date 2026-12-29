@@ -85,7 +85,7 @@ describe('縦の割り付け', () => {
     ] as const) {
       const l = barsLayout(h, shapeOf(D));
       expect(l.panes[0]?.h).toBeGreaterThanOrEqual(min);
-      expect(l.plotH / (h - TIME_BAND)).toBeGreaterThan(0.45);
+      expect(l.plotH / (h - TIME_BAND)).toBeGreaterThan(h > 600 ? 0.5 : 0.45);
     }
     expect(barsLayout(690, shapeOf(D)).panes[0]?.h).toBeGreaterThan(inline.panes[0]?.h as number);
   });

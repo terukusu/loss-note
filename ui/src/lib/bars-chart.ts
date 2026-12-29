@@ -1034,8 +1034,12 @@ export const NO_SHAPE: BarsShape = { legend: false, panes: 0 };
 export const LEGEND_H = 20;
 /** 段 1 つの高さの下限（px。名前の行 18px + 線を描く所 36px。bars.css の --bars-under と同じ値） */
 export const PANE_MIN = 54;
-/** 低すぎる入れ物でも価格の図を残す: 段は合わせてここまで */
-const PANES_MAX = 0.72;
+/**
+ * ページの中の図のいちばん低い形（足を描く高さ 84px = bars.css の --bars-price 120px）より低い入れ物 = 幅の狭いスマホを横にした全画面では、
+ * 段の下限より価格の図を優先する: 段は合わせてここまで
+ */
+const PAGE_MIN = 84;
+const PANES_MAX = 0.6;
 
 /** 図の縦の割り付け（px。上の端から） */
 export interface BarsLayout {
@@ -1062,7 +1066,8 @@ export function barsLayout(chartH: number, shape: BarsShape = NO_SHAPE): BarsLay
   const legendH = shape.legend ? LEGEND_H : 0;
   const n = shape.panes;
   const room = plotHOf(chartH - legendH);
-  const paneH = n === 0 ? 0 : Math.min(Math.max(PANE_MIN, room / (n + 3)), (room * PANES_MAX) / n);
+  const low = room < PAGE_MIN + n * PANE_MIN - 1;
+  const paneH = n === 0 ? 0 : low ? (room * PANES_MAX) / n : Math.max(PANE_MIN, room / (n + 3));
   const plotH = Math.max(40, room - n * paneH) + legendH;
   const priceY = PLOT_TOP + plotH;
   const baseY = n === 0 ? priceY : Math.max(priceY, chartH - TIME_BAND);

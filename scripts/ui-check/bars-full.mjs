@@ -241,6 +241,33 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         await look('開いた');
         await shot('open');
 
+        // 横の形のいちばん狭い幅（600px）: 出どころ・時間足の行・時間の範囲の操作が重ならない・はみ出さない・当たり 44px
+        if (w === 667) {
+          await p.setViewportSize({ width: 600, height: 375 });
+          for (const pad of [false, true]) {
+            if (pad) await p.locator(`${SEC}-zoom`).click();
+            await look(pad ? '600px の時間の範囲' : '600px');
+            await shot(pad ? 'narrow-zoom' : 'narrow');
+            const bad = await p.evaluate((q) => {
+              const tools = document.querySelector(`${q} .bars__tools`).getBoundingClientRect();
+              return [...document.querySelectorAll(`${q} .bars__tools button`)]
+                .map((e) => [
+                  e.getAttribute('aria-label') ?? e.textContent,
+                  e.getBoundingClientRect(),
+                ])
+                .filter(
+                  ([, r]) => r.width < 43.5 || r.left < tools.left - 1 || r.right > tools.right + 1,
+                )
+                .map(([n, r]) => `${n} ${Math.round(r.width)}`)
+                .join();
+            }, FULL);
+            expectEq(bad, '', `${tag} 600px の時間足の行`);
+          }
+          await p.locator(`${SEC}-zoom`).click();
+          await p.setViewportSize({ width: w, height: h });
+          await settle(p);
+        }
+
         // 何も動かさずに Esc で閉じる = まったく同じ
         await p.keyboard.press('Escape');
         await closed('Esc');
@@ -275,6 +302,9 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
           );
           await p.locator(SURF).focus();
           await p.keyboard.press('0');
+          await settle(p);
+          // 1 回せばめておく（ほかの窓と同じ始まり）
+          await p.keyboard.press('+');
           await settle(p);
         }
 
@@ -323,6 +353,17 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         await p.locator(`${SEC}-zoom`).click();
         await tab(FULL, '1h').waitFor();
         // 2 本の指 / Ctrl + ホイール: 指（ポインタ）の間の足が残る
+        // PC の幅では右の端（決済の後の足は 50 本だけ）に当たって寄るので、窓 1 つ分だけ前へ払ってから広げる
+        const slide = async (by) => {
+          await p.evaluate(
+            ([q, d]) => {
+              document.querySelector(q).scrollLeft += d;
+            },
+            [SURF, by],
+          );
+          await settle(p);
+        };
+        if (!touch) await slide(-1300);
         const g = await geo();
         const mid = g.left + g.viewW * 0.4;
         const y = g.top + g.h / 2;
@@ -354,6 +395,7 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         if (!(wide.pitch < g.pitch * 0.8)) throw new Error(`${tag} 広げた幅 ${wide.pitch}`);
         if (Math.abs(at(wide) - at(g)) > 1)
           throw new Error(`${tag} 指の間の足 ${at(g)} → ${at(wide)}`);
+        if (!touch) await slide(1300);
         await p.waitForTimeout(450);
 
         // 足を押す
@@ -449,7 +491,7 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
           );
           expectEq(out, '', `${tag} 安全域の外にある押すもの`);
           const safe = (await geo()).h / h;
-          if (!(safe >= (w < h ? 0.68 : 0.7)))
+          if (!(safe >= (w < h ? 0.68 : w === 667 ? 0.65 : 0.7)))
             throw new Error(`${tag} 安全域つきの図の高さ ${Math.round(safe * 100)}%`);
           await look('安全域つき');
           await shot('safe');

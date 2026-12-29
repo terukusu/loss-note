@@ -263,7 +263,7 @@ describe('nextHold: 全画面を開く・回す・閉じる・移るの並び（
     return steps.map((step) => {
       const [type] = step;
       if (type === 'open') hold = nextHold(hold, { type, form, href });
-      else if (type === 'close') hold = nextHold(hold, { type });
+      else if (type === 'close') hold = nextHold(hold, { type, form });
       else {
         if (step[0] === 'turn') form = step[1];
         else if (step[0] === 'go') href = step[1];
@@ -279,6 +279,22 @@ describe('nextHold: 全画面を開く・回す・閉じる・移るの並び（
     expect(
       run('compact', [['open'], ['turn', 'landscape'], ['close'], ['open'], ['close'], ['open']]),
     ).toEqual(['1 列・開', '1 列・開', '1 列・閉', '1 列・開', '1 列・閉', '1 列・開']);
+  });
+  it('縦で開いて縦のまま（回して縦に戻して）閉じたら残さない: 次に回すと分割（再レビュー R1）', () => {
+    expect(run('compact', [['open'], ['close'], ['turn', 'landscape']])).toEqual([
+      '1 列・開',
+      '1 列',
+      '分割',
+    ]);
+    expect(
+      run('compact', [
+        ['open'],
+        ['turn', 'landscape'],
+        ['turn', 'compact'],
+        ['close'],
+        ['turn', 'landscape'],
+      ]).slice(3),
+    ).toEqual(['1 列', '分割']);
   });
   it('縦へ戻したら忘れ、次に回すと分割', () => {
     expect(

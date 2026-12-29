@@ -76,6 +76,8 @@
 /* 当時のチャートの全画面（Sheet の chart。#447・設計書 C135）: 窓いっぱいは同じで、地と文字はテーマの面（色の決まりはページの中の図と
    同じ）。題の行は 44px + 上下 4px まで詰め、出どころは題のすぐ右 */
 :root dialog.sheet.sheet--viewer.sheet--chart {
+  /* 横・広いの形で題の行の右に置く時間足の行の幅（bars.css の .bars--full も使う） */
+  --bars-tools-w: 392px;
   background: var(--s1);
   color: var(--ink);
 }
@@ -109,7 +111,7 @@
 :root:is([data-form="landscape"], [data-form="wide"]) dialog.sheet--chart .sheet__title {
   max-inline-size: calc(
     100vw -
-    392px -
+    var(--bars-tools-w) -
     var(--tap) -
     6 *
     var(--sp-3) -
@@ -123,13 +125,28 @@
 }
 
 /* 横・広いの形は時間足の行が題の行の右に来るので、出どころは題のすぐ右に寄せ、その行の手前で折り返す（幅 667px の横の窓で、長い記号と
-   提供元が 2 行に。392px = bars.css の --bars-tools-w） */
+   提供元が 2 行に） */
 :root:is([data-form="landscape"], [data-form="wide"]) dialog.sheet--chart .sheet__actions {
   justify-self: start;
-  margin-inline-end: calc(392px + var(--sp-2));
+  margin-inline-end: calc(var(--bars-tools-w) + var(--sp-2));
 }
 
 .sheet--chart .bars__sub {
+  /* 長い記号が何行にも折れても、題の行（44px）を伸ばさない = 図の高さを保つ */
+  max-block-size: var(--tap);
+  overflow: hidden;
   line-height: var(--lh-tight);
   text-align: start;
+}
+
+.sheet--chart .bars__subpart {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* 幅の狭い横の窓（600px から 720px 未満。左右に安全域のある端末も）: 時間足の行を当たり 44px × 5 と時間の範囲・指標の設定のボタンまで詰め、出どころの場所を残す */
+@media (max-width: 719.98px) {
+  :root dialog.sheet.sheet--viewer.sheet--chart {
+    --bars-tools-w: 324px;
+  }
 }

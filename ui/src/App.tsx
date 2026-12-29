@@ -301,7 +301,7 @@ export function App(props: AppProps) {
   holdNow.current = { form, href };
   const chartFull = useCallback(
     (open: boolean) =>
-      setHold((h) => nextHold(h, open ? { type: 'open', ...holdNow.current } : { type: 'close' })),
+      setHold((h) => nextHold(h, { type: open ? 'open' : 'close', ...holdNow.current })),
     [],
   );
   useEffect(() => setHold((h) => nextHold(h, { type: 'screen', form, href })), [form, href]);

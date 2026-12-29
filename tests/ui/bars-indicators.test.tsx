@@ -102,6 +102,14 @@ describe('縦の割り付け', () => {
     }
     expect(barsLayout(690, shapeOf(D)).panes[0]?.h).toBeGreaterThan(inline.panes[0]?.h as number);
   });
+  it('ページの中の図より低い全画面（780×360 の窓）では、段を縮めて価格の図を 4 割残す', () => {
+    const l = barsLayout(250, shapeOf(D));
+    expect(l.plotH / (250 - TIME_BAND)).toBeGreaterThan(0.4);
+    for (const p of l.panes) {
+      expect(p.h).toBeGreaterThan(36);
+      expect(paneTop(p.h)).toBe(18);
+    }
+  });
   it('段の数が増えても、隙間なく上から並び、段は合わせて 7 割まで', () => {
     for (let panes = 0; panes <= 6; panes++)
       for (const legend of [true, false]) {

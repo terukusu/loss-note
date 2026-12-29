@@ -169,7 +169,7 @@ export function paneScale(pane: IndPane, range: Range): PriceScale {
 }
 
 /** 段の上の、名前の行のために空ける高さ（線が名前と値の文字に重ならない。低すぎる段では線を優先して狭める） */
-export const paneTop = (h: number): number => (h >= 40 ? 18 : h * 0.3);
+export const paneTop = (h: number): number => (h >= 32 ? 18 : h * 0.3);
 
 /** 値の高さ（下の端は 2px 空けて、線が段の境に接しない） */
 export const paneY = (s: PriceScale, v: number, h: number): number => {

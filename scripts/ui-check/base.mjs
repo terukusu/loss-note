@@ -126,7 +126,16 @@ export const ZOOM_SETTINGS = [
 // 説明の吹き出しが窓より高くなる件（360:record-11-info-tap。#110）は、説明のシート（最大 86dvh・中のスクロール）で解いた（#129）。
 // 物差しの見出しが図に重なる件（#110。文字どうしではないので数えていなかった）は、見出しを図の上の 1 行にして解き（#131）、
 // 測り（measureZoom の「物差しの見出しが図に重なる」）を足した
-export const ZOOM_KNOWN = {};
+// 指標の見本（#446・C136）: 図の中の名前の行は 12px で固定（決まった幅の図に線の見本と並べる）。svg の text の漏れだけを既知にし、
+// 欄・ボタン・見出しの漏れと、文字の重なり・はみ出しは今までどおり外れにする
+const CHART_LABEL_KNOWN = {
+  match: /^拡大の漏れ text「(EMA|RSI \d+|ストキャス [\d/]+|MACD [\d/]+|シグナル|%[KD]|\d+)」 12px$/,
+  why: '図の中の指標の名前の行は固定の大きさ（ui-guidelines P2 の例外・C136）。名前と期間は下の欄にも、値は読み上げの文にもある',
+};
+export const ZOOM_KNOWN = {
+  '360:settings-chart': CHART_LABEL_KNOWN,
+  '1440:settings-chart': CHART_LABEL_KNOWN,
+};
 /** 下のタブ 4 つと真ん中の ［＋ 記録］（V6。ui-guidelines 9.2・#127） */
 export const NAV_HREFS = ['/', '/trades', '/record', '/review', '/settings'];
 /** 全画面のシートの画面（下のタブを隠す。9.2・A2） */

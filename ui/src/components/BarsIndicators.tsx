@@ -170,7 +170,7 @@ export function IndicatorOver(p: {
           {paneTicks(pane, paneScale(pane, range), box.h).map((t) => (
             <text
               key={t.value}
-              class="bars__price num"
+              class="bars__price ind__tick num"
               x={p.width - 4}
               y={box.y + t.y}
               dy="0.35em"

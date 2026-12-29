@@ -4,10 +4,13 @@
 // (2) 使い方・判定の決まりに、画面ごと・判定の決まりの節がそろっている
 // (3) 文書に ui-guidelines 8 章の「使わない言葉」が 0 件（8.4 の変えない言葉を除く）
 // (4) 会話のシートの質問の例（chatPresets）ごとに、答えの根拠になる節が文書にある（自分の取引を聞く例は答える道具がある。#305）
+
 import { describe, expect, it } from 'vitest';
 import uiGuide from '../../docs/ui-guidelines.md?raw';
 import guideMd from '../../docs/user-guide/guide.md?raw';
 import rulesMd from '../../docs/user-guide/rules.md?raw';
+import { ZOOM_TEXT } from '../../ui/src/components/BarsChart';
+import { FRAME_LABEL } from '../../ui/src/lib/bars-frames';
 import { BARS_REQUEST_TEXT } from '../../ui/src/lib/bars-request';
 import { type ChatScreen, chatPresets } from '../../ui/src/lib/chat';
 import { SUGGEST_TOOL } from '../../ui/src/lib/chat-fill';
@@ -165,20 +168,31 @@ describe('#404 使い方 5.1・5.5（当時の足の依頼。AC-9 の補助）',
   const T = BARS_REQUEST_TEXT;
   it.each(['5.1', '5.5'])('%s に依頼のボタンが画面と同じ名前であり・6 KiB 以内', (id) => {
     const body = sectionBody(guideMd, id);
-    for (const w of [T.request, T.cancel, T.retry]) expect(body).toContain(`［${w}］`);
+    for (const w of [T.request, T.retry]) expect(body).toContain(`［${w}］`);
     expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
   });
-  it('5.1 に札「作成待ち」と作成待ちの文・時刻の無い取引の文と ［時刻を入れる］・その場で作ること・作れなかった取引の扱い', () => {
+  it('5.1 に、アプリでは作れない取引の文と ［スクショを入れる］・時刻の無い取引の文と ［時刻を入れる］。待てばできるとは書かない（#441）', () => {
     const body = sectionBody(guideMd, '5.1');
     const words = [
-      `「${T.requestedBadge}」`,
-      T.requested,
+      T.cannot,
+      `［${T.shot}］`,
       T.noTime,
       `［${T.enterTime}］`,
       'その場で作ります',
       'もう一度押すまで作りません',
     ];
     for (const w of words) expect(body).toContain(w);
+    expect(guideMd).not.toContain('作成待ち');
+  });
+});
+
+describe('#441 使い方 5.6（時間足と時間の範囲）', () => {
+  it('画面と同じ 5 つの時間足・範囲の操作の名前があり、6 KiB 以内', () => {
+    expect(GUIDE.get('5.6')).toBe('当時のチャートの時間足と時間の範囲');
+    const body = sectionBody(guideMd, '5.6');
+    for (const l of Object.values(FRAME_LABEL)) expect(body).toContain(`「${l}」`);
+    for (const w of [ZOOM_TEXT.open, ZOOM_TEXT.reset, 'イン・決済']) expect(body).toContain(w);
+    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(6 * 1024);
   });
 });
 

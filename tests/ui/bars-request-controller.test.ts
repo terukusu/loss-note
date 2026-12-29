@@ -38,7 +38,7 @@ function setup(over: Partial<FakeOptions> = {}) {
 }
 
 describe('送る', () => {
-  it('作る = PUT 1 本 → onSaved に印と updatedAt。取り消す = DELETE 1 本 → onSaved に null', async () => {
+  it('作る = PUT 1 本 → onSaved に印と updatedAt。直後の 2 度押しは送らない', async () => {
     const { c, saved, reqCalls, clock } = setup();
     expect(reqCalls()).toEqual([]);
     await c.send('q1', 'request');
@@ -49,17 +49,17 @@ describe('送る', () => {
     expect(saved[0]?.req?.failure).toBeUndefined();
     expect(typeof saved[0]?.updatedAt).toBe('number');
     expect(c.getState()).toEqual({ busy: null, error: null, tradeId: null });
-    // 状態が替わった直後（700ms の間）の押下は無視する = 依頼の直後の 2 度押しで取り消さない
+    // 状態が替わった直後（700ms の間）の押下は無視する = 2 度押しで 2 本送らない
     clock.t += BARS_REQUEST_GUARD_MS - 1;
-    await c.send('q1', 'cancel');
+    await c.send('q1', 'request');
     expect(reqCalls()).toEqual(['PUT /api/trades/q1/bars-request']);
     clock.t += 1;
-    await c.send('q1', 'cancel');
+    await c.send('q1', 'request');
     expect(reqCalls()).toEqual([
       'PUT /api/trades/q1/bars-request',
-      'DELETE /api/trades/q1/bars-request',
+      'PUT /api/trades/q1/bars-request',
     ]);
-    expect(saved[1]?.req).toBeNull();
+    expect(saved[1]?.req).not.toBeNull();
   });
 
   it('理由のある印を出し直すと、応答の印は理由なし', async () => {
@@ -113,8 +113,8 @@ describe('送れなかった', () => {
   });
 
   it('通信の失敗 → もう一度押す文（応答・例外の文字を出さない）', async () => {
-    const { c } = setup({ fail: { 'DELETE /api/trades/bars-request': 'throw' } });
-    await c.send('q1', 'cancel');
+    const { c } = setup({ fail: { 'PUT /api/trades/bars-request': 'throw' } });
+    await c.send('q1', 'request');
     expect(c.getState()).toMatchObject({
       error: BARS_REQUEST_FAILED.network,
       errorKind: 'network',
@@ -169,28 +169,24 @@ describe('その場で作る', () => {
     expect(saved[0]).toMatchObject({ req: null, bars: SUMMARY });
   });
 
-  it('できなかった → 作成待ちの印に理由・要約は null', async () => {
+  it('できなかった → 印に理由・要約は null', async () => {
     const { c, saved } = setup({ chartMake: () => ({ reason: 'unavailable' }) });
     await c.send('q1', 'request');
     expect(saved[0]?.req?.tried?.reason).toBe('unavailable');
     expect(saved[0]?.bars).toBeNull();
   });
 
-  it('作る要求の時間の上限は 25 秒（動きっぱなしにしない）。取り消すは既定のまま', async () => {
+  it('作る要求の時間の上限は 25 秒（動きっぱなしにしない）', async () => {
     const limits: (number | undefined)[] = [];
-    const clock = { t: 0 };
     const c = createBarsRequestController({
       request: async (_p, _i, limit) => {
         limits.push(limit?.ms);
         return new Response(JSON.stringify(T), { status: 200 });
       },
       onSaved: () => {},
-      now: () => clock.t,
     });
     await c.send('q1', 'request');
-    clock.t = 10_000;
-    await c.send('q1', 'cancel');
-    expect(limits).toEqual([BARS_REQUEST_LIMIT_MS, undefined]);
+    expect(limits).toEqual([BARS_REQUEST_LIMIT_MS]);
   });
 
   it('通信の失敗の後は 1 回だけ読み直す: API の側でできていれば誤りを消して写す', async () => {
@@ -309,7 +305,7 @@ describe('読み直し（#431 のコードレビュー 6〜10）', () => {
   });
 });
 
-describe('pollWaiting（作成待ちの間）', () => {
+describe('pollWaiting（作れなかった取引を開いている間）', () => {
   afterEach(() => {
     vi.useRealTimers();
   });

@@ -28,6 +28,7 @@ import {
   barTimeLabel,
   clampTagX,
   type DraftFacts,
+  dateMark,
   detailBarsTrade,
   draftFacts,
   editBarsTrade,
@@ -61,7 +62,9 @@ import {
   TAG_GAP,
   TIME_LABEL_HALF,
   TOP_ROOM,
+  timeLabelHalf,
   timeTicks,
+  tradeAway,
   visibleRange,
   withTopRoom,
   yOf,
@@ -731,17 +734,50 @@ describe('デザインレビューの直し（純関数）', () => {
     expect(markGlyphDir('entry', null)).toBe('up');
   });
 
-  it('読み出しは「時刻 O H L C」で値は足のまま', () => {
+  it('読み出しは「時刻 O H L C」で値は足のまま。狭い図は高値と安値だけ・LC に入る側が太い', () => {
+    const bar = { time: 0, open: 99.92, high: 99.95, low: 99.78, close: 99.8 };
+    const read = (...a: [('low' | 'high')?, number?]) => {
+      const parts = barsReadout(bar, '05:45', ...a);
+      return [parts.map((x) => x.text).join(' '), parts.find((x) => x.lc)?.text];
+    };
+    expect(read()).toEqual(['05:45 O 99.92 H 99.95 L 99.78 C 99.8', 'L 99.78']);
+    expect(read('high', 304)).toEqual(['05:45 高 99.95 安 99.78', '高 99.95']);
+  });
+
+  it('日付の目盛り: 左の端 → 札・ボタンの右の順に入る所へ 1 つ（#441 のデザインレビュー 8）', () => {
+    const at = (avoid: { lo: number; hi: number }[], width = 250) =>
+      dateMark(100, width, avoid, 200, 4, (i) => `12/${i}`);
+    expect(at([])).toMatchObject({ index: 25, text: '12/25' });
+    expect(at([{ lo: 90, hi: 160 }])).toMatchObject({ index: 40 });
     expect(
-      barsReadout({ time: 0, open: 99.92, high: 99.95, low: 99.78, close: 99.8 }, '05:45'),
-    ).toBe('05:45 O 99.92 H 99.95 L 99.78 C 99.8');
+      at([
+        { lo: 90, hi: 160 },
+        { lo: 175, hi: 300 },
+      ]),
+    ).toMatchObject({ index: 75 });
+    expect(at([{ lo: 90, hi: 340 }])).toBeNull();
+    for (const avoid of [[], [{ lo: 90, hi: 160 }]]) {
+      const m = at(avoid);
+      if (!m) throw new Error('無い');
+      expect(m.x - timeLabelHalf(m.text)).toBeGreaterThanOrEqual(100);
+    }
+  });
+
+  it('取引が窓の外なら出た側。一部でも見えていれば戻るボタンは出さない（#441 のデザインレビュー 8）', () => {
+    const m = { entryIndex: 50, exit: { index: 60 } };
+    const away = (scroll: number, model: Parameters<typeof tradeAway>[0] = m) =>
+      tradeAway(model, scroll, 100, 8);
+    expect([away(0), away(300), away(420), away(490)]).toEqual(['right', 'right', null, 'left']);
+    expect(away(0, { entryIndex: null, exit: null })).toBeNull();
+    // 保有の途中だけが見えている（イン・決済とも窓の外）
+    expect(away(420, { entryIndex: 10, exit: { index: 90 } })).toBeNull();
   });
 
   it('札に近い価格の目盛り（±16px 未満）は描かない・時刻の札の足の近くの時刻の目盛りは描かない', () => {
     const y = (t: number) => t;
     expect(shownPriceTicks([10, 30, 50], y, [26])).toEqual([10, 50]);
     expect(shownPriceTicks([10, 30, 50], y, [])).toEqual([10, 30, 50]);
-    expect(shownTimeTicks({ from: 0, to: 39 }, 0, 308, [21])).toEqual([10, 30]);
+    expect(shownTimeTicks({ from: 0, to: 39 }, 0, 308, [{ lo: 150, hi: 180 }])).toEqual([10, 30]);
   });
 
   it('図の高さ → 足を描く高さ（200 → 164・280 → 244）', () => {

@@ -473,7 +473,7 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 - `s3:ListBucket` は、無いファイルを 403 ではなく 404 で受けるため（休場の日と、断られたことを見分ける）。アプリは一覧を呼びません
 - AWS の Budgets で月 1 USD の通知を置くことを勧めます（アプリの上限の外の守り）
 - 使った量は Firestore の `chart_source_spend/{UTC の日付}`（ファイル数・バイト数の上界だけ。文書は消してもよい）。作れなかった理由は Cloud Run のログ `chart_source_failed`（`denied` = ロールの方針・`sts` = 信頼の条件・`identityToken`・`missing`・`shape` = 配布の形が変わった・`budget` = 1 日の上限）
-- **止める**: `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。急ぐときは `aws iam delete-role-policy --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy --policy-name read-dukascopy`（次の要求から読めなくなり、作成待ちになる。付いた足は残る）
+- **止める**: `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。急ぐときは `aws iam delete-role-policy --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy --policy-name read-dukascopy`（次の要求から読めなくなり、［もう一度作る］ か「アプリでは作れません」の表示になる。付いた足は残る）
 - **片付ける**: 止めた後に、上の `delete-role-policy` → `aws iam delete-role --profile "$AWS_PROFILE_NAME" --role-name loss-note-dukascopy` → `gh secret delete DUKASCOPY_ROLE_ARN -R "$REPO"`
 
 ## 変更

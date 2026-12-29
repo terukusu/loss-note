@@ -49,7 +49,7 @@ import { hasManyAccounts, tradeAccountName, verdictAsideText } from '../lib/acco
 import { answerHref } from '../lib/answer-queue';
 import { APP_NAME } from '../lib/app-name';
 import { type DraftFacts, detailBarsTrade, storedFacts } from '../lib/bars-chart';
-import { enterTimeHref, failureFixHrefs } from '../lib/bars-request';
+import { enterTimeHref, failureFixHrefs, shotHref } from '../lib/bars-request';
 import { type AnySlot, isMainSlot } from '../lib/charts';
 import { INTERVIEW_BUTTON, interviewGrade } from '../lib/chat';
 import { ChatContext } from '../lib/chat-context';
@@ -299,7 +299,11 @@ function TradeDetailScreen({
       state.phase === 'ready' ? enterTimeHref(state.trade, editBlock(state.trade) === null) : null,
     // 付けられなかったの直す場所（取引の欄・時刻 = 編集の画面か答えの画面・銘柄 = 設定の銘柄。#417 のデザインレビュー 2）
     ...(state.phase === 'ready'
-      ? { fixHrefs: failureFixHrefs(state.trade, editBlock(state.trade) === null) }
+      ? {
+          fixHrefs: failureFixHrefs(state.trade, editBlock(state.trade) === null),
+          // アプリでは作れない取引の代わりの道（スクショの無い取引だけ。#441）
+          shot: shotHref(state.trade, editBlock(state.trade) === null),
+        }
       : {}),
   });
   // AI に聞くの会話のシート（#305 の ［この取引を振り返る］。殻に 1 つ。無い = テスト・部品だけの描画）

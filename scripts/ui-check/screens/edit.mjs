@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { barsFramesStep } from '../bars-frames.mjs';
 import {
   expectPollAsync,
   measure,
@@ -36,6 +37,10 @@ import {
 /**
  * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E11（当時の足で LC。#387）
  */
+/** 当時の足の 1 本の幅（px） */
+const pitchOf = (p) =>
+  p.evaluate(() => Number(document.getElementById('edit-bars-surface').dataset.pitch));
+
 export const id = 'edit';
 export const title = '取引の編集';
 
@@ -181,7 +186,7 @@ export async function flows(kit) {
       const near = p.locator('#edit-verdict-sheet .verdict__action button');
       expectEq((await near.textContent())?.trim(), '今の値で再計算', '注記のそばのボタン');
       expectEq(await overflowX(p), 0, '360px の横スクロール（選ぶ前）');
-      await shootPair(p, '#edit-verdict-sheet .verdict__action', 'edit-resnapshot-owner-before');
+      await shootPair(p, '.verdict__action', 'edit-resnapshot-owner-before');
       await near.focus();
       await p.keyboard.press('Enter');
       await p.locator('#edit-compare-sheet[open]').waitFor({ state: 'visible', timeout: 5000 });
@@ -674,6 +679,17 @@ export async function flows(kit) {
     }
   });
 
+  // T-E12（#441・C131）: 当時のチャートの時間足の切り替えと時間の範囲（本物の 2 本指まで。中身は bars-frames.mjs）
+  await check('T-E12', () =>
+    barsFramesStep(kit, {
+      prefix: 'edit',
+      trade: ANSWERED_WITH_BARS,
+      url: (id) => `/trades/${id}/edit?part=plan`,
+      below: '#record-lc',
+      pick: true,
+    }),
+  );
+
   // T-E11（#387・設計書 C113・AC-8 の自動の部分・KEEP-7）: 足のデータを付けた答えのある取引（tx-bars）の編集を「計画と実行を編集」
   // （?part=plan）で開く。計画の見出し → 当時の足（押せることの 1 行つき）→ LC の欄の順、足を押すと LC の欄にその安値、押す面に
   // フォーカスして Enter で選んでいる足の安値が入り保存しない（URL は編集のまま・PUT 0 件）、押す前・押した後・Enter の後で LC の欄の
@@ -762,7 +778,7 @@ export async function flows(kit) {
           const k = PENDING_BARS_ENTRY_INDEX - 5;
           await p
             .locator('#edit-bars-surface')
-            .click({ position: { x: k * 8 + 4 - left, y: 100 } });
+            .click({ position: { x: (k + 0.5) * (await pitchOf(p)) - left, y: 100 } });
           await expectPollAsync(
             async () => (await p.locator('#record-lc').inputValue()) === String(bars[k].low),
             `${tag} 押した足の安値が LC の欄に`,
@@ -796,7 +812,7 @@ export async function flows(kit) {
           );
           await p
             .locator('#edit-bars-surface')
-            .click({ position: { x: j * 8 + 4 - left2, y: 100 } });
+            .click({ position: { x: (j + 0.5) * (await pitchOf(p)) - left2, y: 100 } });
           await expectPollAsync(
             async () =>
               (await p.locator('#record-lc').inputValue()) === String(bars[j].low) &&

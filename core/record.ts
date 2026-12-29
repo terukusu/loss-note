@@ -266,7 +266,9 @@ export type BarsTryReason =
   | 'noBarAtTime'
   | 'forming'
   | 'unavailable'
-  | 'busy';
+  | 'busy'
+  /** 1 日の費用の上限（日付が替われば作れる。#441） */
+  | 'budget';
 
 /**
  * 足の依頼の印（#404・設計書 4.9・C120・ADR-0034 の追記）。取引の文書の最上位（record の外）にあり、判定・R・集計の入力には
@@ -278,7 +280,7 @@ export interface BarsRequest {
   readonly requestedAt: number;
   /** 道具が付けられなかったとき（理由と書いた時刻）。出し直すと消える */
   readonly failure?: { readonly reason: BarsRequestFailureReason; readonly at: number };
-  /** その場で作れなかったとき（#431。理由と書いた時刻。印は作成待ちのまま = 手元の道具の対象）。出し直すと消える */
+  /** その場で作れなかったとき（#431。理由と書いた時刻。印は残る = 手元の道具の対象）。出し直すと消える */
   readonly tried?: { readonly reason: BarsTryReason; readonly at: number };
 }
 
@@ -312,7 +314,7 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
   readonly bars?: BarsSummary;
   /** 足の依頼の印（#404。依頼の出ている取引だけ鍵がある） */
   readonly barsRequest?: BarsRequest;
-  /** 作成待ちのうち、今その場で作れる銘柄（#431。1 件の取引を読んだ応答だけ・保存しない） */
+  /** 印のある取引のうち、今その場で作れるもの（#431。1 件の取引を読んだ応答だけ・保存しない） */
   readonly chartNow?: boolean;
   /** 答えの画面を開いたら、押さなくてもチャートを作り始めてよい振り返り待ち（#439。chartNow と同じく 1 件の応答だけ・保存しない） */
   readonly chartAuto?: boolean;

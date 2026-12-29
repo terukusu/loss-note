@@ -56,6 +56,7 @@ class SourceOverBudget(SourceUnavailable):
 class ChartSource(Protocol):
     name: str  # 足の文書の source（画面の見出しに出る）
     available_bars: int  # 今からさかのぼって取れる本数
+    bundles: bool  # 1 回の取得から短い足〜長い足を組めるか（1 分足のファイル。#441）
 
     def symbol_for(self, trade: dict, instrument: dict | None) -> Symbol | None: ...
 
@@ -63,7 +64,9 @@ class ChartSource(Protocol):
 
     def available_until(self, now: int) -> int: ...  # 足のある終わり（epoch ミリ秒。この時刻より前まで）
 
-    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float) -> list[dict]: ...
+    # need = 取引のある期間（epoch ミリ秒・両端を含む）。その外の欠けは穴のまま返してよい（None = 欠けを許さない）
+    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float,
+              need: tuple[int, int] | None = None) -> list[dict]: ...  # fmt: skip
 
 
 def request_body(coin: str, timeframe: str, start: int, end: int) -> dict:
@@ -145,6 +148,7 @@ class HyperliquidSource:
     name = "Hyperliquid"
     # 公開 API が返すのは直近 5,000 本（境目の足の分だけ控えめに見る）
     available_bars = 4_990
+    bundles = False
 
     def __init__(self, *, open_fn: Callable | None = None, monotonic: Callable[[], float] = time.monotonic):
         """open_fn はテスト用（urllib の opener.open と同じ形）"""
@@ -160,7 +164,8 @@ class HyperliquidSource:
     def available_until(self, now: int) -> int:
         return now
 
-    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float) -> list[dict]:
+    def fetch(self, coin: str, timeframe: str, start: int, end: int, deadline: float,
+              need: tuple[int, int] | None = None) -> list[dict]:  # fmt: skip
         left = deadline - self._now()
         if left <= 0:
             raise SourceUnavailable("timeout")

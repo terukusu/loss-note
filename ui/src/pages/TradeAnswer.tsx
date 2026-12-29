@@ -76,8 +76,8 @@ import {
 } from '../lib/answer-queue';
 import { createQueueController, type QueueState } from '../lib/answer-queue-controller';
 import { barsBandsOf, draftFacts } from '../lib/bars-chart';
-import { answerTimesSavedText, TIMES_SAVED_TEXT } from '../lib/bars-request';
-import { chartNoticeOf } from '../lib/chart-batch';
+import { answerTimesSavedText, hasNoShots, TIMES_SAVED_TEXT } from '../lib/bars-request';
+import { chartNoticeOf, isFreeSlot } from '../lib/chart-batch';
 import { type AnySlot, CHART_TIMEFRAME_FIELD, type ExtraSlot, isMainSlot } from '../lib/charts';
 import { FillHostContext } from '../lib/chat-context';
 import { CURRENCY_CLEARED_NOTE, CURRENCY_FX_CLEARED_NOTE, currencyView } from '../lib/currency';
@@ -114,7 +114,12 @@ import { FormContext } from '../lib/form-context';
 import { type LegUndo, legRemovedText, nextLeg, undoLegRemove } from '../lib/legs-form';
 import { reasonText } from '../lib/reasons';
 import { type DraftAction, type DraftField, FIELD_LABEL, summarize } from '../lib/record-form';
-import { FIELD_INPUT_ID, FIELDS_SHEET_TITLE, tradeSummary } from '../lib/record-screen';
+import {
+  FIELD_INPUT_ID,
+  FIELDS_SHEET_TITLE,
+  miniChartId,
+  tradeSummary,
+} from '../lib/record-screen';
 import { createRequest } from '../lib/request';
 import { NavigatorContext } from '../lib/router';
 import { stepDismiss } from '../lib/sheet';
@@ -442,6 +447,13 @@ function TradeAnswerScreen({
     ...(dayEntry === null ? {} : { onEnterTime: () => focusFixField(ENTRY_CLOCK_ID(dayEntry)) }),
     // 取ったデータと合わなかったときの直す場所（取引の欄のシート。#431 の再レビュー A）
     onFixRecord: () => onSheet({ kind: 'fields', step: 'main' }),
+    // アプリでは作れない取引は、上の空の枠にスクショを入れる（ファイルを選ぶ画面を開く。#441）
+    shot:
+      state.trade && hasNoShots(state.trade) && isFreeSlot(state.charts?.entry)
+        ? {
+            press: () => document.getElementById(`${miniChartId('entry', 'answer')}-file`)?.click(),
+          }
+        : null,
     // 時・分を入れて保存する前は「時刻を保存するとチャートを作れます」（#417 のデザインレビュー 1）
     entryTyped:
       state.dayFields !== undefined &&

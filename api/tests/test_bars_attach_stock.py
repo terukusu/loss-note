@@ -84,10 +84,11 @@ def test_ac16_example22_symbol_check_range():
     last_bar = times.index(jst(2026, 11, 5, 15, 25))
     assert slicing.index_at_or_before(ROWS, EX22_EXIT) == last_bar
     entry_bar = times.index(EX22_ENTRY)
-    assert entry_bar >= 200  # 足の並びは前 200 本を持つ
-    assert d.body["bars"][0]["time"] == times[entry_bar - 200]
+    keep = min(entry_bar, slicing.KEEP_BEFORE)
+    assert keep >= 200  # 足の並びは前 200 本を持つ
+    assert d.body["bars"][0]["time"] == times[entry_bar - keep]
     assert d.body["bars"][-1]["time"] == times[last_bar + 50]
-    assert len(d.body["bars"]) == last_bar + 50 - (entry_bar - 200) + 1
+    assert len(d.body["bars"]) == last_bar + 50 - (entry_bar - keep) + 1
     # 休日（11/03）の足は無い = 足の並びのまま切り出す
     assert all(date_only.jst_day_of(x["time"]) != "2026-11-03" for x in d.body["bars"])
     assert bars.range_issues(doc["record"], d.body) == []

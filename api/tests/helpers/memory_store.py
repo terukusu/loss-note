@@ -25,7 +25,7 @@ import secrets
 import string
 import threading
 
-from loss_note_api import accounts, notes, position_groups, trade_pages, trade_range
+from loss_note_api import accounts, bar_frames, notes, position_groups, trade_pages, trade_range
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID
 from loss_note_api.charts import SLOTS, chart_doc_id
 from loss_note_api.logs import log_event
@@ -207,6 +207,8 @@ class MemoryStore:
                     self._col(uid, "positionGroups")[gid] = copy.deepcopy(new_group)
                 for tid, doc in writes.items():
                     trades[tid] = copy.deepcopy(doc)
+            for tf in bar_frames.saved_timeframes(trades[trade_id]):
+                self._col(uid, "barFrames").pop(bar_frames.doc_id(trade_id, tf), None)
             del trades[trade_id]
             for slot in SLOTS:
                 self._col(uid, "charts").pop(chart_doc_id(trade_id, slot), None)
@@ -364,7 +366,12 @@ class MemoryStore:
             # 読むだけでは空の bars のコレクションを作らない
             return copy.deepcopy(self.users.get(uid, {}).get("bars", {}).get(trade_id))
 
-    def put_bars(self, uid, trade_id, bars_doc, mutate):
+    def get_bar_frame(self, uid, trade_id, timeframe):
+        with self._lock:
+            frames = self.users.get(uid, {}).get("barFrames", {})
+            return copy.deepcopy(frames.get(bar_frames.doc_id(trade_id, timeframe)))
+
+    def put_bars(self, uid, trade_id, bars_doc, mutate, frames=None):
         with self._lock:
             trades = self._col(uid, "trades")
             if trade_id not in trades:
@@ -372,7 +379,12 @@ class MemoryStore:
             check_known_version(trades[trade_id])
             new = mutate(copy.deepcopy(trades[trade_id]))
             # ここから下は失敗しない（足と取引を一緒に書く = トランザクションと同じ）
-            self._col(uid, "bars")[trade_id] = copy.deepcopy(bars_doc)
+            if bars_doc is not None:
+                self._col(uid, "bars")[trade_id] = copy.deepcopy(bars_doc)
+                for tf in bar_frames.saved_timeframes(trades[trade_id]):
+                    self._col(uid, "barFrames").pop(bar_frames.doc_id(trade_id, tf), None)
+            for tf, frame in (frames or {}).items():
+                self._col(uid, "barFrames")[bar_frames.doc_id(trade_id, tf)] = copy.deepcopy(frame)
             trades[trade_id] = copy.deepcopy(new)
             return new
 
@@ -386,6 +398,8 @@ class MemoryStore:
             if new is None:
                 return copy.deepcopy(trades[trade_id])
             self._col(uid, "bars").pop(trade_id, None)
+            for tf in bar_frames.saved_timeframes(trades[trade_id]):
+                self._col(uid, "barFrames").pop(bar_frames.doc_id(trade_id, tf), None)
             trades[trade_id] = copy.deepcopy(new)
             return new
 

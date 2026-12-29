@@ -187,11 +187,27 @@ export interface FakeOptions {
   readonly aiUsage?: unknown;
   /** GET /api/trades/<id>/bars の本文（#386。鍵 = 取引の ID） */
   readonly bars?: Readonly<Record<string, unknown>>;
-  /** ［チャートを作る］ でその場で作った結果（#431。無い・null = 出どころの設定なし = 作成待ちだけ） */
+  /**
+   * 時間足ごとの足（#441・C131）。無い取引は時間足を知らない API の形（frames なし）。docs = 保存してある / ready = 選ぶと make が答える /
+   * none = 理由
+   */
+  readonly frames?: Readonly<Record<string, FakeFrames>>;
+  /** ［チャートを作る］ でその場で作った結果（#431。無い・null = 出どころの設定なし = 印だけ） */
   readonly chartMake?: (
     id: string,
   ) => { readonly bars: BarsSummary } | { readonly reason: BarsTryReason } | null;
 }
+
+export interface FakeFrames {
+  readonly docs: Readonly<Record<string, unknown>>;
+  readonly none?: Readonly<Record<string, string>>;
+  /** PUT …/bars-frames の結果（足の本文か理由）。無ければ unavailable */
+  readonly make?: (tf: string) => { readonly doc: unknown } | { readonly reason: string };
+}
+
+const FRAME_TFS = ['5m', '15m', '1h', '4h', '1d'];
+/** 今その場では取れないだけの理由（API の TEMPORARY と同じ。保存しない） */
+const FRAME_TEMPORARY = ['forming', 'unavailable', 'busy', 'budget'];
 
 export interface FakeApi {
   readonly api: ApiFn;
@@ -426,6 +442,28 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
   const instruments: InstrumentRecord[] = [...(opts.instruments ?? [])];
   const trades: StoredTrade[] = [...(opts.trades ?? [])];
   /** 本人が取り消した振り返り待ち（自動で作らない。#439） */
+  const madeFrames: Record<
+    string,
+    { docs: Record<string, unknown>; none: Record<string, string> }
+  > = {};
+  const frameResponse = (id: string, tf: string | null, base: unknown): unknown => {
+    const f = opts.frames?.[id];
+    if (!f || tf === null) return base;
+    const docs = { ...f.docs, ...madeFrames[id]?.docs };
+    const none = { ...f.none, ...madeFrames[id]?.none };
+    const baseTf = (base as { timeframe: string }).timeframe;
+    const frames = Object.fromEntries(
+      FRAME_TFS.map((t) => [
+        t,
+        t === baseTf || docs[t] !== undefined
+          ? { state: 'saved' }
+          : none[t] !== undefined
+            ? { state: 'none', reason: none[t] }
+            : { state: 'ready' },
+      ]),
+    );
+    return { ...((docs[tf] ?? base) as object), base: baseTf, frames };
+  };
   const autoOff = new Set<string>();
   const groups: StoredPositionGroup[] = [...(opts.groups ?? [])];
   const calls: FakeCall[] = [];
@@ -602,19 +640,22 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
     const isRange = method === 'GET' && /^\/api\/trades\?(.*&)?exit(From|To)=/.test(path);
     // 振り返り待ちの列（#370）は別の鍵 'GET /api/trades?pending' で失敗させる
     const isPendingQueue = method === 'GET' && path === '/api/trades?pending=true';
-    const barsPath = /^\/api\/trades\/([^/?]+)\/bars$/.exec(path);
+    const barsPath = /^\/api\/trades\/([^/?]+)\/bars(?:\?timeframe=(\w+))?$/.exec(path);
+    const framePath = /^\/api\/trades\/([^/?]+)\/bars-frames\?timeframe=(\w+)$/.exec(path);
     const barsRequestPath = /^\/api\/trades\/([^/?]+)\/bars-request(\?auto=true)?$/.exec(path);
     const failKey = isPendingQueue
       ? 'GET /api/trades?pending'
       : barsRequestPath
         ? `${method} /api/trades/bars-request`
-        : barsPath && method === 'GET'
-          ? 'GET /api/trades/bars'
-          : isRange
-            ? 'GET /api/trades?range'
-            : method === 'GET' && path.startsWith('/api/trades?')
-              ? 'GET /api/trades'
-              : key;
+        : framePath
+          ? `${method} /api/trades/bars-frames`
+          : barsPath && method === 'GET'
+            ? 'GET /api/trades/bars'
+            : isRange
+              ? 'GET /api/trades?range'
+              : method === 'GET' && path.startsWith('/api/trades?')
+                ? 'GET /api/trades'
+                : key;
     const f = opts.fail?.[failKey] ?? once.get(failKey);
     once.delete(failKey);
     if (f === 'throw')
@@ -899,7 +940,24 @@ export function createFakeApi(opts: FakeOptions = {}): FakeApi {
       const doc = opts.bars?.[id];
       if (!trades.some((x) => x.id === id) || doc === undefined)
         return json(404, { error: 'not_found' });
-      return json(200, doc);
+      return json(200, frameResponse(id, barsPath[2] ?? null, doc));
+    }
+    if (framePath) {
+      if (method !== 'PUT') return json(405, { error: 'method_not_allowed' });
+      const id = decodeURIComponent(framePath[1] ?? '');
+      const tf = framePath[2] ?? '';
+      const doc = opts.bars?.[id];
+      if (doc === undefined || !opts.frames?.[id]) return json(404, { error: 'not_found' });
+      if (madeFrames[id]?.docs[tf] === undefined) {
+        const made = opts.frames[id].make?.(tf) ?? { reason: 'unavailable' };
+        const had = madeFrames[id] ?? { docs: {}, none: {} };
+        if ('doc' in made) {
+          madeFrames[id] = { ...had, docs: { ...had.docs, [tf]: made.doc } };
+        } else if (FRAME_TEMPORARY.includes(made.reason)) {
+          return json(200, { ...(frameResponse(id, tf, doc) as object), tried: made.reason });
+        } else madeFrames[id] = { ...had, none: { ...had.none, [tf]: made.reason } };
+      }
+      return json(200, frameResponse(id, tf, doc));
     }
     const chartPath = /^\/api\/trades\/([^/]+)\/charts\/([^/]+)$/.exec(path);
     if (chartPath && method === 'GET') {

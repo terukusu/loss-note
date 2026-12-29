@@ -6,7 +6,7 @@
 // - 歯止め（busy）・混雑（429）と、通信が届かない間は、次へ進まずに待って同じ取引から続ける（通信は間を延ばしながら）。online・画面に
 //   戻った（nudge）・取引を開いた（open）で通信の待ちを切り上げる。続けて待った回数の上限で止まり（halted）、残りは「まだ作っていない」= resume・nudge・残りの取引を
 //   開くと続きから。サーバーに届くのに作れない取引（5xx など）は CHART_QUEUE_RETRY_MAX 回で作れなかったに数えて次へ、想定外の 4xx はすぐ
-// - 作っている間に記録が変わった（答えを保存した）取引は、理由の無い作成待ちが返るので、もう一度送る
+// - 作っている間に記録が変わった（答えを保存した）取引は、理由の無い印が返るので、もう一度送る
 // - 件数は 2 つ: getState = 動き始めてからの全部（一覧の 1 行）/ getRound = 直近の取り込みの分だけ（保存の後のカード。［もう一度］ は足す）
 // - 結果は resultOf に応答の取引を持ち、開いている画面（useBarsRequest）と一覧がそれを写す
 // - ログイン切れ（401）・使えないアカウント（403）で列を空にして止まる。ログアウトは reset（この後は 1 本も送らない）
@@ -43,7 +43,7 @@ export interface ChartQueueState {
   /** 件数（終わった件 + 残り）と結果の内訳 */
   readonly total: number;
   readonly made: number;
-  readonly waiting: number;
+  readonly cannot: number;
   /** 取ったデータが取引と合わない（直せば作れる） */
   readonly mismatch: number;
   readonly failed: number;
@@ -51,7 +51,7 @@ export interface ChartQueueState {
 
 /** まだ作っていない件数 */
 export const chartsLeft = (s: ChartQueueState): number =>
-  s.total - s.made - s.waiting - s.mismatch - s.failed;
+  s.total - s.made - s.cannot - s.mismatch - s.failed;
 
 export interface ChartQueue {
   getState(): ChartQueueState;
@@ -166,7 +166,7 @@ export function createChartQueue(deps: {
       paused: left > 0 ? paused : null,
       total: ids.size,
       made: n('made'),
-      waiting: n('waiting'),
+      cannot: n('cannot'),
       mismatch: n('mismatch'),
       failed: n('failed'),
     };
@@ -194,12 +194,13 @@ export function createChartQueue(deps: {
   const read = (t: StoredTrade): Sent => {
     const reason = t.barsRequest?.tried?.reason;
     if (reason === 'busy') return { kind: 'busy' };
+    // 印はあるのに、まだその場で試していない（取っている間に直した）
+    if (t.barsRequest && !t.barsRequest.failure && reason === undefined && t.chartNow === true) {
+      return { kind: 'changed', trade: t };
+    }
     const mark = chartMarkOf(t);
     // 印も足も無い = 何もされなかった（本人が取り消した・取得元が無い）
     if (mark === null) return { kind: 'drop' };
-    if (mark === 'waiting' && reason === undefined && t.chartNow === true) {
-      return { kind: 'changed', trade: t };
-    }
     return { kind: 'done', mark, trade: t };
   };
 
@@ -319,7 +320,7 @@ export function createChartQueue(deps: {
         putBack(head);
         if (out.kind === 'error') holdUntil = now() + CHART_QUEUE_RETRY_MS;
       } else {
-        // 記録が変わり続けた取引は、開けば押して作れる作成待ちのまま（一覧の印はカードと同じ作れなかった）
+        // 記録が変わり続けた取引は、開けば押して作れる形のまま（一覧の印はカードと同じ作れなかった）
         if (out.kind === 'changed') results.set(head, out.trade);
         lost.add(head);
         settle(head, 'failed');

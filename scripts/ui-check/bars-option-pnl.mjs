@@ -182,6 +182,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
         });
         return {
           lines: root.querySelectorAll('[data-premium-line]').length,
+          title: root.querySelector('.pnl__title').getBoundingClientRect().height,
           out: texts
             .filter((x) => x.r.left < box.left - 0.5 || x.r.right > box.right + 0.5)
             .map((x) => x.t),
@@ -193,6 +194,7 @@ export async function barsOptionPnlStep(kit, { trade }) {
           ),
         };
       }, PREM);
+      if (m.title > 30) throw new Error(`${tag}: ${what} の題が 1 行でない（${m.title}）`);
       expectEq(m.lines, lines, `${tag} ${what} の線`);
       expectEq([...m.out, ...m.over].join(), '', `${tag} ${what} のはみ出し・重なり`);
     };
@@ -214,7 +216,26 @@ export async function barsOptionPnlStep(kit, { trade }) {
       const name = await p.evaluate(
         () => document.querySelector('[data-pnl-row]')?.textContent ?? '',
       );
-      if (!name.includes('約')) throw new Error(`${tag}: 名前の行（${name}）`);
+      if (!name.includes('含み損益（プレミアム）') || !name.includes('約'))
+        throw new Error(`${tag}: 名前の行（${name}）`);
+      if (!text.includes('保有中の含み損益（プレミアムから計算）'))
+        throw new Error(`${tag}: 題（${text}）`);
+      // 題は 1 行・段の名前の行は目盛りに重ならない
+      const fit = await p.evaluate(() => {
+        const t = document.querySelector('#detail-bars-pnl .pnl__title');
+        const row = document.querySelector('#detail-bars [data-pnl-row]');
+        const right = Math.max(
+          ...[...row.querySelectorAll('text:not(.ind__tick)')].map(
+            (e) => e.getBoundingClientRect().right,
+          ),
+        );
+        const ticks = [...row.querySelectorAll('.ind__tick')].map(
+          (e) => e.getBoundingClientRect().left,
+        );
+        return { title: t.getBoundingClientRect().height, right, tick: Math.min(...ticks) };
+      });
+      if (fit.title > 30 || fit.right > fit.tick)
+        throw new Error(`${tag}: 題か段の名前の行が収まらない（${JSON.stringify(fit)}）`);
       await shot('open');
       await premium('プレミアム 2 本', 2);
       await shot('premium');
@@ -264,7 +285,8 @@ export async function barsOptionPnlStep(kit, { trade }) {
         t: document.querySelector('.bars--full :is([data-pnl-note], [data-pnl-row])')?.textContent,
       }));
       expectEq(full.panes, h < 500 ? 0 : 1, `${tag} 全画面の段`);
-      if (!full.t?.includes('約')) throw new Error(`${tag}: 全画面の 1 行（${full.t}）`);
+      if (!full.t?.includes('含み損益（プレミアム）') || !full.t.includes('約'))
+        throw new Error(`${tag}: 全画面の 1 行（${full.t}）`);
       await shot('full');
       await p.keyboard.press('Escape');
       await p.locator('#detail-bars-fullsheet[open]').waitFor({ state: 'hidden', timeout: 5000 });

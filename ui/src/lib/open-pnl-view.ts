@@ -42,7 +42,7 @@ import {
 import { shapeOf, textW } from './bars-indicators';
 import { formatMoney, formatR } from './format';
 import type { Finest } from './open-pnl-frame';
-import { PREMIUM_TITLE, type PremiumView, premiumDone, premiumStart } from './premium-view';
+import { type PremiumView, premiumDone, premiumStart } from './premium-view';
 import { NO_SOURCE_INFO, NOT_TARGET_INFO, OPTION_PRICES_TEXT } from './price-data';
 import { TIMEFRAME_NAME } from './reasons';
 
@@ -51,9 +51,12 @@ export const openPnlId = (prefix: string) => `${prefix}-bars-pnl`;
 
 export const OPEN_PNL_TITLE = '保有中の含み損益';
 /** 含み損益もプレミアムの推移も出せないときの見出し（同じ理由を 2 回並べない。C142） */
-export const OPTION_NONE_TITLE = `${OPEN_PNL_TITLE}・${PREMIUM_TITLE}`;
+export const OPTION_NONE_TITLE = `${OPEN_PNL_TITLE}・プレミアムの推移`;
 /** 段の名前 */
 export const OPEN_PNL_PANE = '含み損益';
+/** オプションのポジション: 上の図は原資産の値動きなので、そこから出した値に見えないよう、何から計算したかを題と段の名前で言う（#463） */
+export const PREMIUM_NOTE = '（プレミアムから計算）';
+export const OPTION_PNL_PANE = `${OPEN_PNL_PANE}（プレミアム）`;
 export const OPEN_PNL_WAIT = '計算しています';
 export const OPEN_PNL_NONE = '計算できません';
 export const APPROX = 'おおよそ';
@@ -187,6 +190,18 @@ export function openPnlFromQuotes(
     : { phase: 'none', reason: r.reason, ...source };
 }
 
+/** カードの下の行の題（値の出ないときは何から計算したかを言わない。プレミアムの推移の図も出せなければ、題を合わせて理由を 1 回だけ言う） */
+export function openPnlTitle(v: OpenPnlView): string {
+  const isOption = v.phase === 'blocked' ? v.option === true : v.position !== undefined;
+  if (!isOption) return OPEN_PNL_TITLE;
+  if (v.phase === 'wait' || v.phase === 'ready') return `${OPEN_PNL_TITLE}${PREMIUM_NOTE}`;
+  return premiumOf(v) === null ? OPTION_NONE_TITLE : OPEN_PNL_TITLE;
+}
+
+/** 段の名前（全画面の 1 行も） */
+export const openPnlPaneName = (v: Extract<OpenPnlView, Source>): string =>
+  v.position !== undefined ? OPTION_PNL_PANE : OPEN_PNL_PANE;
+
 /** 選んだ足の値もおおよそか（指数の値で描いた先物・オプションの仲値） */
 const isRough = (v: Extract<OpenPnlView, Source>): boolean =>
   v.position !== undefined || (v.phase === 'ready' && v.index !== null);
@@ -225,13 +240,6 @@ export function openPnlDone(
 export function premiumOf(v: OpenPnlView): PremiumView | null {
   if (v.phase === 'blocked' || v.position === undefined) return null;
   return v.phase === 'wait' || v.premium.chart !== null ? v.premium : null;
-}
-
-/** 行の見出し */
-export function openPnlTitle(v: OpenPnlView): string {
-  const isOption = v.phase === 'blocked' ? v.option === true : v.position !== undefined;
-  const isNone = v.phase === 'blocked' || v.phase === 'none';
-  return isOption && isNone && premiumOf(v) === null ? OPTION_NONE_TITLE : OPEN_PNL_TITLE;
 }
 
 export const hasPnlPane = (v: OpenPnlView | null): boolean => v !== null && v.phase !== 'blocked';
@@ -327,7 +335,7 @@ export function openPnlItems(v: Extract<OpenPnlView, Source>): readonly PnlItem[
   ];
 }
 
-const OPTION_INFO = `オプションの 1 時間ごとの気配の仲値（売値と買値の真ん中）から計算した、ポジションの損益です。手数料は入りません。すべての足に気配のあった時間だけで計算します。1 時間の途中の値と、時ちょうどをまたがずに決済した足の途中の含み損は入らないので、値は「${APPROX}」です。買い手のいない時間は、ごく安い足だけ、買いの足は 0・売りの足は直前の値で数えます。気配の無い平日は、1 日までは休みの日とみなします。決済の値だけは記録した損益です。判定と集計には使いません。`;
+const OPTION_INFO = `プレミアム（オプション価格）から計算した、ポジションの損益です。上のチャートは原資産の値動きで、含み損益はそこからは計算していません。使うのは 1 時間ごとの気配の仲値（売値と買値の真ん中）です。手数料は入りません。すべての足に気配のあった時間だけで計算します。1 時間の途中の値と、時ちょうどをまたがずに決済した足の途中の含み損は入らないので、値は「${APPROX}」です。買い手のいない時間は、ごく安い足だけ、買いの足は 0・売りの足は直前の値で数えます。気配の無い平日は、1 日までは休みの日とみなします。決済の値だけは記録した損益です。判定と集計には使いません。`;
 
 /** 「i」の文 */
 export function openPnlInfo(v: OpenPnlView): string {
@@ -460,7 +468,7 @@ export function pnlRow(
   index: number | null,
   width: number,
 ): string {
-  const room = width - 12 - textW(OPEN_PNL_PANE);
+  const room = width - 12 - textW(openPnlPaneName(v));
   const longest = (texts: readonly string[]) => texts.find((t) => textW(t) <= room) ?? '';
   if (v.phase === 'wait') return longest([OPEN_PNL_WAIT]);
   if (v.phase === 'none') return longest([OPEN_PNL_NONE]);
@@ -474,7 +482,9 @@ export function pnlRow(
   const text = (p: OpenPnlPeak) =>
     p.approx && p.move === 0 ? '–' : (p.approx ? ABOUT : '') + mainText(pnlText(v, p.move));
   const [a, b] = [text(loss), text(profit)];
-  return longest([`最大 ${a} / ${b}`, `${a} / ${b}`]);
+  // オプションは段の名前が長いので、金額が並ばない幅では含み損だけにする（空にしない。両方はカードの下の行にある）
+  const lossOnly = v.position !== undefined ? [`含み損 ${a}`, a] : [];
+  return longest([`最大 ${a} / ${b}`, `${a} / ${b}`, ...lossOnly]);
 }
 
 /** 選んだ足の読み上げ */
@@ -485,6 +495,6 @@ export function pnlSpeech(
 ): string {
   if (v?.phase !== 'ready' || index === null) return '';
   return pane?.points[index]
-    ? `足の終わりの含み損益 ${isRough(v) ? `${APPROX} ` : ''}${pointText(v, pane, index).join('、')}`
+    ? `足の終わりの含み損益${v.position !== undefined ? PREMIUM_NOTE : ''} ${isRough(v) ? `${APPROX} ` : ''}${pointText(v, pane, index).join('、')}`
     : 'この足では保有していません';
 }

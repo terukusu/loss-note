@@ -9,11 +9,11 @@ import type { BarsLayout } from '../lib/bars-chart';
 import { linePath, paneY, textW } from '../lib/bars-indicators';
 import {
   APPROX,
-  OPEN_PNL_PANE,
   OPEN_PNL_WAIT,
   type OpenPnlView,
   openPnlInfo,
   openPnlItems,
+  openPnlPaneName,
   openPnlReasonText,
   openPnlTitle,
   type PnlPane,
@@ -111,7 +111,8 @@ export function OpenPnlOver(p: {
   const { pane, box } = p;
   const y = box.y + 9;
   const row = pnlRow(p.view, pane, p.index, p.bandX);
-  const nameW = textW(OPEN_PNL_PANE);
+  const name = openPnlPaneName(p.view);
+  const nameW = textW(name);
   const ticks = pane
     ? [
         { text: '0', y: paneY(pane.scale, 0, box.h) },
@@ -129,7 +130,7 @@ export function OpenPnlOver(p: {
         rx={4}
       />
       <text class="ind__text ind__text--name" x={4} y={y} dy="0.35em">
-        {OPEN_PNL_PANE}
+        {name}
       </text>
       <text class="ind__text ind__text--value num" x={8 + nameW} y={y} dy="0.35em">
         {row}
@@ -165,7 +166,8 @@ export function OpenPnlNote(p: {
 }) {
   const row = pnlRow(p.view, p.pane, p.index, p.to - p.from - 16);
   if (row === '') return null;
-  const nameW = textW(OPEN_PNL_PANE);
+  const name = openPnlPaneName(p.view);
+  const nameW = textW(name);
   const w = 12 + nameW + textW(row);
   const x = p.to - w - 4;
   return p.part === 'ground' ? (
@@ -173,7 +175,7 @@ export function OpenPnlNote(p: {
   ) : (
     <g data-pnl-note="">
       <text class="ind__text ind__text--name" x={x + 4} y={p.y} dy="0.35em">
-        {OPEN_PNL_PANE}
+        {name}
       </text>
       <text class="ind__text ind__text--value num" x={x + 8 + nameW} y={p.y} dy="0.35em">
         {row}
@@ -183,8 +185,8 @@ export function OpenPnlNote(p: {
 }
 
 export function OpenPnlRow({ view, id }: { readonly view: OpenPnlView; readonly id: string }) {
-  const reason = view.phase === 'blocked' || view.phase === 'none' ? view.reason : null;
   const title = openPnlTitle(view);
+  const reason = view.phase === 'blocked' || view.phase === 'none' ? view.reason : null;
   const premium = premiumOf(view);
   const row = (
     <section class="pnl" id={id} aria-labelledby={`${id}-title`}>

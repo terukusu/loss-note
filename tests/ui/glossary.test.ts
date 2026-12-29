@@ -87,9 +87,7 @@ describe('用語のデータの形', () => {
       'LC を守らなかったせいで、余計に失った R です。',
     );
     // 縮めた定義は続きに残す（規律コストの式・計画どおり率の割合）
-    expect(allText('disciplineCost')).toContain(
-      'すべての取引で LC を守っていた場合の合計の差',
-    );
+    expect(allText('disciplineCost')).toContain('すべての取引で LC を守っていた場合の合計の差');
     expect(allText('planRate')).toContain('A いい損失と計画どおりの勝ちの割合');
   });
 

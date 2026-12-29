@@ -1557,20 +1557,16 @@ describe('口座（#47 D1・U16〜U19）', () => {
     expect(all(tree, hasClass('homerow__account')).map(text)[0]).toBe(' · 口座 B');
   });
 
-  it('U17: 詳細の見出しの下「決済 … · 口座 B」と判定の枠の「口座 B の資金 1,000,000円（記録したとき）に対して」', () => {
+  it('U17: 詳細の見出しの下「決済 … · 口座 B」。判定の枠に口座の資金の 1 行を出さない（#479）', () => {
     const t = inB(D1);
     const tree = detailTree(t, { state: detailWith(t, TWO) });
     expect(text(all(tree, hasClass('detail__when')))).toMatch(/^決済 .* · 口座 B$/);
-    const capital = t.snapshot.capitalYen as number;
-    expect(all(tree, hasClass('verdict__account')).map(text)).toEqual([
-      `口座 B の資金 ${capital.toLocaleString('en-US')}円（記録したとき）に対して`,
-    ]);
+    expect(text(all(tree, hasClass('verdict')))).not.toContain('に対して');
   });
 
   it('U17・U18: 口座 1 個 → 見出し・判定の枠は今のまま。「すべての欄」には口座と記録したときの資金・許容リスク', () => {
     const tree = fullTree(D1, { state: detailWith(D1, [defaultAccount(5)]) });
     expect(text(all(tree, hasClass('detail__when')))).not.toContain('口座');
-    expect(all(tree, hasClass('verdict__account'))).toEqual([]);
     const rows = all(tree, hasClass('fields__row')).map(text);
     expect(rows).toContain('口座口座 1');
     expect(rows.some((r) => r.startsWith('口座の資金（記録したとき）'))).toBe(true);
@@ -1629,7 +1625,7 @@ describe('口座（#47 D1・U16〜U19）', () => {
 // ---- 数量の比と提案の数量（Issue #67 AC-7・AC-8）。値・名前はすべて架空 ----
 
 describe('詳細の数量の比と提案の数量（#67）', () => {
-  it('L1（1R 5,000・資金 1,000,000・1%）: 判定の枠に 1 行、「すべての欄」に 2 行。口座 2 つなら口座の 1 行の前', () => {
+  it('L1（1R 5,000・資金 1,000,000・1%）: 判定の枠に 1 行、「すべての欄」に 2 行', () => {
     const TWO = [defaultAccount(1_000_000), account('accB', '口座 B', 200_000)];
     const tree = fullTree(L1, { state: detailWith(L1, TWO) });
     expect(all(tree, hasClass('verdict__sizing')).map(text)).toEqual([
@@ -1639,7 +1635,7 @@ describe('詳細の数量の比と提案の数量（#67）', () => {
     const order = verdict.children
       .filter((c): c is El => typeof c !== 'string')
       .map((c) => cls(c).split(' ').at(-1));
-    expect(order.indexOf('verdict__account')).toBe(order.indexOf('verdict__sizing') + 1);
+    expect(order).toContain('verdict__sizing');
     const rows = all(tree, hasClass('fields__row')).map(text);
     expect(rows).toContain('適正の数量20,000');
     expect(rows).toContain('許容リスクに対する数量0.5 倍');

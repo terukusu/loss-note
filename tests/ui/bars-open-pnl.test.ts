@@ -73,17 +73,15 @@ const viewOf = (t: StoredTrade, data: BarsData | null = E1, missed = false): Dra
 const itemsText = (v: Drawn) =>
   openPnlItems(v).map((i) =>
     i.value
-      ? [i.name, i.value.main, i.value.money, i.value.time, i.value.approx].filter(
-          (x) => x !== null && x !== false,
-        )
+      ? [i.name, i.value.main, i.value.money, i.value.time].filter((x) => x !== null)
       : [i.name],
   );
 
 describe('値と理由', () => {
-  it('E1: R・金額・時刻。決済の足を入れると変わる含み益だけ「おおよそ」', () => {
+  it('E1: R・金額・時刻。決済の足を入れると変わる含み益は「i」で言う', () => {
     expect(itemsText(viewOf(ANSWERED))).toEqual([
       ['最大の含み損', '−1.5R', '−30円', '11/10 10:05'],
-      ['最大の含み益', '+2.0R', '+40円', '11/10 10:15', true],
+      ['最大の含み益', '+2.0R', '+40円', '11/10 10:15'],
       ['決済', '+1.5R', '+30円', '11/10 10:22'],
     ]);
     expect(whenText(at(5))).toBe('11/10 10:05');
@@ -92,7 +90,7 @@ describe('値と理由', () => {
   it('E7: 振り返り待ちは金額だけ', () => {
     expect(itemsText(viewOf(PENDING))).toEqual([
       ['最大の含み損', '−30円', '11/10 10:05'],
-      ['最大の含み益', '+40円', '11/10 10:15', true],
+      ['最大の含み益', '+40円', '11/10 10:15'],
       ['決済', '+30円', '11/10 10:22'],
     ]);
   });
@@ -102,8 +100,8 @@ describe('値と理由', () => {
     expect(itemsText(viewOf(ANSWERED, up))[0]).toEqual(['最大の含み損', '含み損なし']);
     // エントリーの足では逆行していたかもしれないとき（99.5 → −0.25R）は言い切らない
     const may = { ...up, bars: up.bars.map((b, i) => (i === 0 ? { ...b, low: 99.5 } : b)) };
-    expect(itemsText(viewOf(ANSWERED, may))[0]).toEqual(['最大の含み損', '確かな含み損なし', true]);
-    // 段の名前の行は「約 ±0.0R」と出さない（小さいと読める）
+    expect(itemsText(viewOf(ANSWERED, may))[0]).toEqual(['最大の含み損', '確かな含み損なし']);
+    // 段の名前の行は「±0.0R」と出さない（小さいと読める）
     expect(pnlRow(viewOf(ANSWERED, may) as Drawn, null, null, 320)).toMatch(/^最大 – \/ /);
   });
 
@@ -150,7 +148,7 @@ describe('「i」', () => {
     expect(body).not.toContain('最大の含み損は');
     expect(body.endsWith('判定と集計には使いません。')).toBe(true);
   });
-  it('指数の値で描いた先物は、いつもおおよそで、そう言う', () => {
+  it('指数の値で描いた先物は、いつもおおよそで、「i」でそう言う。値に「約」「おおよそ」を付けない（#479）', () => {
     const index = { ...E1, symbol: 'xyz:JP225', source: 'Hyperliquid' };
     const v = openPnlDone(
       openPnlStart(ANSWERED, true),
@@ -161,16 +159,11 @@ describe('「i」', () => {
     expect(v.index).toBe('日経225');
     expect([v.result.loss.approx, v.result.profit.approx]).toEqual([true, true]);
     expect(openPnlInfo(v)).toContain('取引した先物そのものの値ではありません');
-    // 全画面ではカードの下の行が見えない。名前の行・選んだ足の値・読み上げにも、どの幅でも印
+    expect(openPnlInfo(v)).toContain('間の値はおおよそです');
     const pane = pnlPane(v, index);
-    expect(pnlRow(v, pane, null, 300)).toBe('最大 約 −1.5R / 約 +2.0R');
-    expect(pnlRow(v, pane, 1, 300)).toBe('約 −0.5R −10円');
-    expect(pnlSpeech(v, pane, 1)).toBe('足の終わりの含み損益 おおよそ −0.5R、−10円');
-    for (let w = 0; w <= 320; w++)
-      for (const i of [null, 1]) {
-        const row = pnlRow(v, pane, i, w);
-        if (row !== '') expect(row.split('約')).toHaveLength(i === null ? 3 : 2);
-      }
+    expect(pnlRow(v, pane, null, 300)).toBe('最大 −1.5R / +2.0R');
+    expect(pnlRow(v, pane, 1, 300)).toBe('−0.5R −10円');
+    expect(pnlSpeech(v, pane, 1)).toBe('足の終わりの含み損益 −0.5R、−10円');
     expect(pnlRow(v, pane, 5, 300)).toBe('–');
   });
 });
@@ -197,8 +190,8 @@ describe('段', () => {
     expect(pnlPane(viewOf(PENDING), E1)?.risk).toBe(false);
   });
   it('名前の行: 選ばなければ最大、選べばその足の値。狭ければ短く', () => {
-    expect(pnlRow(v, pane, null, 300)).toBe('最大 −1.5R / 約 +2.0R');
-    expect(pnlRow(v, pane, null, 180)).toBe('−1.5R / 約 +2.0R');
+    expect(pnlRow(v, pane, null, 300)).toBe('最大 −1.5R / +2.0R');
+    expect(pnlRow(v, pane, null, 165)).toBe('−1.5R / +2.0R');
     expect(pnlRow(v, pane, 1, 300)).toBe('−0.5R −10円');
     expect(pnlRow(v, pane, 5, 300)).toBe('–');
     expect(pnlRow(openPnlStart(ANSWERED, true) as Drawn, null, null, 300)).toBe('計算しています');

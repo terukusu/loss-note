@@ -68,6 +68,7 @@ const RECORD_UNIT = {
     'record-6-saved',
     'record-6b-saved-emotion',
     'record-6d-saved-more',
+    'record-6e-saved-info',
     'record-6c-saved-closed',
     'record-13-error',
     'record-13-attempted',

@@ -56,8 +56,8 @@ export interface EmotionGroupView {
   readonly group: EmotionGroup;
   readonly name: string;
   readonly tags: readonly { readonly id: EmotionTagId; readonly name: string }[];
-  /** 「i」の説明の文（「名前 — 一言」の並び） */
-  readonly notes: readonly string[];
+  /** 「i」の説明（名前と一言の並び。シートで 1 つずつ区切って出す。#478） */
+  readonly notes: readonly { readonly name: string; readonly text: string }[];
 }
 
 /** シートの選択肢の絞り込み（#163。省けば一覧のすべて） */
@@ -87,7 +87,7 @@ export function emotionGroups(filter: EmotionChoiceFilter = {}): readonly Emotio
         group,
         name: EMOTION_GROUP_NAME[group],
         tags,
-        notes: tags.map((t) => `${t.name} — ${EMOTION_TEXT[t.id].note}`),
+        notes: tags.map((t) => ({ name: t.name, text: EMOTION_TEXT[t.id].note })),
       },
     ];
   });

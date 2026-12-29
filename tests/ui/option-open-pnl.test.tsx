@@ -105,12 +105,12 @@ const DATA = {
 } as unknown as BarsData;
 
 describe('値と印', () => {
-  it('最大は R と金額・時刻と「おおよそ」。決済は記録の値', () => {
+  it('最大は R と金額・時刻。決済は記録の値', () => {
     const [loss, profit, exit] = openPnlItems(readyOf(ANSWERED));
     // 12 時 (180−260)+(130−100) = −50 → −50,000 円 = −1.0R / 11 時 +60,000 円 = +1.2R / 決済 −20,000 円 = −0.4R
-    expect(loss?.value).toMatchObject({ main: '−1.0R', money: '−50,000円', approx: true });
-    expect(profit?.value).toMatchObject({ main: '+1.2R', money: '+60,000円', approx: true });
-    expect(exit?.value).toMatchObject({ main: '−0.4R', money: '−20,000円', approx: false });
+    expect(loss?.value).toMatchObject({ main: '−1.0R', money: '−50,000円' });
+    expect(profit?.value).toMatchObject({ main: '+1.2R', money: '+60,000円' });
+    expect(exit?.value).toMatchObject({ main: '−0.4R', money: '−20,000円' });
     expect(loss?.value?.time).toMatch(/^1\/4 \d\d:59$/);
   });
 
@@ -137,12 +137,12 @@ describe('値と印', () => {
     expect(openPnlItems(readyOf(filled))).toEqual(openPnlItems(readyOf(PENDING)));
   });
 
-  it('名前の行は、最大も選んだ足の値も「約」。読み上げは「おおよそ」', () => {
+  it('名前の行・読み上げに「約」「おおよそ」を付けない（「i」で言う。#479）', () => {
     const v = readyOf(ANSWERED);
     const pane = pnlPane(v, DATA);
-    expect(pnlRow(v, pane, null, 400)).toBe('最大 約 −1.0R / 約 +1.2R');
-    expect(pnlRow(v, pane, 1, 400)).toBe('約 −0.6R −30,000円');
-    expect(pnlSpeech(v, pane, 1)).toContain('含み損益（プレミアムから計算） おおよそ −0.6R');
+    expect(pnlRow(v, pane, null, 400)).toBe('最大 −1.0R / +1.2R');
+    expect(pnlRow(v, pane, 1, 400)).toBe('−0.6R −30,000円');
+    expect(pnlSpeech(v, pane, 1)).toContain('含み損益（プレミアムから計算） −0.6R');
     expect(pnlRow(v, pane, 0, 400)).toBe('–');
   });
 
@@ -206,8 +206,8 @@ describe('プレミアムから計算したことを言う（#463）', () => {
   });
 
   it('幅 360px の図でも値が空にならない（R は両方・長い金額は含み損だけ）', () => {
-    expect(pnlRow(readyOf(ANSWERED), null, null, 283)).toBe('約 −1.0R / 約 +1.2R');
-    expect(pnlRow(readyOf(PENDING), null, null, 283)).toBe('含み損 約 −50,000円');
+    expect(pnlRow(readyOf(ANSWERED), null, null, 283)).toBe('最大 −1.0R / +1.2R');
+    expect(pnlRow(readyOf(PENDING), null, null, 283)).toBe('含み損 −50,000円');
   });
 
   it('KEEP: どの状態でも、原資産の足から計算した値にならない', () => {

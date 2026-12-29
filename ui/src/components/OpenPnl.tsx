@@ -8,7 +8,6 @@
 import type { BarsLayout } from '../lib/bars-chart';
 import { linePath, paneY, textW } from '../lib/bars-indicators';
 import {
-  APPROX,
   OPEN_PNL_WAIT,
   type OpenPnlView,
   openPnlInfo,
@@ -230,7 +229,6 @@ export function OpenPnlRow({ view, id }: { readonly view: OpenPnlView; readonly 
                   </dd>
                   {value.money ? <dd class="pnl__sub num">{value.money}</dd> : null}
                   {value.time ? <dd class="pnl__sub num">{value.time}</dd> : null}
-                  {value.approx ? <dd class="pnl__sub">{APPROX}</dd> : null}
                 </>
               ) : (
                 <dd class="pnl__value" aria-hidden="true">
@@ -252,7 +250,6 @@ export function OpenPnlRow({ view, id }: { readonly view: OpenPnlView; readonly 
         id={`${id}-premium`}
         entry={view.position.entry}
         exit={view.position.exit}
-        approx={APPROX}
       />
     </>
   );

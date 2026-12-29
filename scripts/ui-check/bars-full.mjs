@@ -2,10 +2,11 @@
 // - 見出しの行のボタン → 窓いっぱいの層に図が 1 つ。開く前の時間足・見えている範囲・選んだ足のまま。図の高さは窓を使い切る
 // - 中で時間足・時間の範囲・2 本の指（CDP の本物のタッチ）・Ctrl + ホイール・足を押す。答え・編集は LC の線と文が層の中に出て、閉じると欄に
 //   同じ値。詳細は読み出しだけ
+// - 本人が何も変えていなければ、その幅の初めの見え方で開く（時間足の切り替えと同じ決まり）
 // - 向きを変えても見えている範囲が残る。✕・Esc・戻るで全画面だけが閉じ、フォーカスは開いたボタンへ。何も動かさなければ開く前とまったく同じ
 // - 作っている間に閉じると、できた図が元の場所に出る。開閉・向きで足の要求は増えない
 // - 安全域を差し替えて、押すものが内側にある。次の戻るは画面を移る
-// --shots は <画面>-full-before / -open / -frame / -picked / -turned / -after / -zoom / -making / -safe
+// --shots は <画面>-full-initial / -before / -open / -frame / -picked / -turned / -after / -zoom / -making / -safe
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES, waitBack } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
@@ -157,6 +158,21 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
         await p.locator(SURF).waitFor({ timeout: 15000 });
         await settle(p);
         expectEq(await p.locator(OPEN).count(), 1, `${tag} ボタン`);
+        // 何も変えていなければ、その幅の初めの見え方で開き（見える足は減らない）、閉じるとまったく同じ
+        const plain = await geo();
+        await open();
+        const roomy = await geo();
+        if (!(roomy.to - roomy.from >= plain.to - plain.from - 1))
+          throw new Error(`${tag} 開いたら見える足が減った`);
+        await shot('initial');
+        await cross();
+        await closed('変えずに ✕');
+        const kept = await geo();
+        expectEq(
+          `${kept.pitch} ${Math.round(kept.scroll)}`,
+          `${plain.pitch} ${Math.round(plain.scroll)}`,
+          `${tag} 変えずに閉じた後`,
+        );
         // 初めの所から少しずらして 1 回せばめる（見ている所が引き継がれたと分かる）
         await p.locator(SURF).focus();
         await p.keyboard.press('+');

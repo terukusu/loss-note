@@ -548,6 +548,43 @@ def test_missing_day_away_from_the_trade_is_left_out(dow):
     assert reason(dow.press("NYダウ", entry, HOUR, 39_000.0)) == "priceMismatch"
 
 
+DEC, NOV = "/USA30IDXUSD/2026/11_candles_min_1.bi5", "/USA30IDXUSD/2026/10_candles_min_1.bi5"
+
+
+@pytest.mark.parametrize("path", [DEC, NOV])
+def test_missing_month_is_never_saved(dow, path):
+    """月のファイルの欠け（途中の月・始まりの月）は一時の理由で断り、後で押せば作れる（再レビュー RN1）"""
+    dow.s3.missing = {path}
+    entry = utc(2027, 1, 20, 14)
+    assert reason(dow.press("ダウ", entry, HOUR, 40_000.0)) == "unavailable"
+    assert dow.store.count(A, "bars") == 0
+    dow.s3.missing = set()
+    assert "bars" in dow.api.put(f"/api/trades/{dow.tid}/bars-request", A).get_json()
+    times = [r["time"] for r in dow.bars("4h")["bars"]]
+    assert max(b - a for a, b in zip(times, times[1:], strict=False)) <= 52 * HOUR  # 週末だけ
+
+
+@pytest.mark.parametrize("days,ok", [
+    ((4, 5, 6), True), ((4, 5, 6, 7), False), ((1, 2, 3, 4, 5), True), ((1, 2, 3, 4, 5, 6), False),
+])  # fmt: skip
+def test_hole_of_three_weekdays_is_the_most(dow, days, ok):
+    """祝日で続けて休む長さ（平日 3 日）までは穴のまま作る。週末は数えない（2027-01-01 は金曜）"""
+    dow.s3.missing = {f"/USA30IDXUSD/2027/00/{x:02d}/BID_candles_min_1.bi5" for x in days}
+    assert ("bars" in dow.press("ダウ", utc(2027, 1, 14, 14), HOUR, 40_000.0)) is ok
+
+
+def test_has_hole():
+    def times(*spans):
+        return [utc(2026, 11, 1) + x * DAY_MS for a, b in spans for x in range(a, b)]
+
+    files = plan_files("X", utc(2026, 10, 5), utc(2026, 11, 30), NOW)
+    last = utc(2026, 11, 30, 23)
+    assert not d.has_hole([], files, last)
+    assert d.has_hole(times((0, 30)), files, last)  # 10 月が丸ごと無く、11 月の初めから始まる = 欠け
+    assert not d.has_hole(times((11, 30)), files, last)  # 11 月の途中から始まる = 記号の始まり
+    assert d.has_hole(times((11, 20)), files, last)  # 終わりの側の欠け
+
+
 @pytest.mark.parametrize("day", [14, 15, 18])
 def test_missing_day_of_a_held_trade(dow, day):
     """イン（木曜）〜 決済（月曜）に掛かる平日が欠けたら作らない"""
@@ -736,6 +773,23 @@ def test_plan_limits():
         plan_files("X", utc(2025, 1, 1), utc(2026, 5, 31), NOW)
     with pytest.raises(SourceTooWide):
         plan_files("X", 0, NOW, NOW)
+
+
+def test_long_holds_fit_in_one_fetch():
+    """保有 1 年まで、押した日によらず 1 回の上限に収まる（端の月も月のファイルにする）"""
+    from loss_note_api import bar_frames
+
+    over = 0
+    for month in range(1, 13):
+        for day in (1, 3, 4, 28):
+            now = utc(2027, month, day, 3)
+            for hold in range(1, 341):
+                start, end = bar_frames.window(now - (hold + 2) * DAY_MS, now - 2 * DAY_MS, "4h", 5_000)
+                last = min(end, now - now % DAY_MS) - 1
+                assert len(plan_files("X", start, last, now)) <= d.MAX_FILES
+                span = (d._day_of(start), d._day_of(last), d._day_of(now))
+                over += len(d._files_of("X", *span, d.MONTH_FROM_DAYS)) > d.MAX_FILES
+    assert over > 0  # 端の月を日のファイルのままにすると超える場面が入っている
 
 
 def test_month_file_is_used_three_days_after_the_month():

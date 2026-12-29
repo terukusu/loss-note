@@ -55,7 +55,6 @@ import {
   barsLoadTarget,
   barsReadout,
   barsSourceBody,
-  barsStartScroll,
   barsStep,
   barsViewOf,
   barTimeLabel,
@@ -105,12 +104,15 @@ import { BARS_REQUEST_TEXT } from '../lib/bars-request';
 import {
   type BarsLook,
   type BarsZoom,
-  clampPitch,
-  fitPitch,
+  carriedView,
   glyphXs,
+  type KeptView,
+  keptAfter,
   markTagsOf,
-  rescale,
+  refit,
+  scaleKept,
   scrollForBar,
+  startView,
   ZOOM_STEP,
   zoomAnchor,
   zoomAt,
@@ -1015,8 +1017,8 @@ export type BarsChartProps = Pick<
  * スクロールの位置と入れ物の幅を持つ部品（払う間の描き直しはこの部品の中だけ・1 フレームに 1 回）。描き始めた（読み終えた・範囲の
  * 中に戻った・別の足を読んだ）ときだけ、初めの位置（barsStartScroll。押して LC = エントリーを左から 70% から決済 + 3 本が入るまで右へ・
  * 見るだけ = イン〜決済の区間）へ寄せる（描いている間にエントリーの時刻を範囲の中で
- * 直しても寄せ直さない = 本人が払って見ている位置を動かさない）。大きさが変わったとき（全画面を開く・閉じる・向き）は、見えている範囲を
- * 保って描き直す（#447）。キー・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす
+ * 直しても寄せ直さない = 本人が払って見ている位置を動かさない）。大きさが変わったとき（全画面を開く・閉じる・向き）は、本人が
+ * 変えた範囲・位置を引き継いで描き直す（#447）。キー・‹ › で選ぶ足が替わるときは、その足が見える所までだけ動かす
  */
 export function BarsChart(p: BarsChartProps) {
   const chart = p.view.kind === 'chart' ? p.view : null;
@@ -1026,14 +1028,8 @@ export function BarsChart(p: BarsChartProps) {
   const exitIndex = chart?.model.exit?.index ?? null;
   // 初めの位置: LC を選ぶ画面はエントリーを左から 70%（崩れの足はイン前後）から、区間が収まれば決済 + 3 本が右端に入るまで右へ
   // （#415・C123）。見るだけはイン〜決済の区間（#387 のデザインレビュー）
-  const startAt = (viewW: number): BarsZoom => {
-    const base = startPitch(viewW);
-    const pitch = fitPitch(base, n, viewW);
-    const mode = p.mode === 'view' ? 'view' : 'pick';
-    // 足が少なくて窓に全部入るなら、広げた幅で左の端から
-    const scroll = pitch > base ? 0 : barsStartScroll(mode, entryIndex, exitIndex, n, viewW, pitch);
-    return { pitch, scroll: Math.max(0, Math.min(scroll, plotWidthOf(n, pitch) - viewW)) };
-  };
+  const startAt = (viewW: number): BarsZoom =>
+    startView(p.mode === 'view' ? 'view' : 'pick', entryIndex, exitIndex, n, viewW);
   // 見え方（足 1 本の幅とスクロールの位置）は 1 つの状態で替える（広げる途中に、幅と位置がずれたコマを描かない）
   const [at, setAt] = useState<BarsZoom | null>(null);
   const [width, setWidth] = useState(0);
@@ -1047,31 +1043,41 @@ export function BarsChart(p: BarsChartProps) {
   /** 今の見え方（描き直しを待たずに続けて広げる・縮める） */
   const live = useRef<BarsLook | null>(null);
   /** 本人が最後に決めた見え方と、その足の並び。大きさが変わったらここから計算し直す（幅の上限で切られても、戻せば元のまま） */
-  const made = useRef<(BarsLook & { readonly data: BarsData }) | null>(null);
-  /** 時間足を替える前の、基準の時刻（見えていれば最初のエントリー、無ければ窓の中央）と窓の中の位置 */
-  const keep = useRef<{
-    id?: string;
-    time: number;
-    x: number;
-    pitch: number;
-    viewW: number;
-  } | null>(null);
+  const origin = useRef<{ readonly look: BarsLook; readonly data: BarsData } | null>(null);
+  /** 時間足を替える前の、引き継ぐもの（keptAfter）とそのときの見える幅 */
+  const keep = useRef<{ id?: string; view: KeptView; viewW: number } | null>(null);
   const [full, setFull] = useState(false);
   /** 全画面との行き来のときに見せていた図（できた動きをもう一度見せない） */
   const settled = useRef<BarsData | null>(null);
-  const look = useRef({ n, entryIndex, startAt, data, id: p.tradeId });
-  look.current = { n, entryIndex, startAt, data, id: p.tradeId };
 
-  const place = (at: BarsZoom, viewW: number) => {
-    live.current = { at, viewW };
-    setAt(at);
+  const place = (next: BarsLook) => {
+    live.current = next;
+    setAt(next.at);
   };
-  /** 本人が決めた見え方 */
-  const show = (at: BarsZoom, viewW: number) => {
+  /** 今の足の並びでの見え方として覚える */
+  const settle = (next: BarsLook) => {
     const d = look.current.data;
-    if (d) made.current = { at, viewW, data: d };
-    place(at, viewW);
+    if (d) origin.current = { look: next, data: d };
+    place(next);
   };
+  /** 描き始め・［戻す］ */
+  const start = (first: BarsZoom, kept: KeptView | null, viewW: number) =>
+    settle({ viewW, kept, shown: first, at: first });
+  /** 本人が動かした */
+  const show = (next: BarsZoom) => {
+    if (live.current) settle({ ...live.current, at: next });
+  };
+  /** 基準の時刻（見えていれば最初のエントリー、無ければ窓の中央の足）と窓の中の位置 */
+  const anchorOf = ({ at: z, viewW }: BarsLook, bars: BarsData['bars']) => {
+    const x = (entryIndex + 0.5) * z.pitch - z.scroll;
+    const seen = x >= 0 && x <= viewW;
+    const i = seen ? entryIndex : barAtX(z.scroll + viewW / 2, bars.length, z.pitch);
+    const entry = seen && chart ? firstEntryTime(chart.facts) : undefined;
+    return { time: entry ?? (bars[i]?.time as number), x: (i + 0.5) * z.pitch - z.scroll };
+  };
+  /** 測り・指の糊が読む今の値（描き直しのたびに替わる） */
+  const look = useRef({ n, startAt, data, id: p.tradeId, anchorOf });
+  look.current = { n, startAt, data, id: p.tradeId, anchorOf };
   /** 入れ物の大きさを測り、見え方を合わせる（初めて描く・大きさが変わった） */
   const measure = () => {
     const el = scrollRef.current;
@@ -1081,18 +1087,21 @@ export function BarsChart(p: BarsChartProps) {
     setWidth(el.clientWidth);
     // 高さは入れ物の中身の高さ（広い形は CSS の --bars-h = 280px。横のスクロールバーの分を除く = 時刻の帯が隠れない）
     setHeight(el.clientHeight);
-    if (made.current?.data === now.data) {
-      if (live.current?.viewW !== viewW) place(rescale(made.current, now.n, viewW), viewW);
+    const { bars, timeframe } = now.data;
+    const indexOf = (time: number) => barIndexAt(bars, timeframe, time);
+    if (origin.current?.data === now.data) {
+      if (live.current?.viewW === viewW) return;
+      const from = origin.current.look;
+      const at = now.anchorOf(from, bars);
+      place(refit(from, viewW, now.n, { at, indexOf, start: now.startAt }));
       return;
     }
     const before = keep.current?.id === now.id ? keep.current : null;
-    const index = before ? barIndexAt(now.data.bars, now.data.timeframe, before.time) : null;
-    if (before && index !== null) {
-      // 時間足を替えている間に大きさも変わった（作っている間に全画面を閉じた）なら、その比で
-      const k = viewW / before.viewW;
-      const pitch = fitPitch(clampPitch(before.pitch * k, now.n, viewW), now.n, viewW);
-      show({ pitch, scroll: scrollForBar(index, before.x * k, now.n, viewW, pitch) }, viewW);
-    } else show(now.startAt(viewW), viewW);
+    // 時間足を替えている間に大きさも変わった（作っている間に全画面を閉じた）なら、その比で
+    const kept = before ? scaleKept(before.view, viewW / before.viewW) : null;
+    const index = kept ? indexOf(kept.time) : null;
+    if (kept && index !== null) start(carriedView(kept, index, now.n, viewW), kept, viewW);
+    else start(now.startAt(viewW), null, viewW);
   };
 
   // 別の取引に替わったら全画面を閉じる
@@ -1109,17 +1118,10 @@ export function BarsChart(p: BarsChartProps) {
       // 替わる前の見え方を覚える（次の時間足の足が届いたら同じ所へ）
       const now = live.current;
       if (!now) return;
-      const { at: z, viewW } = now;
-      const x = (entryIndex + 0.5) * z.pitch - z.scroll;
-      const seen = x >= 0 && x <= viewW;
-      const i = seen ? entryIndex : barAtX(z.scroll + viewW / 2, n, z.pitch);
-      const entry = seen && chart ? firstEntryTime(chart.facts) : undefined;
       keep.current = {
         ...(p.tradeId === undefined ? {} : { id: p.tradeId }),
-        time: entry ?? (data.bars[i]?.time as number),
-        x: (i + 0.5) * z.pitch - z.scroll,
-        pitch: z.pitch,
-        viewW,
+        view: keptAfter(now.kept, now.shown, now.at, anchorOf(now, data.bars)),
+        viewW: now.viewW,
       };
     };
   }, [data, p.tradeId, full]);
@@ -1140,8 +1142,9 @@ export function BarsChart(p: BarsChartProps) {
     const el = scrollRef.current;
     if (!data || !el) return;
     return attachZoom(el, {
-      now: () => (live.current ? { ...live.current, n: look.current.n } : null),
-      apply: (next) => show(next, live.current?.viewW ?? viewWidthOf(el.clientWidth)),
+      now: () =>
+        live.current ? { at: live.current.at, viewW: live.current.viewW, n: look.current.n } : null,
+      apply: show,
       pinching: (on) => {
         pinchRef.current = on;
         setPinching(on);
@@ -1155,11 +1158,11 @@ export function BarsChart(p: BarsChartProps) {
     if (!el || !live.current) return;
     const { at: z, viewW } = live.current;
     if (op === 'reset') {
-      show(startAt(viewW), viewW);
+      start(startAt(viewW), null, viewW);
       return;
     }
     const x = zoomAnchor(z, viewW, [p.ui.selected, chart ? entryIndex : null]);
-    show(zoomAt(z, op === 'in' ? z.pitch * ZOOM_STEP : z.pitch / ZOOM_STEP, x, n, viewW), viewW);
+    show(zoomAt(z, op === 'in' ? z.pitch * ZOOM_STEP : z.pitch / ZOOM_STEP, x, n, viewW));
   };
 
   /** 取引の所へ戻す（足の幅はそのまま。イン 〜 決済の真ん中を窓の中央へ） */
@@ -1169,13 +1172,10 @@ export function BarsChart(p: BarsChartProps) {
     const { at: z, viewW } = live.current;
     const mid = (entryIndex + (exitIndex ?? entryIndex)) / 2;
     const fits = Math.abs((exitIndex ?? entryIndex) - entryIndex) * z.pitch < viewW * 0.8;
-    show(
-      {
-        pitch: z.pitch,
-        scroll: scrollForBar(fits ? mid : entryIndex, viewW / 2, n, viewW, z.pitch),
-      },
-      viewW,
-    );
+    show({
+      pitch: z.pitch,
+      scroll: scrollForBar(fits ? mid : entryIndex, viewW / 2, n, viewW, z.pitch),
+    });
     // ボタンは消えるので、キーで押したときは図へ
     if (byKey) el.focus({ preventScroll: true });
   };
@@ -1229,10 +1229,9 @@ export function BarsChart(p: BarsChartProps) {
         const now = live.current;
         // 大きさが変わった直後の、ブラウザが寄せた位置の知らせは見ない（measure が決める）
         if (!el || !now || pinchRef.current || viewWidthOf(el.clientWidth) !== now.viewW) return;
-        const { at: z, viewW } = now;
+        const z = now.at;
         // 自分で入れた位置の知らせ（端数の丸め）では描き直さない
-        if (Math.abs(el.scrollLeft - z.scroll) > 1)
-          show({ pitch: z.pitch, scroll: el.scrollLeft }, viewW);
+        if (Math.abs(el.scrollLeft - z.scroll) > 1) show({ pitch: z.pitch, scroll: el.scrollLeft });
       });
     },
   };

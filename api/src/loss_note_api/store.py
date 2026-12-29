@@ -32,6 +32,7 @@ from typing import Protocol
 from loss_note_api import accounts, bars, notes, pending_queue, position_groups, trade_pages, trade_version
 from loss_note_api.accounts import DEFAULT_ACCOUNT_ID, BuildDefault
 from loss_note_api.charts import SLOTS, chart_doc_id
+from loss_note_api.lazy_sdk import firestore_sdk
 from loss_note_api.logs import log_event
 from loss_note_api.read_limits import USAGE_MAX_DAYS, effective_user_micro
 
@@ -277,7 +278,7 @@ def _guard(fn):
 
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        from google.api_core import exceptions as gexc
+        gexc = firestore_sdk().exceptions
 
         try:
             return fn(*args, **kwargs)
@@ -306,7 +307,7 @@ class FirestoreStore:
         if self._client is None:
             with self._client_lock:
                 if self._client is None:
-                    from google.cloud import firestore
+                    firestore = firestore_sdk().firestore
 
                     self._client = firestore.Client(project=self._project_id)
         return self._client
@@ -320,7 +321,7 @@ class FirestoreStore:
         return self._db().collection("users").document(uid)
 
     def _transaction(self, body):
-        from google.cloud import firestore
+        firestore = firestore_sdk().firestore
 
         return firestore.transactional(body)(self._db().transaction())
 
@@ -331,8 +332,8 @@ class FirestoreStore:
 
     @_guard
     def list_trades_page(self, uid, order, after, limit):
-        from google.api_core import exceptions as gexc
-        from google.cloud import firestore
+        gexc = firestore_sdk().exceptions
+        firestore = firestore_sdk().firestore
 
         col = self._user(uid).collection("trades")
         down, up = firestore.Query.DESCENDING, firestore.Query.ASCENDING
@@ -357,8 +358,8 @@ class FirestoreStore:
 
     @_guard
     def list_trades_in_exit_range(self, uid, start, end, limit):
-        from google.cloud import firestore
-        from google.cloud.firestore_v1.base_query import FieldFilter
+        firestore = firestore_sdk().firestore
+        FieldFilter = firestore_sdk().FieldFilter
 
         # 同じフィールドの範囲 2 つと同じフィールドの並び = 自動の単一フィールドの索引で足りる（複合の索引は要らない）
         q = self._user(uid).collection("trades").where(filter=FieldFilter("record.exit.time", ">=", start))
@@ -368,7 +369,7 @@ class FirestoreStore:
 
     @_guard
     def list_pending_trades(self, uid, limit):
-        from google.cloud.firestore_v1.base_query import FieldFilter
+        FieldFilter = firestore_sdk().FieldFilter
 
         q = self._user(uid).collection("trades").where(filter=FieldFilter("record.pendingReview", "==", True))
         return [(s.id, s.to_dict()) for s in q.select(list(pending_queue.PENDING_FIELDS)).limit(limit).stream()]
@@ -511,7 +512,7 @@ class FirestoreStore:
 
     @_guard
     def list_position_groups(self, uid, limit):
-        from google.cloud import firestore
+        firestore = firestore_sdk().firestore
 
         q = self._user(uid).collection(GROUPS).order_by("createdAt", direction=firestore.Query.DESCENDING)
         if limit is not None:
@@ -592,7 +593,7 @@ class FirestoreStore:
 
     @_guard
     def list_notes(self, uid, limit):
-        from google.cloud import firestore
+        firestore = firestore_sdk().firestore
 
         q = self._user(uid).collection(NOTES).order_by("date", direction=firestore.Query.DESCENDING)
         if limit is not None:
@@ -777,7 +778,7 @@ class FirestoreStore:
         return None
 
     def _ensure_default(self, uid, build_default):
-        from google.api_core import exceptions as gexc
+        gexc = firestore_sdk().exceptions
 
         ref = self._account_ref(uid, DEFAULT_ACCOUNT_ID)
         if ref.get().exists:
@@ -797,7 +798,7 @@ class FirestoreStore:
         # 移し替えの瞬間は、外の create と、同じ既定の口座を読むトランザクションがぶつかり、
         # 読みの段で Aborted になりうる。
         # 読みの段の Aborted は何も書いていないので、ここでもう 1 回だけやり直す（2 回目も Aborted なら _guard が 503）
-        from google.api_core import exceptions as gexc
+        gexc = firestore_sdk().exceptions
 
         need_default_done = False
         aborted_retried = False
@@ -864,7 +865,7 @@ class FirestoreStore:
     def _account_in_use(self, tx, uid, account_id) -> bool:
         """その口座の取引が 1 件でもあるか。既定の口座は accountId の無い取引も数える（Firestore は「欄が無い」を
         問い合わせられないので、accountId だけの射影で取引を流して見る。通貨を変えるときだけ呼ぶ）"""
-        from google.cloud.firestore_v1.base_query import FieldFilter
+        FieldFilter = firestore_sdk().FieldFilter
 
         trades = self._user(uid).collection("trades")
         if account_id == DEFAULT_ACCOUNT_ID:
@@ -878,7 +879,7 @@ class FirestoreStore:
 
     # ── 銘柄 ──
     def _name_taken(self, tx, uid, key, except_id=None, collection="instruments") -> bool:
-        from google.cloud.firestore_v1.base_query import FieldFilter
+        FieldFilter = firestore_sdk().FieldFilter
 
         q = self._user(uid).collection(collection).where(filter=FieldFilter("nameKey", "==", key)).limit(2)
         return any(s.id != except_id for s in q.get(transaction=tx))
@@ -922,7 +923,7 @@ class FirestoreStore:
 
     @_guard
     def delete_instrument(self, uid, instrument_id):
-        from google.cloud.firestore_v1.base_query import FieldFilter
+        FieldFilter = firestore_sdk().FieldFilter
 
         user = self._user(uid)
         ref = user.collection("instruments").document(instrument_id)
@@ -965,7 +966,7 @@ class FirestoreStore:
 
     @_guard
     def settle_read(self, uid, day, delta_micro):
-        from google.cloud import firestore
+        firestore = firestore_sdk().firestore
 
         if delta_micro == 0:
             return
@@ -994,7 +995,7 @@ class FirestoreStore:
 
     @_guard
     def read_days_between(self, uid, first, last):
-        from google.cloud.firestore_v1.field_path import FieldPath
+        FieldPath = firestore_sdk().FieldPath
 
         # 文書 ID の範囲で読む（読む文書は月の日数まで。費用と速さのため、月の外・全体の日の文書を読まない）
         doc_id = FieldPath.document_id()

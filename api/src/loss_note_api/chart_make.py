@@ -13,7 +13,8 @@
 - 時間足は 4 時間足が先（開いたときの時間足。#441・C131）。取れる本数の外・エントリーの前に 50 本無い・時刻を含む足が
   無い・決済の足がまだ途中のときは、保有が 48 本に入る最も短い足から長いほうへ。
   要求は取り出し元ごとに最大 3 本、全体で ``TOTAL_SECONDS`` 秒まで
-- 1 分足のファイルを読む取り出し元（``bundles``）は、1 回の取得から 5 つの時間足を組んで一緒に保存する。
+- 1 分足のファイルを読む取り出し元（``bundles``）は、1 回の取得から 5 分〜4 時間の時間足を組んで一緒に保存する。
+  日足は 4 時間足の期間（約 75 日）では指標の助走に足りないので、選んだときに長い期間を別に取る（#482・C147）
   ほかは画面で時間足を選んだときに 1 本ずつ取って足す（``make_frame``。歯止めと費用の上限は同じものを使う）
 - 決済の足がまだ途中・取り出し元にまだ無い（``available_until``）なら要求を送らない（``forming``。後で作れる）。
   日付だけの決済は時刻が日の終わりなのでエントリーの足だけを見る。ただし足が遅れて配られる取り出し元では、決済の日
@@ -57,6 +58,9 @@ TEMPORARY = {
 # 試した取り出し元の名前を印に残す前（#431）の noBars は、Hyperliquid だけで試したもの
 _TRIED_BEFORE = ("Hyperliquid",)
 TOTAL_SECONDS = 12.0
+# エントリーの前にこれだけ足があれば足りる（移動平均 75 本・一目均衡表 77 本の線がイン・決済の所に出る）。足りなければ
+# 次の取り出し元も試して、前の足が多いほうを使う（始まったばかりの記号の日足など。#482）
+ENOUGH_BEFORE = 100
 # まとめて組む取り出し元で 5 分足から組む期間の上限（これより長ければ 1 時間足から）
 BUNDLE_FINE_MS = 160 * 86_400_000
 USER_LIMIT = 24
@@ -262,7 +266,8 @@ def _bundle_plan(source: ChartSource, record: dict, now: int) -> tuple[int, int,
     end = min(source.available_until(now), end)
     # 保有が長い取引は 1 時間足から（5 分足の数を抑える。5 分足は選んだときに、イン付近だけを取る）
     fine = "5m" if end - start <= BUNDLE_FINE_MS else "1h"
-    return start, end, bar_frames.TIMEFRAMES[bar_frames.TIMEFRAMES.index(fine) :]
+    tfs = bar_frames.TIMEFRAMES
+    return start, end, tfs[tfs.index(fine) : tfs.index(bar_frames.DEFAULT) + 1]
 
 
 def _download(source: ChartSource, symbol: Symbol, record: dict, now: int,
@@ -295,8 +300,10 @@ def _cut_all(source, symbol: Symbol, record: dict, by_tf: dict[str, list[dict]])
 
 def _wrong_prices(record: dict, by_tf: dict, failed: dict[str, str]) -> bool:
     """値の違う物を長い足の値幅で見逃さないよう、保有に合う短い足でも価格を照らす（記録の時間足によらない。その足が
-    組めていなければ、組めた次に長い足で見る）"""
+    組めていなければ、組めた次に長い足で見る。日足に合う長い保有は、組んだ中でいちばん長い足）"""
     tf: str | None = timeframes.choose({**record, "timeframe": None})
+    if tf not in by_tf and tf == bar_frames.TIMEFRAMES[-1]:
+        tf = bar_frames.DEFAULT
     while tf is not None and (tf not in by_tf or failed.get(tf) in ("noBars", "noBarAtTime")):
         tf = timeframes.step_up(tf)
     return tf is not None and failed.get(tf) == "priceMismatch"
@@ -398,6 +405,11 @@ def _frame_from(source: ChartSource, symbol: Symbol, record: dict, tf: str, now:
     return _cut_all(source, symbol, record, {tf: slicing.drop_forming(got, tf, until)})
 
 
+def _before(value: dict | None, entry: int) -> int:
+    """エントリーの前の足の数（無ければ -1）"""
+    return slicing.bars_before(value["bars"], entry) if value else -1
+
+
 def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter, uid: str, trade_id: str, doc: dict,
                tf: str, clock: Callable[[], int],
                monotonic: Callable[[], float] = time.monotonic, *,
@@ -406,6 +418,7 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
     取引の文書に残し、次からは取りに行かない（取り出し元が増えたら・取引を直したら、また取りに行く）。
     refine_since（#459）: チャートを作り始めた時刻。作った直後の入れ直しとして、残りの時間と回数の内で取る"""
     refine = refine_since is not None
+    entry = bars.first_entry_time(doc.get("record") or {}) or 0
     started = refine_since if refine_since is not None else monotonic()
     now = clock()
     record = doc.get("record") or {}
@@ -445,16 +458,19 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
                 names[k] = (*names.get(k, ()), source.name)
             # 選んだ時間足が組めなくても、組めたほかの時間足は保存する（同じ足を取り直さない）
             for k, body in made.items():
-                if k not in values and bar_frames.place_of(doc, k) is None:
+                if bar_frames.place_of(doc, k) is None and _before(body, entry) > _before(values.get(k), entry):
                     value = schema.validate_bars(body)[0]
                     if value is not None:
                         values[k] = value
             failures = {**failed, **failures}
-            if tf in values:
+            if _before(values.get(tf), entry) >= ENOUGH_BEFORE:
                 later = None
                 break
     finally:
         limiter.leave(job)
+    if later is not None:
+        # 足りる足を取れたはずの取り出し元が一時の失敗: 短い足で決めない（保存した足は取り直さない）
+        values.pop(tf, None)
     failures = {k: r for k, r in failures.items() if k not in values}
     if later is not None:
         failures.pop(tf, None)  # 後で取れるかもしれないので、取れないと決めない

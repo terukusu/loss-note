@@ -78,6 +78,10 @@ describe('日経平均VI の先物を日経225 の足で描いた取引（#469�
       blocked,
     );
     expect(openPnlStart(vi(), false)).toBeNull();
+    // IV の足（#484）でも同じ
+    expect(openPnlStart({ ...vi(), chartProxy: 'nikkeiviIv' } as StoredTrade, true)).toEqual(
+      blocked,
+    );
   });
 
   it('足を読んだ後も値・段が出ない（足を頼む形 wait にならない）', () => {
@@ -91,6 +95,18 @@ describe('日経平均VI の先物を日経225 の足で描いた取引（#469�
     const line = text(byId(tree, IDS.pnl) as El);
     expect(line).toContain('日経平均VI 先物の価格の取得元が無いため、利用できません');
     expect(line).not.toMatch(/最大|[−+]\d/);
+  });
+
+  it('IV の足が付いた後に銘柄を直した取引（印なし・水準が近い）でも、IV の値から計算しない（#484）', () => {
+    const iv = { ...DATA, symbol: 'N225-IV30', source: 'BigQuery' } as BarsData;
+    const start = openPnlStart(TRADE, true);
+    expect(openPnlDone(start, { data: DATA, missed: false }, null)?.phase).toBe('ready');
+    for (const kind of [null, 'future'] as const) {
+      expect(openPnlDone(start, { data: iv, missed: false }, kind)).toEqual({
+        phase: 'blocked',
+        reason: 'noViSource',
+      });
+    }
   });
 
   it('印の無い応答でも、日経225 の足から VI の損益は計算しない（価格の離れ）', () => {

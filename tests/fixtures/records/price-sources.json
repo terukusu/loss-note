@@ -9,6 +9,11 @@
       "source": "Hyperliquid",
       "symbol": "xyz:JP225",
       "nikkei225": "xyz:JP225"
+    },
+    {
+      "source": "BigQuery",
+      "symbol": "N225-IV30",
+      "nikkei225": null
     }
   ]
 }

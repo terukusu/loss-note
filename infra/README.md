@@ -213,6 +213,7 @@ gh api $R/environments/prod/deployment-branch-policies --jq '[.branch_policies[]
 | Terraform `chart_sources` | `CHART_SOURCES`（**variable**。未設定は空 = 使わない。使うなら `hyperliquid`・`dukascopy`・`hyperliquid,dukascopy`） | ［チャートを作る］ でその場で足を取る公開の相場データの取り出し元（#431・ADR-0036）。Cloud Run の `LOSS_NOTE_CHART_SOURCES` に入る。外の接続先へ出すのは記号・時間足・期間だけ。取り出し元の利用規約が自分の居住地で使えるかを確かめてから設定する（Hyperliquid は米国・カナダのオンタリオ州などの居住者は利用不可） | `gh variable set CHART_SOURCES -R "$REPO" -b hyperliquid` → deploy を承認。止めるときは `gh variable delete CHART_SOURCES -R "$REPO"` → deploy |
 | Terraform `dukascopy_role_arn` | `DUKASCOPY_ROLE_ARN`（secret。`CHART_SOURCES` に `dukascopy` があるときは必須） | Dukascopy の S3 を読む AWS のロールの ARN（アカウント ID を含むので伏せる。#432・ADR-0037）。Cloud Run の `LOSS_NOTE_DUKASCOPY_ROLE_ARN` に入る | 下の「Dukascopy の足」 |
 | Terraform `option_prices_table`・`option_prices_location` | `OPTION_PRICES_TABLE`（secret。未設定は空 = 使わない）・`OPTION_PRICES_LOCATION`（**variable**。表の置かれた場所。表があるときは必須） | オプションの気配の BigQuery の表（#445・ADR-0041）。Cloud Run の `LOSS_NOTE_OPTION_PRICES_TABLE`・`LOSS_NOTE_OPTION_PRICES_LOCATION` に入る | 下の「オプションの気配」 |
+| Terraform `iv_table`・`iv_location`・`iv_columns` | `IV_TABLE`（secret。未設定は空 = 使わない）・`IV_LOCATION`（**variable**。表の置かれた場所。表があるときは必須）・`IV_COLUMNS`（**variable**。`<時刻の列>,<値の列>`。空 = `time,value`） | 日経平均VI の先物のチャートに使う、日経 225 の IV の BigQuery の表（#484・ADR-0043）。Cloud Run の `LOSS_NOTE_IV_TABLE`・`LOSS_NOTE_IV_LOCATION`・`LOSS_NOTE_IV_COLUMNS` に入る | 下の「日経 225 の IV」 |
 
 - GCP の 4 つ（`GCP_PROJECT_ID`・`TF_STATE_BUCKET`・`GCP_SA_TF_PLAN`・`GCP_SA_TF_APPLY`）のどれかが無いと、deploy は notice を出して何もせずに成功で終わります（clone しただけのリポジトリで main への push を失敗にしない）
 - GCP の 4 つがあるのに `FIREBASE_API_KEY`・`FIREBASE_AUTH_DOMAIN` が無いと、deploy はビルドの前に足りない secret の名前を出して失敗します
@@ -524,7 +525,39 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 - 使った量は Firestore の `option_price_spend/{UTC の日付}`（問い合わせの数・バイト数だけ。文書は消してもよい）
 - **表を作り直したとき**は、表に付けた権限が残っているかを 2 の `get-iam-policy` で確かめます（表ごとの権限なので、消して作り直した表には付いていません。行の入れ直しでは消えません）
 - **止める**: `gh secret delete OPTION_PRICES_TABLE -R "$REPO"` → deploy を承認（含み損益の段と値が消え、「利用できません」の 1 行になるだけで、記録は変わりません）。急ぐときは 2 の逆 = `bq remove-iam-policy-binding --member="$SA" --role=roles/bigquery.dataViewer --table=true "$SRC:$DS.$T"`
-- **片付ける**: 止めた後に、2 の逆 → `gh variable delete OPTION_PRICES_LOCATION -R "$REPO"` → `local.auto.tfvars` の `option_prices = true` を消して bootstrap を apply（ジョブの権限が消えます。API は有効のまま残ります）
+- **片付ける**: 止めた後に、2 の逆 → `gh variable delete OPTION_PRICES_LOCATION -R "$REPO"` → `local.auto.tfvars` の `option_prices = true` を消して bootstrap を apply（ジョブの権限が消えます。API は有効のまま残ります。下の「日経 225 の IV」を使っている間は `option_prices = true` のままにします）
+
+## 日経 225 の IV
+
+日経平均VI の先物の当時のチャートを、日経 225 のオプションの IV の推移で描く設定です（#484・ADR-0043）。無ければ日経 225 の値動きで描きます。**自分の BigQuery の表 1 つ**を用意した人だけが使えます。必要なのは次の 2 列です（列の名前は変えられます）。
+
+| 列（既定の名前） | 型 | 意味 |
+|---|---|---|
+| `time` | TIMESTAMP | 値の時刻（1 分ごと）。この列でパーティションを切ると、読む量が期間の分だけになります |
+| `value` | FLOAT | 残り 30 日にそろえた ATM の IV（年率 %。20% なら 20）。無い時刻は行が無いか NULL |
+
+費用の上限・1 日の合計（5 GiB）は「オプションの気配」と共有です。直近 3 時間の値は使わないので、決済したばかりの取引のチャートは約 3 時間後から作れます。
+
+```sh
+# 変数 P・REPO・SA は「オプションの気配」と同じ。表は IV の表に替える
+SRC=<表のあるプロジェクトの ID>; DS=<DATASET>; T=<TABLE>
+
+# 1. ジョブを作る権限は「オプションの気配」の 1 と共通（bootstrap の option_prices = true。済んでいれば何もしない）
+# 2. 表 1 つだけを読む権限（表の持ち主のアカウントで）
+bq get-iam-policy --format=prettyjson --table=true "$SRC:$DS.$T"          # 前の状態を控える
+bq add-iam-policy-binding --member="$SA" --role=roles/bigquery.dataViewer --table=true "$SRC:$DS.$T" > /dev/null
+
+# 3. 表の名前（表示しない）・場所・列の名前（time,value なら要らない）→ デプロイ
+printf '%s' "$SRC.$DS.$T" | gh secret set IV_TABLE -R "$REPO"
+gh variable set IV_LOCATION -R "$REPO" -b "$(bq show --format=json "$SRC:$DS.$T" | jq -r .location)"
+gh variable set IV_COLUMNS -R "$REPO" -b '<時刻の列>,<値の列>'
+gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承認
+```
+
+- **確かめる**: 日経平均VI の先物の取引で ［チャートを作る］ を押し、題が「チャート（日経225 の IV）」になること。Cloud Run のログ `chart_iv` に `rows`・`bytes` が出ます。失敗は `reason` だけで、語は「オプションの気配」と同じです。`late` は表の更新が遅れていること、起動のログ `chart_source_unconfigured` は設定の形の誤りです
+- 前から日経 225 の足が付いている取引は、そのまま日経 225 の値動きで表示されます
+- **止める**: `gh secret delete IV_TABLE -R "$REPO"` → deploy を承認。付いた IV のチャートは残り、新しい取引は日経 225 の値動きに戻ります
+- **片付ける**: 止めた後に、2 の逆（`bq remove-iam-policy-binding`）→ `gh variable delete IV_LOCATION`・`IV_COLUMNS`
 
 ## 変更
 

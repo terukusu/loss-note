@@ -336,10 +336,10 @@ export interface StoredTrade<R extends StoredRecord = StoredRecord> {
    */
   readonly optionPrices?: true | 'noSource' | 'notTarget';
   /**
-   * 別の物の足でチャートを描く取引（#469・C143。1 件の応答だけ・保存しない）: nikkeivi = 日経平均VI の先物（日経 225 の足。価格と
-   * 損益を足から出さない）
+   * 別の物の足でチャートを描く取引（1 件の応答だけ・保存しない。価格と損益を足から出さない）: 日経平均VI の先物で、nikkeivi =
+   * 日経 225 の足（まだ足が無い取引も。#469・C143）/ nikkeiviIv = 日経 225 の IV の足（#484・C148）
    */
-  readonly chartProxy?: 'nikkeivi';
+  readonly chartProxy?: 'nikkeivi' | 'nikkeiviIv';
   /** 答えの画面を開いたら、押さなくてもチャートを作り始めてよい振り返り待ち（#439。chartNow と同じく 1 件の応答だけ・保存しない） */
   readonly chartAuto?: boolean;
   /** チャートをその場で作る取得元のある環境か（#439。取引を作った応答と、作れない印のある 1 件の応答（#463）だけ・保存しない） */

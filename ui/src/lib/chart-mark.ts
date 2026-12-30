@@ -49,6 +49,8 @@ export function withChartResult(t: StoredTrade, result: StoredTrade | undefined)
     ...rest,
     updatedAt: result.updatedAt,
     ...(result.bars ? { bars: result.bars } : {}),
+    // 付いた足が何の値か（#484）
+    ...(result.chartProxy ? { chartProxy: result.chartProxy } : {}),
     ...(result.barsRequest ? { barsRequest: result.barsRequest } : {}),
     ...(result.chartNow ? { chartNow: true } : {}),
   };

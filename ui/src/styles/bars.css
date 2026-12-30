@@ -117,6 +117,19 @@
   flex: none;
 }
 
+/* 題の、狭い列では見せない所（IV の題は幅 360〜390px の 1 行と、時間足の切り替えが同じ行に入る 640px からの列に収まらない。
+   読み上げには残す。#484） */
+@container col ((max-width: 447.98px) or ((min-width: 640px) and (max-width: 719.98px))) {
+  .bars__titlewide {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .bars__card > .bars__acts {
   display: flex;
   gap: var(--sp-2);

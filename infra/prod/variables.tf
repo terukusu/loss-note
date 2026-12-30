@@ -181,6 +181,45 @@ variable "option_prices_location" {
   }
 }
 
+# 日経 225 の IV の表（#484・ADR-0043）。空 = 使わない。表の名前の扱い（secret・sensitive）はオプションの気配と同じ
+variable "iv_table" {
+  description = "日経 225 の IV の BigQuery の表（<PROJECT_ID>.<DATASET>.<TABLE>。空 = 使わない）"
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^([a-z][a-z0-9-]{4,28}[a-z0-9]\\.[A-Za-z0-9_]+\\.[A-Za-z0-9_-]+)?$", var.iv_table))
+    error_message = "iv_table は <PROJECT_ID>.<DATASET>.<TABLE> の形か空。"
+  }
+}
+
+variable "iv_location" {
+  description = "iv_table の置かれた場所（例: asia-northeast1。iv_table があるときは必須）"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([A-Za-z]{2}|[a-z]+-[a-z]+[0-9]{1,2})?$", var.iv_location))
+    error_message = "iv_location は asia-northeast1 のような場所の名前か空。"
+  }
+  validation {
+    condition     = !(var.iv_table != "" && var.iv_location == "")
+    error_message = "iv_table があるときは iv_location が必須。"
+  }
+}
+
+variable "iv_columns" {
+  description = "iv_table の時刻と値の列の名前（コンマ区切り。空 = time,value）"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([A-Za-z_][A-Za-z0-9_]*,[A-Za-z_][A-Za-z0-9_]*)?$", var.iv_columns))
+    error_message = "iv_columns は <時刻の列>,<値の列> の形か空。"
+  }
+}
+
 # federation の識別子（#55）。ID の形は Anthropic の WIF reference（platform.claude.com/docs/en/manage-claude/wif-reference の
 # 「Environment variables」: ルール fdrl_...・組織は UUID・サービスアカウント svac_...・ワークスペース wrkspc_...）に合わせる。
 # 秘密ではないが利用者ごとの値なので、リポジトリに置かず GitHub の secrets から受け、plan に出さない

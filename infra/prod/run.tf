@@ -178,6 +178,15 @@ resource "google_cloud_run_v2_service" "app" {
         }
       }
 
+      # 日経 225 の IV の表（#484・ADR-0043）。表を設定したときだけ載せる。列の名前は、決まった名前（time,value）でないときだけ
+      dynamic "env" {
+        for_each = nonsensitive(var.iv_table != "") ? toset(concat(["LOSS_NOTE_IV_TABLE", "LOSS_NOTE_IV_LOCATION"], var.iv_columns != "" ? ["LOSS_NOTE_IV_COLUMNS"] : [])) : toset([])
+        content {
+          name  = env.value
+          value = { LOSS_NOTE_IV_TABLE = var.iv_table, LOSS_NOTE_IV_LOCATION = var.iv_location, LOSS_NOTE_IV_COLUMNS = var.iv_columns }[env.value]
+        }
+      }
+
       # /api/health は記録（Firestore）に触れない
       startup_probe {
         http_get {

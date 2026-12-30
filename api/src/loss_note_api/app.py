@@ -102,8 +102,9 @@ def create_app(
     warm は起動の準備をするか（#60。None = env を渡さない起動のときだけ。テストは env を渡すので既定ではしない）。
     chat_options は会話の入口のテスト用の引数（試しの道具・偽の上流・締め切り・同時の本数。#302。本番は渡さない）。
     chart_sources は当時の足の取り出し元（テスト用。既定は環境変数
-    LOSS_NOTE_CHART_SOURCES から。未設定なら使わない。#431）。
-    option_open はオプションの気配の表へ送る口（テスト用。urllib の opener.open と同じ形。#445）"""
+    LOSS_NOTE_CHART_SOURCES・LOSS_NOTE_IV_TABLE から。未設定なら使わない。#431・#484）。
+    option_open は BigQuery の表（オプションの気配・IV の足）へ送る口（テスト用。urllib の
+    opener.open と同じ形。#445）"""
     from_process = env is None
     env = os.environ if env is None else env
     runtime = decide_runtime(env)
@@ -140,7 +141,9 @@ def create_app(
         if "docs" not in chat_opts:
             chat_opts["docs"] = chat.docs_from_env(env)
         if chart_sources is None:
-            chart_sources = sources_from_env(env, chart_budget.reserve_fn(records, clock))
+            chart_sources = sources_from_env(
+                env, chart_budget.reserve_fn(records, clock), project=runtime.project_id, store=records, clock=clock,
+                bigquery_open=option_open)
         prices = option_prices.from_env(env, runtime.project_id, records, clock, open_fn=option_open)
         app.register_blueprint(
             make_blueprint(records, verifier, clock, read_config,

@@ -21,6 +21,7 @@ import {
   barsChartModel,
   barsLayout,
   barsTitle,
+  barsTitleParts,
   CHART_H,
   PLOT_H,
   PLOT_TOP,
@@ -96,6 +97,16 @@ describe('何の値動きかを言う題（日経平均VI の先物。#469・C14
 
   it('題を出すのは日経平均VI の先物だけ', () => {
     expect(barsTitle('vi')).toBe(TITLE);
+    expect(barsTitle('iv')).toBe('チャート（日経225 の IV）');
+    // 狭い列で見せるのは真ん中だけ。ほかの題は分けない
+    expect(barsTitleParts('チャート（日経225 の IV）')).toEqual([
+      { text: 'チャート（', wide: true },
+      { text: '日経225 の IV', wide: false },
+      { text: '）', wide: true },
+    ]);
+    expect(barsTitleParts('チャート（日経225）')).toEqual([
+      { text: 'チャート（日経225）', wide: false },
+    ]);
     for (const d of ['future', 'option', 'premium', null] as const)
       expect(barsTitle(d)).toBeUndefined();
   });

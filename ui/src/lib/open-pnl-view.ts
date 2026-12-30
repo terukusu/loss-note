@@ -4,7 +4,7 @@
 //   銘柄は、段を作らず理由の 1 行だけ（#463・C141。取引の記録の不備より先に言う = 直しても使えるようにならない）。計算は core/option-open-pnl.ts で、値はすべて
 //   おおよそ（印は付けず「i」で言う。#479。1 時間ごとの気配の仲値なので、時間の途中の値が入らない）
 // - 取引の記録だけで計算できないと分かる取引は、段を作らず理由の 1 行だけ。足を見て分かった理由は、段の場所を保ったまま理由を出す
-// - 日経平均VI の先物を日経225 の足で描いた取引（#469・C143）は、足から計算しない。理由の 1 行だけ・足も頼まない
+// - 日経平均VI の先物を日経225 の足・IV の足で描いた取引（#469・C143、#484・C148）は、足から計算しない。理由の 1 行だけ・足も頼まない
 // - 値は R と金額。1R の無い取引（LC なし・振り返り待ち）は金額だけ、為替の分からない取引は R だけ
 // - 最大の値と時刻は、見ている時間足によらず 1 つの足（いちばん短い時間足）から。線と足ごとの幅は、見ている時間足の足から描く
 
@@ -38,6 +38,7 @@ import {
   barIndexAt,
   type Derivative,
   derivativeOf,
+  IV_SYMBOL,
   indexNameOf,
   type PriceScale,
 } from './bars-chart';
@@ -153,7 +154,8 @@ export function openPnlStart(trade: StoredTrade | null, shown: boolean): OpenPnl
   const got = openPnlTradeOf(trade);
   if (got === null) return null;
   // 記録の不備より先に言う（直しても使えるようにならない。C141 と同じ順）
-  if (derivativeOf(trade) === 'vi') return { phase: 'blocked', reason: 'noViSource' };
+  const kind = derivativeOf(trade);
+  if (kind === 'vi' || kind === 'iv') return { phase: 'blocked', reason: 'noViSource' };
   return got.ok
     ? { phase: 'wait', trade: got.trade, currency: accountCurrencyOf(trade.snapshot) }
     : { phase: 'blocked', reason: got.reason };
@@ -224,6 +226,8 @@ export function openPnlDone(
   const { trade, currency } = start;
   if (data === null)
     return { phase: 'none', reason: missed ? 'unread' : 'notCovered', trade, currency };
+  // IV の値から損益は出さない（印の無い取引 = 足が付いた後に銘柄を直した取引でも。水準が近いと価格の離れでは止まらない）
+  if (data.symbol === IV_SYMBOL) return { phase: 'blocked', reason: 'noViSource' };
   const index = indexNameOf(data, derivative);
   const r = openPnl(trade, data.bars, BAR_MS[data.timeframe], index !== null);
   if (!r.ok) {

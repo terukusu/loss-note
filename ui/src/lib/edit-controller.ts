@@ -328,6 +328,7 @@ export interface EditController {
     chartNow?: boolean,
     prices?: ChartPrices | null,
     typing?: PriceDraftField | null,
+    proxy?: StoredTrade['chartProxy'],
   ): void;
   dispose(): void;
 }
@@ -1638,13 +1639,13 @@ export function createEditController(deps: {
       dropLegNotice();
       emit();
     },
-    applyBarsRequest(req, updatedAt, bars, chartNow, prices, typing) {
+    applyBarsRequest(req, updatedAt, bars, chartNow, prices, typing, proxy) {
       const before = state.trade;
       if (disposed || before === null) return;
       const trade = withChartPrices(before, prices, updatedAt);
       const { barsRequest: _old, chartNow: _now, chartAuto: _auto, ...kept } = trade;
       // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
-      const rest = bars ? { ...kept, bars } : kept;
+      const rest = bars ? { ...kept, bars, ...(proxy ? { chartProxy: proxy } : {}) } : kept;
       // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）
       const base =
         updatedAt === undefined

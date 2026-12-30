@@ -77,6 +77,13 @@ def month_file(first: int, days: int, price: int, half: int = 20) -> bytes:
         for i in range(days * 1440)))  # fmt: skip
 
 
+def hour_file(first: int, days: int, price: int, half: int = 20) -> bytes:
+    return pack(b"".join(
+        struct.pack(">5If", h * 3600, price, price, price - half, price + half,
+                    30.0 if is_open(first + h * HOUR) else 0.0)
+        for h in range(days * 24)))  # fmt: skip
+
+
 class Res:
     def __init__(self, status=200, body=b"", headers=None):
         self.status, self._body = status, body
@@ -116,9 +123,11 @@ class S3:
             if path not in self.cache:
                 p = path.strip("/").split("/")
                 y, mo = int(p[1]), int(p[2][:2]) + 1
+                days = (date(y + mo // 12, mo % 12 + 1, 1) - date(y, mo, 1)).days
                 if len(p) == 3:
-                    following = date(y + mo // 12, mo % 12 + 1, 1)
-                    self.cache[path] = month_file(utc(y, mo, 1), (following - date(y, mo, 1)).days, self.price)
+                    self.cache[path] = month_file(utc(y, mo, 1), days, self.price)
+                elif p[3] == "BID_candles_hour_1.bi5":
+                    self.cache[path] = hour_file(utc(y, mo, 1), days, self.price)
                 else:
                     self.cache[path] = day_file(utc(y, mo, int(p[3])), self.price)
             return Res(200, self.cache[path])
@@ -241,7 +250,7 @@ def dow(env):
 
 
 def test_dow_makes_every_timeframe_at_once(dow):
-    """1 回の取得（4 時間足の範囲の 1 分足）から 5 つの時間足を組む（#441・C131）"""
+    """1 回の取得（4 時間足の範囲の 1 分足）から 5 分〜4 時間足を組む（C131）。日足は選んだときに別に取る（#482）"""
     entry = utc(2027, 1, 14, 14, 2)  # 木曜
     res = dow.press("NYダウ", entry, 2 * HOUR, 40_000.0)
     assert res["bars"]["timeframe"] == "4h" and "barsRequest" not in res
@@ -251,12 +260,14 @@ def test_dow_makes_every_timeframe_at_once(dow):
     sent = list(dow.s3.paths)
     assert len(sent) == len(set(sent)) <= d.MAX_FILES
     five = dow.bars("5m")
-    assert five["timeframe"] == "5m" and {f["state"] for f in five["frames"].values()} == {"saved"}
+    assert five["timeframe"] == "5m"
+    assert {tf: f["state"] for tf, f in five["frames"].items()} == {
+        "5m": "saved", "15m": "saved", "1h": "saved", "4h": "saved", "1d": "ready"}  # fmt: skip
     i = max(k for k, r in enumerate(five["bars"]) if r["time"] <= entry)
     assert i == 450 and len(five["bars"]) == 450 + 1 + 24 + 50
     assert five["bars"][i] == {"time": utc(2027, 1, 14, 14, 0), "open": 40_000.0, "high": 40_000.02,
                                "low": 39_999.98, "close": 40_000.0, "volume": 2.5}  # fmt: skip
-    for tf in ("15m", "1h", "1d"):
+    for tf in ("15m", "1h"):
         assert dow.bars(tf)["timeframe"] == tf
     assert dow.s3.paths == sent and dow.hyper.calls == [] and dow.s3.closed > 0
     assert dow.store.chart_spend["2027-01-29"]["files"] == len(sent)
@@ -845,6 +856,31 @@ def test_day_and_month_files_make_the_same_bars():
         assert got == b.rows() and [r["time"] for r in got] == sorted({r["time"] for r in got})
         assert all(r["low"] <= min(r["open"], r["close"]) and max(r["open"], r["close"]) <= r["high"] for r in got)
         assert sum(r["volume"] for r in got) == sum(r[4] for r in rows)
+
+
+def test_hourly_month_files():
+    """日足のファイルの選び方と形（#482）"""
+    from loss_note_api import bar_frames
+
+    for month in range(1, 13):
+        for day in range(1, 29):
+            now = utc(2027, month, day, 3)
+            for ago in (2, 40, 400):
+                entry = now - ago * DAY_MS
+                start, end = bar_frames.window(entry, entry, "1d")
+                last = min(end + DAY_MS, now - now % DAY_MS) - 1
+                files = plan_files("X", start, last, now, True)
+                assert len(files) <= d.MAX_HOURLY_FILES and sum(f.max_bytes for f in files) <= 7 * 1024 * 1024
+                days = [f.first + timedelta(days=i) for f in files for i in range(f.days)]
+                assert days == sorted(set(days)) and all(f.hourly == f.monthly for f in files)
+    f = File("/h", date(2026, 2, 1), 28, True, True)
+    first = utc(2026, 2, 1)
+    rows = list(minutes_of(f, hour_file(first, 28, 1000)))
+    assert rows[0] == (first + 23 * HOUR, 1000, 1020, 980, 1000, 30.0)  # 日曜 23 時から
+    assert len(rows) == sum(is_open(first + h * HOUR) for h in range(28 * 24))
+    for bad in (hour_file(first, 27, 1000), day_file(first, 1000), b"x"):
+        with pytest.raises(SourceUnavailable):
+            list(minutes_of(f, bad))
 
 
 # ── 銘柄と設定（AC-7）──

@@ -1,7 +1,10 @@
-"""Dukascopy の公式の S3（Requester Pays）の 1 分足から当時の足を作る取り出し元（Issue #432・設計書 C129・ADR-0037）。
+"""Dukascopy の公式の S3（Requester Pays）の 1 分足・1 時間足から当時の足を作る（#432・設計書 C129・ADR-0037）。
 
 - 使うのは出来合いの 1 分足（Bid）。日のファイル ``記号/年/月/日/BID_candles_min_1.bi5`` と、月のファイル
   ``記号/年/月_candles_min_1.bi5``（どちらも月は 0 始まり・UTC・raw LZMA）。ティック（1 日で数百 KB）は読まない
+- 1 時間足から上は、配り終わった月を月ごとの 1 時間足 ``記号/年/月/BID_candles_hour_1.bi5``（1 個 10 KB まで。
+  1 分足の月の約 1/50）から組む（#482）。まだ配られていない月だけ 1 分足の日のファイル。1 時間足は 1 分足から
+  組んだものと時刻がそろい、値はわずかに違うことがある
 - 1 分足のファイルは公式の説明に載っていない。形は ``minutes_of`` で厳しく見て、違えば作らない
 - 価格の整数を割る数（point）は、公開の値と照らして確かめた記号か、公式の説明に書いてある記号だけを ``FEEDS`` に持つ。
   表に無い物には要求を送らない
@@ -41,13 +44,17 @@ HOST = f"cfg-public-proper-wallaby.s3.{REGION}.amazonaws.com"
 AUDIENCE = "loss-note-dukascopy"
 
 MINUTE_MS = 60_000
+HOUR_MS = 3_600_000
 DAY_MS = 86_400_000
-DAY_MINUTES = 1_440
 # 大きさの上界（実物は日 18 KB・月 570 KB まで。予約と受信の打ち切りに使う）
 DAY_BYTES = 64 * 1024
 MONTH_BYTES = 1024 * 1024
+HOUR_BYTES = 64 * 1024
 # 1 回の要求の上限
 MAX_FILES = 48
+# 1 時間足から上のとき（月の 1 時間足と、まだ配られていない月の日のファイル。どれも小さい。日足 2,000 本 = 66 か月と、
+# 日のファイル 33 個まで）
+MAX_HOURLY_FILES = 100
 MAX_BYTES = 16 * 1024 * 1024
 # 1 日（UTC）の上限（全利用者の合計。0.09 USD/GB で約 0.02 USD）
 DAILY_FILES = 2_000
@@ -113,9 +120,12 @@ class File:
     first: date
     days: int
     monthly: bool
+    hourly: bool = False  # 1 時間足（月のファイルだけ）
 
     @property
     def max_bytes(self) -> int:
+        if self.hourly:
+            return HOUR_BYTES
         return MONTH_BYTES if self.monthly else DAY_BYTES
 
 
@@ -178,23 +188,25 @@ def has_hole(times: list[int], files: list[File], last: int) -> bool:
     return any(_weekdays(a + 1, b - 1) > MAX_HOLE_DAYS for a, b in zip(days, days[1:], strict=False))
 
 
-def plan_files(coin: str, start: int, last: int, now: int) -> list[File]:
+def plan_files(coin: str, start: int, last: int, now: int, hourly: bool = False) -> list[File]:
     """start〜last（epoch ミリ秒・両端を含む）を覆うファイル（古い順）。日のファイルを混ぜて 1 回の上限を超えるときは、
     端の月も月のファイルで取る（保有 200〜300 日で 48 を少し超えることがある）。それでも超えれば SourceTooWide。
-    始まりが土・日・月曜なら前の金曜まで広げる（週末をはさむとエントリーの前の足が足りなくなる）"""
+    始まりが土・日・月曜なら前の金曜まで広げる（週末をはさむとエントリーの前の足が足りなくなる）。
+    hourly（1 時間足から上を組むとき）なら、配り終わった月はすべて月の 1 時間足のファイル"""
     first, end, today = _day_of(start), _day_of(last), _day_of(now)
     first -= timedelta(days={5: 1, 6: 2, 0: 3}.get(first.weekday(), 0))
+    most = MAX_HOURLY_FILES if hourly else MAX_FILES
     # 月ごとに少なくとも 1 ファイル。広すぎる期間を 1 日ずつ数えない
-    if (end - first).days > 31 * MAX_FILES:
+    if (end - first).days > 31 * most:
         raise SourceTooWide("tooWide")
-    for from_days in (MONTH_FROM_DAYS, 0):
-        out = _files_of(coin, first, end, today, from_days)
-        if len(out) <= MAX_FILES and sum(f.max_bytes for f in out) <= MAX_BYTES:
+    for from_days in (0,) if hourly else (MONTH_FROM_DAYS, 0):
+        out = _files_of(coin, first, end, today, from_days, hourly)
+        if len(out) <= most and sum(f.max_bytes for f in out) <= MAX_BYTES:
             return out
     raise SourceTooWide("tooWide")
 
 
-def _files_of(coin: str, first: date, end: date, today: date, from_days: int) -> list[File]:
+def _files_of(coin: str, first: date, end: date, today: date, from_days: int, hourly: bool = False) -> list[File]:
     """月の中で必要な日が from_days より多い、配り終わった月は月のファイル"""
     out: list[File] = []
     d = first
@@ -203,7 +215,8 @@ def _files_of(coin: str, first: date, end: date, today: date, from_days: int) ->
         stop = min(end + timedelta(days=1), following)
         prefix = f"/{coin}/{d.year:04d}/{d.month - 1:02d}"
         if (stop - d).days > from_days and following + timedelta(days=MONTH_READY_DAYS) <= today:
-            out.append(File(f"{prefix}_candles_min_1.bi5", month, (following - month).days, True))
+            path = f"{prefix}/BID_candles_hour_1.bi5" if hourly else f"{prefix}_candles_min_1.bi5"
+            out.append(File(path, month, (following - month).days, True, hourly))
         else:
             out += [File(f"{prefix}/{x.day:02d}/BID_candles_min_1.bi5", x, 1, False)
                     for x in (d + timedelta(days=i) for i in range((stop - d).days))]  # fmt: skip
@@ -222,18 +235,20 @@ def _unpack(raw: bytes, size: int) -> bytes:
 
 
 def minutes_of(file: File, raw: bytes) -> Iterator[tuple[int, int, int, int, int, float]]:
-    """ファイルの本文 → 値動きのあった分 ``(開始の epoch ミリ秒, 始, 高, 安, 終, 出来高)``（価格は整数のまま）。
+    """ファイルの本文 → 値動きのあった分（1 時間足のファイルなら 1 時間）
+    ``(開始の epoch ミリ秒, 始, 高, 安, 終, 出来高)``（価格は整数のまま）。
     1 行でも形が違えば SourceUnavailable。
 
     日は 24 バイト × 1440 行（秒・始・終・安・高・出来高）、月は 40 バイト × 月の全分（時刻なし。Ask の 5 つ・Bid の
-    5 つ）。値動きの無い分は出来高 0 の行で埋まっている"""
+    5 つ）、月の 1 時間足は 日と同じ 24 バイト × 月の全時間。値動きの無い分は出来高 0 の行で埋まっている"""
     t = _start_of(file.first)
-    count = file.days * DAY_MINUTES
-    if file.monthly:
+    seconds = 3_600 if file.hourly else 60
+    count = file.days * 86_400 // seconds
+    if file.monthly and not file.hourly:
         rows = struct.iter_unpack(">20x4If", _unpack(raw, count * 40))
     else:
         data = _unpack(raw, count * 24)
-        if any(s != i * 60 for i, (s,) in enumerate(struct.iter_unpack(">I20x", data))):
+        if any(s != i * seconds for i, (s,) in enumerate(struct.iter_unpack(">I20x", data))):
             raise SourceUnavailable("shape")
         rows = struct.iter_unpack(">4x4If", data)
     for o, c, low, h, v in rows:
@@ -241,7 +256,7 @@ def minutes_of(file: File, raw: bytes) -> Iterator[tuple[int, int, int, int, int
             if not (0 < v < math.inf and 0 < low <= o <= h and low <= c <= h):
                 raise SourceUnavailable("shape")
             yield t, o, h, low, c, v
-        t += MINUTE_MS
+        t += seconds * 1_000
 
 
 class Bars:
@@ -323,12 +338,14 @@ class DukascopySource:
         last = min(end + step, until) - 1
         if last < start:
             return []
-        files = plan_files(coin, start, last, now)
+        hourly = step >= HOUR_MS
+        files = plan_files(coin, start, last, now, hourly)
         have = {f.path: raw for f in files if (raw := self._cache.get(f.path)) is not None}
         lack = [f for f in files if f.path not in have]
         size = sum(f.max_bytes for f in lack)
         if self._sent is not None:
-            if self._sent[0] + len(lack) > MAX_FILES or self._sent[1] + size > MAX_BYTES:
+            most = MAX_HOURLY_FILES if hourly else MAX_FILES
+            if self._sent[0] + len(lack) > most or self._sent[1] + size > MAX_BYTES:
                 raise SourceTooWide("tooWide")
             self._sent = [self._sent[0] + len(lack), self._sent[1] + size]
         left = deadline - self._now()

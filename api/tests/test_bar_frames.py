@@ -238,7 +238,7 @@ def test_own_vi_bars_are_not_mixed_with_the_nikkei(chart_api, clock, up):  # noq
 
 
 def test_bundle_fills_the_missing_frames(env):  # noqa: F811
-    """前の形（5 分足だけ）の取引で 4 時間足を選ぶと、ほかの時間足も一緒に付く"""
+    """前の形（5 分足だけ）の取引で 4 時間足を選ぶと、短い時間足も一緒に付く。日足は選んだときに別に取る（#482）"""
     w = World(env, 40_000_000)
     entry = utc(2027, 1, 14, 14, 2)
     w.press("架空", entry, HOUR, 40_000.0)  # 記号が無い = 足なし
@@ -247,11 +247,17 @@ def test_bundle_fills_the_missing_frames(env):  # noqa: F811
     iid = w.api.get(f"/api/trades/{w.tid}", DA).get_json()["record"]["instrumentId"]
     w.store.users[DA]["instruments"][iid]["name"] = "NYダウ"
     got = w.api.put(f"/api/trades/{w.tid}/bars-frames?timeframe=4h", DA).get_json()
-    assert got["timeframe"] == "4h" and set(states(got).values()) == {"saved"}
+    assert got["timeframe"] == "4h"
+    assert states(got) == {"5m": "saved", "15m": "saved", "1h": "saved", "4h": "saved", "1d": "ready"}
     assert w.bars("5m")["bars"] == rows  # 初めの 1 枚はそのまま
     sent = len(w.s3.paths)
-    w.api.put(f"/api/trades/{w.tid}/bars-frames?timeframe=1d", DA)
-    assert len(w.s3.paths) == sent
+    assert pick(w, "15m")["timeframe"] == "15m" and len(w.s3.paths) == sent
+    assert pick(w, "1d")["timeframe"] == "1d"
+    more = w.s3.paths[sent:]
+    # 終わった月は 1 時間足、1 月は決済の後のまだ取っていない日だけ（1 分足の月のファイルは取らない）
+    hours = [p for p in more if p.endswith("/BID_candles_hour_1.bi5")]
+    assert 14 <= len(hours) <= 17 and all("/2027/00/" in p for p in more if p not in hours) and len(more) <= 30
+    assert pick(w, "1d")["timeframe"] == "1d" and len(w.s3.paths) == sent + len(more)
 
 
 def test_unsupported_trades_stay_with_the_hand_tool(chart_api, clock, up):  # noqa: F811
@@ -379,7 +385,7 @@ def pick(w, tf):
 
 
 def test_assembled_frames_are_kept(env):  # noqa: F811
-    """N3: エントリーの 5 分足だけ無い日。組めた 15分・4時間・日足は保存し、選んでも取り直さない"""
+    """N3: エントリーの 5 分足だけ無い日。組めた 15分・1時間・4時間足は保存し、選んでも取り直さない"""
     w = World(env, 40_000_000)
     entry = utc(2027, 1, 14, 14, 2)
     old_dow(w, entry, HOUR)
@@ -388,7 +394,8 @@ def test_assembled_frames_are_kept(env):  # noqa: F811
     w.s3.cache["/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"] = day_file(first, 40_000_000, over=quiet)
     got = pick(w, "5m")
     assert got["frames"]["5m"] == {"state": "none", "reason": "noBarAtTime"}
-    assert {tf: s for tf, s in states(got).items() if tf != "5m"} == dict.fromkeys(("15m", "1h", "4h", "1d"), "saved")
+    assert {tf: s for tf, s in states(got).items() if tf != "5m"} == {
+        "15m": "saved", "1h": "saved", "4h": "saved", "1d": "ready"}  # fmt: skip
     w.duka._cache = d.FileCache()
     sent = len(w.s3.paths)
     assert pick(w, "15m")["timeframe"] == "15m" and len(w.s3.paths) == sent
@@ -409,6 +416,141 @@ def test_long_hold_fetches_only_what_it_uses(env, tf, most):  # noqa: F811
     old_dow(w, utc(2026, 10, 14, 14, 2), 84 * DAY)
     assert pick(w, tf)["timeframe"] == tf
     assert len(w.s3.paths) <= most
+
+
+# ── 日足の長さ（#482・C147）──
+
+
+def before(got, entry) -> int:
+    return slicing.bars_before(got["bars"], entry)
+
+
+@pytest.mark.parametrize("now", [utc(2027, 1, 29, 3), utc(2027, 2, 2, 3), utc(2027, 3, 1, 3)])
+def test_daily_bars_reach_the_indicators(env, now):  # noqa: F811
+    """日足は 1 年以上前から: 移動平均 75 本・一目均衡表 77 本の線が、イン・決済の所に出る"""
+    w = World(env, 40_000_000)
+    w.now = now
+    entry = utc(2027, 1, 14, 14, 2)
+    w.press("NYダウ", entry, HOUR, 40_000.0)
+    got = pick(w, "1d")
+    assert got["timeframe"] == "1d" and got["source"] == "Dukascopy"
+    assert before(got, entry) >= 300
+    times = [r["time"] for r in got["bars"]]
+    assert times == sorted(set(times)) and {t % DAY for t in times} == {0}
+    assert {(r["open"], r["high"], r["low"], r["close"]) for r in got["bars"]} == {
+        (40_000.0, 40_000.02, 39_999.98, 40_000.0)}  # fmt: skip
+
+
+class Young:
+    """始まったばかりの記号: 直近 count 本だけ"""
+
+    name, available_bars, bundles = "Hyperliquid", 4_990, False
+
+    def __init__(self, count):
+        self.count, self.symbol_for = count, lambda *_: d.SYMBOLS["dow"]
+
+    def session(self):
+        return self
+
+    def available_until(self, now):
+        return now
+
+    def fetch(self, coin, tf, start, end, deadline, need=None):
+        first = need[0] - need[0] % DAY - self.count * DAY
+        return series(max(start, first), tf, (end - max(start, first)) // DAY + 1, lo=39_999, hi=40_001)
+
+
+@pytest.mark.parametrize("count,failing,source", [
+    (30, False, "Dukascopy"), (150, False, "Hyperliquid"), (30, True, None)])  # fmt: skip
+def test_a_young_symbol_does_not_leave_a_short_daily(env, count, failing, source):  # noqa: F811
+    """前の足が足りない取り出し元で決めない。次が一時の失敗なら短い足を残さず、押し直せる"""
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    old_dow(w, entry, HOUR)
+    if failing:
+        w.creds.fail = "sts"
+    limiter = chart_make.Limiter()
+
+    def go():
+        doc = w.store.get_trade(DA, w.tid)
+        return chart_make.make_frame(w.store, (Young(count), w.duka), limiter, DA, w.tid, doc, "1d", lambda: w.now)
+
+    doc, tried = go()
+    if source is None:
+        assert tried == "unavailable" and bar_frames.place_of(doc, "1d") is None
+        w.creds.fail = None
+        doc, tried = go()
+        source = "Dukascopy"
+    assert tried is None and w.bars("1d")["source"] == source
+
+
+def test_a_short_daily_is_kept_when_nothing_longer_exists(env):  # noqa: F811
+    w = World(env, 40_000_000)
+    old_dow(w, utc(2027, 1, 14, 14, 2), HOUR)
+    doc = w.store.get_trade(DA, w.tid)
+    doc, tried = chart_make.make_frame(w.store, (Young(30),), chart_make.Limiter(), DA, w.tid, doc, "1d", lambda: w.now)
+    assert tried is None and bar_frames.place_of(doc, "1d") == "frame"
+
+
+def test_the_longer_source_wins_in_either_order(env):  # noqa: F811
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    old_dow(w, entry, HOUR)
+    first, second = Young(60), Young(30)
+    second.name = "架空"
+    doc = w.store.get_trade(DA, w.tid)
+    chart_make.make_frame(w.store, (first, second), chart_make.Limiter(), DA, w.tid, doc, "1d", lambda: w.now)
+    assert w.bars("1d")["source"] == "Hyperliquid" and before(w.bars("1d"), entry) >= 60
+
+
+def wrong_thing(w, entry):
+    """エントリーのころは 2.5% 違い、同じ日の夜だけ値の合う物"""
+    w.s3.price = 39_000_000
+    first = entry - entry % DAY
+    late = {i: (i * 60, 40_100_000, 40_100_000, 40_099_980, 40_100_020, 0.5) for i in range(20 * 60, 24 * 60)}
+    path = "/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"
+    w.s3.cache[path] = day_file(first, 39_000_000, over=late)
+
+
+@pytest.mark.parametrize("hold", [HOUR, 10 * DAY])
+def test_a_wide_day_does_not_hide_a_wrong_price(env, hold):  # noqa: F811
+    """日足だけを選んでも、短い足で価格を照らす"""
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    old_dow(w, entry, hold)
+    wrong_thing(w, entry)
+    assert pick(w, "1d")["frames"]["1d"] == {"state": "none", "reason": "priceMismatch"}
+    assert w.store.count(DA, "barFrames") == 0
+
+
+def test_long_holds_compare_prices_with_four_hours():
+    """日足に合う長い保有は、まとめて組んだ中でいちばん長い 4 時間足で見る"""
+    t = utc(2026, 12, 1)
+    record = {"entries": [{"time": t, "price": 1}], "exit": {"time": t + 40 * DAY, "price": 1}}
+    by_tf = {"1h": [], "4h": []}
+    assert chart_make._wrong_prices(record, by_tf, {"4h": "priceMismatch"})
+    assert not chart_make._wrong_prices(record, by_tf, {"1h": "priceMismatch"})
+
+
+@pytest.mark.parametrize("hold", [400, 1_500])
+def test_daily_for_long_holds(env, hold):  # noqa: F811
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2) - hold * DAY
+    entry -= {5: 1, 6: 2}.get((entry // DAY + 3) % 7, 0) * DAY
+    old_dow(w, entry, hold * DAY)
+    got = pick(w, "1d")
+    assert got["timeframe"] == "1d" and before(got, entry) >= 300
+    assert len(w.s3.paths) > d.MAX_FILES
+
+
+def test_a_quiet_four_hours_falls_back_to_the_day(env):  # noqa: F811
+    """インの 4 時間足だけ無い取引も、日足のチャートは付く"""
+    w = World(env, 40_000_000)
+    quiet = {i: (i * 60, 40_000_000, 40_000_000, 39_999_980, 40_000_020, 0.0) for i in range(12 * 60, 16 * 60)}
+    w.s3.cache["/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"] = day_file(utc(2027, 1, 14), 40_000_000, over=quiet)
+    entry = utc(2027, 1, 14, 14, 2)
+    res = w.press("NYダウ", entry, HOUR, 40_000.0)
+    assert res["bars"]["timeframe"] == "1d" and before(w.bars(), entry) >= 300
 
 
 def test_sources_are_kept_for_each_timeframe(env):  # noqa: F811

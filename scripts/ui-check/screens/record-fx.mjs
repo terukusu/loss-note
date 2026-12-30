@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { opts, waitReady } from '../base.mjs';
+import { opts, settle, waitReady } from '../base.mjs';
 import {
   ACCOUNTS_2,
   EXAMPLE_TRADES,
@@ -145,9 +145,14 @@ export async function flows(kit) {
       await v.screenshot({ path: join(opts.shots, `sz1-360-light-${slug}.png`) });
       await p.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
       await p.setViewportSize({ width: 1440, height: 900 });
+      // 形が変わると判定のカードは右の列に描き直されるので、描き終わりを待ってからつかむ
+      await p.locator('html[data-form="wide"]').waitFor();
+      await settle(p);
       await v.scrollIntoViewIfNeeded();
       await v.screenshot({ path: join(opts.shots, `sz1-1440-dark-${slug}.png`) });
       await p.setViewportSize({ width: 360, height: 780 });
+      await p.locator('html[data-form="compact"]').waitFor();
+      await settle(p);
     };
     const expectLine = async (want, what, slug) => {
       if (onRecord()) await openVerdict(p);

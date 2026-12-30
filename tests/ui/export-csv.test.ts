@@ -354,7 +354,7 @@ describe('振り返り待ち（#369 の AC-8・例 E18・E19・設計書 C105）
     ]);
   });
 
-  it('E19: E1 を LC 99.50・動かしていない・変えていない で埋めた後（#363 の E2）は「A いい損失」・R −1・損益 −50（埋める前と同じ）', () => {
+  it('E19: E1 を LC 99.50・動かしていない・変えていない で埋めた後（#363 の E2）は「いい損失」・R −1・損益 −50（埋める前と同じ）', () => {
     const direct = (
       FIXTURE as unknown as {
         readonly direct: readonly { readonly name: string; readonly body: TradeRecord }[];
@@ -368,7 +368,7 @@ describe('振り返り待ち（#369 の AC-8・例 E18・E19・設計書 C105）
       record: { ...direct.body, instrumentId: NK.id },
     };
     const r = rowOf(filled);
-    expect([r.判定, r.R, r.損益]).toEqual(['A いい損失', '-1', '-50']);
+    expect([r.判定, r.R, r.損益]).toEqual(['いい損失', '-1', '-50']);
     expect(r.損益).toBe(rowOf(p).損益);
   });
 });

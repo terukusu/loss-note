@@ -29,7 +29,7 @@ export interface StreakDot {
   readonly id: string;
   readonly tier: Tier;
   readonly symbol: TierSymbol;
-  /** 読み上げの文字（「2026/11/18 B 悪い損失」） */
+  /** 読み上げの文字（「2026/11/18 悪い損失」） */
   readonly label: string;
   /** 新しい方からの連続に入る点（下に線を引く） */
   readonly run: boolean;
@@ -58,7 +58,7 @@ export interface StreakModel {
 }
 
 function headlinePartsOf(run: RecentRun, latestLabel: string): string[] {
-  if (run.count === 1) return ['直近の取引は ', latestLabel];
+  if (run.count === 1) return ['直近の取引は', latestLabel];
   if (run.kind === 'plan') return [`計画どおりが ${run.count} 件`, '続いています'];
   if (run.kind === 'off') return [`崩れが ${run.count} 件`, '続いています'];
   return [`直近の ${run.count} 件は`, '判定なし'];

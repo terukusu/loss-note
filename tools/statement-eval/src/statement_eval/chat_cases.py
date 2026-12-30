@@ -112,7 +112,7 @@ REVIEW_CASES: tuple[ChatCase, ...] = (
              extra={"precompute": _WEEK}),
     ChatCase("v02", "review", "review", "いちばん多い崩れ方と、その取引を教えてください", (("広げ",),),
              extra={"precompute": _WEEK, "cards": True}),
-    ChatCase("v03", "review", "trade", "この取引の判定の理由を教えてください", (("悪い損失", "B"), ("広げ",)),
+    ChatCase("v03", "review", "trade", "この取引の判定の理由を教えてください", (("悪い損失",), ("広げ",)),
              extra={"trade_id": "c3", "precompute": _detail("c3")}),
     ChatCase("v04", "review", "trades", "最近の崩れの取引を挙げてください", (), extra={"cards": True}),
     ChatCase("v05", "review", "home", "心理が「怖い」だった取引を教えてください", (), extra={"cards": True}),

@@ -7,11 +7,11 @@ import { badgeModel, TIER_SYMBOL, TIERS } from '../../ui/src/lib/badge';
 
 describe('badgeModel（例の表 J1〜J6）', () => {
   it.each([
-    ['J1', 'A', 'A いい損失', 'plan'],
+    ['J1', 'A', 'いい損失', 'plan'],
     ['J2', 'safeWin', '計画どおりの勝ち', 'plan'],
-    ['J3', 'B', 'B 悪い損失', 'break'],
+    ['J3', 'B', '悪い損失', 'break'],
     ['J4', 'riskyWin', '危ない勝ち', 'break'],
-    ['J5', 'C', 'C 極悪な損失', 'worst'],
+    ['J5', 'C', '極悪な損失', 'worst'],
     ['J6', null, '判定なし', 'neutral'],
   ] as const)('%s: %s → 「%s」・%s の段', (_id, grade, label, tier) => {
     const m = badgeModel(grade);

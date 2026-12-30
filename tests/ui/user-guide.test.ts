@@ -118,7 +118,7 @@ describe('使い方・判定の決まりの節（AC-1）', () => {
     }
   });
   it('判定の名前はバッジと同じ言葉で書く', () => {
-    for (const g of ['A いい損失', 'B 悪い損失', 'C 極悪な損失', '計画どおりの勝ち', '危ない勝ち'])
+    for (const g of ['いい損失', '悪い損失', '極悪な損失', '計画どおりの勝ち', '危ない勝ち'])
       expect(rulesMd).toContain(g);
   });
 });
@@ -334,7 +334,7 @@ const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
   危ない勝ちとは何ですか: ['rules:4.1', 'glossary:judgment'],
   'R が「—」になるのはなぜですか': ['guide:4.1', 'rules:1.2'],
   この画面の見方を教えてください: ['guide:5.1', 'guide:7.2'],
-  'B 悪い損失になるのはどんなときですか': ['rules:3.2'],
+  悪い損失になるのはどんなときですか: ['rules:3.2'],
   'LC の物差しの見方を教えてください': ['glossary:ruler'],
   振り返りの画面の見方を教えてください: ['guide:8.1'],
   規律コストとは何ですか: ['rules:7.2', 'glossary:disciplineCost'],

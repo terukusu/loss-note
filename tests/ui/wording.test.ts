@@ -384,3 +384,16 @@ describe('例の表の新しい文言（#74 AC-6）', () => {
       expect(ALL_STRINGS, s).toContain(s);
   });
 });
+
+describe('判定の名前は言葉だけ（設計書 C149）', () => {
+  it('画面の文字列に、判定の A / B / C の記号が無い', () => {
+    const letter =
+      /(?<![A-Za-z0-9])[ABC] ?(?:いい損失|悪い損失|極悪)|[ABC]・[ABC]|[はがのを] ?[ABC](?:（|です|に|は|が)/;
+    const found = SCREEN.flatMap(([p, src]) =>
+      screenStrings(p, src)
+        .filter((s) => letter.test(s))
+        .map((s) => `${p}: ${s}`),
+    );
+    expect(found).toEqual([]);
+  });
+});

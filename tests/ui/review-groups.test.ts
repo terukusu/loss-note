@@ -234,7 +234,7 @@ describe('期間の取引（reviewTradesModel）', () => {
     });
     expect(m.rows.map((r) => r.id)).toEqual(['f2']);
     const [row] = m.rows;
-    expect(row?.badge.label).toContain('B');
+    expect(row?.badge.label).toBe('悪い損失');
     expect(row?.rText).toBe('−1.5R');
     expect(row?.instrumentName.endsWith(' · 両建て')).toBe(true);
     expect(row?.exitTime).toBe(FIX);

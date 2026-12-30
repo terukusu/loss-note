@@ -307,15 +307,13 @@ describe('R5・R6・R7: まとまりの画面の判定のカードと固定の 1
 });
 
 describe('R8・R9: メンバーの詳細の 1 行と崩れたまとまり', () => {
-  it('R8: 「両建て（本玉）· まとまりの判定 B 悪い損失」', () => {
+  it('R8: 「両建て（本玉）· まとまりの判定 悪い損失」', () => {
     const b = h2();
     const st = groupStateOf(b.g, byId(b.f, b.c));
     if (st.kind !== 'ok' || !st.ev.ok) throw new Error('broken');
-    expect(memberLineText('main', st.ev.judgment)).toBe(
-      '両建て（本玉）· まとまりの判定 B 悪い損失',
-    );
+    expect(memberLineText('main', st.ev.judgment)).toBe('両建て（本玉）· まとまりの判定 悪い損失');
     expect(memberLineText('hedge', st.ev.judgment)).toBe(
-      '両建て（決済の代わり）· まとまりの判定 B 悪い損失',
+      '両建て（決済の代わり）· まとまりの判定 悪い損失',
     );
   });
 
@@ -377,7 +375,7 @@ describe('R11: 一覧の行（6.5）', () => {
       tradeRow(t, INSTRUMENTS, [], groupRowInfo(t, index)),
     );
     const [af, ac, bf, bc] = rows;
-    expect(bf?.badge.label).toBe('B 悪い損失');
+    expect(bf?.badge.label).toBe('悪い損失');
     expect(bf?.rText).toBe('−1.5R');
     expect(bf?.groupMark).toBe('両建て');
     expect(bc?.badge.label).toBe('決済の代わり');

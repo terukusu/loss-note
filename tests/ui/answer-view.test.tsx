@@ -223,7 +223,7 @@ describe('保存の後（AC-6・AC-7）', () => {
     expect(text(byId(tree, ANSWER_NEXT_ID) as El)).toBe('次へ（残り 2 件）');
     expect(text(tree)).toContain(ANSWER_SAVED_TEXT);
     expect(text(tree)).not.toContain('記録しました');
-    expect(text(tree)).toContain('A いい損失');
+    expect(text(tree)).toContain('いい損失');
     // 心理のシートの題も「保存しました」
     const sheetTitle = all(
       all(tree, (e) => e.props.id === 'answer-emotion-sheet'),

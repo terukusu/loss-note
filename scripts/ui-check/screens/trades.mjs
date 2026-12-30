@@ -99,7 +99,7 @@ export async function flows(kit) {
         if (!notes.includes(want)) throw new Error(`「—」の理由のシートに「${want}」が無い`);
       }
       await closeSheet(p);
-      expectEq(rows[2].badge, 'A いい損失', 'L1 の判定');
+      expectEq(rows[2].badge, 'いい損失', 'L1 の判定');
       if (!rows[2].text.includes('−1.0R') || !rows[2].text.includes('リスク 0.5%'))
         throw new Error(`L1 の行: ${rows[2].text}`);
       expectEq(errors.length, 0, 'ページのエラー');
@@ -878,7 +878,7 @@ export async function flows(kit) {
         async () => (await drawn(p)).filter((d) => d.alpha > 0).length === 2,
         '2 枚',
       );
-      expectEq((await verdictOf(p)).badge, 'B 悪い損失', '判定');
+      expectEq((await verdictOf(p)).badge, '悪い損失', '判定');
       expectEq(errors.length, 0, 'ページのエラー');
     } finally {
       await c.close();

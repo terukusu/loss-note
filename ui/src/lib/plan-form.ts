@@ -29,14 +29,14 @@ export const PLAN_TEXT = {
   /** ホームの見出しの行のボタンの読み上げの名前 */
   entry: '入る前の計算',
   empty: 'イン・LC を入れると、適正の数量が表示されます',
-  noLc: 'LC を決めずに入ると、負けたときは C 極悪な損失になります',
+  noLc: 'LC を決めずに入ると、負けたときは極悪な損失になります',
   noCapital: '口座の資金が未設定なので、適正の数量とリスク（%）は表示されません',
   noCapitalLink: '口座の資金を設定する',
   needFx: '為替を入れると計算します',
   tooSmall: '最小の数量でも許容リスクを超えます',
   over: `過剰リスク（${OVER_RISK_PCT}% 超え）`,
   /** 許容リスクが過剰リスクの境を超える口座の 1 行（B1） */
-  overTolerance: `口座の許容リスクが ${OVER_RISK_PCT}% を超えています。この数量で LC で負けると B 悪い損失（過剰リスク）です`,
+  overTolerance: `口座の許容リスクが ${OVER_RISK_PCT}% を超えています。この数量で LC で負けると悪い損失（過剰リスク）です`,
   /** 2% に収まる最大の数量の行の頭 */
   capped: `${OVER_RISK_PCT}% に収まる数量`,
   cappedNone: `最小の数量でも ${OVER_RISK_PCT}% を超えます`,
@@ -272,7 +272,7 @@ export function planStatusText(result: PlanResult): string {
     case 'needFx':
       return PLAN_TEXT.needFx;
     case 'noLc':
-      return `C 極悪な損失の候補。${PLAN_TEXT.noLc}`;
+      return `極悪な損失の候補。${PLAN_TEXT.noLc}`;
     case 'ok': {
       const parts: string[] = [];
       const s = result.suggested;

@@ -135,7 +135,7 @@ describe('readRisk・riskWarning（R3・AC-4）', () => {
     expect(riskWarning(2.5)).toBe(SETTINGS_MSG.riskWarning);
     expect(riskWarning(3)).toBe(SETTINGS_MSG.riskWarning);
     expect(SETTINGS_MSG.riskWarning).toBe(
-      '2% を超えています。このリスクで負けると、判定は B（過剰リスク）になります',
+      '2% を超えています。このリスクで負けると、判定は悪い損失（過剰リスク）になります',
     );
   });
 

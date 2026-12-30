@@ -54,9 +54,9 @@ describe('AC-1: 一覧の行（例 L1〜L4）', () => {
     expect(sortTrades([L3, L1, L2]).map((t) => t.id)).toEqual(['l2', 'l3', 'l1']);
   });
 
-  it('L1: A いい損失・−1.0R・0.5%', () => {
+  it('L1: いい損失・−1.0R・0.5%', () => {
     const r = tradeRow(L1, INSTRUMENTS);
-    expect(r.badge.label).toBe('A いい損失');
+    expect(r.badge.label).toBe('いい損失');
     expect(r.badge.tier).toBe('plan');
     expect(r.rText).toBe('−1.0R');
     expect(r.riskText).toBe('0.5%');
@@ -101,7 +101,7 @@ describe('AC-1: 一覧の行（例 L1〜L4）', () => {
 
   it('読み上げの名前に日付・銘柄・L / S・判定・R・リスクが入る（出ない値は理由の文言）', () => {
     const r = tradeRow(L1, INSTRUMENTS);
-    expect(r.label).toBe(`${formatDate(T_1110)} US30 L A いい損失 R −1.0R リスク 0.5%`);
+    expect(r.label).toBe(`${formatDate(T_1110)} US30 L いい損失 R −1.0R リスク 0.5%`);
     expect(tradeRow(L3, INSTRUMENTS).label).toContain(
       'R LC が無いため表示されません リスク LC が無いため表示されません',
     );
@@ -187,7 +187,7 @@ describe('AC-7: ホームの直近 5 件（例 H1）', () => {
     expect(rows.map((r) => r.id)).toEqual(['h0', 'h1', 'h2', 'h3', 'h4']);
     expect(rows[1]?.badge.label).toBe('危ない勝ち');
     const b = tradeRow(D1, INSTRUMENTS).badge;
-    expect(b.label).toBe('B 悪い損失');
+    expect(b.label).toBe('悪い損失');
     expect(rows[1]?.badge.tier).toBe(b.tier);
     expect(rows[1]?.badge.symbol).toBe(b.symbol);
     expect(rows[1]?.badge.className).toBe(b.className);

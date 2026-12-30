@@ -184,11 +184,11 @@ describe('振り返りの段の並びと中身（S1）', () => {
     ]);
     const items = all([r], hasClass('review__legend-item')).map(text);
     expect(items).toEqual([
-      'A いい損失2',
+      'いい損失2',
       '計画どおりの勝ち2',
-      'B 悪い損失1',
+      '悪い損失1',
       '危ない勝ち1',
-      'C 極悪な損失1',
+      '極悪な損失1',
     ]);
   });
 
@@ -229,7 +229,7 @@ describe('振り返りの段の並びと中身（S1）', () => {
       .map((tr) => all([tr], (e) => e.type === 'td').map(text));
     expect(rows).toHaveLength(6);
     expect(rows.every((cells) => cells.length === 7)).toBe(true);
-    expect(rows[2]).toEqual(['11/15', 'US30', 'B 悪い損失', '−1.6R', '−0.6R', '±0.0R', '−0.6R']);
+    expect(rows[2]).toEqual(['11/15', 'US30', '悪い損失', '−1.6R', '−0.6R', '±0.0R', '−0.6R']);
     // 横に送る箱はキーボードでも送れる（tabindex・名前つきの region）
     const box = all(t, hasClass('review__scroll'))[0] as El;
     expect([box.type, box.props.tabIndex]).toEqual(['section', 0]);

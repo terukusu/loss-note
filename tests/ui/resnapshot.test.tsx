@@ -105,7 +105,7 @@ describe('純関数: snapshotDiffs・resnapshotOffer・outcomeRows', () => {
     // 変わる行が先（デザイン 5）
     expect(rows.map((r) => [r.label, r.from, r.to, r.changed])).toEqual([
       ['リスク', '—', '2.0%', true],
-      ['判定', 'A いい損失', 'A いい損失', false],
+      ['判定', 'いい損失', 'いい損失', false],
       ['R', '−1.0R', '−1.0R', false],
     ]);
     expect(offer?.prominent).toBe(true);
@@ -121,7 +121,7 @@ describe('純関数: snapshotDiffs・resnapshotOffer・outcomeRows', () => {
     expect(offer?.after?.riskPct).toBeCloseTo(4, 9);
     expect(offer?.after?.judgment?.reasons.some((r) => r.kind === 'overRisk')).toBe(true);
     expect(gradeChangeText(offer?.before as Summary, offer?.after as Summary)).toBe(
-      '判定が「A いい損失」から「B 悪い損失」に変わります。',
+      '判定が「いい損失」から「悪い損失」に変わります。',
     );
   });
 
@@ -134,7 +134,7 @@ describe('純関数: snapshotDiffs・resnapshotOffer・outcomeRows', () => {
     expect(offer?.before?.judgment?.grade).toBe('B');
     expect(offer?.after?.judgment?.grade).toBe('A');
     expect(gradeChangeText(offer?.before as Summary, offer?.after as Summary)).toBe(
-      '判定が「B 悪い損失」から「A いい損失」に変わります。',
+      '判定が「悪い損失」から「いい損失」に変わります。',
     );
   });
 
@@ -516,11 +516,11 @@ describe('画面: 枠と、判定の枠の注記のそばのボタン', () => {
 
   it('E3: 選ぶと保存の帯に A → B、枠に判定が変わる 1 文', async () => {
     const { c } = await open(X1, 500_000);
-    expect(text(view(c, 'x1'))).toContain('判定が「A いい損失」から「B 悪い損失」に変わります');
+    expect(text(view(c, 'x1'))).toContain('判定が「いい損失」から「悪い損失」に変わります');
     c.setRefresh(true);
     const tree = view(c, 'x1');
     expect(text(all(tree, (e) => e.props.id === 'edit-change')[0] as El)).toBe(
-      '今の値で再計算 · 判定: A いい損失 −1.0R → B 悪い損失 −1.0R',
+      '今の値で再計算 · 判定: いい損失 −1.0R → 悪い損失 −1.0R',
     );
   });
 

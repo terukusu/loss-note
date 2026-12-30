@@ -342,7 +342,7 @@ export function shortDateTime(ms: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-/** メンバーの詳細の 1 行（判定のカードの代わり。7.7）: 「両建て（本玉）· まとまりの判定 B 悪い損失」 */
+/** メンバーの詳細の 1 行（判定のカードの代わり。7.7）: 「両建て（本玉）· まとまりの判定 悪い損失」 */
 export function memberLineText(role: GroupRole, judgment: Judgment | undefined): string {
   return `${GROUP_MARK}（${ROLE_TEXT[role]}）· まとまりの判定 ${badgeModel(judgment?.grade ?? null).label}`;
 }

@@ -224,7 +224,7 @@ describe('買い増す', () => {
     expect(r.guard?.riskLine).toBe(
       '99.8 で 2,000 追加すると、この取引のリスクは合計 1.3R（資金の 1.3%）になります',
     );
-    expect(r.guard?.afterChange).toBe('負けたら B 悪い損失（ナンピン）です');
+    expect(r.guard?.afterChange).toBe('負けたら悪い損失（ナンピン）です');
   });
   it('#9 100.40 × 2,000: 1.9R · 3,800円 · 1.9%・ガードなし', () => {
     const r = hold({ kind: 'add', addPrice: '100.4', addQuantity: '2000' });
@@ -286,7 +286,7 @@ describe('ガードの待ちの時計', () => {
   });
   it('読み上げの要約: ガードは理由と 1 文、ほかはリスクと知らせ', () => {
     expect(holdStatusText(hold({ lc: '99.2' }))).toBe(
-      'B 悪い損失になる変更です: LC を広げた。LC を 99.2 にすると、この取引のリスクは 1.6R（資金の 1.6%）になります',
+      '悪い損失になる変更です: LC を広げた。LC を 99.2 にすると、この取引のリスクは 1.6R（資金の 1.6%）になります',
     );
     expect(holdStatusText(hold({ lc: '99.7' }))).toBe(
       '0.6R · 1,200円 · 0.6%。判定には影響しません',

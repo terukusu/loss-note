@@ -85,15 +85,15 @@ export async function flows(kit) {
       await waitReady(p, '取引を編集');
       await p.locator('#edit-submit').waitFor();
       expectEq(await p.locator('#record-lc').inputValue(), '99.5', 'LC の欄');
-      expectEq((await verdictOf(p)).badge, 'B 悪い損失', '編集前');
+      expectEq((await verdictOf(p)).badge, '悪い損失', '編集前');
       await seg(p, 'LC を動かしたか', 'そのまま').click();
       expectEq(
         await p.locator('#edit-change').textContent(),
-        '判定: B 悪い損失 −1.0R → A いい損失 −1.0R',
+        '判定: 悪い損失 −1.0R → いい損失 −1.0R',
         '保存の帯の直す前 → 直した後',
       );
       const v = await verdictOf(p);
-      expectEq(v.badge, 'A いい損失', 'プレビュー');
+      expectEq(v.badge, 'いい損失', 'プレビュー');
       if (!v.text.includes('−1.0R') || !v.text.includes('0.5%') || v.text.includes('0.3%'))
         throw new Error(`プレビュー: ${v.text}`);
       await p.locator('#edit-submit').click();
@@ -101,7 +101,7 @@ export async function flows(kit) {
       expectEq(path(p), '/trades/x-e1', '保存の後の URL');
       await p.locator('.verdict .badge').first().waitFor();
       const after = await verdictOf(p);
-      expectEq(after.badge, 'A いい損失', '保存の後');
+      expectEq(after.badge, 'いい損失', '保存の後');
       if (!after.text.includes('0.5%')) throw new Error(`保存の後: ${after.text}`);
       expectEq(fake.puts.length, 1, 'PUT の数');
       expectEq(JSON.stringify(fake.puts[0].body.lcMove), '{"kind":"none"}', 'LC を動かしたか');
@@ -120,7 +120,7 @@ export async function flows(kit) {
       await waitReady(p, 'US30 · L');
       await p.locator('.verdict .badge').first().waitFor();
       const before = await verdictOf(p);
-      expectEq(before.badge, 'B 悪い損失', '編集前');
+      expectEq(before.badge, '悪い損失', '編集前');
       if (!before.reasons.some((r) => r.includes('チャートから'))) throw new Error('直す前の理由');
       await p.goto(`${base}/trades/x-e2/edit`);
       await waitReady(p, '取引を編集');
@@ -133,7 +133,7 @@ export async function flows(kit) {
       await p.locator('#edit-submit').click();
       await waitReady(p, 'US30 · L');
       await p.locator('.verdict .badge').first().waitFor();
-      expectEq((await verdictOf(p)).badge, 'A いい損失', '保存の後');
+      expectEq((await verdictOf(p)).badge, 'いい損失', '保存の後');
       const body = fake.puts[0]?.body ?? {};
       expectEq(
         'entryChartTimeframe' in body || 'exitChartTimeframe' in body,
@@ -169,7 +169,7 @@ export async function flows(kit) {
         !ptext.includes('この取引には資金が保存されていないため、過剰リスクを判定していません。') ||
         !ptext.includes('200,000円') ||
         !ptext.includes('2.5%') ||
-        !ptext.includes('「A いい損失」から「B 悪い損失」に変わります') ||
+        !ptext.includes('「いい損失」から「悪い損失」に変わります') ||
         ptext.includes('写')
       )
         throw new Error(`比較のシート: ${ptext}`);
@@ -182,7 +182,7 @@ export async function flows(kit) {
       // 判定のシートの注記のそばの ［今の値で再計算］（押すと比較のシートを開いて「今の値」へ）
       await openVerdict(p);
       const v0 = await verdictOf(p);
-      expectEq(v0.badge, 'A いい損失', '開いたとき');
+      expectEq(v0.badge, 'いい損失', '開いたとき');
       if (!v0.text.includes('資金が未設定のため、過剰リスクは判定していません'))
         throw new Error(`注記: ${v0.text}`);
       const near = p.locator('#edit-verdict-sheet .verdict__action button');
@@ -204,7 +204,7 @@ export async function flows(kit) {
         'フォーカスの行き先',
       );
       await expectPollAsync(
-        async () => (await verdictOf(p)).badge === 'B 悪い損失',
+        async () => (await verdictOf(p)).badge === '悪い損失',
         '選んだ後のプレビュー',
       );
       const v1 = await verdictOf(p);
@@ -217,7 +217,7 @@ export async function flows(kit) {
       );
       expectEq(
         await p.locator('#edit-change').textContent(),
-        '今の値で再計算 · 判定: A いい損失 −1.0R → B 悪い損失 −1.0R',
+        '今の値で再計算 · 判定: いい損失 −1.0R → 悪い損失 −1.0R',
         '保存の帯',
       );
       if (
@@ -246,7 +246,7 @@ export async function flows(kit) {
       );
       await p.locator('.verdict .badge').first().waitFor();
       const after = await verdictOf(p);
-      expectEq(after.badge, 'B 悪い損失', '保存の後');
+      expectEq(after.badge, '悪い損失', '保存の後');
       if (!after.text.includes('2.5%') || after.text.includes('資金が未設定'))
         throw new Error(`保存の後: ${after.text}`);
       expectEq(errors.length, 0, 'ページのエラー');
@@ -271,15 +271,15 @@ export async function flows(kit) {
       const ftext = (await p.locator('#edit-compare-sheet .resnap').textContent()) ?? '';
       if (
         !ftext.includes('1,000,000円') ||
-        !ftext.includes('「A いい損失」から「B 悪い損失」に変わります')
+        !ftext.includes('「いい損失」から「悪い損失」に変わります')
       )
         throw new Error(`中身: ${ftext}`);
       await p.locator('input[name="edit-resnapshot"][value="current"]').check();
-      expectEq((await verdictOf(p)).badge, 'B 悪い損失', '今の値のプレビュー');
+      expectEq((await verdictOf(p)).badge, '悪い損失', '今の値のプレビュー');
       expectEq(await overflowX(p), 0, '360px の横スクロール');
       await shootPair(p, '#edit-compare-sheet .resnap', 'edit-resnapshot-fold-open');
       await p.locator('input[name="edit-resnapshot"][value="recorded"]').check();
-      expectEq((await verdictOf(p)).badge, 'A いい損失', '戻した後');
+      expectEq((await verdictOf(p)).badge, 'いい損失', '戻した後');
       await closeSheets(p);
       await p.locator('#edit-submit').click();
       await waitReady(p, 'US30 · L');
@@ -338,7 +338,7 @@ export async function flows(kit) {
             ((await p.locator('#edit-compare').textContent()) ?? '').includes('今の値で計算中'),
           '「今の値」を選んで開く',
         );
-        expectEq((await verdictOf(p)).badge, 'B 悪い損失', '今の値のプレビュー');
+        expectEq((await verdictOf(p)).badge, '悪い損失', '今の値のプレビュー');
         expectEq(fake.puts.length, 0, '開いただけでは PUT しない');
         if (w === 1440) {
           await p.locator('#edit-submit').click();

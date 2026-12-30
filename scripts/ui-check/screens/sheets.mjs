@@ -94,7 +94,7 @@ export async function flows(kit) {
       expectEq(await infoState(p, TF), 'true', '1 回目');
       expectEq(await sheetTitle(p), '時間足を変えたか', 'シートの見出し');
       const txt = await p.locator(OPEN_SHEET).textContent();
-      for (const w of ['長い足へ', 'B 悪い損失', '短い足へ'])
+      for (const w of ['長い足へ', '悪い損失', '短い足へ'])
         if (!txt?.includes(w)) throw new Error(`シートに「${w}」が無い`);
       // 開くとフォーカスはシートの見出しへ
       expectEq(
@@ -137,7 +137,7 @@ export async function flows(kit) {
     } finally {
       await c.close();
     }
-    return '押して開く（aria-haspopup="dialog"・aria-expanded false → true・見出しへフォーカス）、✕・Esc・外を押すで閉じてフォーカスは「i」、中を押しても閉じない、開いている間は後ろの「i」を押せない（同時に 1 つ）、中身に「長い足へ・B 悪い損失・短い足へ」';
+    return '押して開く（aria-haspopup="dialog"・aria-expanded false → true・見出しへフォーカス）、✕・Esc・外を押すで閉じてフォーカスは「i」、中を押しても閉じない、開いている間は後ろの「i」を押せない（同時に 1 つ）、中身に「長い足へ・悪い損失・短い足へ」';
   });
 
   await check('IT2', async () => {
@@ -339,7 +339,7 @@ export async function flows(kit) {
         await p.setViewportSize({ width: run.w, height: run.h });
         await openRecord(p, base);
         await fillRecord(p, EX_E1);
-        await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+        await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
         await openVerdict(p);
         const r = await openInfo(p, J);
         // 下から出る（下端が窓の下端・左右いっぱい）
@@ -510,7 +510,7 @@ export async function flows(kit) {
       await p.setViewportSize({ width: 844, height: 390 });
       await openRecord(p, base);
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
       await openVerdict(p);
       await form('landscape');
       const lr = await openInfo(p, '「判定」の説明');
@@ -590,7 +590,7 @@ export async function flows(kit) {
       await waitReady(p, '記録する');
       await toReview(p);
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
       // 「判定」の説明は判定のシートの中（#130）。シートを開いてから履歴の段を数える
       await openVerdict(p);
       const len = () => p.evaluate(() => history.length);
@@ -770,7 +770,7 @@ export async function flows(kit) {
       await waitReady(p, '記録する');
       await toReview(p);
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「判定」の説明');
       await p.locator(`${OPEN_SHEET} .info__glossary`).click();

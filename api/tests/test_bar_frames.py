@@ -492,12 +492,64 @@ def test_a_short_daily_is_kept_when_nothing_longer_exists(env):  # noqa: F811
     assert tried is None and bar_frames.place_of(doc, "1d") == "frame"
 
 
-def test_long_holds_still_compare_prices(env):  # noqa: F811
-    """保有が長く日足に合う取引も、まとめて組んだ足で価格を照らす"""
-    w = World(env, 30_000_000)
-    old_dow(w, utc(2026, 12, 14, 14, 2), 30 * DAY)
-    assert set(states(pick(w, "4h")).values()) <= {"none", "saved", "ready"}
+def test_the_longer_source_wins_in_either_order(env):  # noqa: F811
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    old_dow(w, entry, HOUR)
+    first, second = Young(60), Young(30)
+    second.name = "架空"
+    doc = w.store.get_trade(DA, w.tid)
+    chart_make.make_frame(w.store, (first, second), chart_make.Limiter(), DA, w.tid, doc, "1d", lambda: w.now)
+    assert w.bars("1d")["source"] == "Hyperliquid" and before(w.bars("1d"), entry) >= 60
+
+
+def wrong_thing(w, entry):
+    """エントリーのころは 2.5% 違い、同じ日の夜だけ値の合う物"""
+    w.s3.price = 39_000_000
+    first = entry - entry % DAY
+    late = {i: (i * 60, 40_100_000, 40_100_000, 40_099_980, 40_100_020, 0.5) for i in range(20 * 60, 24 * 60)}
+    path = "/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"
+    w.s3.cache[path] = day_file(first, 39_000_000, over=late)
+
+
+def test_a_wide_day_does_not_hide_a_wrong_price(env):  # noqa: F811
+    """日足だけを選んでも、短い足で価格を照らす"""
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2)
+    old_dow(w, entry, HOUR)
+    wrong_thing(w, entry)
+    assert pick(w, "1d")["frames"]["1d"] == {"state": "none", "reason": "priceMismatch"}
     assert w.store.count(DA, "barFrames") == 0
+
+
+def test_long_holds_compare_prices_with_four_hours():
+    """日足に合う長い保有は、まとめて組んだ中でいちばん長い 4 時間足で見る"""
+    t = utc(2026, 12, 1)
+    record = {"entries": [{"time": t, "price": 1}], "exit": {"time": t + 40 * DAY, "price": 1}}
+    by_tf = {"1h": [], "4h": []}
+    assert chart_make._wrong_prices(record, by_tf, {"4h": "priceMismatch"})
+    assert not chart_make._wrong_prices(record, by_tf, {"1h": "priceMismatch"})
+
+
+@pytest.mark.parametrize("hold", [400, 1_500])
+def test_daily_for_long_holds(env, hold):  # noqa: F811
+    w = World(env, 40_000_000)
+    entry = utc(2027, 1, 14, 14, 2) - hold * DAY
+    entry -= {5: 1, 6: 2}.get((entry // DAY + 3) % 7, 0) * DAY
+    old_dow(w, entry, hold * DAY)
+    got = pick(w, "1d")
+    assert got["timeframe"] == "1d" and before(got, entry) >= 300
+    assert len(w.s3.paths) > d.MAX_FILES
+
+
+def test_a_quiet_four_hours_falls_back_to_the_day(env):  # noqa: F811
+    """インの 4 時間足だけ無い取引も、日足のチャートは付く"""
+    w = World(env, 40_000_000)
+    quiet = {i: (i * 60, 40_000_000, 40_000_000, 39_999_980, 40_000_020, 0.0) for i in range(12 * 60, 16 * 60)}
+    w.s3.cache["/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"] = day_file(utc(2027, 1, 14), 40_000_000, over=quiet)
+    entry = utc(2027, 1, 14, 14, 2)
+    res = w.press("NYダウ", entry, HOUR, 40_000.0)
+    assert res["bars"]["timeframe"] == "1d" and before(w.bars(), entry) >= 300
 
 
 def test_sources_are_kept_for_each_timeframe(env):  # noqa: F811

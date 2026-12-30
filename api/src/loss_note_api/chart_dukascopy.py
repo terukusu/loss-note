@@ -2,8 +2,8 @@
 
 - 使うのは出来合いの 1 分足（Bid）。日のファイル ``記号/年/月/日/BID_candles_min_1.bi5`` と、月のファイル
   ``記号/年/月_candles_min_1.bi5``（どちらも月は 0 始まり・UTC・raw LZMA）。ティック（1 日で数百 KB）は読まない
-- 日足は、配り終わった月を月ごとの 1 時間足 ``記号/年/月/BID_candles_hour_1.bi5``（1 個 10 KB まで。1 分足の月の
-  約 1/50）から組む（#482）。まだ配られていない月だけ 1 分足の日のファイル。1 時間足は 1 分足から組んだものと
+- 1 時間足から上は、配り終わった月を月ごとの 1 時間足 ``記号/年/月/BID_candles_hour_1.bi5``（1 個 10 KB まで。
+  1 分足の月の約 1/50）から組む（#482）。まだ配られていない月だけ 1 分足の日のファイル。1 時間足は 1 分足から組んだものと
   時刻がそろい、値はわずかに違うことがある
 - 1 分足のファイルは公式の説明に載っていない。形は ``minutes_of`` で厳しく見て、違えば作らない
 - 価格の整数を割る数（point）は、公開の値と照らして確かめた記号か、公式の説明に書いてある記号だけを ``FEEDS`` に持つ。
@@ -44,6 +44,7 @@ HOST = f"cfg-public-proper-wallaby.s3.{REGION}.amazonaws.com"
 AUDIENCE = "loss-note-dukascopy"
 
 MINUTE_MS = 60_000
+HOUR_MS = 3_600_000
 DAY_MS = 86_400_000
 # 大きさの上界（実物は日 18 KB・月 570 KB まで。予約と受信の打ち切りに使う）
 DAY_BYTES = 64 * 1024
@@ -51,8 +52,9 @@ MONTH_BYTES = 1024 * 1024
 HOUR_BYTES = 64 * 1024
 # 1 回の要求の上限
 MAX_FILES = 48
-# 日足のとき（前 450 日の月の 1 時間足と、まだ配られていない月の日のファイル。どれも小さい）
-MAX_HOURLY_FILES = 64
+# 1 時間足から上のとき（月の 1 時間足と、まだ配られていない月の日のファイル。どれも小さい。日足 2,000 本 = 66 か月と、
+# 日のファイル 33 個まで）
+MAX_HOURLY_FILES = 100
 MAX_BYTES = 16 * 1024 * 1024
 # 1 日（UTC）の上限（全利用者の合計。0.09 USD/GB で約 0.02 USD）
 DAILY_FILES = 2_000
@@ -190,7 +192,7 @@ def plan_files(coin: str, start: int, last: int, now: int, hourly: bool = False)
     """start〜last（epoch ミリ秒・両端を含む）を覆うファイル（古い順）。日のファイルを混ぜて 1 回の上限を超えるときは、
     端の月も月のファイルで取る（保有 200〜300 日で 48 を少し超えることがある）。それでも超えれば SourceTooWide。
     始まりが土・日・月曜なら前の金曜まで広げる（週末をはさむとエントリーの前の足が足りなくなる）。
-    hourly（日足を組むとき）なら、配り終わった月はすべて月の 1 時間足のファイル"""
+    hourly（1 時間足から上を組むとき）なら、配り終わった月はすべて月の 1 時間足のファイル"""
     first, end, today = _day_of(start), _day_of(last), _day_of(now)
     first -= timedelta(days={5: 1, 6: 2, 0: 3}.get(first.weekday(), 0))
     most = MAX_HOURLY_FILES if hourly else MAX_FILES
@@ -336,7 +338,7 @@ class DukascopySource:
         last = min(end + step, until) - 1
         if last < start:
             return []
-        hourly = step == DAY_MS
+        hourly = step >= HOUR_MS
         files = plan_files(coin, start, last, now, hourly)
         have = {f.path: raw for f in files if (raw := self._cache.get(f.path)) is not None}
         lack = [f for f in files if f.path not in have]

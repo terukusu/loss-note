@@ -61,6 +61,7 @@ TOTAL_SECONDS = 12.0
 # エントリーの前にこれだけ足があれば足りる（移動平均 75 本・一目均衡表 77 本の線がイン・決済の所に出る）。足りなければ
 # 次の取り出し元も試して、前の足が多いほうを使う（始まったばかりの記号の日足など。#482）
 ENOUGH_BEFORE = 100
+DAILY = bar_frames.TIMEFRAMES[-1]
 # まとめて組む取り出し元で 5 分足から組む期間の上限（これより長ければ 1 時間足から）
 BUNDLE_FINE_MS = 160 * 86_400_000
 USER_LIMIT = 24
@@ -286,6 +287,18 @@ def _download(source: ChartSource, symbol: Symbol, record: dict, now: int,
     return out
 
 
+def _download_daily(source: ChartSource, symbol: Symbol, record: dict, now: int,
+                    deadline: float) -> dict[str, list[dict]] | NotMade:  # fmt: skip
+    """日足の範囲の 1 時間足を取り、4 時間足・日足へ組む。使うのは日足だけで、短い足は価格を照らすため"""
+    entry = bars.first_entry_time(record) or 0
+    until = source.available_until(now)
+    start, end = bar_frames.window(entry, _exit_time(record, entry), DAILY)
+    got = _fetch(source, symbol.coin, "1h", start, min(until, end) - bars.TIMEFRAME_MS["1h"], deadline, record)
+    if isinstance(got, NotMade):
+        return got
+    return {tf: slicing.drop_forming(bar_frames.aggregate(got, tf), tf, until) for tf in ("1h", "4h", DAILY)}
+
+
 def _cut_all(source, symbol: Symbol, record: dict, by_tf: dict[str, list[dict]]) -> tuple[dict[str, dict], dict]:
     """組んだ足 → (時間足 → 本文, 時間足 → 作らない理由)"""
     made, failed = {}, {}
@@ -302,7 +315,7 @@ def _wrong_prices(record: dict, by_tf: dict, failed: dict[str, str]) -> bool:
     """値の違う物を長い足の値幅で見逃さないよう、保有に合う短い足でも価格を照らす（記録の時間足によらない。その足が
     組めていなければ、組めた次に長い足で見る。日足に合う長い保有は、組んだ中でいちばん長い足）"""
     tf: str | None = timeframes.choose({**record, "timeframe": None})
-    if tf not in by_tf and tf == bar_frames.TIMEFRAMES[-1]:
+    if tf not in by_tf and tf == DAILY:
         tf = bar_frames.DEFAULT
     while tf is not None and (tf not in by_tf or failed.get(tf) in ("noBars", "noBarAtTime")):
         tf = timeframes.step_up(tf)
@@ -321,7 +334,15 @@ def _collect_bundle(source, symbol: Symbol, record: dict, currency, now: int, de
     first: NotMade | None = None
     for tf in _candidates(record):
         if tf not in by_tf:
-            continue
+            # 日足: インの 4 時間足だけが無い取引（ほかの理由なら、日足でも作れない）
+            if tf != DAILY or first is None or first.reason != "noBarAtTime":
+                continue
+            daily = _download_daily(source, symbol, record, now, deadline)
+            if isinstance(daily, NotMade):
+                return daily if daily.temporary else first
+            if _wrong_prices(record, daily, _cut_all(source, symbol, record, daily)[1]):
+                return NotMade("priceMismatch")
+            by_tf = {**by_tf, tf: daily[tf]}
         made = _base(source, symbol, by_tf[tf], record, currency, tf)
         if isinstance(made, Made):
             rest = tuple(v for k, v in frames.items() if k != tf)
@@ -395,6 +416,14 @@ def _frame_from(source: ChartSource, symbol: Symbol, record: dict, tf: str, now:
             return made, failed
         if by_tf.temporary:
             return by_tf
+    if source.bundles and tf == DAILY:
+        by_tf = _download_daily(source, symbol, record, now, deadline)
+        if isinstance(by_tf, NotMade):
+            return by_tf if by_tf.temporary else ({}, {tf: by_tf.reason})
+        made, failed = _cut_all(source, symbol, record, by_tf)
+        if _wrong_prices(record, by_tf, failed):
+            return {}, {tf: "priceMismatch"}
+        return {k: v for k, v in made.items() if k == tf}, {k: r for k, r in failed.items() if k == tf}
     step = bars.TIMEFRAME_MS[tf]
     until = source.available_until(now)
     start, end = bar_frames.window(entry, _exit_time(record, entry), tf)

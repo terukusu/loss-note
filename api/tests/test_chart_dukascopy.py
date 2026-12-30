@@ -870,7 +870,7 @@ def test_hourly_month_files():
                 start, end = bar_frames.window(entry, entry, "1d")
                 last = min(end + DAY_MS, now - now % DAY_MS) - 1
                 files = plan_files("X", start, last, now, True)
-                assert len(files) <= d.MAX_HOURLY_FILES and sum(f.max_bytes for f in files) <= 4 * 1024 * 1024
+                assert len(files) <= d.MAX_HOURLY_FILES and sum(f.max_bytes for f in files) <= 7 * 1024 * 1024
                 days = [f.first + timedelta(days=i) for f in files for i in range(f.days)]
                 assert days == sorted(set(days)) and all(f.hourly == f.monthly for f in files)
     f = File("/h", date(2026, 2, 1), 28, True, True)

@@ -67,11 +67,11 @@ describe('reviewModel: 例の表', () => {
     expect(m.headline).toEqual({ kind: 'gap', value: '−0.6R' });
     expect(m.totals).toEqual(['期間の合計 +0.3R', '（すべて LC を守っていれば +0.9R）']);
     expect(m.legend.map((l) => [l.label, l.count, l.tier])).toEqual([
-      ['A いい損失', 2, 'plan'],
+      ['いい損失', 2, 'plan'],
       ['計画どおりの勝ち', 2, 'plan'],
-      ['B 悪い損失', 1, 'break'],
+      ['悪い損失', 1, 'break'],
       ['危ない勝ち', 1, 'break'],
-      ['C 極悪な損失', 1, 'worst'],
+      ['極悪な損失', 1, 'worst'],
     ]);
     expect(m.luckText).toBe('危ない勝ち 1 件 +0.5R は運です');
     expect(m.noRText).toBe('LC が無い 1 件は R が出ないので入っていません');
@@ -86,11 +86,11 @@ describe('reviewModel: 例の表', () => {
   it('S1 の「数で見る」の行（AC-10 の中身）: R の出た 6 件・日付・銘柄・判定・R・2 つの累積', () => {
     const m = model(S1);
     expect(m.rows.map((r) => [r.gradeLabel, r.rText, r.actualCumText, r.plannedCumText])).toEqual([
-      ['A いい損失', '−1.0R', '−1.0R', '−1.0R'],
+      ['いい損失', '−1.0R', '−1.0R', '−1.0R'],
       ['計画どおりの勝ち', '+2.0R', '+1.0R', '+1.0R'],
-      ['B 悪い損失', '−1.6R', '−0.6R', '±0.0R'],
+      ['悪い損失', '−1.6R', '−0.6R', '±0.0R'],
       ['危ない勝ち', '+0.5R', '−0.1R', '+0.5R'],
-      ['A いい損失', '−0.8R', '−0.9R', '−0.3R'],
+      ['いい損失', '−0.8R', '−0.9R', '−0.3R'],
       ['計画どおりの勝ち', '+1.2R', '+0.3R', '+0.9R'],
     ]);
     expect(m.rows[0]?.dateText).toBe('11/13');
@@ -113,8 +113,8 @@ describe('reviewModel: 例の表', () => {
     expect(m.rateMissingText).toBe('件数が少ない');
     expect(m.rateCountText).toBe('あと 2 件で表示されます（判定の出た取引 3 件）');
     expect(m.legend.map((l) => [l.label, l.count])).toEqual([
-      ['A いい損失', 1],
-      ['B 悪い損失', 2],
+      ['いい損失', 1],
+      ['悪い損失', 2],
     ]);
     expect(m.curve).toHaveLength(3);
   });

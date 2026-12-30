@@ -24,11 +24,11 @@ export const TIER_NAME: Readonly<Record<Tier, string>> = {
 };
 
 const BY_GRADE: Readonly<Record<Grade, { label: string; tier: Tier }>> = {
-  A: { label: 'A いい損失', tier: 'plan' },
+  A: { label: 'いい損失', tier: 'plan' },
   safeWin: { label: '計画どおりの勝ち', tier: 'plan' },
-  B: { label: 'B 悪い損失', tier: 'break' },
+  B: { label: '悪い損失', tier: 'break' },
   riskyWin: { label: '危ない勝ち', tier: 'break' },
-  C: { label: 'C 極悪な損失', tier: 'worst' },
+  C: { label: '極悪な損失', tier: 'worst' },
 };
 
 export interface BadgeModel {

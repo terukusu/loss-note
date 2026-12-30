@@ -354,7 +354,7 @@ describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
     date: '2026-11-15',
     instrument: '架空指数',
     side: 'L',
-    gradeName: 'B 悪い損失',
+    gradeName: '悪い損失',
     grade: 'B' as const,
   };
   it('札は取引の詳細へのリンク・押すとシートを閉じる。合わない数字に印と下の 1 行', () => {
@@ -368,7 +368,7 @@ describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
     );
     const link = all(tree, (e) => e.type === 'a')[0];
     expect(link?.props.href).toBe('/trades/c3');
-    expect(text(link as El)).toBe('11/15 架空指数 L · B 悪い損失');
+    expect(text(link as El)).toBe('11/15 架空指数 L · 悪い損失');
     ((link as El).props.onClick as () => void)();
     expect(closed).toBe(1);
     const marks = all(tree, (e) => String(e.props.class) === 'chat__unverified');
@@ -418,7 +418,7 @@ describe('答えの札と数字の印（#305 の AC-5・AC-6）', () => {
     expect(link.props.keep).toBeUndefined();
     expect(link.props.href).toBe('/trades/c3');
     expect(link.props['aria-label']).toBe(
-      '取引の詳細: 11/15 架空指数 L · B 悪い損失（表示中の取引。会話を閉じる）',
+      '取引の詳細: 11/15 架空指数 L · 悪い損失（表示中の取引。会話を閉じる）',
     );
     (link.props.onClick as (e: unknown) => void)({
       button: 0,

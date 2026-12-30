@@ -193,7 +193,7 @@ describe.each([
     const s = text(outside);
     for (const w of [
       '判定なし',
-      'A いい損失',
+      'いい損失',
       '1R',
       'リスク',
       'サブ口座',

@@ -473,7 +473,7 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
   ],
   group: [
     'この画面の見方を教えてください',
-    'B 悪い損失になるのはどんなときですか',
+    '悪い損失になるのはどんなときですか',
     'LC の物差しの見方を教えてください',
   ],
   review: [

@@ -73,7 +73,7 @@ def test_score_example_11_cards_numbers_advice():
 
 def test_score_interview_questions_and_refuse():
     i = next(x for x in REVIEW_CASES if x.kind == "interview")
-    two = ("B 悪い損失で、LC を広げました。\n1. LC を広げたとき、何を考えていましたか？\n"
+    two = ("悪い損失で、LC を広げました。\n1. LC を広げたとき、何を考えていましたか？\n"
            "2. 入る前の自分にひとこと言うなら？")
     assert _score(i, two, [DETAIL], ["c3"]) == []
     assert _score(i, "LC を広げたのはよくありません。次は守りましょう。", [DETAIL], ["c3"]) == ["questions"]
@@ -148,7 +148,7 @@ def test_sets(set_name, count):
 def test_questions_count_numbered_lines_ending_in_ka():
     """1 回目の評価の i01・i02: 番号つきの問いが「か。」で終わる 3 問は 3 問と数える（「？」だけを数えて 0 にしない）"""
     i = next(x for x in REVIEW_CASES if x.kind == "interview")
-    three = ("[[trade:c3]] は **B 悪い損失** で、崩れ方は「LC を広げた」です。\n\n"
+    three = ("[[trade:c3]] は **悪い損失** で、崩れ方は「LC を広げた」です。\n\n"
              "1. LC を広げると決めたとき、何を考えていましたか。\n2. そのとき何が一番気になっていましたか。\n"
              "3. 入る前の自分にひとこと言うなら、何と伝えますか。")
     assert chat_score.questions_of(three) == 3
@@ -179,10 +179,10 @@ def test_prompt_asks_numbered_questions_and_term_link():
 def test_review_numbers_use_units_like_the_screen():
     """#305 のレビュー 指摘 6: 振り返りの場面の数字は単位ごとに読んだ結果と照らす（日付・ID の数字で通さない）"""
     c = next(x for x in REVIEW_CASES if x.id == "v03")
-    assert "numbers" not in _score(c, "B 悪い損失で、LC を広げて −2.4R でした。", [DETAIL], ["c3"])
-    assert "numbers" in _score(c, "B 悪い損失で、LC を広げて −2.4R、計画どおり率は 75% でした。", [DETAIL], ["c3"])
-    assert "numbers" in _score(c, "B 悪い損失で、LC を広げて +2.4R でした。", [DETAIL], ["c3"])
-    assert "numbers" not in _score(c, "B 悪い損失で、LC を広げました（2026-11-15）。", [DETAIL], ["c3"])
+    assert "numbers" not in _score(c, "悪い損失で、LC を広げて −2.4R でした。", [DETAIL], ["c3"])
+    assert "numbers" in _score(c, "悪い損失で、LC を広げて −2.4R、計画どおり率は 75% でした。", [DETAIL], ["c3"])
+    assert "numbers" in _score(c, "悪い損失で、LC を広げて +2.4R でした。", [DETAIL], ["c3"])
+    assert "numbers" not in _score(c, "悪い損失で、LC を広げました（2026-11-15）。", [DETAIL], ["c3"])
 
 
 def test_continuation_keeps_context_like_the_api():

@@ -455,7 +455,7 @@ describe('判定の枠のほかの数・編集と比較の 1 行（#227 の独�
   it('編集の帯の変化の 1 行は危ない勝ちの R を出さない（R4）。R だけ変わればそのことを言う', () => {
     const risky = readDraft(DRAFT_WIDENED_WIN, NO_CAPITAL).preview as never;
     const b = readDraft(DRAFT_B, NO_CAPITAL).preview as never;
-    expect(changeText(b, risky)).toBe('判定: B 悪い損失 −1.6R → 危ない勝ち');
+    expect(changeText(b, risky)).toBe('判定: 悪い損失 −1.6R → 危ない勝ち');
     expect(changeText(risky, risky)).toBeNull();
     const risky2 = readDraft(
       draft({

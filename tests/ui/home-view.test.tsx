@@ -157,20 +157,18 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     const m = compactRowModel(row, REVIEW_NOW);
     expect(m.tier).toBe('break');
     expect(m.symbol).toBe('triangle');
-    expect(m.gradeLabel).toBe('B 悪い損失');
-    expect(m.sub).toBe('B 悪い損失 · 11/15');
+    expect(m.gradeLabel).toBe('悪い損失');
+    expect(m.sub).toBe('悪い損失 · 11/15');
     expect(m.date).toBe('11/15');
     expect(m.accountName).toBeNull();
     expect(m.rMissing).toBe(false);
     expect(m.rText).toBe('−1.6R');
     expect(m.riskText).toMatch(/^リスク \d+(\.\d+)?%$/);
     const withAccount = compactRowModel({ ...row, accountName: '口座 B' }, REVIEW_NOW);
-    expect(withAccount.sub).toBe('B 悪い損失 · 11/15 · 口座 B');
+    expect(withAccount.sub).toBe('悪い損失 · 11/15 · 口座 B');
     expect(withAccount.accountName).toBe('口座 B');
     // 今年でない日は年つき
-    expect(compactRowModel(row, new Date(2027, 0, 3).getTime()).sub).toBe(
-      'B 悪い損失 · 2026/11/15',
-    );
+    expect(compactRowModel(row, new Date(2027, 0, 3).getTime()).sub).toBe('悪い損失 · 2026/11/15');
     // R が出ない（LC の無い C）は「—」を 1 つ、リスクの段は出さない
     const noR = compactRowModel(tradeRow(S1[4] as StoredTrade, INSTRUMENTS, []), REVIEW_NOW);
     expect(noR.rMissing).toBe(true);

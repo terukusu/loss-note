@@ -185,10 +185,10 @@ function hintOf(tree: Node[]): El {
 const count = (t: string, w: string) => t.split(w).length - 1;
 
 describe('判定の段と数字の色（AC-5・C34）', () => {
-  it('E1（B）・E3・E4（危ない勝ち）・E17（LC なしの勝ち）のバッジは同じ段の色・記号。文字は「B 悪い損失」/「危ない勝ち」', () => {
+  it('E1（B）・E3・E4（危ない勝ち）・E17（LC なしの勝ち）のバッジは同じ段の色・記号。文字は「悪い損失」/「危ない勝ち」', () => {
     const b1 = badge(view(stateFor(E1, NO_CAPITAL)));
     expect(cls(b1)).toBe('badge badge--break badge--lg');
-    expect(text(b1)).toBe('B 悪い損失');
+    expect(text(b1)).toBe('悪い損失');
     for (const [d, ctx] of [
       [E3, NO_CAPITAL],
       [E4, CAPITAL_1M],
@@ -350,7 +350,7 @@ describe('未入力の欄と [記録する]（AC-2）', () => {
   it('押せるときは帯に判定の要約（文字だけ・バッジにしない）、[記録する] に案内を結ばない', () => {
     const tree = view(stateFor(E1, NO_CAPITAL));
     const status = statusOf(tree);
-    expect(text(status)).toBe('B 悪い損失 · −1.6R');
+    expect(text(status)).toBe('悪い損失 · −1.6R');
     expect(all([status], hasClass('badge'))).toEqual([]);
     expect(all(tree, (e) => e.props.id === 'record-verdict-hint')).toEqual([]);
     expect(submit(tree).props['aria-describedby']).toBeUndefined();
@@ -1080,7 +1080,7 @@ describe('保存の後', () => {
     expect(cls(v)).toContain('verdict--saved');
     expect(cls(v)).toContain('verdict--break');
     expect(text(all(tree, (e) => e.props.role === 'status'))).toBe('記録しました');
-    expect(text(badge(tree))).toBe('B 悪い損失');
+    expect(text(badge(tree))).toBe('悪い損失');
     expect(all(tree, hasClass('reasons__item')).map(text)).toContain('LC を広げた（99.5 → 99.2）');
     expect(text(all(tree, hasClass('numu--hero')))).toBe('−1.6R');
     expect(text(tree)).toContain('US30 · L · イン 100 → 決済 99.2 · 数量 10,000');
@@ -3057,7 +3057,7 @@ describe('1 画面の形（#130。設計書 K17・ui-guidelines 9.4）', () => {
     const { got, onSheet } = sheets();
     const tree = view(stateFor(E1, NO_CAPITAL), { onSheet });
     const line = all(tree, (e) => e.props.id === 'record-verdict-line')[0] as El;
-    expect(text(all([line], hasClass('badge')))).toBe('B 悪い損失');
+    expect(text(all([line], hasClass('badge')))).toBe('悪い損失');
     // 下の帯の R は数字の段 title（28px）で、単位「R」は数の外の別の塊（#236・C62）。文字のつなぎは「−1.6R」
     expect(all([line], hasClass('numu--title')).map(text)).toEqual(['−1.6R']);
     expect(all([line], hasClass('num--title')).map(text)).toEqual(['−1.6']);

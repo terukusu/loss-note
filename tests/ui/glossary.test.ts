@@ -88,7 +88,7 @@ describe('用語のデータの形', () => {
     );
     // 縮めた定義は続きに残す（規律コストの式・計画どおり率の割合）
     expect(allText('disciplineCost')).toContain('すべての取引で LC を守っていた場合の合計の差');
-    expect(allText('planRate')).toContain('A いい損失と計画どおりの勝ちの割合');
+    expect(allText('planRate')).toContain('いい損失と計画どおりの勝ちの割合');
   });
 
   it('JSON にそのまま直せる（関数・undefined を持たない）', () => {
@@ -197,7 +197,7 @@ describe('用語集の区切りとリンクの見え方（#57 デザインの再
   it('N11: 窓・滑りは「持ち続けた」に数えないだけ（ほかの条件に当たれば B）。LC は「思惑が外れたと確認できる価格」', () => {
     const g = allText('gapSlip');
     expect(g).toContain('「LC で切らずに持ち続けた」には数えません');
-    expect(g).toContain('ほかの条件に当たらなければ A いい損失');
+    expect(g).toContain('ほかの条件に当たらなければいい損失');
     expect(plainText(glossaryTerm('lc').summary)).toBe('思惑が外れたと確認できる価格です。');
   });
 });
@@ -205,7 +205,7 @@ describe('用語集の区切りとリンクの見え方（#57 デザインの再
 describe('AC-6: 説明の中身（例 I1・I5・I6・I7・I8）', () => {
   it('I1 時間足を変えたか: 長い足へ = B、短い足へ・そのまま = 判定に影響しない', () => {
     const s = allText('timeframeChange');
-    for (const w of ['長い足へ', 'B 悪い損失', '短い足へ', 'そのまま', '判定に影響しません']) {
+    for (const w of ['長い足へ', '悪い損失', '短い足へ', 'そのまま', '判定に影響しません']) {
       expect(s).toContain(w);
     }
   });
@@ -215,7 +215,7 @@ describe('AC-6: 説明の中身（例 I1・I5・I6・I7・I8）', () => {
     for (const w of [
       '広げた',
       'リスクが増える向き',
-      'B 悪い損失',
+      '悪い損失',
       '狭めた',
       'リスクが減る向き',
       '判定に影響しません',
@@ -225,19 +225,13 @@ describe('AC-6: 説明の中身（例 I1・I5・I6・I7・I8）', () => {
     for (const w of ['下げた', '上げた', '詰めた', 'ショートなら']) expect(s).not.toContain(w);
   });
 
-  it('LC を入る前に決めていたか: 決めていない = C 極悪な損失', () => {
-    expect(allText('lcDecided')).toContain('C 極悪な損失');
+  it('LC を入る前に決めていたか: 決めていない = 極悪な損失', () => {
+    expect(allText('lcDecided')).toContain('極悪な損失');
   });
 
   it('I6 判定: 5 つの判定の名前が並ぶ', () => {
     const s = allText('judgment');
-    for (const w of [
-      'A いい損失',
-      'B 悪い損失',
-      'C 極悪な損失',
-      '計画どおりの勝ち',
-      '危ない勝ち',
-    ]) {
+    for (const w of ['いい損失', '悪い損失', '極悪な損失', '計画どおりの勝ち', '危ない勝ち']) {
       expect(s).toContain(w);
     }
   });
@@ -281,15 +275,9 @@ describe('AC-8: 説明が指す設計書の節は設計書の見出しにある'
 });
 
 describe('#88: 振り返りの言葉', () => {
-  it('計画どおり率: A いい損失と計画どおりの勝ちの割合・5 件未満は出さない・取り込みは既定で外す・例は 4 / 7 = 57%', () => {
+  it('計画どおり率: いい損失と計画どおりの勝ちの割合・5 件未満は出さない・取り込みは既定で外す・例は 4 / 7 = 57%', () => {
     const s = allText('planRate');
-    for (const w of [
-      'A いい損失',
-      '計画どおりの勝ち',
-      '5 件未満',
-      '取り込んだ取引',
-      '4 / 7 = 57%',
-    ]) {
+    for (const w of ['いい損失', '計画どおりの勝ち', '5 件未満', '取り込んだ取引', '4 / 7 = 57%']) {
       expect(s).toContain(w);
     }
     expect(Math.round((4 / 7) * 100)).toBe(57);

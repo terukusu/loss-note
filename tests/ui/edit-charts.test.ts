@@ -116,7 +116,7 @@ describe('編集の画面のチャート（Issue #89）', () => {
     expect(s.charts?.exit?.stored).toBeUndefined();
     expect(s.preview.judgment?.grade).toBe('B');
     expect(reasons(c)).toContain('timeframeLonger');
-    expect(changeText(s.before, s.preview)).toMatch(/^判定: A .* → B /);
+    expect(changeText(s.before, s.preview)).toMatch(/^判定: いい損失 .* → 悪い損失 /);
     // 読み取りは変えた枠だけ（触らないエントリー時は送らない）。書き込みは 0 件
     expect(fake.calls.filter((x) => x.path === '/api/chart-reads')).toHaveLength(1);
     expect(writes(fake)).toEqual([]);
@@ -159,7 +159,7 @@ describe('編集の画面のチャート（Issue #89）', () => {
     const s = c.getState();
     expect(s.draft.exitChartTimeframe).toBeNull();
     expect(s.preview.judgment?.grade).toBe('A');
-    expect(changeText(s.before, s.preview)).toMatch(/^判定: B .* → A /);
+    expect(changeText(s.before, s.preview)).toMatch(/^判定: 悪い損失 .* → いい損失 /);
     await c.save();
     const put = writes(fake)[0];
     expect(put?.parts).toEqual(['record', 'removeChart']);
@@ -510,7 +510,7 @@ describe('再レビュー後の修正（Issue #89 R1〜R5・デザインの再�
     expect(c.getState().draft.exitChartTimeframe).toBe('4h');
     expect(c.getState().charts?.exit?.readMark).toBe(true);
     const s = c.getState();
-    expect(changeText(s.before, s.preview)).toMatch(/^判定: B .* → A /);
+    expect(changeText(s.before, s.preview)).toMatch(/^判定: 悪い損失 .* → いい損失 /);
   });
 
   it('デザイン 1・8: 段と R が同じでも理由が変われば「理由が変わります」。帯はチャートの変更の数つき', () => {
@@ -532,11 +532,11 @@ describe('再レビュー後の修正（Issue #89 R1〜R5・デザインの再�
     expect(bandText(null, 0)).toBe('');
     expect(bandText(null, 0, true)).toBe('今の値で再計算');
     expect(bandText(null, 2, true)).toBe('今の値で再計算 · チャート 2 か所を変更');
-    expect(bandText('判定: A いい損失 −1.0R → B 悪い損失 −1.0R', 1, true)).toBe(
-      '今の値で再計算 · 判定: A いい損失 −1.0R → B 悪い損失 −1.0R・チャート 1 か所を変更',
+    expect(bandText('判定: いい損失 −1.0R → 悪い損失 −1.0R', 1, true)).toBe(
+      '今の値で再計算 · 判定: いい損失 −1.0R → 悪い損失 −1.0R・チャート 1 か所を変更',
     );
-    expect(bandText('判定: A いい損失 −1.0R → B 悪い損失 −1.0R', 0)).toBe(
-      '判定: A いい損失 −1.0R → B 悪い損失 −1.0R',
+    expect(bandText('判定: いい損失 −1.0R → 悪い損失 −1.0R', 0)).toBe(
+      '判定: いい損失 −1.0R → 悪い損失 −1.0R',
     );
   });
 

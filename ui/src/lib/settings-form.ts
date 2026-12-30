@@ -42,7 +42,7 @@ export const SETTINGS_MSG = {
   capitalRequired: '資金を入力してください（未設定には戻せません）',
   tooLarge: MSG.tooLarge,
   risk: `${RISK_MIN} から ${RISK_MAX} までの数値を入力してください`,
-  riskWarning: `${OVER_RISK_PCT}% を超えています。このリスクで負けると、判定は B（過剰リスク）になります`,
+  riskWarning: `${OVER_RISK_PCT}% を超えています。このリスクで負けると、判定は悪い損失（過剰リスク）になります`,
   nameRequired: '名前を入力してください',
   nameInvalid: MSG.nameInvalid,
   duplicateName: '同じ名前の銘柄があります',

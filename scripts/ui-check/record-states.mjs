@@ -72,7 +72,7 @@ export const RECORD_STATES = [
     name: '判定 B',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
     },
   },
   {
@@ -88,7 +88,7 @@ export const RECORD_STATES = [
     name: 'LC なしの C',
     fn: async (p) => {
       await fillRecord(p, EX_E16);
-      await p.locator(LINE_BADGE, { hasText: 'C 極悪な損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '極悪な損失' }).waitFor();
     },
   },
   {
@@ -1261,7 +1261,7 @@ export const RECORD_STATES = [
     reopen: '「判定」の説明',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「判定」の説明');
     },
@@ -1272,7 +1272,7 @@ export const RECORD_STATES = [
     reopen: '「R」の説明',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「R」の説明');
     },
@@ -1285,7 +1285,7 @@ export const RECORD_STATES = [
     anchor: '.verdict',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
       await openVerdict(p);
       await openInfo(p, '「LC の物差し」の説明');
     },
@@ -1306,7 +1306,7 @@ export const RECORD_STATES = [
     name: '説明（2 段たどる）',
     fn: async (p) => {
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor();
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor();
       // 判定は判定のシートの中（#130）。開いてから説明を開いてたどる
       await openVerdict(p);
       await openInfo(p, '「判定」の説明');

@@ -91,7 +91,7 @@ function detailTree(t: StoredTrade, over: Partial<Parameters<typeof TradeDetailV
 }
 
 describe('取引の詳細（AC-1・AC-8）', () => {
-  it('メンバーの取引は判定のカードを出さず「両建て（本玉）· まとまりの判定 B 悪い損失」の 1 行（押すとまとまりの画面）', () => {
+  it('メンバーの取引は判定のカードを出さず「両建て（本玉）· まとまりの判定 悪い損失」の 1 行（押すとまとまりの画面）', () => {
     const { f, c, g } = h2();
     const group: GroupDetail = {
       phase: 'ready',
@@ -101,12 +101,12 @@ describe('取引の詳細（AC-1・AC-8）', () => {
     const tree = detailTree(f, { state: detailState(f, group) });
     expect(all(tree, hasClass('verdict'))).toEqual([]);
     const line = all(tree, (e) => e.type === 'a' && e.props.id === 'detail-group-line')[0] as El;
-    expect(text(line)).toBe('両建て（本玉）· まとまりの判定 B 悪い損失');
+    expect(text(line)).toBe('両建て（本玉）· まとまりの判定 悪い損失');
     expect(line.props.href).toBe(`/trades/groups/${g.id}`);
     // 決済の代わりの CFD（LC なし）も単独の判定（C）を出さない
     const ct = detailTree(c, { state: detailState(c, group) });
     expect(all(ct, hasClass('verdict'))).toEqual([]);
-    expect(text(ct)).toContain('両建て（決済の代わり）· まとまりの判定 B 悪い損失');
+    expect(text(ct)).toContain('両建て（決済の代わり）· まとまりの判定 悪い損失');
   });
 
   it('操作のシート: メンバーは ［まとまりを見る］ と削除の添え「両建てのまとまりから外れます」、メンバーでなければ ［両建てに結ぶ］', () => {
@@ -322,7 +322,7 @@ describe('一覧の行の部品（AC-9）', () => {
     const index = groupIndexOf([g], byId(f, c));
     const lead = expand(<TradeRow row={tradeRow(f, INSTRUMENTS, [], groupRowInfo(f, index))} />);
     expect(text(lead)).toContain('両建て');
-    expect(text(lead)).toContain('B 悪い損失');
+    expect(text(lead)).toContain('悪い損失');
     expect(text(all(lead, hasClass('traderow__nums'))[0] as El)).toContain('−1.5R');
     const member = expand(<TradeRow row={tradeRow(c, INSTRUMENTS, [], groupRowInfo(c, index))} />);
     expect(text(member)).toContain('決済の代わり');

@@ -55,7 +55,7 @@ describe('listRowModel（AC-1。ホームの詰めた行と同じ規則）', () 
     expect(m).toEqual({
       tier: 'plan',
       symbol: 'circle',
-      gradeLabel: 'A いい損失',
+      gradeLabel: 'いい損失',
       when: '11/10 09:00',
       whenIso: '2026-11-10T09:00',
       rText: '−1.0R',

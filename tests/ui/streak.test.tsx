@@ -120,7 +120,7 @@ describe('AC-3: 件数・消した印・取り込み', () => {
     const ts = [planned('a', 0), broken('b', 1), planned('c', 2)];
     const m = streakModel(ts, new Set(['c']));
     expect(m?.dots.map((d) => d.id)).toEqual(['a', 'b']);
-    expect(m?.headline).toBe('直近の取引は B 悪い損失');
+    expect(m?.headline).toBe('直近の取引は悪い損失');
   });
 
   it('決済の時刻が同じ取引は一覧と同じ並び（作った時刻の新しい方 → ID の昇順が新しい側）', () => {
@@ -141,7 +141,7 @@ describe('AC-3: 件数・消した印・取り込み', () => {
     const m = streakModel(ts, NONE);
     expect(m?.dots.map((d) => d.id)).toEqual(['c', 'b', 'a', 'z']);
     expect(m?.dots.map((d) => d.run)).toEqual([false, false, false, true]);
-    expect(m?.headline).toBe('直近の取引は A いい損失');
+    expect(m?.headline).toBe('直近の取引はいい損失');
     // 入力の順によらない
     expect(streakModel([...ts].reverse(), NONE)?.dots.map((d) => d.id)).toEqual([
       'c',
@@ -167,9 +167,9 @@ describe('AC-3: 件数・消した印・取り込み', () => {
 
 describe('AC-4: 文の書き分け', () => {
   it('1 件 → 「直近の取引は <判定の名前>」', () => {
-    expect(streakModel([planned('a', 0)], NONE)?.headline).toBe('直近の取引は A いい損失');
+    expect(streakModel([planned('a', 0)], NONE)?.headline).toBe('直近の取引はいい損失');
     expect(streakModel([planned('a', 0), broken('b', 1)], NONE)?.headline).toBe(
-      '直近の取引は B 悪い損失',
+      '直近の取引は悪い損失',
     );
   });
 
@@ -184,7 +184,7 @@ describe('AC-4: 文の書き分け', () => {
     expect(s?.tier).toBe('worst');
   });
 
-  it('危ない勝ちが最新 → 「直近の取引は 危ない勝ち」・崩れの段（△）・計画どおりの件数に入らない', () => {
+  it('危ない勝ちが最新 → 「直近の取引は危ない勝ち」・崩れの段（△）・計画どおりの件数に入らない', () => {
     // S1 の 4 件目まで（新しい順に 危ない勝ち・B・計画どおりの勝ち・A）
     const m = streakModel(S1.slice(0, 4), NONE);
     expect(m?.run).toEqual({ kind: 'off', count: 2 });
@@ -197,7 +197,7 @@ describe('AC-4: 文の書き分け', () => {
       [S1[0], S1[1], S1[3]].filter((t) => t !== undefined),
       NONE,
     );
-    expect(one?.headline).toBe('直近の取引は 危ない勝ち');
+    expect(one?.headline).toBe('直近の取引は危ない勝ち');
     expect(one?.tier).toBe('break');
     expect(one?.dots.at(-1)?.tier).toBe('break');
     expect(one?.subline).toBe('直近 3 件のうち計画どおり 2 件');
@@ -224,9 +224,9 @@ describe('AC-5: 色だけに頼らない', () => {
     // 段の記号（○ △ × −）は aria-hidden の SVG
     for (const svg of marks) expect(svg?.props['aria-hidden']).toBe('true');
     const labels = items.map((li) => text(all(li.children, hasClass('sr-only'))));
-    expect(labels[2]).toMatch(/^\d{4}\/\d{1,2}\/\d{1,2} B 悪い損失$/);
+    expect(labels[2]).toMatch(/^\d{4}\/\d{1,2}\/\d{1,2} 悪い損失$/);
     expect(labels[3]).toMatch(/危ない勝ち$/);
-    expect(labels[4]).toMatch(/C 極悪な損失$/);
+    expect(labels[4]).toMatch(/極悪な損失$/);
     // 点の段のクラスは判定の段
     expect(cls(all(items[4]?.children ?? [], hasClass('streak__dot'))[0] as El)).toContain(
       'streak__dot--worst',

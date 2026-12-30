@@ -323,7 +323,7 @@ export async function flows(kit) {
       expectEq(await p.locator('.verdict .numu--hero').count(), 0, 'タップの前は R の hero なし');
       await closeSheets(p);
       await fillRecord(p, EX_E1);
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor({ timeout: 5000 });
       await openVerdict(p);
       // 判定が出たら R は hero に戻る（#416 R3）
       await p.locator('.verdict .numu--hero', { hasText: '−1.6R' }).waitFor({ timeout: 5000 });
@@ -681,11 +681,11 @@ export async function flows(kit) {
   // スクロールの操作をしないで、下の帯の判定の 1 行（バッジと R）が窓の中に見え、押したタップも見えていてフォーカスが残る
   await check('R11', async () => {
     const scenes = [
-      ['場面 B', EX_E1, 'B 悪い損失', true],
+      ['場面 B', EX_E1, '悪い損失', true],
       // 危ない勝ちは R の代わりに帯の文（#227 AC-8・C59）。R の数字は帯に出さない
       ['場面 危', EX_E3, '危ない勝ち', 'caution'],
-      ['場面 C', EX_E16, 'C 極悪な損失', false],
-      ['例 8（S・広げた）', EX_S8, 'B 悪い損失', true],
+      ['場面 C', EX_E16, '極悪な損失', false],
+      ['例 8（S・広げた）', EX_S8, '悪い損失', true],
     ];
     const runs = [
       [360, 780, 'dark'],
@@ -2264,7 +2264,7 @@ export async function flows(kit) {
       await openRecord(p, base);
       await fillRecord(p, EX_E1);
       // 下の帯の R は数字の段 title（28px）+ 単位 14px で、帯の判定の 1 行は 1 段（#236・C62 の AC-5）
-      await p.locator(LINE_BADGE, { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
+      await p.locator(LINE_BADGE, { hasText: '悪い損失' }).waitFor({ timeout: 5000 });
       const bar = await p.evaluate(() => {
         const line = document.querySelector('#record-verdict-line');
         const n = line?.querySelector('.num--title');
@@ -2299,7 +2299,7 @@ export async function flows(kit) {
       await openMore(p);
       await p.locator('#record-pnl').fill('-8,000');
       await openVerdict(p);
-      await p.locator('.verdict .badge', { hasText: 'B 悪い損失' }).waitFor({ timeout: 5000 });
+      await p.locator('.verdict .badge', { hasText: '悪い損失' }).waitFor({ timeout: 5000 });
       await p.locator('.verdict__stat dt', { hasText: '損益' }).waitFor({ timeout: 5000 });
       const m = await p.evaluate(() => {
         const r = document.querySelector('.verdict .num--hero');

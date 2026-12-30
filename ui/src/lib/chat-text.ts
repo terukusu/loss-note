@@ -43,7 +43,7 @@ export interface AnswerMarks {
 
 export const TRADE_CARD = /\[\[trade:([A-Za-z0-9_-]{1,64})\]\]/g;
 
-/** 札の見える文字（「11/26 銘柄 L · B 悪い損失」。読み上げも同じ） */
+/** 札の見える文字（「11/26 銘柄 L · 悪い損失」。読み上げも同じ） */
 export function tradeRefText(r: TradeRef): string {
   const [, m, d] = r.date.split('-');
   const day = m && d ? `${Number(m)}/${Number(d)}` : r.date;

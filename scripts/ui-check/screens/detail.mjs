@@ -236,7 +236,7 @@ export async function flows(kit) {
       await waitReady(p, 'US30 · L');
       await p.locator('canvas.chartview__canvas').nth(1).waitFor();
       const v = await verdictOf(p);
-      expectEq(v.badge, 'B 悪い損失', '判定');
+      expectEq(v.badge, '悪い損失', '判定');
       if (!v.text.includes('−1.6R') || !v.text.includes('0.5%'))
         throw new Error(`判定の枠: ${v.text}`);
       for (const want of [
@@ -975,7 +975,7 @@ export async function flows(kit) {
           await p.goto(`${base}/trades/groups/x-g2`);
           await waitReady(p, '両建て · US30 L');
           await setTheme();
-          await p.locator('main .verdict', { hasText: 'B 悪い損失' }).waitFor({ timeout: 15000 });
+          await p.locator('main .verdict', { hasText: '悪い損失' }).waitFor({ timeout: 15000 });
           await p.locator('main .gfix__line').waitFor();
           expectEq(await p.locator('main .gmembers a').count(), 2, `${tag} メンバーの行`);
           await look(`${tag} まとまりの画面`, w);
@@ -1002,7 +1002,7 @@ export async function flows(kit) {
           );
           expectEq(
             ((await p.locator('#detail-group-line').textContent()) ?? '').trim(),
-            '両建て（決済の代わり）· まとまりの判定 B 悪い損失',
+            '両建て（決済の代わり）· まとまりの判定 悪い損失',
             `${tag} メンバーの 1 行`,
           );
           await look(`${tag} メンバーの詳細`, w);

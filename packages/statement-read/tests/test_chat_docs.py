@@ -43,7 +43,7 @@ GLOSSARY = {"version": 1, "groups": [{"id": "plan", "name": "計画の言葉"}],
             "terms": [{"id": "lc", "term": "LC", "label": "LC", "group": "plan", "summary": "架空の要約。",
                        "body": ["架空の続き [[tp]]。"], "example": "例（架空の値）: 100"},
                       {"id": "judgment", "term": "判定", "label": "判定", "group": "plan", "summary": "架空。",
-                       "body": [], "items": [{"name": "A いい損失", "text": "架空の文。"}]}]}
+                       "body": [], "items": [{"name": "いい損失", "text": "架空の文。"}]}]}
 
 
 def small_docs() -> chat_docs.Docs:
@@ -88,7 +88,7 @@ def test_parse_glossary_and_bad_shape():
     secs = chat_docs.parse_glossary(GLOSSARY)
     assert [s.id for s in secs] == ["lc", "judgment"]
     assert secs[0].body == "区切り: 計画の言葉\n架空の要約。\n架空の続き [[tp]]。\n例（架空の値）: 100\n"
-    assert "- A いい損失: 架空の文。" in secs[1].body
+    assert "- いい損失: 架空の文。" in secs[1].body
     for bad in ([], {"terms": "x"}, {"terms": [{"id": "../x"}]}, {"terms": [{"id": "lc", "items": ["x"]}]}):
         with pytest.raises(ValueError):
             chat_docs.parse_glossary(bad)

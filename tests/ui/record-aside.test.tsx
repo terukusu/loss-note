@@ -20,11 +20,11 @@ describe('RecordAside', () => {
     expect(status?.props.children).toBe('未入力: LC ほか 1');
     const judged = RecordAside({
       verdict,
-      status: 'B 悪い損失 · −1.6R',
+      status: '悪い損失 · −1.6R',
       judged: true,
     }) as VNode<Kids>;
     expect(judged.props.children[1]?.props.class).toBe('record__asidestatus sr-only');
-    expect(judged.props.children[1]?.props.children).toBe('B 悪い損失 · −1.6R');
+    expect(judged.props.children[1]?.props.children).toBe('悪い損失 · −1.6R');
   });
 });
 

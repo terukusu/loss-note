@@ -669,7 +669,7 @@ describe('読むだけの道具（#305）', () => {
   });
 
   it('取引の画面は trade_detail を先に計算して新しい発言の文脈に入れる（AC-4・例 #1）', async () => {
-    const { fake, c } = toolSetup([answer('B 悪い損失です')]);
+    const { fake, c } = toolSetup([answer('悪い損失です')]);
     await opened(c);
     const ctx = {
       screen: 'trade',

@@ -157,13 +157,13 @@ describe('AC-1: 一覧（例 L1〜L4）', () => {
     expect((rows[1]?.text.match(/—/g) ?? []).length).toBe(1);
     expect(rows[1]?.text).not.toContain('LC が無いため表示されません');
     expect(all(tree, hasClass('tradelist__notes'))).toEqual([]);
-    expect(rows[2]?.badge).toBe('A いい損失');
+    expect(rows[2]?.badge).toBe('いい損失');
     expect(rows[2]?.badgeClass).toContain('traderow__mark--plan');
     expect(rows[2]?.text).toContain('−1.0R');
     expect(rows[2]?.text).toContain('リスク 0.5%');
     expect(text(tree)).toContain('全 3 件');
     // 行の読み上げの名前（出ない値は理由の文言）
-    expect(rows[2]?.label).toContain('US30 L A いい損失 R −1.0R リスク 0.5%');
+    expect(rows[2]?.label).toContain('US30 L いい損失 R −1.0R リスク 0.5%');
     expect(rows[1]?.label).toContain('R LC が無いため表示されません');
     // 行の形: 記号の札・2 行（銘柄 · L / S と 判定の名前 · 時刻）・R とリスク（› は擬似要素）
     const row = all(tree, hasClass('traderow'))[0] as El;
@@ -321,7 +321,7 @@ describe('AC-7: ホーム（例 H1。#128 で直近 3 件の詰めた行）', ()
       />,
     );
     const b = rowsOf(bTree)[0];
-    expect(b?.badge).toBe('B 悪い損失');
+    expect(b?.badge).toBe('悪い損失');
     // 危ない勝ちは B と同じ崩れの段（勝ちの色 = 計画どおりの段を付けない）
     expect(b?.badgeClass).toContain('traderow__mark--break');
     expect(mark).toContain('homerow__mark--break');
@@ -428,7 +428,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
   it('AC-2: D1 に B・−1.6R・0.5% と 2 つの理由', () => {
     const tree = detailTree(D1);
     const verdict = all(tree, hasClass('verdict'))[0] as El;
-    expect(text(all([verdict], hasClass('badge'))[0] as El)).toBe('B 悪い損失');
+    expect(text(all([verdict], hasClass('badge'))[0] as El)).toBe('悪い損失');
     expect(text(verdict)).toContain('−1.6R');
     expect(text(verdict)).toContain('0.5%');
     expect(text(verdict)).toContain('−8,000円');
@@ -1186,13 +1186,13 @@ describe('AC-4: 直す（例 E1・E2）', () => {
 
   it('E1: 保存した値が入り、直す前 B →「そのまま」でプレビュー A・−1.0R・0.5%', async () => {
     const before = await editTree(E1);
-    expect(verdictText(before)).toContain('B 悪い損失');
+    expect(verdictText(before)).toContain('悪い損失');
     const lc = all(before, (e) => e.props.id === 'record-lc')[0] as El;
     expect(lc).toBeDefined();
     const after = await editTree(E1, (c) =>
       c.update({ type: 'set', field: 'lcMove', value: 'none' }),
     );
-    expect(verdictText(after)).toContain('A いい損失');
+    expect(verdictText(after)).toContain('いい損失');
     expect(verdictText(after)).toContain('−1.0R');
     expect(verdictText(after)).toContain('0.5%');
     expect(verdictText(after)).not.toContain('0.3%');
@@ -1252,7 +1252,7 @@ describe('AC-4: 直す（例 E1・E2）', () => {
     expect(text(notice)).toBe(
       'チャートが無い時間足（エントリー時: 4 時間足・決済時: 日足）は、保存時に削除されます。チャートが無いと時間足の違いを確認できないためです。',
     );
-    expect(verdictText(tree)).toContain('A いい損失');
+    expect(verdictText(tree)).toContain('いい損失');
     // 時間足の選択はチャートのある枠だけ（E2 には無い）。枠は出て、チャートを追加できる（#89）
     expect(
       all(tree, (e) => e.type === 'select' && String(e.props.id ?? '').startsWith('edit-chart-')),
@@ -1391,7 +1391,7 @@ describe('AC-5・AC-6: 消す + [元に戻す]（トーストと画面）', () =
     del.undo();
     expect(list().map((r) => r.href)).toContain('/trades/d1');
     const back = detailTree(D1, { hidden: del.getState().hidden });
-    expect(text(all(back, hasClass('badge'))[0] as El)).toBe('B 悪い損失');
+    expect(text(all(back, hasClass('badge'))[0] as El)).toBe('悪い損失');
     expect(all(back, (e) => e.type === 'canvas')).toHaveLength(2);
     expect(fake.calls.filter((c) => c.method === 'DELETE')).toHaveLength(0);
   });
@@ -1450,10 +1450,10 @@ describe('レビュー後: 詳細の見出し・時間足の行・直す前 → 
     // 判定が変わらない間は帯に判定の文を出さない（すぐ上の判定の 1 行と同じ。#251・AC-3）
     expect(change()).toBe('');
     c.update({ type: 'set', field: 'lcMove', value: 'none' });
-    expect(change()).toBe('判定: B 悪い損失 −1.0R → A いい損失 −1.0R');
+    expect(change()).toBe('判定: 悪い損失 −1.0R → いい損失 −1.0R');
     const before = all(view(), hasClass('verdict__before'))[0] as El;
     expect(text(before)).toContain('編集前');
-    expect(text(before)).toContain('B 悪い損失');
+    expect(text(before)).toContain('悪い損失');
   });
 
   it('#74: 編集の画面の判定の見出しは「編集後の判定」、編集前の行に「→ 編集後（下）」を出さない。詳細の見出しは「判定」', async () => {

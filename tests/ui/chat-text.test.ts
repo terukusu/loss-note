@@ -82,7 +82,7 @@ describe('札と数字の印（#305）', () => {
     date: '2026-11-15',
     instrument: '架空指数',
     side: 'L',
-    gradeName: 'B 悪い損失',
+    gradeName: '悪い損失',
     grade: 'B' as const,
   };
   const refs = new Map([['t1', ref]]);
@@ -90,7 +90,7 @@ describe('札と数字の印（#305）', () => {
     const [b] = chatBlocks('広げた取引は [[trade:t1]] と [[trade:zz]]', { refs });
     const line = b?.kind === 'p' ? b.lines[0] : [];
     expect(line?.map((x) => x.kind)).toEqual(['text', 'trade', 'text', 'text']);
-    expect(line?.[1]).toMatchObject({ kind: 'trade', text: '11/15 架空指数 L · B 悪い損失' });
+    expect(line?.[1]).toMatchObject({ kind: 'trade', text: '11/15 架空指数 L · 悪い損失' });
     expect(line?.slice(2).map((x) => x.text)).toEqual([' と ', 'zz']);
   });
   it('札の材料が無ければ札にしない', () => {
@@ -107,6 +107,6 @@ describe('札と数字の印（#305）', () => {
     expect(line[0]).toMatchObject({ text: '−2.4R', bold: true });
   });
   it('読み上げは札の文字', () => {
-    expect(chatPlainText('取引 [[trade:t1]]', { refs })).toBe('取引 11/15 架空指数 L · B 悪い損失');
+    expect(chatPlainText('取引 [[trade:t1]]', { refs })).toBe('取引 11/15 架空指数 L · 悪い損失');
   });
 });

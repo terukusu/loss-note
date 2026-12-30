@@ -243,7 +243,7 @@ function guardOf(change: HoldChange, c: HoldCheck): HoldGuard | null {
       ? HOLD_TEXT.changedLc
       : change.kind === 'timeframe'
         ? HOLD_TEXT.changedTf
-        : `負けたら B 悪い損失（${reasons.join('・')}）です`;
+        : `負けたら悪い損失（${reasons.join('・')}）です`;
   return {
     reasons,
     riskLine: guardRiskLine(change, c),
@@ -312,7 +312,7 @@ function noteOf(change: HoldChange, plan: PlanFacts): string {
 /** 読み上げの短い要約（打つたびに変わる 1 文。ガードの中の押せるものは含めない） */
 export function holdStatusText(r: HoldReading): string {
   if (r.guard) {
-    return [`B 悪い損失になる変更です: ${r.guard.reasons.join('・')}`, r.guard.riskLine]
+    return [`悪い損失になる変更です: ${r.guard.reasons.join('・')}`, r.guard.riskLine]
       .filter(Boolean)
       .join('。');
   }

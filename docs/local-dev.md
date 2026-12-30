@@ -149,6 +149,8 @@ mise exec -- npm run readme:shots                     # 全部を撮り直す
 mise exec -- npm run readme:shots -- --only hero,chat  # 名前に含む画像だけ
 ```
 
+当時のチャートの相場も、種つきの乱数で作った架空の値です。`docs/images/social.png`（1280 × 640）は、リンクを SNS に貼ったときに出るカードの画像です。GitHub のリポジトリの Settings → General → Social preview に手で設定します（README には使いません）。
+
 ## ［チャートを作る］ をその場で試す
 
 `LOSS_NOTE_CHART_SOURCES`（コンマ区切り・試す順）を付けて `npm run dev:api` を起動すると、対応する銘柄は公開の相場データから足を取って、その場でチャートになります。未設定・空なら外へつながず、「チャートの作成は、利用できません」と表示されます（使えるものの一覧は [価格のデータの取り出し元](data-sources.md)）。知らない名前は使わずに、ログ `chart_source_unknown` を出します。

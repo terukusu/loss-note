@@ -60,6 +60,8 @@ import {
   barsSourceBody,
   barsStep,
   barsTitle,
+  barsTitleParts,
+  barsUnit,
   barsViewOf,
   barsViewSurfaceLabel,
   barTimeLabel,
@@ -317,7 +319,15 @@ export function BarsChartView(p: BarsChartViewProps) {
       <div class="bars__card">
         <div class="bars__head bars__head--chart">
           <h2 class="bars__title" id={ids.title} tabIndex={-1}>
-            {p.title ?? BARS_TITLE}
+            {barsTitleParts(p.title ?? BARS_TITLE).map((x) =>
+              x.wide ? (
+                <span key={x.text} class="bars__titlewide">
+                  {x.text}
+                </span>
+              ) : (
+                x.text
+              ),
+            )}
           </h2>
           {/* 時間足は下の切り替えが言う（#441）。切り替えの無いときだけ札で。題の長い取引は、ボタンのある間は出さない（幅 360px で 1 行） */}
           {!arrived && !tabbedOf(p) && (p.title === undefined || v.kind === 'message') ? (
@@ -494,6 +504,7 @@ function BarsStage(p: BarsChartViewProps) {
                   label(hover),
                   v.timesOnly ? undefined : lcActionOf(v.data, hover, v.facts)?.which,
                   p.width > 0 ? p.width : DEFAULT_WIDTH,
+                  barsUnit(v.data),
                 )
               : null
           }
@@ -612,6 +623,7 @@ function BarsSurface(
   },
 ) {
   const { data, model, facts } = p.view;
+  const unit = barsUnit(data);
   const bars = data.bars;
   const n = bars.length;
   const width = p.width > 0 ? p.width : DEFAULT_WIDTH;
@@ -1106,7 +1118,7 @@ function BarsSurface(
             dy="0.35em"
             text-anchor="end"
           >
-            {formatPlain(t)}
+            {`${formatPlain(t)}${unit}`}
           </text>
         ))}
         {/* 指標の名前の行: 指した足、無ければ選んだ足の値（#446） */}
@@ -1571,7 +1583,8 @@ export function useBarsChart(
   }, [drawn, tradeId]);
   if (view === null) return null;
   const shape = chartShape(settings, pnl);
-  const title = barsTitle(derivative);
+  // 描けたら足の値で決まる種類で言う（IV の足。#484）
+  const title = barsTitle(view.kind === 'chart' ? (view.derivative ?? null) : derivative);
   const { mode, bands: shownBands } = barsLook(view, derivative, onLc !== undefined, bands);
   return {
     view,

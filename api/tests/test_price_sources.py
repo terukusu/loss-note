@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 import test_chart_dukascopy as duka
+import test_chart_iv as iv
 import test_chart_make as hyper
 import test_option_prices as big
 from helpers.memory_store import MemoryStore
@@ -42,6 +43,7 @@ class Chart:
     # 場面の銘柄（日経225 を扱わない取り出し元は、扱う銘柄の名前と通貨を渡す）
     name: str = "日経225"
     currency: str = "JPY"
+    form: str = "spotCfd"
 
 
 def _hyperliquid() -> Chart:
@@ -58,7 +60,13 @@ def _dukascopy() -> Chart:
     return Chart(source, duka.NOW, lambda: len(s3.paths), lambda: setattr(s3, "reply", OSError("example.com/x")))
 
 
-CHARTS: dict[str, Callable[[], Chart]] = {"hyperliquid": _hyperliquid, "dukascopy": _dukascopy}
+def _iv() -> Chart:
+    table = iv.IvTable()
+    return Chart(iv.source_of(table, duka.NOW), duka.NOW, lambda: len(table.queries),
+                 lambda: setattr(table, "reply", OSError(iv.TABLE)), name="日経平均VI先物", form="future")  # fmt: skip
+
+
+CHARTS: dict[str, Callable[[], Chart]] = {"iv": _iv, "hyperliquid": _hyperliquid, "dukascopy": _dukascopy}
 
 
 def test_every_source_has_a_stand_in():
@@ -66,8 +74,8 @@ def test_every_source_has_a_stand_in():
     assert set(QUOTES) == set(option_prices.SOURCES)
 
 
-def trade(name: str, currency: str = "JPY") -> tuple[dict, dict]:
-    inst = {"name": name, "priceCurrency": currency, "productForm": "spotCfd"}
+def trade(name: str, currency: str = "JPY", form: str = "spotCfd") -> tuple[dict, dict]:
+    inst = {"name": name, "priceCurrency": currency, "productForm": form}
     return {"record": {}, "snapshot": {"instrument": inst}}, inst
 
 
@@ -77,7 +85,7 @@ def chart(request) -> Chart:
 
 
 def symbol_of(chart: Chart):
-    symbol = chart.source.symbol_for(*trade(chart.name, chart.currency))
+    symbol = chart.source.symbol_for(*trade(chart.name, chart.currency, chart.form))
     assert symbol is not None
     return symbol
 
@@ -148,6 +156,7 @@ def test_document_lists_the_settings():
     """docs/data-sources.md の環境変数と名前が、実際のものと同じ"""
     doc = (ROOT / "docs/data-sources.md").read_text(encoding="utf-8")
     names = {chart_source.SOURCES_VAR, chart_source.DUKASCOPY_ROLE_VAR, option_prices.SOURCE_VAR,
+             chart_source.IV_TABLE_VAR, chart_source.IV_LOCATION_VAR, chart_source.IV_COLUMNS_VAR,
              option_bigquery.TABLE_VAR, option_bigquery.LOCATION_VAR}  # fmt: skip
     assert set(re.findall(r"LOSS_NOTE_[A-Z_]+", doc)) == names
     assert all(f"`{n}`" in doc for n in (*chart_source.SOURCES, *option_prices.SOURCES))

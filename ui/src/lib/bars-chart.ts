@@ -72,6 +72,7 @@ const ATTACHED = 'TradingView';
 const SOURCE_BODY: ReadonlyMap<string, string> = new Map([
   ['Hyperliquid', '暗号資産の取引所 Hyperliquid の、期限の無い先物の値で描いています。'],
   ['Dukascopy', 'スイスの銀行 Dukascopy が公開している値（売値）で描いています。'],
+  ['BigQuery', 'BigQuery の表に保存した値で描いています。'],
 ]);
 /** 値の意味が名前から分からない記号の 1 文（#432。VIX は指数そのものではない） */
 const SYMBOL_NOTE: ReadonlyMap<string, string> = new Map([
@@ -82,13 +83,15 @@ const INDEX_NAME: ReadonlyMap<string, string> = new Map([
   ['xyz:JP225', '日経225'],
   ['JPNIDXJPY', '日経225'],
 ]);
+/** 日経225 のオプションの IV の足の記号（API の chart_symbols.IV_SYMBOL。#484・C148） */
+export const IV_SYMBOL = 'N225-IV30';
 /**
  * 指数の値を当てる取引の種類: premium = 足を持たないオプション（記録の価格はプレミアムかもしれない）・vi = 日経平均VI の先物
- * （日経225 の足で値動きだけを見せる。#469・C143）
+ * （日経225 の足で値動きだけを見せる。#469・C143）・iv = 日経平均VI の先物（日経225 の IV の足。#484・C148）
  */
-export type Derivative = 'future' | 'option' | 'premium' | 'vi';
+export type Derivative = 'future' | 'option' | 'premium' | 'vi' | 'iv';
 /** 記録の価格を足の値と比べられない = イン・決済の時刻だけを示す */
-const TIMES_ONLY: ReadonlySet<Derivative | null> = new Set(['premium', 'vi']);
+const TIMES_ONLY: ReadonlySet<Derivative | null> = new Set(['premium', 'vi', 'iv']);
 
 /**
  * 取引の種類（先物・オプションでなければ null。商品の形は記録したときの値）。日経平均VI の先物は、銘柄の名前を読む API の印で決める
@@ -102,21 +105,52 @@ export function derivativeOf(
   if (t.record.legs !== undefined) return 'option';
   if (form === 'option') return 'premium';
   if (t.chartProxy === 'nikkeivi') return 'vi';
+  if (t.chartProxy === 'nikkeiviIv') return 'iv';
   return form === 'future' || t.record.contractMonth !== undefined ? 'future' : null;
 }
+
+/** 応答の chartProxy（知らない値は無いものとみなす） */
+export const chartProxyOf = (v: unknown): StoredTrade['chartProxy'] =>
+  v === 'nikkeivi' || v === 'nikkeiviIv' ? v : undefined;
 
 /**
  * 図の題（無ければ BARS_TITLE）。日経平均VI の先物は、何の値動きかを「i」を開かなくても分かるように題で言う（C143。幅 360 の見出しの行に収まる短い形）。
  * 日経225 の先物・オプションは原資産そのものなので言わない
  */
 export const barsTitle = (derivative: Derivative | null): string | undefined =>
-  derivative === 'vi' ? 'チャート（日経225）' : undefined;
+  derivative === 'vi'
+    ? 'チャート（日経225）'
+    : derivative === 'iv'
+      ? 'チャート（日経225 の IV）'
+      : undefined;
+
+/**
+ * 見出しの行の題を、狭い列（幅 360〜390px）で見せない所と見せる所に分ける。IV の題だけは 1 行に収まらないので「日経225 の IV」だけを見せる
+ * （読み上げは題の全体。#484）
+ */
+export function barsTitleParts(title: string): readonly { text: string; wide: boolean }[] {
+  const m = title === barsTitle('iv') ? /^(.*（)(.*)(）)$/.exec(title) : null;
+  if (!m) return [{ text: title, wide: false }];
+  return m.slice(1).map((text, i) => ({ text, wide: i !== 1 }));
+}
+
+/** 足の値で決まる種類: IV の足は、取引の側の印によらず IV として描く（銘柄を後から直した取引でも、価格の目盛りにしない） */
+const kindOf = (
+  data: Pick<BarsData, 'symbol'>,
+  derivative: Derivative | null,
+): Derivative | null => (data.symbol === IV_SYMBOL ? 'iv' : derivative);
+
+/** 足の値の単位（目盛り・読み出し・読み上げの数の後ろに付ける） */
+export const barsUnit = (data: Pick<BarsData, 'symbol'>): string =>
+  data.symbol === IV_SYMBOL ? '%' : '';
 
 /** 取引した先物・オプションそのものではなく、指数の値で描いた足か。その指数の名前（違えば null） */
 export function indexNameOf(
   data: Pick<BarsData, 'symbol' | 'source'>,
-  derivative: Derivative | null,
+  given: Derivative | null,
 ): string | null {
+  const derivative = kindOf(data, given);
+  if (derivative === 'iv') return '日経225 の IV';
   // 日経平均VI の先物の印（API）は、日経225 の足が付いた取引だけ。手元の道具の先物の足（mini など）でも同じに扱う
   if (derivative === 'vi') return '日経225';
   if (derivative === null || !SOURCE_BODY.has(data.source ?? '')) return null;
@@ -131,21 +165,27 @@ const DERIVATIVE_NOTE: Readonly<Record<Derivative, (name: string) => string>> = 
     `${n} の値で、オプションの価格ではありません。記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。`,
   vi: (n) =>
     `${n} の値動きで、日経平均VI の値ではありません。日経平均VI は、日経平均が下がると上がりやすい指数です。記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。`,
+  iv: () =>
+    '日経225 のオプションの価格から計算した IV（残り 30 日・年率 %）の推移です。日経平均VI の先物の値段とは水準が少し違いますが、上がり下がりの向きは近いです。\n記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。',
 };
 
 /** 「i」の文。公開の相場データなら、どこの何の値か・証券会社の値との違い。ほかは出どころと記号だけ */
 export function barsSourceBody(
   data: Pick<BarsData, 'symbol' | 'source'>,
-  derivative: Derivative | null = null,
+  given: Derivative | null = null,
   /** 足を押して LC に入れられる画面か（入る値も指数の値だと言う） */
   pick = false,
 ): string {
+  const derivative = kindOf(data, given);
   const body = SOURCE_BODY.get(data.source ?? '');
   const index = indexNameOf(data, derivative);
   const note = derivative !== null && index !== null ? DERIVATIVE_NOTE[derivative](index) : '';
   if (body === undefined) {
     const from = data.source === ATTACHED ? `${ATTACHED} のデータ` : '取り込んだ足のデータ';
     return `${note}${from}で描いています。記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
+  }
+  if (derivative === 'iv') {
+    return `${note}\n${body}記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
   }
   const lc =
     pick && note !== ''
@@ -950,19 +990,22 @@ export function barsReadout(
   label: string,
   which: 'low' | 'high' = 'low',
   width: number = READOUT_FULL_W,
+  /** 値の単位（barsUnit） */
+  unit = '',
 ): readonly ReadoutPart[] {
+  const num = (v: number) => `${formatPlain(v)}${unit}`;
   if (width < READOUT_FULL_W) {
     return [
       { text: label, lc: false },
-      { text: `高 ${formatPlain(bar.high)}`, lc: which === 'high' },
-      { text: `安 ${formatPlain(bar.low)}`, lc: which === 'low' },
+      { text: `高 ${num(bar.high)}`, lc: which === 'high' },
+      { text: `安 ${num(bar.low)}`, lc: which === 'low' },
     ];
   }
   return [
-    { text: `${label} O ${formatPlain(bar.open)}`, lc: false },
-    { text: `H ${formatPlain(bar.high)}`, lc: which === 'high' },
-    { text: `L ${formatPlain(bar.low)}`, lc: which === 'low' },
-    { text: `C ${formatPlain(bar.close)}`, lc: false },
+    { text: `${label} O ${num(bar.open)}`, lc: false },
+    { text: `H ${num(bar.high)}`, lc: which === 'high' },
+    { text: `L ${num(bar.low)}`, lc: which === 'low' },
+    { text: `C ${num(bar.close)}`, lc: false },
   ];
 }
 
@@ -1240,8 +1283,8 @@ export function barTimeLabel(time: number, timeframe: Timeframe, ref?: number): 
 
 export const barsAnnounce = {
   /** 足を動かした: 「09:00 · 高値 100.4 · 安値 99.8」 */
-  move: (bar: Bar, label: string) =>
-    `${label} · 高値 ${formatPlain(bar.high)} · 安値 ${formatPlain(bar.low)}`,
+  move: (bar: Bar, label: string, unit = '') =>
+    `${label} · 高値 ${formatPlain(bar.high)}${unit} · 安値 ${formatPlain(bar.low)}${unit}`,
   /**
    * LC に入れた: 「09:00 の足の安値 99.8 を LC に入れました」。先物・オプションの取引を指数の値で描いたときは、値の後ろに
    * 「（日経225 の値）」（#443。行の高さの 2 行に収めるため「の足」を省く）
@@ -1379,7 +1422,7 @@ export function barsLook(
   };
 }
 
-/** 価格と LC を落とした事実（プレミアム・日経平均VI の値を日経225 の目盛りに置かない。#443・#469） */
+/** 価格と LC を落とした事実（プレミアム・日経平均VI の値を日経225・IV の目盛りに置かない。#443・#469・#484） */
 export function timesOnlyFacts(f: DraftFacts): DraftFacts {
   const timeOf = (p: { readonly time?: number }) => (p.time === undefined ? {} : { time: p.time });
   return { ...f, entries: f.entries.map(timeOf), exit: timeOf(f.exit), lc: null };
@@ -1393,7 +1436,7 @@ export function barsViewOf(
   summary: BarsSummary | null,
   load: BarsLoad,
   given: DraftFacts,
-  derivative: Derivative | null = null,
+  tradeKind: Derivative | null = null,
 ): BarsView | null {
   if (summary === null) return null;
   if (load.phase === 'failed') {
@@ -1403,6 +1446,7 @@ export function barsViewOf(
   const { data } = load;
   if (load.switcher?.busy) return { kind: 'loading', frame: TIMEFRAME_NAME[load.switcher.current] };
   const frame = TIMEFRAME_NAME[data.timeframe];
+  const derivative = kindOf(data, tradeKind);
   const index = indexNameOf(data, derivative);
   const timesOnly = TIMES_ONLY.has(derivative) && index !== null;
   const near =
@@ -1470,6 +1514,7 @@ export function barsStep(
 ): { readonly ui: BarsUi; readonly action: DraftAction | null } {
   const { data, model, facts } = view;
   const n = data.bars.length;
+  const unit = barsUnit(data);
   const start = ui.selected ?? model.entryIndex ?? 0;
   const label = (i: number) =>
     barTimeLabel((data.bars[i] as Bar).time, data.timeframe, firstEntryTime(facts));
@@ -1482,7 +1527,10 @@ export function barsStep(
     const bar = data.bars[at];
     if (!bar) return { ui, action: null };
     return {
-      ui: { selected: at, announce: freshAnnounce(ui.announce, barsAnnounce.move(bar, label(at))) },
+      ui: {
+        selected: at,
+        announce: freshAnnounce(ui.announce, barsAnnounce.move(bar, label(at), unit)),
+      },
       action: null,
     };
   }
@@ -1504,7 +1552,7 @@ export function barsStep(
         selected: next,
         announce: freshAnnounce(
           ui.announce,
-          barsAnnounce.move(data.bars[next] as Bar, label(next)),
+          barsAnnounce.move(data.bars[next] as Bar, label(next), unit),
         ),
       },
       action: null,

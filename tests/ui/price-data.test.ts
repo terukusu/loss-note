@@ -1,7 +1,7 @@
 // 価格のデータの取得元と画面の対応（#463・設計書 C141）。fixture は api/tests/test_price_sources.py が登録した取り出し元から作る
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { barsSourceBody, indexNameOf } from '../../ui/src/lib/bars-chart';
+import { barsSourceBody, barsUnit, IV_SYMBOL, indexNameOf } from '../../ui/src/lib/bars-chart';
 import {
   CHART_NO_SOURCE_TEXT,
   OPTION_PRICES_TEXT,
@@ -20,6 +20,13 @@ describe('登録した足の取り出し元', () => {
     if (c.nikkei225 !== null) {
       expect(indexNameOf({ source: c.source, symbol: c.nikkei225 }, 'option')).toBe('日経225');
     }
+  });
+
+  it('IV の足（#484）: 記号が API と同じで、値は %。日経225 の値とは言わない', () => {
+    const iv = charts.filter((c) => c.source === 'BigQuery');
+    expect(iv.map((c) => c.symbol)).toEqual([IV_SYMBOL]);
+    expect(charts.map((c) => barsUnit(c) === '%')).toEqual(charts.map((c) => iv.includes(c)));
+    expect(indexNameOf({ source: 'BigQuery', symbol: IV_SYMBOL }, null)).toBe('日経225 の IV');
   });
 
   it('画面の知らない取り出し元は、名前を言わない一般の文になる（抜けると上の検査が失敗する）', () => {

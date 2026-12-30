@@ -440,8 +440,8 @@ function TradeAnswerScreen({
   const barsRequest = useBarsRequest(state.trade, {
     api,
     prefix: 'answer',
-    onSaved: (req, updatedAt, bars, now, prices) =>
-      controller.applyBarsRequest(req, updatedAt, bars, now, prices, typingPrice()),
+    onSaved: (req, updatedAt, bars, now, prices, proxy) =>
+      controller.applyBarsRequest(req, updatedAt, bars, now, prices, typingPrice(), proxy),
     ...(dayEntry === null ? {} : { onEnterTime: () => focusFixField(ENTRY_CLOCK_ID(dayEntry)) }),
     // 取ったデータと合わなかったときの直す場所（取引の欄のシート。#431 の再レビュー A）
     onFixRecord: () => onSheet({ kind: 'fields', step: 'main' }),

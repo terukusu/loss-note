@@ -303,8 +303,8 @@ function TradeDetailScreen({
     api,
     prefix: 'detail',
     pnl: openPnlAt,
-    onSaved: (req, updatedAt, bars, now, prices) =>
-      controller.applyBarsRequest(req, updatedAt, bars, now, prices),
+    onSaved: (req, updatedAt, bars, now, prices, proxy) =>
+      controller.applyBarsRequest(req, updatedAt, bars, now, prices, proxy),
     // 出せないときの ［時刻を入れる］（振り返り待ちは答えの画面・答えのある取引は編集の画面。#404 のデザインレビュー 5）
     timeHref:
       state.phase === 'ready' ? enterTimeHref(state.trade, editBlock(state.trade) === null) : null,

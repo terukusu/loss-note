@@ -21,7 +21,7 @@ from helpers.emulator import PROJECT
 from helpers.memory_store import MemoryStore
 from helpers.records import load_fixture, put_default_account, t1
 
-from loss_note_api import chart_source, logs
+from loss_note_api import bigquery, chart_source, logs
 from loss_note_api import option_bigquery as bq
 from loss_note_api import option_prices as op
 from loss_note_api.app import create_app
@@ -34,7 +34,7 @@ ITEM = load_fixture("option-legs.json")["items"][0]
 HOUR = op.HOUR_MS
 T0 = 1_799_020_800_000  # P1 の建てた時刻（UTC の時ちょうど）
 T1 = 1_799_209_920_000  # P1 の決済
-SPENT = 11 * bq.MIB
+SPENT = 11 * bigquery.MIB
 SEC = 1000
 
 
@@ -161,9 +161,9 @@ def test_request_is_bounded_and_parameterized(api, up):
     prices(api, add(api))
     (token,), (req,), (body,) = up.tokens, up.queries, up.bodies
     assert token.headers == {"Metadata-flavor": "Google"}
-    assert urllib.parse.parse_qs(urllib.parse.urlsplit(token.full_url).query) == {"scopes": [bq.SCOPE]}
+    assert urllib.parse.parse_qs(urllib.parse.urlsplit(token.full_url).query) == {"scopes": [bigquery.SCOPE]}
     assert req.get_method() == "POST" and req.headers["Authorization"] == "Bearer EXAMPLE.TOKEN"
-    assert req.full_url == bq.QUERY_URL.format(project=PROJECT)
+    assert req.full_url == bigquery.QUERY_URL.format(project=PROJECT)
     assert body["maximumBytesBilled"] == str(64 * 1024 * 1024)
     assert (body["useLegacySql"], body["location"], body["parameterMode"]) == (False, LOCATION, "NAMED")
     # 2027 年 1 月の第 2 金曜 = 8 日 → 最終取引日は 1〜7 日の中
@@ -318,7 +318,7 @@ def test_trades_without_legs_have_no_mark(make_api):
 def test_daily_limit_stops_before_sending(api, up, clock):
     tid = add(api)
     day = datetime.fromtimestamp(clock() / 1000, UTC).strftime("%Y-%m-%d")
-    api.store.option_spend[day] = {"queries": 9, "bytes": bq.DAILY_BYTES - bq.JOB_BYTES + 1}
+    api.store.option_spend[day] = {"queries": 9, "bytes": bigquery.DAILY_BYTES - bigquery.JOB_BYTES + 1}
     res = prices(api, tid)
     assert (res.status_code, res.get_json()) == (429, {"error": "budget"})
     assert (up.tokens, up.queries) == ([], []) and spent(api)[0]["queries"] == 9
@@ -336,7 +336,7 @@ def http_error(reason: str, code=400):
     (http_error("somethingElse", 500), {}, "status"),
     (TimeoutError(TABLE), {}, "unreachable"),
     (b"<html>", {}, "shape"),
-    (b"1" * (bq.MAX_RESPONSE_BYTES + 1), {}, "tooLarge"),
+    (b"1" * (bigquery.MAX_RESPONSE_BYTES + 1), {}, "tooLarge"),
     (None, {"jobComplete": False}, "incomplete"),
     (None, {"pageToken": "x"}, "partial"),
     (None, {"rows": [{"f": [{"v": "1"}]}]}, "shape"),
@@ -357,7 +357,7 @@ def test_failures_are_unavailable_and_keep_the_reservation(api, up, caplog, repl
         res = prices(api, tid)
     assert (res.status_code, res.get_json()) == (503, {"error": "unavailable"})
     assert len(up.queries) == 1  # 再試行しない
-    assert spent(api) == [{"queries": 1, "bytes": bq.JOB_BYTES}]
+    assert spent(api) == [{"queries": 1, "bytes": bigquery.JOB_BYTES}]
     (event,) = [json.loads(r.message) for r in caplog.records if '"option_prices"' in r.message]
     assert set(event) == {"event", "ms", "reason"} and event["reason"] == reason
 
@@ -402,7 +402,7 @@ def test_unexpected_error_is_logged_with_a_reason(api, up, caplog, monkeypatch):
     with caplog.at_level(logging.INFO, logger=logs.logger.name):
         assert prices(api, tid).status_code == 503
     assert '"reason":"unexpected"' in caplog.text and TABLE not in caplog.text
-    assert spent(api)[0]["bytes"] == bq.JOB_BYTES
+    assert spent(api)[0]["bytes"] == bigquery.JOB_BYTES
 
 
 def test_one_month_that_was_read_is_kept_when_the_other_fails(api, up):
@@ -422,7 +422,7 @@ def test_one_month_that_was_read_is_kept_when_the_other_fails(api, up):
     trade = api.store.get_trade(A, tid)
     with pytest.raises(op.PricesUnavailable):
         reader.read(trade)
-    assert spent(api)[0]["bytes"] == SPENT + bq.JOB_BYTES
+    assert spent(api)[0]["bytes"] == SPENT + bigquery.JOB_BYTES
     reader.read(trade)
     # 読めた 1 月は読み直さない
     assert [params(json.loads(r.data))["first_day"] for r in up_open] == ["2027-01-01", "2027-02-05", "2027-02-05"]
@@ -497,7 +497,7 @@ def test_settling_failure_still_answers(api, up):
     tid = add(api)
     api.store.fail_settle = True
     assert prices(api, tid).status_code == 200
-    assert spent(api) == [{"queries": 1, "bytes": bq.JOB_BYTES}]
+    assert spent(api) == [{"queries": 1, "bytes": bigquery.JOB_BYTES}]
 
 
 def test_slow_metadata_is_cut_off(clock):

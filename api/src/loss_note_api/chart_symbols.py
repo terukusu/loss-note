@@ -12,7 +12,8 @@
   （``_derivative_symbol_for``。#443・C137・ADR-0040）。限月・大きさ・先物 / オプション・取引所の言葉を外した残りが
   日経 225 の書き方に **ちょうど** 当たるときだけで、日経 300・配当指数・ドル建てなどは文字が残って当たらない。
   価格の検査は先物が ``PROXY_TOLERANCE``、オプションは無し（許容 None。値がプレミアムか原資産の価格か決まらない）
-- 日経平均VI の先物にも日経 225 の足を付ける（``OTHER_THING_PROXY``。#469・C143）。別の物の値動きなので価格は
+- 日経平均VI の先物には、日経 225 の IV の表があればその足（``IV``。#484・C148）、無ければ日経 225 の足を付ける
+  （``OTHER_THING_PROXY``。#469・C143）。別の物の値動きなので価格は
   照らさない。画面が価格・損益をこの足から出さないよう、取引の応答に印 ``chart_proxy`` を付ける
 - 商品の形が現物・CFD なのに、名前か原資産に先物・オプション・大きさ・限月・取引所の記号の印がある銘柄は決めない
 - 元の物に連動する別の商品（ETF・レバレッジ・ベア / ブル・VIXY などの商品名・銘柄コード）の印があれば、もう片方が何でも
@@ -37,6 +38,8 @@ class Symbol:
     kind: str  # 原資産の種類（schema の underlyingKind の値）
     # 価格の検査の許容（売値と買値の差が広い物・先物だけ広げる）。None = 価格を照らさない（オプション）
     tolerance: float | None = TOLERANCE
+    # 何の値か。違うものへは、一時の失敗の間は進まない（chart_make。#484・C148）
+    series: str = "price"
 
 
 # core/instrument-guess.ts の別名の表の写し（id → 書き方。idKey の形）
@@ -268,6 +271,9 @@ def symbol_of_text(text: str | None, table: Mapping[str, Symbol] = HYPERLIQUID) 
 PROXY_TOLERANCE = {"nikkei225": 0.015}
 # 別の物の足で値動きだけを見せる先物（物の ID → 足の物。#469・C143）。値の水準が違うので価格は照らさない
 OTHER_THING_PROXY = {"nikkeivi": "nikkei225"}
+# 日経 225 の IV の足の記号（取り出し元 chart_iv の表。値は % で、通貨は無い = 取引の通貨と照らす所だけ円とみなす）
+IV_SYMBOL = "N225-IV30"
+IV = {"nikkei225": Symbol(IV_SYMBOL, "JPY", "index", series="iv")}
 
 _MONTH_NAME = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
 # 外す言葉。行使価格 → 日付・限月 → 商品の形・大きさ・取引所の順に、空白に替える（つながった数字は外さない）

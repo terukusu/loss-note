@@ -5,6 +5,7 @@ import {
   BARS_UI_START,
   type BarsBands,
   barsLook,
+  barsReadout,
   barsSourceBody,
   barsStep,
   barsViewOf,
@@ -60,6 +61,8 @@ describe('取引の種類（derivativeOf）', () => {
   });
 });
 
+/** 日経225 の IV の足（#484・C148。% の値） */
+const IV = { symbol: 'N225-IV30', source: 'BigQuery' };
 /** 手元の道具が付けた日経225 の先物の足（銘柄を後から日経平均VI に直した取引に残る） */
 const NK_MINI = { symbol: 'OSE:NK225MH2027', source: 'TradingView' };
 
@@ -129,6 +132,63 @@ describe('日経平均VI の先物（#469・C143）', () => {
 
   it('決済の時刻に足が無ければ、直前の足に線を引く', () => {
     expect(chart(viTrade('v', at(18, 0))).model.exit).toEqual({ index: BARS_DOC.bars.length - 1 });
+  });
+});
+
+describe('日経平均VI の先物を日経225 の IV の足で描く（#484・C148）', () => {
+  const iv = (t = viTrade('v')): StoredTrade => ({ ...t, chartProxy: 'nikkeiviIv' });
+
+  it('時刻の縦線だけ・見るだけ・帯なしは日経225 の足のときと同じ', () => {
+    expect(derivativeOf(iv())).toBe('iv');
+    const v = chart(iv(), { ...BARS_DOC, ...IV });
+    expect(v.derivative).toBe('iv');
+    expect(v.timesOnly).toBe(true);
+    expect(v.model.entries[0]?.price).toBeUndefined();
+    expect(v.model.exit).not.toBeNull();
+    expect(v.model.exit?.price).toBeUndefined();
+    expect(v.model.lc).toBeNull();
+    const bands: BarsBands = { items: [], tier: 'good' as BarsBands['tier'] };
+    for (const x of [v, { kind: 'loading', frame: '4 時間足' } as const])
+      expect(barsLook(x, 'iv', true, bands)).toEqual({ mode: 'view', bands: null });
+    // 決済の時刻に足が無ければ、直前の足に線を引く
+    expect(chart(iv(viTrade('v', at(18, 0))), { ...BARS_DOC, ...IV }).model.exit).toEqual({
+      index: BARS_DOC.bars.length - 1,
+    });
+  });
+
+  it('値は % と分かる: 読み出し・読み上げ。日経225 の足には付けない', () => {
+    const bar = { time: at(9, 0), open: 20.1, high: 21.25, low: 19.8, close: 20.6 };
+    const texts = (w: number, u: string) =>
+      barsReadout(bar, '09:00', 'low', w, u).map((x) => x.text);
+    expect(texts(360, '%')).toEqual(['09:00', '高 21.25%', '安 19.8%']);
+    expect(texts(800, '%')).toEqual(['09:00 O 20.1%', 'H 21.25%', 'L 19.8%', 'C 20.6%']);
+    const say = (doc: object, t: StoredTrade) =>
+      barsStep(BARS_UI_START, { type: 'pick', index: 0 }, chart(t, { ...BARS_DOC, ...doc }), {
+        pick: false,
+      }).ui.announce;
+    expect(say(IV, iv())).toMatch(/高値 [\d.]+% · 安値 [\d.]+%$/);
+    expect(say(HL, viTrade('v'))).not.toContain('%');
+  });
+
+  it('「i」は何の値か・水準の違い・向きから始め、次の段落でイン・決済の線と出どころ', () => {
+    const body = barsSourceBody(IV, 'iv');
+    const [first, second, third] = body.split('\n');
+    expect(first).toBe(
+      '日経225 のオプションの価格から計算した IV（残り 30 日・年率 %）の推移です。日経平均VI の先物の値段とは水準が少し違いますが、上がり下がりの向きは近いです。',
+    );
+    expect(second).toBe('記録した価格とは比べられないので、イン・決済の時刻だけを線で示します。');
+    expect(third).toBe(
+      'BigQuery の表に保存した値で描いています。記録した損益と判定には使いません。データの記号は N225-IV30 です。',
+    );
+  });
+
+  it('銘柄を直して印が替わった取引でも、足が IV なら IV として描く', () => {
+    const { chartProxy: _p, ...t } = viTrade('v');
+    for (const x of [t as StoredTrade, viTrade('v')]) {
+      const v = chart(x, { ...BARS_DOC, ...IV });
+      expect(v.derivative).toBe('iv');
+      expect(v.timesOnly).toBe(true);
+    }
   });
 });
 

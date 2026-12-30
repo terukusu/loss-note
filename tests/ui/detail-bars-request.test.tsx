@@ -66,7 +66,8 @@ async function open(t: StoredTrade, over: Partial<FakeOptions> = {}) {
   // 画面の hook の層と同じ: 送れたら詳細の controller に写す
   const rc = createBarsRequestController({
     request: createRequest(fake.api),
-    onSaved: (_id, req, updatedAt, bars) => c.applyBarsRequest(req, updatedAt, bars),
+    onSaved: (_id, req, updatedAt, bars, now, prices, proxy) =>
+      c.applyBarsRequest(req, updatedAt, bars, now, prices, proxy),
   });
   return { c, rc, fake, make };
 }
@@ -401,6 +402,17 @@ describe('デザインレビューの直し', () => {
       />,
     );
     expect(byId(tree, IDS.action)?.props['aria-disabled']).toBe('true');
+  });
+
+  it('できた足が何の値か（chartProxy）も写す（日経平均VI の先物。開いたまま IV の足が付いたとき。#484）', async () => {
+    const { c } = await open({ ...PLAIN, chartProxy: 'nikkeivi' });
+    const s = c.getState();
+    if (s.phase !== 'ready') throw new Error('ready でない');
+    const bars = { timeframe: '4h' as const, count: 1, firstTime: 1, lastTime: 1 };
+    c.applyBarsRequest(null, s.trade.updatedAt + 1, bars, false, null, 'nikkeiviIv');
+    const after = c.getState();
+    if (after.phase !== 'ready') throw new Error('ready でない');
+    expect(after.trade).toMatchObject({ bars, chartProxy: 'nikkeiviIv' });
   });
 
   it('applyBarsRequest は updatedAt を古い値に戻さない', async () => {

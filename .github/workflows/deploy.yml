@@ -40,7 +40,8 @@ defaults:
 # GitHub が自動で伏せる。repository variables は使わない。例外は値を伏せる必要の無い切り替え STATEMENT_READ_CREDENTIAL と
 # STATEMENT_READ_KEY = 下の TF_VAR_statement_read_credential・TF_VAR_statement_read_key と、AI の上限の切り替え・数
 # AI_LIMIT_BYPASS・AI_USER_DAILY_COUNT・AI_USER_DAILY_USD・AI_DAILY_USD（#51）と、その場で足を取る取り出し元の名前
-# CHART_SOURCES（#431）と、オプションの気配の表の置かれた場所 OPTION_PRICES_LOCATION（#445）だけ。secrets にするとログの方式の名前・
+# CHART_SOURCES（#431）と、オプションの気配の表の置かれた場所 OPTION_PRICES_LOCATION（#445）と、IV の表の場所・列の名前
+# IV_LOCATION・IV_COLUMNS（#484）だけ。secrets にするとログの方式の名前・
 # true・数がすべて伏せ字になり、plan・検査のログが読めなくなるため）
 env:
   TF_IN_AUTOMATION: "1"
@@ -76,6 +77,10 @@ env:
   # オプションの気配の BigQuery の表（#445・ADR-0041。別のプロジェクトの名前を含むので secret。未設定は空 = 機能ごと無い）
   TF_VAR_option_prices_table: ${{ secrets.OPTION_PRICES_TABLE }}
   TF_VAR_option_prices_location: ${{ vars.OPTION_PRICES_LOCATION }}
+  # 日経 225 の IV の BigQuery の表（#484・ADR-0043。同じく表の名前だけ secret。未設定は空 = 使わない）
+  TF_VAR_iv_table: ${{ secrets.IV_TABLE }}
+  TF_VAR_iv_location: ${{ vars.IV_LOCATION }}
+  TF_VAR_iv_columns: ${{ vars.IV_COLUMNS }}
   # 画面のビルドに渡す Firebase の Web の設定（公開の JS に入る値。秘密ではない）。プロジェクト ID は GCP_PROJECT_ID を兼ねる
   VITE_FIREBASE_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   VITE_FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}

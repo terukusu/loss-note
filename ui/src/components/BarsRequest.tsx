@@ -253,6 +253,7 @@ export function useBarsRequest(
       bars?: BarsSummary | null,
       chartNow?: boolean,
       prices?: ChartPrices | null,
+      proxy?: StoredTrade['chartProxy'],
     ) => void;
     /** できるチャートの保有中の含み損益（#445。詳細だけ） */
     readonly pnl?: OpenPnlView | null;
@@ -282,10 +283,12 @@ export function useBarsRequest(
     () =>
       createBarsRequestController({
         request: createRequest(api),
-        onSaved: (id, req, updatedAt, bars, now, prices) => {
+        onSaved: (id, req, updatedAt, bars, now, prices, proxy) => {
           const t = pressed.current;
           if (t?.id === id) live.current.queue?.handled(id, chartMarkWith(t, req, bars ?? null));
-          if (live.current.tradeId === id) live.current.onSaved(req, updatedAt, bars, now, prices);
+          if (live.current.tradeId === id) {
+            live.current.onSaved(req, updatedAt, bars, now, prices, proxy);
+          }
         },
         current: (id) => (live.current.tradeId === id ? live.current.trade : null),
       }),
@@ -340,6 +343,7 @@ export function useBarsRequest(
       result.bars ?? null,
       result.chartNow === true,
       result.chartPrices ?? null,
+      result.chartProxy,
     );
   }, [trade, result]);
 

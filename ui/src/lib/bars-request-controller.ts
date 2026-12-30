@@ -10,7 +10,7 @@
 // - 送れた直後（BARS_REQUEST_GUARD_MS の間）の押下は無視する（2 度押しで 2 本送らない。#404 のデザインレビュー 1）
 // - dispose の後・別の取引を送り始めた後に届いた応答は捨てる
 import type { BarsRequest, BarsSummary, ChartPrices, StoredTrade } from '../../../core/record';
-import { parseBarsSummary } from './bars-chart';
+import { chartProxyOf, parseBarsSummary } from './bars-chart';
 import {
   BARS_REQUEST_FAILED,
   BARS_REQUEST_GUARD_MS,
@@ -63,6 +63,8 @@ export function createBarsRequestController(deps: {
     chartNow?: boolean,
     /** チャートの値で入れた原資産の価格（#459） */
     prices?: ChartPrices | null,
+    /** 付いた足が何の値か（日経平均VI の先物。#484） */
+    proxy?: StoredTrade['chartProxy'],
   ) => void;
   /** 今の画面が持つ取引（読み直しが同じなら写さない。無ければいつも写す） */
   readonly current?: (
@@ -100,6 +102,7 @@ export function createBarsRequestController(deps: {
       bars,
       json.chartNow === true,
       parseChartPrices(json.chartPrices),
+      chartProxyOf(json.chartProxy),
     );
   };
 

@@ -103,6 +103,7 @@ export interface DetailController {
     bars?: BarsSummary | null,
     chartNow?: boolean,
     prices?: ChartPrices | null,
+    proxy?: StoredTrade['chartProxy'],
   ): void;
   /** 両建てのまとまりを読み直す（読めなかったとき） */
   reloadGroup(): Promise<void>;
@@ -287,7 +288,7 @@ export function createTradeDetailController(deps: {
       const { reflection: _old, ...rest } = state.trade;
       set({ ...state, trade: isEmptyReflection(r) ? rest : { ...rest, reflection: r } });
     },
-    applyBarsRequest(req, updatedAt, bars, chartNow, prices) {
+    applyBarsRequest(req, updatedAt, bars, chartNow, prices, proxy) {
       if (disposed || state.phase !== 'ready') return;
       const {
         barsRequest: _old,
@@ -296,7 +297,7 @@ export function createTradeDetailController(deps: {
         ...kept
       } = withChartPrices(state.trade, prices, updatedAt);
       // その場でできた・読み直したらできていた: 足の要約も写す（足は画面が読む。#431）
-      const rest = bars ? { ...kept, bars } : kept;
+      const rest = bars ? { ...kept, bars, ...(proxy ? { chartProxy: proxy } : {}) } : kept;
       // updatedAt は古い値に戻さない（先に届いた別の保存の応答のほうが新しいことがある）
       const base =
         updatedAt === undefined

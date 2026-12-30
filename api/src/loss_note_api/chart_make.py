@@ -10,6 +10,8 @@
   並びのままだと、古い取引が直近だけの取り出し元の長い足で付いて、短い足の取れる次の取り出し元が使われない
 - 付いた足は後から作り直せないので、取引に合う時間足を取れるはずの取り出し元が **一時の失敗** で終わったら、次の
   取り出し元には合う時間足だけを頼み、長い足で妥協しない（付かなければその理由を残す）。どの失敗が一時かは ``TEMPORARY``
+- 日経平均VI の先物（#484・C148）: 日経 225 の IV の足が先。それが一時の失敗なら、値の種類の違う日経 225 の足へは
+  進まない（``Symbol.series``。付いた足は後から替わらない）。その期間の IV が無ければ日経 225 の足で作る
 - 時間足は 4 時間足が先（開いたときの時間足。#441・C131）。取れる本数の外・エントリーの前に 50 本無い・時刻を含む足が
   無い・決済の足がまだ途中のときは、保有が 48 本に入る最も短い足から長いほうへ。
   要求は取り出し元ごとに最大 3 本、全体で ``TOTAL_SECONDS`` 秒まで
@@ -43,7 +45,7 @@ from loss_note_api import bar_frames, bars, bars_request, bars_write, schema, un
 from loss_note_api.bars_attach import checks, slicing, timeframes
 from loss_note_api.bars_attach.symbols import price_currency_of
 from loss_note_api.chart_source import ChartSource, SourceOverBudget, SourceTooWide, SourceUnavailable
-from loss_note_api.chart_symbols import Symbol, chart_proxy
+from loss_note_api.chart_symbols import IV_SYMBOL, Symbol, chart_proxy
 from loss_note_api.logs import log_event
 from loss_note_api.store import InvalidRecord, Store, UnknownSchemaVersion
 
@@ -356,21 +358,35 @@ def _collect_bundle(source, symbol: Symbol, record: dict, currency, now: int, de
 # ── ほかの時間足を足す（#441・C131）──
 
 
+# 応答の chartProxy（画面が題・「i」・目盛りの単位を決める）: 日経 225 の足 / 日経 225 の IV の足
+PROXY_PRICE, PROXY_IV = "nikkeivi", "nikkeiviIv"
+
+
 def proxy_shown(store: Store, uid: str, trade_id: str, doc: dict, instrument: dict | None) -> str | None:
-    """別の物の足でチャートを描く取引か（日経平均VI の先物 = ``nikkeivi``。#469・C143）。日経平均VI そのものの足（手元の
-    道具）が付いていれば None。足の文書を読むのは、日経平均VI の先物で足のある取引だけ"""
-    thing = chart_proxy(doc, instrument)
-    if thing is None or not doc.get(bars.KEY):
-        return thing
-    base = store.get_bars(uid, trade_id)
-    return thing if base is None or underlying_prices.is_index_symbol(base.get("symbol")) else None
+    """別の物の足でチャートを描く取引か（日経平均VI の先物。#469・C143、#484・C148）: 付いている足が日経 225 の IV なら
+    ``PROXY_IV``、日経 225 なら ``PROXY_PRICE``（まだ足が無い取引も）。日経平均VI そのものの足（手元の道具）が付いて
+    いれば None。足の文書を読むのは、日経平均VI の先物で足のある取引だけ"""
+    if chart_proxy(doc, instrument) is None:
+        return None
+    base = store.get_bars(uid, trade_id) if doc.get(bars.KEY) else None
+    if base is None:
+        return PROXY_PRICE
+    if base.get("symbol") == IV_SYMBOL:
+        return PROXY_IV
+    return PROXY_PRICE if underlying_prices.is_index_symbol(base.get("symbol")) else None
 
 
 def frame_sources(store: Store, sources: tuple[ChartSource, ...], uid: str, trade_id: str, doc: dict,
                   instrument: dict | None) -> tuple[ChartSource, ...]:  # fmt: skip
-    """時間足を足してよい取り出し元: 日経平均VI そのものの足に、日経 225 の時間足を混ぜない"""
-    own = chart_proxy(doc, instrument) and not proxy_shown(store, uid, trade_id, doc, instrument)
-    return () if own else sources
+    """時間足を足してよい取り出し元: 日経平均VI の先物では、付いている足と同じ値のものだけ（日経 225 の足・IV の足・
+    日経平均VI そのものの足を混ぜない）。IV の足が付いた後に銘柄を直した取引には、ほかの値の足を足さない（足の記号で
+    決める）"""
+    if chart_proxy(doc, instrument) is None:
+        base = store.get_bars(uid, trade_id) if sources and doc.get(bars.KEY) else None
+        return () if base is not None and base.get("symbol") == IV_SYMBOL else sources
+    shown = proxy_shown(store, uid, trade_id, doc, instrument)
+    series = {PROXY_PRICE: "price", PROXY_IV: "iv"}.get(shown or "")
+    return tuple(s for s in sources if (y := s.symbol_for(doc, instrument)) is not None and y.series == series)
 
 
 def _capable(sources, doc: dict, instrument: dict | None) -> list[tuple[ChartSource, Symbol]]:
@@ -623,12 +639,17 @@ def _collect_limited(sources, limiter, uid, doc, instrument, now, started, monot
         return NotMade("busy")
     left: NotMade | None = None
     exact = False
+    waiting: str | None = None  # 一時の失敗で終わった取り出し元の値の種類
     try:
         for source, symbol in found:
+            if waiting is not None and symbol.series != waiting:
+                continue
             result = collect(source, symbol, doc, instrument, now, started + TOTAL_SECONDS, exact=exact)
             if isinstance(result, Made):
                 return result
             exact = exact or (result.temporary and covers(source, doc, now))
+            if result.temporary and waiting is None:
+                waiting = symbol.series
             # 残す理由は、後で作れる失敗が先（押し直せば・待てば作れる）。同じなら先に試した方
             if left is None or (result.temporary and not left.temporary):
                 left = result

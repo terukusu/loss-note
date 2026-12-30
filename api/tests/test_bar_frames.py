@@ -512,11 +512,12 @@ def wrong_thing(w, entry):
     w.s3.cache[path] = day_file(first, 39_000_000, over=late)
 
 
-def test_a_wide_day_does_not_hide_a_wrong_price(env):  # noqa: F811
+@pytest.mark.parametrize("hold", [HOUR, 10 * DAY])
+def test_a_wide_day_does_not_hide_a_wrong_price(env, hold):  # noqa: F811
     """日足だけを選んでも、短い足で価格を照らす"""
     w = World(env, 40_000_000)
     entry = utc(2027, 1, 14, 14, 2)
-    old_dow(w, entry, HOUR)
+    old_dow(w, entry, hold)
     wrong_thing(w, entry)
     assert pick(w, "1d")["frames"]["1d"] == {"state": "none", "reason": "priceMismatch"}
     assert w.store.count(DA, "barFrames") == 0

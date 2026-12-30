@@ -313,9 +313,9 @@ def _cut_all(source, symbol: Symbol, record: dict, by_tf: dict[str, list[dict]])
 
 def _wrong_prices(record: dict, by_tf: dict, failed: dict[str, str]) -> bool:
     """値の違う物を長い足の値幅で見逃さないよう、保有に合う短い足でも価格を照らす（記録の時間足によらない。その足が
-    組めていなければ、組めた次に長い足で見る。日足に合う長い保有は、組んだ中でいちばん長い足）"""
+    組めていなければ、組めた次に長い足で見る。日足に合う長い保有は 4 時間足から見る）"""
     tf: str | None = timeframes.choose({**record, "timeframe": None})
-    if tf not in by_tf and tf == DAILY:
+    if tf == DAILY:
         tf = bar_frames.DEFAULT
     while tf is not None and (tf not in by_tf or failed.get(tf) in ("noBars", "noBarAtTime")):
         tf = timeframes.step_up(tf)

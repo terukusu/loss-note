@@ -12,6 +12,7 @@
 // 画像は PNG で撮ってからブラウザの canvas で WebP に変える（依存を足さない）。スマホの画面は端末の倍率 2 で撮る。
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DEFAULT_CHART_SETTINGS } from '../core/chart-settings.ts';
 import {
   AUTH_EMULATOR,
   emulatorUp,
@@ -26,6 +27,7 @@ import {
 } from './ui-check/base.mjs';
 import {
   DAY_MS,
+  frameSummaryOf,
   groupPair,
   groupsOf,
   installFakeApi,
@@ -153,6 +155,243 @@ const OPT_TRADE = (() => {
     snapshot: P1.snapshot,
   };
 })();
+
+/**
+ * 当時のチャートの架空の相場: 5 分ごとの値の列（種つきの乱数。実際の相場を写さない）。marks = [インからの時間, 値] を必ず通る。
+ * 時間足の足はこの 1 本の列を区切って作るので、どの時間足でも同じ値動きになる
+ */
+const M5 = 5 * 60_000;
+const FRAMES = { '5m': M5, '15m': 3 * M5, '1h': 12 * M5, '4h': 48 * M5, '1d': 288 * M5 };
+function market({ entryAt, marks, seed, sigma, pull = 0, digits = 0, symbol, source, days = 460 }) {
+  // mulberry32（下の桁まで偏らない種つきの乱数。線形合同法は 4 つの和に癖が出て、値が一方へ流れる）
+  let s = seed;
+  const rnd = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const gauss = () => rnd() + rnd() + rnd() + rnd() - 2;
+  const n0 = days * 288;
+  const n = n0 + 60 * 288;
+  const walk = new Float64Array(n + 1);
+  for (let i = 1; i <= n; i++) walk[i] = walk[i - 1] * (1 - pull) + gauss() * sigma;
+  const at = marks.map(([h, v]) => [n0 + Math.round(h * 12), v]);
+  const gap = at.map(([i, v]) => v - walk[i]);
+  const value = (i) => {
+    if (i <= at[0][0]) return walk[i] + gap[0];
+    for (let k = 1; k < at.length; k++) {
+      const [a] = at[k - 1];
+      const [b] = at[k];
+      if (i <= b) return walk[i] + gap[k - 1] + ((gap[k] - gap[k - 1]) * (i - a)) / (b - a);
+    }
+    return walk[i] + gap.at(-1);
+  };
+  const unit = 10 ** digits;
+  const round = (x) => Math.round(x * unit) / unit;
+  const t0 = entryAt - n0 * M5;
+  const docs = {};
+  for (const [timeframe, ms] of Object.entries(FRAMES)) {
+    const from = Math.floor(entryAt / ms) * ms - 450 * ms;
+    const to = Math.floor((entryAt + marks.at(-1)[0] * 3600_000) / ms) * ms + 50 * ms;
+    const bars = [];
+    for (let t = from; t <= to; t += ms) {
+      const a = Math.round((t - t0) / M5);
+      const b = a + ms / M5;
+      // 今より先の足は無い
+      if (a < 0 || b > n || t + ms > Date.now()) continue;
+      const vs = [];
+      for (let i = a; i <= b; i++) vs.push(value(i));
+      bars.push({
+        time: t,
+        open: round(vs[0]),
+        high: round(Math.max(...vs)),
+        low: round(Math.min(...vs)),
+        close: round(vs.at(-1)),
+      });
+    }
+    docs[timeframe] = { timeframe, symbol, source, bars };
+  }
+  return docs;
+}
+const INDEX = { symbol: 'xyz:JP225', source: 'Hyperliquid' };
+/** 当時のチャートを付けた取引と、偽の API に渡す足（tf = 初めに出す時間足） */
+function withBars(trade, docs, tf) {
+  const { [tf]: base, ...rest } = docs;
+  return { trade: { ...trade, bars: frameSummaryOf(base) }, base, docs: rest };
+}
+
+/** チャートの主役: 日経225mini の L。LC 38,700 を 38,420 に広げて −2.4R（架空の値） */
+const CHART_ID = 'x-chart';
+const CHART_AT = reviewExit(3) + 11 * 60_000;
+const chartRecord = {
+  ...structuredClone(REVIEW_DATA.find((t) => t.id === B_ID).record),
+  side: 'L',
+  lc: 38700,
+  tp: 39500,
+  lcMove: { kind: 'widened', after: 38420 },
+  entries: [{ price: 38900, quantity: 2, time: CHART_AT }],
+  statementPnlYen: -96000,
+};
+chartRecord.exit = {
+  ...chartRecord.exit,
+  price: 38420,
+  time: CHART_AT + 30 * 3600_000,
+};
+const CHART = withBars(
+  {
+    id: CHART_ID,
+    schemaVersion: 1,
+    createdAt: STAMP + 60,
+    updatedAt: STAMP + 60,
+    record: chartRecord,
+    snapshot: SNAP_MINI,
+    emotionTags: ['recoup'],
+  },
+  market({
+    entryAt: CHART_AT,
+    marks: [
+      [-190, 37600],
+      [-120, 38350],
+      [-70, 38150],
+      [-26, 39050],
+      [-8, 38720],
+      [0, 38900],
+      [6, 39090],
+      [17, 38690],
+      [30, 38420],
+      [44, 38080],
+      [90, 38600],
+    ],
+    seed: 77,
+    sigma: 21,
+    ...INDEX,
+  }),
+  '1h',
+);
+
+/** 振り返り待ち（約定の履歴から取り込んだ形）。チャートを見て LC を決める */
+const ANSWER_ID = 'x-answer';
+const ANSWER = (() => {
+  const { lc, lcMove, timeframeChange, brokenCondition, lcDecidedBeforeEntry, ...facts } =
+    chartRecord;
+  const r = structuredClone(facts);
+  for (const k of ['entryChartTimeframe', 'exitChartTimeframe']) delete r[k];
+  delete r.exit.review;
+  return withBars(
+    {
+      ...CHART.trade,
+      id: ANSWER_ID,
+      schemaVersion: 3,
+      emotionTags: undefined,
+      record: { ...r, source: 'statement', pendingReview: true },
+    },
+    { '1h': CHART.base, ...CHART.docs },
+    '1h',
+  );
+})();
+
+/** オプションのポジションの当時のチャートと、足ごとの 1 時間ごとの気配（架空の値） */
+const OPT_CHART = (() => {
+  const { entries, exit } = OPT_TRADE.record;
+  const at = entries[0].time;
+  const hours = (exit.time - at) / 3600_000;
+  const docs = market({
+    entryAt: at,
+    marks: [
+      [-100, 37500],
+      [0, entries[0].price],
+      [9, entries[0].price + 160],
+      [hours, exit.price],
+      [hours + 40, exit.price + 350],
+    ],
+    seed: 5,
+    sigma: 20,
+    ...INDEX,
+  });
+  const month = new Date(
+    Date.UTC(new Date(exit.time).getUTCFullYear(), new Date(exit.time).getUTCMonth() + 2, 1),
+  )
+    .toISOString()
+    .slice(0, 7);
+  const trade = structuredClone(OPT_TRADE);
+  trade.record.legs = trade.record.legs.map((l) => ({ ...l, contractMonth: month }));
+  trade.optionPrices = true;
+  const close = new Map(docs['1h'].bars.map((b) => [b.time, b.close]));
+  const first = Math.ceil(at / 3600_000) * 3600_000;
+  const times = [];
+  for (let t = first; t < exit.time; t += 3600_000) times.push(t);
+  const p0 = entries[0].price;
+  const p1 = exit.price;
+  // 気配は原資産の動きに合わせて、建値と決済の値の間をたどる
+  const legs = trade.record.legs.map((l) => ({
+    id: l.id,
+    points: times.map((t) => {
+      const u = ((close.get(t - 3600_000) ?? p0) - p0) / (p1 - p0);
+      return {
+        time: t - 1000,
+        mid: Math.max(1, Math.round(l.entry.price * (l.exit.price / l.entry.price) ** u)),
+      };
+    }),
+  }));
+  return { ...withBars(trade, docs, '1h'), prices: { times: times.map((t) => t - 1000), legs } };
+})();
+
+/** 日経平均VI の先物の取引: 日経225 のオプションの IV の推移で描く（架空の値） */
+const VI_ID = 'x-vi';
+const VI_INST = {
+  ...MINI,
+  id: 'inst-vi',
+  name: '日経平均VI先物',
+  multiplier: 10000,
+  quantityStep: 1,
+};
+const VI = withBars(
+  {
+    ...CHART.trade,
+    id: VI_ID,
+    chartProxy: 'nikkeiviIv',
+    emotionTags: undefined,
+    snapshot: { ...SNAP_MINI, instrument: { ...SNAP_MINI.instrument, multiplier: 10000 } },
+    record: {
+      ...chartRecord,
+      instrumentId: 'inst-vi',
+      side: 'S',
+      lc: 31.5,
+      tp: 25,
+      lcMove: { kind: 'none' },
+      brokenCondition: '前の高値を超えたら',
+      entries: [{ price: 29.8, quantity: 2, time: CHART_AT }],
+      exit: {
+        ...chartRecord.exit,
+        price: 26.4,
+        orderType: 'limit',
+        reason: 'tp',
+        review: undefined,
+      },
+      statementPnlYen: 68000,
+    },
+  },
+  market({
+    entryAt: CHART_AT,
+    marks: [
+      [-120, 21],
+      [-40, 24],
+      [-6, 31],
+      [0, 29.6],
+      [30, 25.8],
+    ],
+    seed: 9,
+    sigma: 0.14,
+    pull: 0.0006,
+    digits: 2,
+    symbol: 'N225-IV30',
+    source: 'BigQuery',
+  }),
+  '1h',
+);
+
+const CHARTED = [CHART, ANSWER, OPT_CHART, VI];
 
 const TRADES = [...REVIEW_DATA, ...GROUP_DATA, OPT_TRADE];
 const GROUPS = groupsOf(TRADES);
@@ -367,7 +606,7 @@ async function pastePng(page, png, target = null) {
 }
 
 /** ログイン済みの文脈と偽の記録の API を用意してページを開く */
-async function session({ size = PHONE, theme = 'dark', dpr = 2 } = {}) {
+async function session({ size = PHONE, theme = 'dark', dpr = 2, charted = [], show = null } = {}) {
   const [w, h] = size;
   const c = await browser.newContext({
     viewport: { width: w, height: h },
@@ -388,12 +627,23 @@ async function session({ size = PHONE, theme = 'dark', dpr = 2 } = {}) {
     else document.addEventListener('DOMContentLoaded', add);
   });
   const api = await installFakeApi(c, {
-    trades: TRADES,
+    trades: [
+      ...TRADES.filter((t) => !charted.some((x) => x.trade.id === t.id)),
+      ...charted.map((x) => x.trade),
+    ],
+    bars: Object.fromEntries(charted.map((x) => [x.trade.id, x.base])),
+    frames: Object.fromEntries(charted.map((x) => [x.trade.id, { docs: x.docs }])),
+    optionPrices: Object.fromEntries(
+      charted
+        .filter((x) => x.prices)
+        .map((x) => [x.trade.id, () => ({ status: 200, body: x.prices })]),
+    ),
     groups: GROUPS,
     capitalYen: CAPITAL,
     chatConsented: true,
   });
-  api.instruments.splice(0, api.instruments.length, MINI, OPT_INST);
+  api.instruments.splice(0, api.instruments.length, MINI, OPT_INST, VI_INST);
+  if (show) api.chartSettings = { ...DEFAULT_CHART_SETTINGS, show };
   // 詳細のチャートは架空のローソク足（偽の API の縞の画像の代わり。後から足した経路が先に当たる）
   const entryPng = await chartPng(11, [6, 4, -2, -6, -3, 5, 8]);
   const exitPng = await chartPng(23, [4, 2, -5, -9, -6, -8, -4]);
@@ -444,26 +694,6 @@ async function save(name, png) {
   console.log(`${name}.webp ${(size / 1024).toFixed(0)} KB`);
 }
 
-/** スマホの画面を横に並べた 1 枚 */
-async function composite(list, theme) {
-  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-  const page = await ctx.newPage();
-  const bg = theme === 'dark' ? '#0b0d12' : '#e8ebf0';
-  const imgs = list
-    .map((b) => `<img src="data:image/png;base64,${b.toString('base64')}">`)
-    .join('');
-  await page.setContent(
-    `<!doctype html><html><body style="margin:0;background:${bg}">
-     <div id="row" style="display:inline-flex;gap:32px;padding:32px;background:${bg}">${imgs}</div>
-     <style>img{width:390px;height:auto;border-radius:28px;box-shadow:0 12px 32px rgba(0,0,0,.4)}</style>
-     </body></html>`,
-  );
-  await page.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
-  const png = await page.locator('#row').screenshot();
-  await ctx.close();
-  return png;
-}
-
 // ── 画面を開く手順 ────────────────────────────────────────────────────────────
 async function home(theme, size = PHONE) {
   const s = await session({ theme, size, dpr: size === PC ? 1 : 2 });
@@ -501,7 +731,8 @@ async function recordSession(theme, { judged = true, size = PHONE } = {}) {
     await p.locator('#record-broken').fill('押し目の安値を割ったら');
     await seg(p, 'LC を動かしたか', 'そのまま').click();
     await seg(p, '時間足を変えたか', 'そのまま').click();
-    await p.locator('.vline .badge').waitFor();
+    // 縦の形は下の帯の 1 行・広い形は右の列の判定のカード
+    await p.locator('.vline .badge:visible, .record__aside .badge:visible').first().waitFor();
     await p.locator('#record-lc').blur();
     // 読み取りの後に LC へ寄せたスクロールを先頭へ戻す（窓とシートの中の両方）
     await p.evaluate(() => {
@@ -555,6 +786,181 @@ async function detail(id, theme, size = PHONE, prep = null) {
   return png;
 }
 
+/** 当時のチャートのある取引の画面。at = 上に寄せる要素・full = 全画面・prep = 撮る前の操作 */
+async function charted(
+  x,
+  theme,
+  {
+    size = PHONE,
+    dpr,
+    at = null,
+    full = false,
+    path = '',
+    tf = null,
+    show = null,
+    prep = null,
+  } = {},
+) {
+  const s = await session({
+    theme,
+    size,
+    dpr: dpr ?? (size === PC ? 1 : 2),
+    charted: CHARTED,
+    show,
+  });
+  const { p } = s;
+  await p.goto(`${base}/trades/${x.trade.id}${path}`);
+  const pre = path === '/answer' ? 'answer' : 'detail';
+  await p.locator(`#${pre}-bars-surface`).waitFor({ timeout: 20000 });
+  await settle(p);
+  if (tf) {
+    await p.locator(`#${pre}-bars`).getByText(tf, { exact: true }).click();
+    await settle(p);
+  }
+  // 含み損益とプレミアムの計算が終わるまで（待ちの 3 つの点が消えるまで）
+  await p.waitForFunction((q) => !document.querySelector(`${q} .wait__dots`), `#${pre}-bars`, {
+    timeout: 15000,
+  });
+  if (full) {
+    await p.locator(`#${pre}-bars-full`).click();
+    await p.locator(`#${pre}-bars-fullsheet[open]`).waitFor();
+  }
+  if (prep) await prep(p);
+  if (at)
+    await p.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 64);
+    }, at);
+  else if (!full) await p.evaluate(() => window.scrollTo(0, 0));
+  const png = await shoot(p);
+  await s.c.close();
+  return png;
+}
+/** 指標（一目均衡表まで）をすべて出す設定 */
+const ALL_ON = { ema: true, ichimoku: true, rsi: true, stoch: true, macd: true, pnl: true };
+
+const chartFull = () => charted(CHART, 'dark', { size: PC, full: true, tf: '1時間', show: ALL_ON });
+
+/** 約定の履歴の CSV（架空の値。先物・オプションの約定の履歴の形）から取り込む確認の画面 */
+async function importConfirm(theme) {
+  const heads =
+    '約定番号,約定日時,市場,銘柄,取引,約定価格,約定数量,手数料,消費税,約定金額,取引日,受渡金額,受渡日,新規建日,新規建単価,新規建手数料,新規建消費税,決済損益,SQ日'.split(
+      ',',
+    );
+  const day = (ago) => {
+    const d = new Date(reviewExit(ago));
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  };
+  let no = 1001;
+  const row = (kind, symbol, [ago, time], price, qty, lot = null, pnl = 0) => {
+    const c = {
+      約定番号: no++,
+      約定日時: `${day(ago)} ${time}`,
+      市場: '架空市場',
+      銘柄: symbol,
+      取引: kind,
+      約定価格: price,
+      約定数量: qty,
+      手数料: 35,
+      消費税: 3,
+      約定金額: price * qty,
+      取引日: day(ago),
+      受渡日: day(ago),
+      ...(lot
+        ? {
+            受渡金額: pnl,
+            新規建日: day(lot[0]),
+            新規建単価: lot[1],
+            新規建手数料: 35,
+            新規建消費税: 3,
+            決済損益: pnl,
+          }
+        : {}),
+    };
+    return heads.map((h) => c[h] ?? '--');
+  };
+  const at = new Date(reviewExit(0));
+  const m = new Date(Date.UTC(at.getFullYear(), at.getMonth() + 2, 1));
+  const month = `${String(m.getUTCFullYear()).slice(2)}年${String(m.getUTCMonth() + 1).padStart(2, '0')}月限`;
+  const mini = `日経225mini${month}`;
+  const put = (k) => `日経225OP${month}プット${k.toLocaleString('en-US')}円`;
+  const rows = [
+    row('新規買', mini, [6, '09:12'], 38450, 1),
+    row('決済売', mini, [6, '11:40'], 38395, 1, [6, 38450], -5576),
+    row('新規売', mini, [5, '13:05'], 38620, 2),
+    row('決済買', mini, [5, '14:50'], 38470, 2, [5, 38620], 29848),
+    row('新規買', put(37000), [5, '09:30'], 260, 1),
+    row('新規売', put(36000), [5, '09:31'], 135, 1),
+    row('決済売', put(37000), [3, '10:20'], 330, 1, [5, 260], 69924),
+    row('決済買', put(36000), [3, '10:21'], 165, 1, [5, 135], -30076),
+    row('新規買', mini, [2, '10:02'], 38700, 1),
+    row('決済売', mini, [1, '09:35'], 38820, 1, [2, 38700], 11924),
+  ];
+  const text = [['約定履歴'], heads, ...rows]
+    .map((r) => r.map((c) => `"${c}"`).join(','))
+    .join('\n');
+  const s = await session({ theme });
+  const { p } = s;
+  await p.goto(`${base}/record/import`);
+  await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+  await p.locator('#import-file').setInputFiles({
+    name: '約定の履歴.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(`${text}\n`, 'utf8'),
+  });
+  await p.locator('#import-submit').waitFor({ timeout: 20000 });
+  const png = await shoot(p);
+  await s.c.close();
+  return png;
+}
+
+/** HTML を 1 枚の PNG に（dpr = 端末の倍率） */
+async function board(html, [width, height], dpr) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr });
+  const pg = await ctx.newPage();
+  await pg.setContent(`<!doctype html><html><head><style>
+    *{box-sizing:border-box;margin:0}
+    body{width:${width}px;height:${height}px;overflow:hidden;position:relative;color:#f3f4f8;
+      font-family:'Noto Sans CJK JP','Noto Sans JP','Hiragino Sans',sans-serif;
+      background:radial-gradient(900px 600px at 80% 0%,#27306b 0%,transparent 70%),radial-gradient(700px 500px at 0% 100%,#1c3a4a 0%,transparent 70%),#0b0d12}
+    img{display:block}
+    .pc,.phone{position:absolute;box-shadow:0 24px 60px rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.14);overflow:hidden}
+    .pc{border-radius:14px}.phone{border-radius:26px}
+    .pc img,.phone img{width:100%}
+  </style></head><body>${html}</body></html>`);
+  await pg.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+  await pg.evaluate(() => document.fonts.ready);
+  const png = await pg.screenshot();
+  await ctx.close();
+  return png;
+}
+const uri = (png) => `data:image/png;base64,${png.toString('base64')}`;
+
+/** README の先頭の 1 枚: 全画面のチャートの手前に、スマホのホームと取引の詳細 */
+const heroBoard = (pc, left, right) =>
+  board(
+    `<div class="pc" style="left:270px;top:40px;width:1290px"><img src="${uri(pc)}"></div>
+     <div class="phone" style="left:40px;top:290px;width:292px"><img src="${uri(left)}"></div>
+     <div class="phone" style="left:356px;top:290px;width:292px"><img src="${uri(right)}"></div>`,
+    [1600, 970],
+    1.25,
+  );
+
+const socialCard = (pc, phone) =>
+  board(
+    `<div class="pc" style="left:390px;top:60px;width:850px"><img src="${uri(pc)}"></div>
+     <div style="position:absolute;inset:0;background:linear-gradient(90deg,#0b0d12 40%,rgba(11,13,18,0) 60%)"></div>
+     <div class="phone" style="left:590px;top:130px;width:250px"><img src="${uri(phone)}"></div>
+     <div style="position:absolute;left:64px;top:150px;width:600px">
+       <div style="font-size:72px;font-weight:800;letter-spacing:.02em">損失ノート</div>
+       <div style="margin-top:22px;font-size:32px;font-weight:700;line-height:1.5">同じ負け方を、<br>繰り返さないために。</div>
+       <div style="margin-top:26px;font-size:21px;line-height:1.7;color:#b9bfce">入る前に決めた LC と実際の決済を比べる<br>裁量トレーダーの振り返りアプリ</div>
+       <div style="margin-top:30px;font-size:18px;color:#8d95a8">オープンソース（MIT） · 画面は架空の値</div>
+     </div>`,
+    [1280, 640],
+    1,
+  );
+
 async function page(path, theme, wait, { size = PHONE, h1 = null, scrollTo = null } = {}) {
   const s = await session({ theme, size, dpr: size === PC ? 1 : 2 });
   await gotoAcrossUnload(s.p, `${base}${path}`);
@@ -592,9 +998,63 @@ async function chat(theme) {
 
 // ── 撮るもの ─────────────────────────────────────────────────────────────────
 const SHOTS = {
+  async 'chart-full'() {
+    await save('chart-full', await chartFull());
+  },
+  async 'chart-detail'() {
+    await save('chart-detail', await charted(CHART, 'dark', { at: '#detail-bars' }));
+  },
+  async 'chart-pc'() {
+    await save('chart-pc', await charted(CHART, 'light', { size: PC, tf: '1時間' }));
+  },
+  async 'chart-answer'() {
+    await save(
+      'chart-answer',
+      await charted(ANSWER, 'light', {
+        path: '/answer',
+        tf: '1時間',
+        at: '#answer-bars',
+        // インの前の押し目の足を押して、その安値を LC に入れる
+        prep: async (p) => {
+          const surface = p.locator('#answer-bars-surface');
+          await p.evaluate(() => {
+            const el = document.querySelector('#answer-bars');
+            window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 64);
+          });
+          await settle(p);
+          const box = await surface.boundingBox();
+          const pitch = Number(await surface.getAttribute('data-pitch'));
+          const line = await p.locator('#answer-bars-surface .bars__vline').first().boundingBox();
+          await p.mouse.click(line.x - 8 * pitch, box.y + 120);
+          await p.locator('#answer-bars .bars__lclabel').first().waitFor({ timeout: 5000 });
+        },
+      }),
+    );
+  },
+  async 'chart-option'() {
+    await save('chart-option', await charted(OPT_CHART, 'dark', { at: '#detail-bars-pnl' }));
+  },
+  async 'chart-vi'() {
+    await save('chart-vi', await charted(VI, 'light', { at: '#detail-bars' }));
+  },
+  async import() {
+    await save('import', await importConfirm('light'));
+  },
   async hero() {
-    const list = [await home('dark'), await recordJudged('dark'), await detail(B_ID, 'dark')];
-    await save('hero', await composite(list, 'dark'));
+    const [pc, left, right] = [
+      await chartFull(),
+      await home('dark'),
+      await charted(CHART, 'dark', { tf: '1時間' }),
+    ];
+    await save('hero', await heroBoard(pc, left, right));
+  },
+  // SNS のカードの画像（1280 × 640）。GitHub の Social preview は PNG か JPEG だけ
+  async social() {
+    const png = await socialCard(await chartFull(), await charted(CHART, 'dark', { tf: '1時間' }));
+    const path = join(OUT, 'social.png');
+    writeFileSync(path, png);
+    written.push(['social', png.length]);
+    console.log(`social.png ${(png.length / 1024).toFixed(0)} KB`);
   },
   async 'record-stage1'() {
     await save('record-stage1', await recordStage1('light'));
@@ -604,9 +1064,6 @@ const SHOTS = {
   },
   async 'record-saved'() {
     await save('record-saved', await recordSaved('dark'));
-  },
-  async 'detail-pc'() {
-    await save('detail-pc', await detail(B_ID, 'dark', PC));
   },
   async 'detail-risky'() {
     await save('detail-risky', await detail(RISKY_ID, 'light'));

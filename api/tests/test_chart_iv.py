@@ -362,9 +362,10 @@ def test_vi_futures_use_the_iv(api, clock, up, iv, caplog):
     assert slicing.bars_before(got["bars"], entry) == slicing.KEEP_BEFORE
     assert len(iv.queries) == 1 and up.requests == []
     assert "chartProxy" not in listed(api, tid) and "chartProxy" not in api.store.users[A]["trades"][tid]
-    # 表の名前・値・時刻をログに出さない
+    # 表の名前・値・時刻をログに出さない。処理時間（"ms":24.5 など）は値と同じ数字になりうるので外して見る
+    text = re.sub(r'"(?:\w+_)?ms":[\d.]+', "", caplog.text)
     for word in ("demo-series", "example_iv", "EXAMPLE.TOKEN", tid, "24.5"):
-        assert word not in caplog.text
+        assert word not in text
 
 
 @pytest.mark.parametrize("name,inst,price", [

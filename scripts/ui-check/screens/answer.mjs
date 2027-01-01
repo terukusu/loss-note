@@ -270,7 +270,7 @@ export async function flows(kit) {
           await answer(p, 'L');
           await p.locator(SUBMIT).click();
           await p.locator(`${SHEET}[open]`).waitFor({ timeout: 15000 });
-          const last = p.locator(`${SHEET} .emotions__actions button`).last();
+          const last = p.locator(`${SHEET} .emotions__actions button`).first();
           await expectPollAsync(
             async () => ((await last.textContent()) ?? '').trim() === '完了',
             `${tag} 最後の件のシートのボタン`,
@@ -287,11 +287,17 @@ export async function flows(kit) {
               `${tag} 閉じた後のフォーカス（見出し）`,
             );
             const card = await text(p, '.answer__saved .verdict');
+            expectEq(await p.locator('#answer-review').count(), 1, `${tag} 振り返りで見る`);
             if (!card.includes('振り返り待ちにすべて答えを入れました（2 件）'))
               throw new Error(`${tag} 最後の件の 1 行: ${card}`);
             await look(`${tag} 最後の件の保存の後`, w);
             await shot('answer-last', w, h, theme);
             await p.locator(NEXT).click();
+          } else if (w === 360) {
+            // ［振り返りで見る］（#418）: シートから振り返りのタブへ
+            await p.locator('#answer-review-sheet').click();
+            await p.waitForURL((u) => u.pathname === '/review', { timeout: 8000 });
+            return;
           } else {
             await last.click();
           }

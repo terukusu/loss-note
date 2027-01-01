@@ -1098,3 +1098,55 @@
   flex: 1 1 0;
   min-inline-size: 0;
 }
+
+/* 広い形の確認の画面は 2 列（#418）: 左 = 取り込む取引の一覧、右 = 要約・設定と主のボタン（答えの画面・編集の画面と同じ並び）。
+   右のボタンは要約のすぐ下に置き、長い一覧をスクロールしても窓の上に残す。DOM の順は形によらず同じ */
+:root[data-form="wide"] .fimport--confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 720px) minmax(300px, 360px);
+  grid-template-rows: auto auto 1fr;
+  align-items: start;
+  column-gap: var(--sp-6);
+  max-width: 1104px;
+}
+
+:root[data-form="wide"] .fimport--confirm > .record__fields {
+  display: contents;
+}
+
+:root[data-form="wide"] .fimport--confirm .fimport__list {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  min-width: 0;
+}
+
+:root[data-form="wide"] .fimport--confirm .fimport__top {
+  grid-column: 2;
+  grid-row: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:root[data-form="wide"] .fimport--confirm .fimport__body > .fimport__error {
+  grid-column: 2;
+  grid-row: 2;
+  margin-top: var(--sp-3);
+}
+
+:root[data-form="wide"] .fimport--confirm > .record__submit--bar {
+  position: sticky;
+  top: calc(var(--above) + var(--sp-2));
+  bottom: auto;
+  grid-column: 2;
+  grid-row: 3;
+  width: 100%;
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+:root[data-form="wide"] .fimport--confirm > .record__submit--bar::before {
+  content: none;
+}

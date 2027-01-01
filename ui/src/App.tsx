@@ -30,6 +30,7 @@ import { DraftsContext, DraftsKeptContext, type DraftsValue } from './lib/drafts
 import { ChartFullContext, FormContext, SplitPaneContext } from './lib/form-context';
 import type { FormFactor } from './lib/form-factor';
 import { readForm, watchForm } from './lib/form-factor-watch';
+import { createFrameKeeper } from './lib/frame-keeper';
 import { createPlanMemory, PlanMemoryContext } from './lib/plan-memory';
 import { groupHref } from './lib/position-group';
 import { createRequest } from './lib/request';
@@ -356,10 +357,13 @@ export function App(props: AppProps) {
     [deletions, fillHost],
   );
   // 取り込んだ取引のチャートを裏で 1 件ずつ作る列（#439）: アプリの殻に 1 つ。画面を移っても続き、ログアウトで止めて空にする
-  const chartQueue = useMemo(
-    () => createChartQueue({ api, hidden: () => deletions.getState().hidden }),
-    [deletions],
-  );
+  const chartQueue = useMemo(() => {
+    const hidden = () => deletions.getState().hidden;
+    // 消えていく短い時間足の保存（#507）は、チャートを作る列が空いている間だけ
+    const keeper = createFrameKeeper({ api, hidden, busy: () => queue.getState().running });
+    const queue = createChartQueue({ api, hidden, keeper });
+    return queue;
+  }, [deletions]);
   // 当時のチャートの指標の設定（#446）: アプリの殻に 1 つ。設定の画面で変えたら、チャートにもすぐ効く。ログアウトで捨てる
   const chartSettings = useMemo(
     () => createChartSettingsController({ request: createRequest(api) }),

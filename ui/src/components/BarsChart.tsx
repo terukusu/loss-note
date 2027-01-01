@@ -137,6 +137,7 @@ import {
   zoomAnchor,
   zoomAt,
 } from '../lib/bars-zoom';
+import { ChartQueueContext } from '../lib/chart-queue-context';
 import { ChartTuneContext, useChartSettings } from '../lib/chart-settings-context';
 import { CHART_NOT_SAVED, CHART_TUNE_TITLE } from '../lib/chart-settings-view';
 import { ChartFullContext } from '../lib/form-context';
@@ -1583,6 +1584,14 @@ export function useBarsChart(
   useEffect(() => {
     if (target !== null) void controller.load(target);
   }, [controller, target]);
+
+  // 取れる時間足が残っていれば、消えていくものを裏で保存しておく（#507）
+  const charts = useContext(ChartQueueContext);
+  const states = load.phase === 'ready' && load.id === tradeId ? load.switcher?.states : null;
+  const fetchable = states ? Object.values(states).some((s) => s.state === 'ready') : false;
+  useEffect(() => {
+    if (fetchable && tradeId !== null) charts?.keep(tradeId);
+  }, [charts, fetchable, tradeId]);
 
   const [ui, setUi] = useState<BarsUi>(BARS_UI_START);
   // 別の取引を開いた: 選ぶ足を初めに戻す（スクロールは BarsChart が読んだ足ごとに寄せ直す）

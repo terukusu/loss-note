@@ -32,6 +32,8 @@
 - 日経 225 のオプションの振り返り待ち（#459・C139）: 足と一緒に入れた原資産の価格が長い足の値なら、残りの時間で短い
   足を 1 本だけ足して入れ直す（``_refine``）。取れなくても付いたチャートはそのまま。1 分の回数が ``REFINE_WITHIN`` に
   達していれば取りに行かない（取り込みの後の自動 1 分 20 回と合わせても ``USER_LIMIT`` に収まる）
+- 短い時間足は、公開 API から日がたつと取れなくなる。チャートができた後に画面が裏で頼み、消えていくものだけを
+  先に保存する（``keep_frames``。#507・C161）
 - 取っている間に印・記録が変わった（取り消した・直した）取引には付けず、理由も書かない
 """
 
@@ -69,6 +71,10 @@ BUNDLE_FINE_MS = 160 * 86_400_000
 USER_LIMIT = 24
 USER_WINDOW_SECONDS = 60.0
 REFINE_WITHIN = 8
+# 消えていく時間足の先の保存（#507・C161）を通す 1 分の回数。手で押す分と取り込みの列の分を残す
+KEEP_WITHIN = 12
+# これより先にも取れる時間足は、選んだときに取ればよい
+KEEP_HORIZON_MS = 366 * 86_400_000
 MAX_CONCURRENT = 2
 
 
@@ -458,13 +464,16 @@ def _before(value: dict | None, entry: int) -> int:
 def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter, uid: str, trade_id: str, doc: dict,
                tf: str, clock: Callable[[], int],
                monotonic: Callable[[], float] = time.monotonic, *,
-               refine_since: float | None = None) -> tuple[dict | None, str | None]:  # fmt: skip
+               refine_since: float | None = None, started_at: float | None = None,
+               within: int = USER_LIMIT) -> tuple[dict | None, str | None]:  # fmt: skip
     """チャートのある取引に時間足 tf を足す。戻り値は (今の取引の文書, 一時の失敗の理由)。取れないと決まった理由は
     取引の文書に残し、次からは取りに行かない（取り出し元が増えたら・取引を直したら、また取りに行く）。
-    refine_since（#459）: チャートを作り始めた時刻。作った直後の入れ直しとして、残りの時間と回数の内で取る"""
+    refine_since（#459）: チャートを作り始めた時刻。作った直後の入れ直しとして、残りの時間と回数の内で取る。
+    started_at・within（#507）: 続けて取るときの始まりの時刻と、通す 1 分の回数"""
     refine = refine_since is not None
     entry = bars.first_entry_time(doc.get("record") or {}) or 0
-    started = refine_since if refine_since is not None else monotonic()
+    started = next((t for t in (refine_since, started_at) if t is not None), None)
+    started = monotonic() if started is None else started
     now = clock()
     record = doc.get("record") or {}
     instrument = store.get_instrument(uid, record.get("instrumentId") or "")
@@ -473,7 +482,7 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
         return doc, None
     capable = _capable(sources, doc, instrument)
     job = job_of(uid, trade_id, None if any(s.bundles for s, _ in capable) else tf)
-    if not limiter.enter(uid, job, REFINE_WITHIN if refine else USER_LIMIT):
+    if not limiter.enter(uid, job, REFINE_WITHIN if refine else within):
         return doc, "busy"
     values: dict[str, dict] = {}
     failures: dict[str, str] = {}
@@ -525,6 +534,45 @@ def make_frame(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter,
     saved = bars_write.put_frames(store, uid, trade_id, doc, list(values.values()), failures, names, clock,
                                   refine=refine)  # fmt: skip
     return saved, later
+
+
+def keep_targets(sources: tuple[ChartSource, ...], doc: dict, instrument: dict | None, now: int) -> list[str]:
+    """先に保存しておく時間足（短い順。#507・C161）: 今は取れて、1 年以内に取れなくなるもの（公開 API が直近の
+    本数だけを返す取り出し元）。決済の後の足がそろっていないものは外す（短い範囲のまま残さない）"""
+    record = doc.get("record") or {}
+    entry = bars.first_entry_time(record)
+    if entry is None or not doc.get(bars.KEY):
+        return []
+    found = _capable(sources, doc, instrument)
+    states = frame_states(sources, doc, instrument, now)
+    before = bar_frames.MIN_FRAME_BEFORE
+
+    def fades(s: ChartSource, tf: str) -> bool:
+        end = bar_frames.window(entry, _exit_time(record, entry), tf)[1]
+        return (covers(s, doc, now, tf, before) and not covers(s, doc, now + KEEP_HORIZON_MS, tf, before)
+                and end <= s.available_until(now))  # fmt: skip
+
+    ready = [tf for tf in bar_frames.TIMEFRAMES if states[tf]["state"] == "ready"]
+    return [tf for tf in ready if any(fades(s, tf) for s, _ in found)]
+
+
+def keep_frames(store: Store, sources: tuple[ChartSource, ...], limiter: Limiter, uid: str, trade_id: str, doc: dict,
+                clock: Callable[[], int], monotonic: Callable[[], float] = time.monotonic) -> bool:  # fmt: skip
+    """消えていく時間足を短い順に保存する。戻り値は、後で続きを頼むとよいか（混んでいた・時間切れ・一時の失敗）"""
+    started = monotonic()
+    instrument = store.get_instrument(uid, (doc.get("record") or {}).get("instrumentId") or "")
+    usable = frame_sources(store, sources, uid, trade_id, doc, instrument)
+    for tf in keep_targets(usable, doc, instrument, clock()):
+        if monotonic() - started >= TOTAL_SECONDS / 2:
+            return True
+        now_doc, later = make_frame(store, sources, limiter, uid, trade_id, doc, tf, clock, monotonic,
+                                    started_at=started, within=KEEP_WITHIN)  # fmt: skip
+        if later is not None:
+            return True
+        if now_doc is None or now_doc.get("record") != doc.get("record") or not now_doc.get(bars.KEY):
+            return False
+        doc = now_doc
+    return False
 
 
 def _finer(sources: tuple[ChartSource, ...], doc: dict, instrument: dict | None, now: int) -> str | None:

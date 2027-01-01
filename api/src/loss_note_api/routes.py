@@ -828,6 +828,17 @@ def make_blueprint(
             return error(404, "not_found")
         return frame_response(trade_id, trade, timeframe, tried)
 
+    @bp.put("/trades/<path:trade_id>/bars-keep")
+    def keep_bars(trade_id: str):
+        """日がたつと取れなくなる短い時間足を先に保存する（#507・C161。本文は読まない）。more = 後で続きを頼む"""
+        trade = store.get_trade(g.uid, trade_id) if valid_id(trade_id) else None
+        if trade is None or not trade.get(bars.KEY):
+            return error(404, "not_found")
+        if not trade_version.is_known(trade):
+            return unknown_version()
+        return {"more": chart_make.keep_frames(
+            store, chart_sources, chart_limiter, g.uid, trade_id, trade, clock)}  # fmt: skip
+
     @bp.get("/trades/<path:trade_id>/bars")
     def get_bars(trade_id: str):
         if request.args.getlist("timeframe"):

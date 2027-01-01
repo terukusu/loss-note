@@ -14,6 +14,7 @@ import type { BarsTryReason, StoredTrade } from '../../../core/record';
 import { sortQueue } from './answer-queue';
 import { BARS_REQUEST_LIMIT_MS, barsRequestPath, hasEntryTime } from './bars-request';
 import { type ChartMark, chartMarkOf } from './chart-mark';
+import type { FrameKeeper } from './frame-keeper';
 import { conflictReason } from './position-group';
 import { type ApiFn, createRequest, getJson, kindOf } from './request';
 
@@ -75,6 +76,8 @@ export interface ChartQueue {
   resume(): void;
   /** 通信が戻った・画面に戻った: 通信の待ちを切り上げる・止まっていれば続きから */
   nudge(): void;
+  /** チャートのある取引の、消えていく短い時間足を裏で保存する（#507。frame-keeper.ts） */
+  keep(id: string): void;
   reset(): void;
 }
 
@@ -125,6 +128,8 @@ export function createChartQueue(deps: {
   readonly api: ApiFn;
   /** 消した印の取引（作らない） */
   readonly hidden?: () => ReadonlySet<string>;
+  /** 消えていく短い時間足を保存する列（#507） */
+  readonly keeper?: FrameKeeper;
   readonly now?: () => number;
   readonly setTimer?: (fn: () => void, ms: number) => unknown;
   readonly clearTimer?: (id: unknown) => void;
@@ -133,6 +138,7 @@ export function createChartQueue(deps: {
   const now = deps.now ?? (() => Date.now());
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((id) => clearTimeout(id as never));
+  const keeper = deps.keeper;
   const subs = new Set<() => void>();
   let queue: string[] = [];
   let current: string | null = null;
@@ -312,6 +318,7 @@ export function createChartQueue(deps: {
         results.set(head, out.trade);
         if (isFree(out.trade)) lastStart = Number.NEGATIVE_INFINITY;
         settle(head, out.mark);
+        if (out.mark === 'made') keeper?.add(head);
       } else if (out.kind === 'drop' || out.kind === 'hidden') {
         lastStart = Number.NEGATIVE_INFINITY;
         if (out.kind === 'hidden') seen.delete(head);
@@ -451,7 +458,9 @@ export function createChartQueue(deps: {
         wake?.();
       }
     },
+    keep: (id) => keeper?.add(id),
     reset() {
+      keeper?.reset();
       urgent = new Set();
       seen = new Set();
       results = new Map();

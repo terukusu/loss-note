@@ -63,7 +63,7 @@ export function reviewStates(recApi) {
     ],
     // 今月（#142）: 帯の 5 つ目が「今月」で選ばれている
     // 月の初めは今月の取引が無いことがある（空の箱でよい）
-    ['/review?period=month', REVIEW_S1, '.curve, .review__empty-box', 'review-month'],
+    ['/review?period=month', REVIEW_S1, '.review__ratecard, .review__empty-box', 'review-month'],
     [
       `/review?period=custom&from=${ymd(back5)}&to=${ymd(today)}`,
       REVIEW_S1,

@@ -629,7 +629,7 @@ def test_changed_legs_are_read_again(later, up):
     tid = add(api)
     prices(api, tid)
     doc = api.store.users[A]["trades"][tid]
-    doc["record"]["legs"][0]["entry"]["time"] += HOUR
+    doc["record"]["legs"][2]["exit"]["time"] += 2 * HOUR
     prices(api, tid)
     assert len(up.queries) == 2
     key = saved_of(api)[tid]["key"]

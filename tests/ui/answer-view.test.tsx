@@ -569,17 +569,9 @@ describe('#377 原資産の価格の無い振り返り待ちの答えの画面',
     expect(orderOf(view((await openNu(T)).getState()))).toEqual(['lc', 'charts']);
   });
 
-  it('L / S は原資産の 2 欄の後ろ（LC の前。自動の向きが出ないと後から出るので 2 欄を下へずらさない。コードレビュー 2）', async () => {
-    const c = await openNu(T);
-    const s = c.getState();
-    // 自動の向きが出ない形（askSide）を読み取りの結果に置いて描く
-    const opt = s.read.option as NonNullable<typeof s.read.option>;
-    const asked = { ...s, read: { ...s.read, option: { ...opt, askSide: true } } } as typeof s;
-    const lcBox = all(view(asked), (e) => cls(e).includes('record__lc'))[0] as El;
-    const ids = all([lcBox], (e) => typeof e.props.id === 'string').map((e) => e.props.id);
-    expect(ids).toContain('record-side');
-    expect(ids.indexOf('record-exit')).toBeLessThan(ids.indexOf('record-side'));
-    expect(ids.indexOf('record-side')).toBeLessThan(ids.indexOf('record-lc'));
+  it('足を持つ取引では L / S を聞かない（#497）', async () => {
+    const tree = view((await openNu(T)).getState(), { attempted: true });
+    expect(all(tree, (e) => e.props.id === 'record-side')).toHaveLength(0);
   });
 
   it('押した後（attempted）: 2 欄に「入力してください」', async () => {

@@ -202,7 +202,7 @@ export function tradeSummary(
         ? `${FIELD_LABEL.instrumentName} ${SUMMARY_MISSING}`
         : draft.instrumentName.trim();
   // オプションの形は向きを Δ・ベガで（判定の枠のプレビューが出てから。出るまでは目線。C86）。L / S の 1 文字を出さない
-  const letter = option ? (option.autoSide ?? (option.askSide ? draft.side : null)) : draft.side;
+  const letter = option ? (option.autoSide ?? null) : draft.side;
   // 向きが出ない（オプションの形で Δ・目線が出ない）ときは向きの塊を出さない（「— ·」では何か分からない）
   const side = onPage.has('side')
     ? null
@@ -280,8 +280,8 @@ export function tradeSummary(
   ].join('、');
   const named: NamedField[] = [];
   for (const f of SUMMARY_FIELDS) {
-    // オプションの形は数量を聞かず、L / S は自動の向きが出ないときだけ聞く
-    if (option && (f === 'quantity' || (f === 'side' && !option.askSide))) continue;
+    // オプションの形は数量と L / S を聞かない（C154）
+    if (option && (f === 'quantity' || f === 'side')) continue;
     // 画面に置いた欄は名指さない（#377）
     if ((f === 'side' || f === 'entryPrice' || f === 'exitPrice') && onPage.has(f)) continue;
     // 固定のエントリー（#378）の数量・イン は直せないので名指さない

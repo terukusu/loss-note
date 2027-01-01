@@ -1,7 +1,13 @@
 // 満期の損益・最大損失・1R の (3)・「最大損失まで」・向き（設計書 5.7 の 5・C47・C49・C50・#114）。値はすべて架空
 import { describe, expect, it } from 'vitest';
 import { evaluateTrade } from '../../core/evaluate';
-import { expirySlopes, maxLossPrice, sameContractMonth, sideFromExpiry } from '../../core/expiry';
+import {
+  expirySlopes,
+  maxLossPrice,
+  sameContractMonth,
+  sideFromExpiry,
+  sideOfLegs,
+} from '../../core/expiry';
 import {
   isMaxLossPlan,
   optionExpiryPnlYen,
@@ -363,6 +369,17 @@ describe('向き（C47）', () => {
       'lc',
     );
     expect(optionSide(months)).toBeUndefined();
+  });
+
+  it('sideOfLegs: 決まらない形は足の向きの合計の符号。釣り合えば L（#497）', () => {
+    const far = [leg('P', 20_000, 'buy', 5, 2, 2)];
+    expect(sideFromExpiry(far, MULT, 61_300)).toBeUndefined();
+    expect(sideOfLegs(far, MULT, 61_300)).toBe('S');
+    expect(sideOfLegs([leg('P', 20_000, 'sell', 1, 2, 2)], MULT, 61_300)).toBe('L');
+    expect(sideOfLegs([leg('C', 90_000, 'buy', 1, 2, 2)], MULT, 61_300)).toBe('L');
+    expect(sideOfLegs([leg('C', 90_000, 'sell', 1, 2, 2)], MULT, 61_300)).toBe('S');
+    const straddle = [leg('P', 38_500, 'buy', 1, 500, 500), leg('C', 38_500, 'buy', 1, 500, 500)];
+    expect(sideOfLegs(straddle, MULT, 38_500)).toBe('L');
   });
 
   it('LC から決めた向きと満期の損益の比べ方が食い違えば警告の印（建てたときの原資産の打ち間違いなど）', () => {

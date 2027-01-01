@@ -846,7 +846,7 @@ function AnswerForm(p: TradeAnswerViewProps) {
     <K extends keyof typeof d>(field: K) =>
     (value: (typeof d)[K]) =>
       p.onUpdate({ type: 'set', field, value } as DraftAction);
-  // 原資産の価格の無い振り返り待ち（#377・C108）: 開いた元の記録で決め、入力中は動かさない。L / S（自動の向きが出ないとき）と
+  // 原資産の価格の無い振り返り待ち（#377・C108）: 開いた元の記録で決め、入力中は動かさない。
   // 原資産の 2 欄を LC の枠の LC の上に置き、取引の欄のシートからは外す
   const pricesOnPage = state.trade !== null && asksUnderlyingPrice(state.trade);
   const days = state.dayFields;

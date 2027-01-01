@@ -185,7 +185,7 @@ export function optionSideFromExpiry(t: TradeInput): Side | undefined {
 
 /**
  * ポジションの向き（C47 の自動）: LC があり「最大損失まで」でなければ LC の側、LC が無い・「最大損失まで」なら
- * 満期の損益の比べ方。比べて同じ・限月が違うときは無し（本人が L / S を選ぶ）
+ * 満期の損益の比べ方。比べて同じ・限月が違うときは無し（保存する向きは expiry.ts の sideOfLegs が決める。本人には聞かない。C154）
  */
 export function optionSide(t: TradeInput): Side | undefined {
   if (t.option === undefined) return undefined;
@@ -217,7 +217,7 @@ export function optionSideMismatch(
 
 /**
  * ポジションの向きの見せ方（C86）。greeks = 建てたときの Δ・ベガが出た。view = 出ないので目線（上 = L・下 = S）で見せる。
- * 目線の出どころ: lc = LC の側・expiry = 満期の損益の比べ方・chosen = 保存した L / S（本人が選んだ）
+ * 目線の出どころ: lc = LC の側・expiry = 満期の損益の比べ方・chosen = 保存した L / S（足の向きの合計 = sideOfLegs か、前の版で本人が選んだもの）
  */
 export type PositionDirection =
   | { readonly kind: 'greeks'; readonly greeks: EntryGreeks }

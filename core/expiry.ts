@@ -82,3 +82,22 @@ export function sideFromExpiry(
   if (Math.abs(up - down) <= TOL) return undefined;
   return up > down ? 'L' : 'S';
 }
+
+/**
+ * LC から決まらないポジションの向き（C47・C154）: 満期の損益の比べ方。決まらなければ（遠い行使価格だけ・限月が違う）、足の向きの
+ * 合計（コールの買い・プットの売りは +枚数、逆は −枚数）の符号。それも 0 なら L。本人に聞かない = 判定・R には使わず、
+ * 画面の向きは Δ・ベガで見せる（C86）ので、答えさせる値ではない
+ */
+export function sideOfLegs(
+  legs: readonly Leg[],
+  multiplier: number,
+  entryUnderlying: number,
+): Side {
+  const fromExpiry = sideFromExpiry(legs, multiplier, entryUnderlying);
+  if (fromExpiry !== undefined) return fromExpiry;
+  const lean = legs.reduce(
+    (sum, l) => sum + ((l.side === 'buy') === (l.optionType === 'C') ? l.quantity : -l.quantity),
+    0,
+  );
+  return lean < 0 ? 'S' : 'L';
+}

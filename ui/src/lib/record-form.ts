@@ -13,7 +13,7 @@
 // exit.fxRate に入れる（欄が出ていなければ入れない）。明細の損益から逆算した為替は Summary.derivedFx で見せるだけ（保存しない）
 import { dayEndOf, entryAfterExit, jstTimeOf } from '../../../core/date-only';
 import { evaluateTrade } from '../../../core/evaluate';
-import { maxLossPrice, sideFromExpiry } from '../../../core/expiry';
+import { maxLossPrice, sideOfLegs } from '../../../core/expiry';
 import {
   guessInstrument,
   underlyingKindOf,
@@ -407,10 +407,8 @@ export interface DraftReading {
 export interface ReadingOption {
   /** 足ごとの欄の誤り（並びは下書きの足と同じ） */
   readonly legErrors: readonly Readonly<Partial<Record<LegField, string>>>[];
-  /** 自動で決まった向き（C47。出なければ本人が L / S を選ぶ） */
+  /** 自動で決まった向き（C47・C154。足・建てたときの原資産・LC の答えがそろえば必ず出る。本人には聞かない） */
   readonly autoSide?: Side;
-  /** L / S を聞くか（足・建てたときの原資産がそろっても自動の向きが出ないときだけ） */
-  readonly askSide: boolean;
   /** 「最大損失まで」を選べるか（足がそろい、最大損失が定まる。C50） */
   readonly maxLossSelectable: boolean;
   /** 向きの見せ方（判定の枠のプレビューが出たときだけ。C86。取引の欄の要約に出す） */
@@ -952,22 +950,17 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
       legs === undefined || entry === undefined
         ? undefined
         : lc !== undefined
-          ? optionSideFromLc(entry, lc)
+          ? (optionSideFromLc(entry, lc) ?? sideOfLegs(legs, mult, entry))
           : maxLossOn || lcNone
-            ? sideFromExpiry(legs, mult, entry)
+            ? sideOfLegs(legs, mult, entry)
             : undefined;
-    const ready =
-      legs !== undefined && entry !== undefined && (lc !== undefined || maxLossOn || lcNone);
-    const askSide = ready && autoSide === undefined;
-    sideChoice = autoSide ?? (askSide ? draft.side : null);
-    if (askSide && sideChoice === null) missing.push(MISSING_LABEL.side);
+    sideChoice = autoSide ?? null;
     const m = legs === undefined ? undefined : maxLossPrice(legs, mult);
     const naked = m !== undefined && !m.defined && m.cause === 'unbounded';
     const base = ctx.base?.legs;
     option = {
       legErrors: legsRead.errors,
       ...(autoSide === undefined ? {} : { autoSide }),
-      askSide,
       maxLossSelectable,
       lossPlanUp: naked,
       // 直す画面: 明細から追加した足（#263・C82）を除いた足が開いたときと違えば「足を直した」（4.7）。追加した足は末尾に並び、

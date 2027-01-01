@@ -149,7 +149,6 @@ describe('オプションの形の欄（AC-1）', () => {
   it('オプションの銘柄は足を読み、数量・L / S を聞かない', () => {
     const r = readDraft({ ...nakedWin, legs: [] }, ctx());
     expect(r.missing).toEqual(['足']);
-    expect(r.option?.askSide).toBe(false);
   });
   it('原資産の欄の名前で足りない欄を名指す', () => {
     const r = readDraft({ ...base, legs: [] }, ctx());
@@ -178,7 +177,7 @@ describe('向き（C47）', () => {
     expect(s.option?.autoSide).toBe('S');
     expect(s.body?.side).toBe('S');
   });
-  it('LC なしで限月が違う（満期の損益で比べられない）ときだけ L / S を聞く', () => {
+  it('LC なしで限月が違う（満期の損益で比べられない）ときも L / S を聞かず、足の向きの合計で決める（#497）', () => {
     const d: Draft = {
       ...nakedWin,
       lc: '',
@@ -197,9 +196,33 @@ describe('向き（C47）', () => {
       ],
     };
     const r = readDraft(d, ctx());
-    expect(r.option?.askSide).toBe(true);
-    expect(r.missing).toContain('L / S');
-    expect(readDraft({ ...d, side: 'S' }, ctx()).body?.side).toBe('S');
+    expect(r.missing).not.toContain('L / S');
+    // P の買いと売りで 0、C の買いで + = L。下書きの L / S は見ない
+    expect(r.body?.side).toBe(r.option?.autoSide);
+    expect(readDraft({ ...d, side: 'S' }, ctx()).body?.side).toBe(r.body?.side);
+  });
+  it('原資産から遠いプットの買いだけ（±10% で満期の損益が同じ）でも L / S を聞かず S（#497）', () => {
+    const r = readDraft(
+      {
+        ...nakedWin,
+        lc: '',
+        lcNone: true,
+        side: null,
+        legs: [
+          leg({
+            optionType: 'P',
+            strike: '20000',
+            quantity: '1',
+            side: 'buy',
+            entryPrice: '2',
+            exitPrice: '2',
+          }),
+        ],
+      },
+      ctx(),
+    );
+    expect(r.missing).not.toContain('L / S');
+    expect(r.body?.side).toBe('S');
   });
   it('LC が L、足の満期の損益の比べ方が S なら食い違いの 1 行（AC-7）', () => {
     // コールの売りの裸（上がるほど損 = S の形）なのに LC を下に置いた（L）

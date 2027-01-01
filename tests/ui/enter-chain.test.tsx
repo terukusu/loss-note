@@ -69,7 +69,6 @@ function props(d: Draft, over: Partial<TradeFieldsProps> = {}): TradeFieldsProps
 function optionReading(over: Partial<NonNullable<DraftReading['option']>> = {}) {
   return {
     legErrors: [],
-    askSide: false,
     maxLossSelectable: false,
     lossPlanUp: false,
     ...over,

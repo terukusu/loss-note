@@ -86,7 +86,7 @@ export interface TradeFieldsProps {
    */
   readonly legsOnPage?: boolean;
   /**
-   * L / S（自動の向きが出ないとき）と建てたとき / 決済したときの原資産の 2 欄を TradeCoreFields の中（取引の欄のシート）に出さない。
+   * 建てたとき / 決済したときの原資産の 2 欄を TradeCoreFields の中（取引の欄のシート）に出さない。
    * 答えの画面で原資産の価格の無い振り返り待ちを開いたとき、画面の LC の枠の UnderlyingFields に置く（#377・C108）
    */
   readonly pricesOnPage?: boolean;
@@ -420,13 +420,12 @@ export function TradeCoreFields(p: TradeFieldsProps) {
   );
 }
 
-/** L / S（オプションは自動の向きが出ないときだけ）とイン | 決済（オプションは原資産）の 2 欄 */
+/** L / S（オプションは聞かない。C154）とイン | 決済（オプションは原資産）の 2 欄 */
 function SideAndPrices(
   p: TradeFieldsProps & {
     readonly enter: (id: string) => ReturnType<typeof enterPropsOf>;
     /**
-     * 答えの画面の LC の枠（#377）: 欄の名前を詳細と同じ「イン（原資産）」「決済（原資産）」にし、L / S は 2 欄の後ろ（LC の前）に
-     * 置く（自動の向きが出ないと後から出るので、入力の途中で 2 欄を下へずらさない）
+     * 答えの画面の LC の枠（#377）: 欄の名前を詳細と同じ「イン（原資産）」「決済（原資産）」にする
      */
     readonly onPage?: boolean;
     /**
@@ -442,22 +441,21 @@ function SideAndPrices(
   const { d, e, set, mark } = fieldHelpers(p);
   const enter = p.enter;
   const labels = p.onPage ? UNDERLYING_LABEL : p.option ? OPTION_LABEL : null;
-  const side =
-    p.option && !p.option.reading.askSide ? null : (
-      <Segment
-        label="L / S"
-        id="record-side"
-        groupId="record-side"
-        {...mark('side')}
-        error={e.side}
-        value={d.side}
-        onChange={set('side')}
-        options={[
-          { value: 'L', label: 'L' },
-          { value: 'S', label: 'S' },
-        ]}
-      />
-    );
+  const side = p.option ? null : (
+    <Segment
+      label="L / S"
+      id="record-side"
+      groupId="record-side"
+      {...mark('side')}
+      error={e.side}
+      value={d.side}
+      onChange={set('side')}
+      options={[
+        { value: 'L', label: 'L' },
+        { value: 'S', label: 'S' },
+      ]}
+    />
+  );
   const exitField = (
     <NumberField
       id="record-exit"
@@ -487,7 +485,7 @@ function SideAndPrices(
   }
   return (
     <>
-      {p.onPage ? null : side}
+      {side}
       <div class="record__pair record__pair--prices">
         <NumberField
           id="record-entry"
@@ -516,7 +514,6 @@ function SideAndPrices(
           <InfoTip {...CHART_PRICE_INFO} />
         </p>
       ) : null}
-      {p.onPage ? side : null}
     </>
   );
 }
@@ -711,7 +708,7 @@ export function DayClockFields(p: TradeFieldsProps) {
 
 /**
  * 原資産の価格の無い振り返り待ち（#377・C108）の答えの画面で、LC の枠の LC の上に置く「イン（原資産）」「決済（原資産）」の 2 欄
- * （自動の向きが出ないときは、その後ろに L / S）。取引の欄のシートからは外す（TradeCoreFields の pricesOnPage）。決定キーは
+ * 。取引の欄のシートからは外す（TradeCoreFields の pricesOnPage）。決定キーは
  * イン（原資産）→ 決済（原資産）→ LC
  */
 export function UnderlyingFields(p: TradeFieldsProps) {

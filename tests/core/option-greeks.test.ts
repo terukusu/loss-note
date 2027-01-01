@@ -8,7 +8,13 @@ import { evaluateTrade } from '../../core/evaluate';
 import { impliedVol, YEAR_MS } from '../../core/iv';
 import { normCdf, normPdf } from '../../core/normal';
 import { optionSideMismatch, positionDirection } from '../../core/option';
-import { directionOf, EXPIRY_SYMMETRY, entryGreeks, NEUTRAL_SHARE } from '../../core/option-greeks';
+import {
+  directionOf,
+  EXPIRY_SYMMETRY,
+  entryGreeks,
+  NEUTRAL_SHARE,
+  sideOfLegs,
+} from '../../core/option-greeks';
 import type { Leg, TradeInput } from '../../core/trade';
 import { leg, position } from './helpers/option-builder';
 import { forAll, type Rng } from './helpers/prng';
@@ -435,5 +441,32 @@ describe('性質（AC-2。種つき乱数 300 件）', () => {
         expect(JSON.stringify(b)).toBe(JSON.stringify(a));
       },
     );
+  });
+});
+
+describe('LC から決まらないポジションの向き（sideOfLegs。#497・C154）', () => {
+  const MULT = 1_000;
+  const far = (type: 'P' | 'C', strike: number, side: 'buy' | 'sell') =>
+    sideOfLegs([leg(type, strike, side, 1, 2, 2)], MULT, 38_500, AT);
+
+  it('遠い行使価格だけでも、Δ の向きになる', () => {
+    expect(far('P', 20_000, 'buy')).toBe('S');
+    expect(far('P', 20_000, 'sell')).toBe('L');
+    expect(far('C', 60_000, 'buy')).toBe('L');
+    expect(far('C', 60_000, 'sell')).toBe('S');
+  });
+  it('Δ の向きは満期の損益の比べ方より先。時刻が無ければ比べ方・足の向きの合計', () => {
+    // 近いコール 1 枚の売りと遠いコール 4 枚の買い: 満期の +10%（42,350）では損（S）だが、合計の Δ はプラス（L）
+    const back = [leg('C', 39_000, 'sell', 1, 600, 600), leg('C', 42_000, 'buy', 4, 200, 200)];
+    const g = entryGreeks(timed(back));
+    if (g === undefined || !g.ok) throw new Error('Δ が出ない');
+    expect(g.greeks.delta).toBeGreaterThan(0);
+    expect(sideOfLegs(back, MULT, 38_500, AT)).toBe('L');
+    expect(sideOfLegs(back, MULT, 38_500)).toBe('S');
+    expect(sideOfLegs([leg('P', 20_000, 'buy', 5, 2, 2)], MULT, 38_500)).toBe('S');
+  });
+  it('釣り合う形で時刻が無ければ L（本人には聞かない）', () => {
+    const straddle = [leg('P', 38_500, 'buy', 1, 500, 500), leg('C', 38_500, 'buy', 1, 500, 500)];
+    expect(sideOfLegs(straddle, MULT, 38_500)).toBe('L');
   });
 });

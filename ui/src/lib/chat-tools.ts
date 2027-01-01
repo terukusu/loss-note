@@ -402,6 +402,11 @@ export interface ReviewPeriodResult {
   readonly planned_count: number;
   readonly plan_rate_pct: number | null;
   readonly grade_counts: Readonly<Record<GradeFilter, number>>;
+  /** 負けだけの件数・R の合計・LC を守っていればの R（振り返りのタブの先頭と同じ数。#509） */
+  readonly loss_count: number;
+  readonly loss_r: number;
+  readonly loss_planned_r: number;
+  /** 勝ちも足した R の合計 */
   readonly actual_r: number;
   readonly planned_r: number;
   readonly discipline_cost_r: number;
@@ -489,6 +494,9 @@ export function reviewPeriodResult(
     planned_count: v.planned,
     plan_rate_pct: ratePct(v.rate),
     grade_counts: { ...v.counts },
+    loss_count: v.loss.count,
+    loss_r: roundR(v.loss.r),
+    loss_planned_r: roundR(v.loss.plannedR),
     actual_r: roundR(v.actualR),
     planned_r: roundR(v.plannedR),
     discipline_cost_r: costR(v),

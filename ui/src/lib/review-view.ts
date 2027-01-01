@@ -43,6 +43,8 @@ export const REVIEW_ONLY_IMPORTS =
 export const REVIEW_ONLY_PENDING =
   'この期間の取引は振り返り待ちだけです。LC と 2 つの質問に答えると数えます';
 export const NO_CURVE = 'R が出る取引がありません';
+/** R の出た取引はあるが負けが 1 件も無い（#509） */
+export const NO_LOSS = '負けた取引はありません';
 /** 見出しが「なし」と言うので、ここは線が 1 本に見える理由だけ（C70・#254） */
 export const NO_GAP = '2 本の線は重なっています';
 /** 規律コスト（設計書 6.2）の画面の名前。どの画面もこれ 1 つ。意味は「i」（用語集）で説明する（#470・C144） */
@@ -50,7 +52,7 @@ export const COST_NAME = '規律コスト';
 /** 規律コストが 0 の値（±0.0R と書かない。0 の成績と取り違えるため） */
 export const NO_COST = 'なし';
 export const TRUNCATED = '期間の取引が多いので先頭の 2,000 件で集計しています';
-export const ROWS_CAPTION = '取引ごとの R と累積（決済の古い順）';
+export const ROWS_CAPTION = '取引ごとの R と負けの累積（決済の古い順）';
 /** 両建てのまとまりの銘柄の後ろの添え（一覧の行と同じ。6.5） */
 export const GROUP_SUFFIX = ' · 両建て';
 
@@ -125,7 +127,7 @@ export interface ReviewModel {
   readonly rateCountText: string;
   /** 規律コスト「−0.6R」 */
   readonly costText: string;
-  /** 守っていればの R「+0.9R」と実際の R「+0.3R」 */
+  /** 負けだけの R の合計: LC を守っていれば「−2.8R」と実際「−3.4R」（勝ちは足さない。#509・C156） */
   readonly plannedText: string;
   readonly actualText: string;
   readonly legend: readonly LegendItem[];
@@ -161,15 +163,18 @@ export interface ReviewModel {
     | { readonly kind: 'none'; readonly value: string }
     | null;
   /**
-   * 見出しの下の実際の成績（語の塊ごと）:「期間の合計 +0.3R」「（すべて LC を守っていれば +0.9R）」。差が 0 なら同じ数を 2 回
-   * 言わず 1 つ目だけ。曲線が無ければ空
+   * 見出しの下の負けの合計（語の塊ごと）:「負け 3 件で −3.4R」「（LC を守っていれば −2.8R）」。勝ちは足さない（#509・C156）。
+   * 差が 0 なら同じ数を 2 回言わず 1 つ目だけ。負けが無ければ空
    */
   readonly totals: readonly string[];
   /** 計画どおり率の数の場所に出す文（率が出ないとき「件数が少ない」） */
   readonly rateMissingText: string | null;
   /** 差が 0 の期間（曲線の 2 本が重なる）の 1 行 */
   readonly noGapText: string | null;
+  /** 負けた取引だけの点（#509） */
   readonly curve: readonly CurvePoint[];
+  /** 曲線の代わりの 1 行（R の出る取引が無い・負けが無い）。曲線があれば null */
+  readonly noCurveText: string | null;
   /** 曲線の最初と最後の決済の日付（「11/13」。同じ日なら last は null。曲線が無ければ null） */
   readonly curveDates: { readonly first: string; readonly last: string | null } | null;
   readonly rows: readonly ReviewRow[];
@@ -300,8 +305,9 @@ export function reviewModel(
       gapText: formatR(gapOf(p)),
     };
   });
-  const plannedText = formatR(v.plannedR);
-  const actualText = formatR(v.actualR);
+  const curve = v.curve.filter((p) => p.r < 0);
+  const plannedText = formatR(v.loss.plannedR);
+  const actualText = formatR(v.loss.r);
   const importsNote =
     v.excludedImports > 0 ? `取り込んだ取引 ${v.excludedImports} 件は集計に含めていません` : null;
   return {
@@ -329,7 +335,7 @@ export function reviewModel(
     luckText:
       v.luck.count > 0 ? `危ない勝ち ${v.luck.count} 件 ${formatR(v.luck.r)} は運です` : null,
     noRText: outsideText(noLc, invalid),
-    noGapText: v.curve.length > 0 && v.cost === 0 && v.noR === 0 ? NO_GAP : null,
+    noGapText: curve.length > 0 && v.cost === 0 && v.noR === 0 ? NO_GAP : null,
     headline:
       v.curve.length === 0
         ? null
@@ -337,14 +343,15 @@ export function reviewModel(
           ? { kind: 'gap', value: formatR(v.cost) }
           : { kind: 'none', value: NO_COST },
     totals:
-      v.curve.length === 0
+      curve.length === 0
         ? []
         : [
-            `期間の合計 ${actualText}`,
-            ...(v.cost < 0 ? [`（すべて LC を守っていれば ${plannedText}）`] : []),
+            `負け ${curve.length} 件で ${actualText}`,
+            ...(v.cost < 0 ? [`（LC を守っていれば ${plannedText}）`] : []),
           ],
-    curve: v.curve,
-    curveDates: curveDatesOf(v.curve, byId, opts.now),
+    curve,
+    noCurveText: v.curve.length === 0 ? NO_CURVE : curve.length === 0 ? NO_LOSS : null,
+    curveDates: curveDatesOf(curve, byId, opts.now),
     rows,
     metrics: metricsModel(metricItems, { includeImports: opts.includeImports }),
   };

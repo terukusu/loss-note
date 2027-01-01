@@ -55,9 +55,9 @@ describe('reviewPeriod: 例の表', () => {
     expect(v.planned).toBe(4);
     expect(v.rate).toBeCloseTo(4 / 7, 12);
     // 実際の累積 −1.0 → +1.0 → −0.6 → −0.1 → −0.9 → +0.3（5 番は R なしで飛ばす）
-    expect(near(v.curve.map((p) => p.actualCum))).toEqual([-1, 1, -0.6, -0.1, -0.9, 0.3]);
+    expect(near(v.curve.map((p) => p.actualCum))).toEqual([-1, -1, -2.6, -2.6, -3.4, -3.4]);
     // 計画どおりの累積 −1.0 → +1.0 → 0.0（3 番 −1.6 → −1.0） → +0.5 → −0.3 → +0.9
-    expect(near(v.curve.map((p) => p.plannedCum))).toEqual([-1, 1, 0, 0.5, -0.3, 0.9]);
+    expect(near(v.curve.map((p) => p.plannedCum))).toEqual([-1, -1, -2, -2, -2.8, -2.8]);
     expect(v.curve.map((p) => p.id)).toEqual(['t1', 't2', 't3', 't4', 't6', 't7']);
     expect(v.cost).toBeCloseTo(-0.6, 12);
     expect(v.actualR).toBeCloseTo(0.3, 12);
@@ -210,6 +210,15 @@ function checkProperties(items: readonly ReviewItem[], v: PeriodReview, include:
   const sumR = target.reduce((s, i) => s + (i.r ?? 0), 0);
   expect(v.actualR).toBeCloseTo(sumR, 9);
   expect(v.plannedR - v.actualR).toBeCloseTo(-v.cost, 9);
+  // 負けだけの件数と合計（勝ちは足さない。#509）。曲線の最後の累積と同じ・差は規律コスト
+  const losses = target.filter((i) => (i.r ?? 0) < 0);
+  expect(v.loss.count).toBe(losses.length);
+  expect(v.loss.r).toBeCloseTo(
+    losses.reduce((s, i) => s + (i.r ?? 0), 0),
+    9,
+  );
+  expect(v.loss.plannedR - v.loss.r).toBeCloseTo(-v.cost, 9);
+  expect(v.curve.at(-1)?.actualCum ?? 0).toBeCloseTo(v.loss.r, 9);
   // 分母は判定の出た取引（判定なしを除く）・分子は A + 計画どおりの勝ち
   expect(v.judged).toBe(v.total - v.counts.none);
   expect(v.planned).toBe(v.counts.A + v.counts.safeWin);

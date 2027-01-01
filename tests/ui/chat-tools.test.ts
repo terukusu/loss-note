@@ -33,7 +33,7 @@ import { groupStateOf } from '../../ui/src/lib/position-group';
 import { BREACH_NAME } from '../../ui/src/lib/reasons';
 import { summarize } from '../../ui/src/lib/record-form';
 import { reviewModel } from '../../ui/src/lib/review-view';
-import { CHAT_TRADES as TRADES, CUT_TRADES } from './helpers/chat-tool-examples';
+import { CUT_TRADES, CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
 import { INSTRUMENTS as GROUP_INSTRUMENTS, h2, MON } from './helpers/group-examples';
 import { tagged } from './helpers/insight-examples';
 import { exitAt, REVIEW_NOW } from './helpers/review-examples';

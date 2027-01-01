@@ -85,9 +85,9 @@ export interface CurvePoint {
   readonly grade: Grade | null;
   readonly r: number;
   readonly plannedR: number;
-  /** この取引までの実際の R の累積 */
+  /** この取引までの負け（R がマイナスの取引）の R の累積。勝ちは足さない（勝ちで負けの膨らみを消さない。#509・C156） */
   readonly actualCum: number;
-  /** この取引までの計画どおりの R の累積 */
+  /** 同じ負けの計画どおりの R の累積 */
   readonly plannedCum: number;
 }
 
@@ -106,7 +106,9 @@ export interface PeriodReview {
   /** 計画どおり率（0〜1）。判定の出た取引が 5 件未満なら null */
   readonly rate: number | null;
   readonly curve: readonly CurvePoint[];
-  /** 実際の R の合計（曲線の最後の実際の累積。点が無ければ 0） */
+  /** 負け（R がマイナス）の件数・R の合計・計画どおりの R の合計。r − plannedR = cost */
+  readonly loss: { readonly count: number; readonly r: number; readonly plannedR: number };
+  /** 実際の R の合計（勝ちも足す。画面の振り返りの先頭には出さない。0 件なら 0） */
   readonly actualR: number;
   /** 計画どおりの R の合計 */
   readonly plannedR: number;
@@ -144,6 +146,9 @@ export function reviewPeriod(
   const rate = judged >= MIN_JUDGED_FOR_RATE ? planned / judged : null;
 
   const curve: CurvePoint[] = [];
+  let actualR = 0;
+  let plannedR = 0;
+  let lossCount = 0;
   let actualCum = 0;
   let plannedCum = 0;
   let luckCount = 0;
@@ -158,8 +163,13 @@ export function reviewPeriod(
       continue;
     }
     const p = plannedROf(i.grade, r);
-    actualCum += r;
-    plannedCum += p;
+    actualR += r;
+    plannedR += p;
+    if (r < 0) {
+      lossCount += 1;
+      actualCum += r;
+      plannedCum += p;
+    }
     cost += r - p;
     curve.push({ id: i.id, grade: i.grade, r, plannedR: p, actualCum, plannedCum });
     if (i.grade === 'riskyWin') {
@@ -176,8 +186,9 @@ export function reviewPeriod(
     planned,
     rate,
     curve,
-    actualR: actualCum,
-    plannedR: plannedCum,
+    loss: { count: lossCount, r: actualCum, plannedR: plannedCum },
+    actualR,
+    plannedR,
     cost,
     luck: { count: luckCount, r: luckR },
     noR,

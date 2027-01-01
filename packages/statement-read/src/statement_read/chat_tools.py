@@ -150,7 +150,7 @@ def check_trade_detail(v: Any) -> dict:
 REVIEW_PERIOD = ChatTool(
     "review_period",
     "本人の期間の規律の集計（振り返りのタブと同じ数）。件数・判定の内訳・計画どおり率・"
-    "規律コスト（discipline_cost_r）・運（危ない勝ち）・PF・期待値・最大ドローダウン・サイズの妥当さ（metrics）・"
+    "規律コスト（discipline_cost_r）・負けだけの R の合計（loss_r）・勝ちも足した R の合計（actual_r）・運（危ない勝ち）・PF・期待値・最大ドローダウン・サイズの妥当さ（metrics）・"
     "崩れ方ごと・心理ごと・銘柄ごと（同じ銘柄として数える銘柄をまとめた行）・Good / More の話題ごと・"
     "連勝の後の行・振り返り待ちの件数（数えていない。あるときだけ）を返す。金額は返さない",
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
@@ -240,6 +240,8 @@ RESULT_SHAPES: dict[str, dict] = {
         "total_count": "int", "excluded_imports_count": "int", "judged_count": "int", "planned_count": "int",
         "plan_rate_pct": _RATE,
         "grade_counts": {k: "int" for k in GRADE_KEYS},
+        # 負けだけの件数・R の合計・LC を守っていればの R（振り返りのタブの先頭と同じ数。古い画面は送らない。#509）
+        "loss_count": ("opt", "int"), "loss_r": ("opt", "num"), "loss_planned_r": ("opt", "num"),
         "actual_r": "num", "planned_r": "num", "discipline_cost_r": "num",
         "lucky_win_count": "int", "lucky_win_r": "num", "no_r_count": "int", "truncated": "bool",
         "by_reason": ("list", {"kind": ("enum", BREACH_KINDS), "name": ("str", 40), "trade_count": "int",

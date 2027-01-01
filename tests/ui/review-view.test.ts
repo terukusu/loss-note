@@ -57,7 +57,7 @@ describe('reviewItemOf: 一覧と同じ判定の計算', () => {
 });
 
 describe('reviewModel: 例の表', () => {
-  it('S1（AC-5）: 57%・4 / 7 件・内訳・−0.6R・期間の合計 +0.3R（守っていれば +0.9R）・運・R なし', () => {
+  it('S1（AC-5）: 57%・4 / 7 件・内訳・−0.6R・負け 3 件で −3.4R（守っていれば −2.8R）・運・R なし', () => {
     const m = model(S1);
     expect(m.empty).toBe(false);
     expect(m.countText).toBe('7 件');
@@ -65,7 +65,7 @@ describe('reviewModel: 例の表', () => {
     expect(m.rateCountText).toBe('4 / 7 件');
     expect(m.costText).toBe('−0.6R');
     expect(m.headline).toEqual({ kind: 'gap', value: '−0.6R' });
-    expect(m.totals).toEqual(['期間の合計 +0.3R', '（すべて LC を守っていれば +0.9R）']);
+    expect(m.totals).toEqual(['負け 3 件で −3.4R', '（LC を守っていれば −2.8R）']);
     expect(m.legend.map((l) => [l.label, l.count, l.tier])).toEqual([
       ['いい損失', 2, 'plan'],
       ['計画どおりの勝ち', 2, 'plan'],
@@ -87,11 +87,11 @@ describe('reviewModel: 例の表', () => {
     const m = model(S1);
     expect(m.rows.map((r) => [r.gradeLabel, r.rText, r.actualCumText, r.plannedCumText])).toEqual([
       ['いい損失', '−1.0R', '−1.0R', '−1.0R'],
-      ['計画どおりの勝ち', '+2.0R', '+1.0R', '+1.0R'],
-      ['悪い損失', '−1.6R', '−0.6R', '±0.0R'],
-      ['危ない勝ち', '+0.5R', '−0.1R', '+0.5R'],
-      ['いい損失', '−0.8R', '−0.9R', '−0.3R'],
-      ['計画どおりの勝ち', '+1.2R', '+0.3R', '+0.9R'],
+      ['計画どおりの勝ち', '+2.0R', '−1.0R', '−1.0R'],
+      ['悪い損失', '−1.6R', '−2.6R', '−2.0R'],
+      ['危ない勝ち', '+0.5R', '−2.6R', '−2.0R'],
+      ['いい損失', '−0.8R', '−3.4R', '−2.8R'],
+      ['計画どおりの勝ち', '+1.2R', '−3.4R', '−2.8R'],
     ]);
     expect(m.rows[0]?.dateText).toBe('11/13');
     expect(m.rows.map((r) => r.gapText)).toEqual([
@@ -102,7 +102,9 @@ describe('reviewModel: 例の表', () => {
       '−0.6R',
       '−0.6R',
     ]);
-    expect(m.curveDates).toEqual({ first: '11/13', last: '11/19' });
+    // 曲線は負けた 3 件だけ（#509）
+    expect(m.curve.map((p) => p.id)).toEqual(['s1-1', 's1-3', 's1-6']);
+    expect(m.curveDates).toEqual({ first: '11/13', last: '11/18' });
     expect(m.rows[0]?.instrumentName).toBe('US30');
     expect(m.rows.map((r) => r.id)).not.toContain('s1-5');
   });
@@ -151,10 +153,19 @@ describe('reviewModel: 例の表', () => {
     });
   });
 
-  it('S5: B −0.5R → 0 は「なし」・期間の合計 −0.5R を 1 回だけ', () => {
+  it('勝ちだけの期間: 規律コストは「なし」・合計は出さず「負けた取引はありません」（#509）', () => {
+    const m = model(S1.filter((t) => t.id === 's1-2' || t.id === 's1-7'));
+    expect(m.headline).toEqual({ kind: 'none', value: 'なし' });
+    expect(m.totals).toEqual([]);
+    expect(m.curve).toEqual([]);
+    expect(m.noCurveText).toBe('負けた取引はありません');
+    expect(m.noGapText).toBeNull();
+  });
+
+  it('S5: B −0.5R → 0 は「なし」・負けの合計 −0.5R を 1 回だけ', () => {
     const m = model([S5]);
     expect(m.costText).toBe('±0.0R');
-    expect(m.totals).toEqual(['期間の合計 −0.5R']);
+    expect(m.totals).toEqual(['負け 1 件で −0.5R']);
     expect(m.headline).toEqual({
       kind: 'none',
       value: 'なし',
@@ -164,7 +175,7 @@ describe('reviewModel: 例の表', () => {
   it('S6: B −1.25R → 規律コスト −0.3R（0 から遠い側に丸める）', () => {
     const m = model([S6]);
     expect(m.costText).toBe('−0.3R');
-    expect(m.totals).toEqual(['期間の合計 −1.3R', '（すべて LC を守っていれば −1.0R）']);
+    expect(m.totals).toEqual(['負け 1 件で −1.3R', '（LC を守っていれば −1.0R）']);
     expect(m.headline).toEqual({ kind: 'gap', value: '−0.3R' });
   });
 

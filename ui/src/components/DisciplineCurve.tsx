@@ -1,7 +1,7 @@
-// 規律コストの曲線（Issue #88 契約 U-1・P-4。設計書 6.2）。実際の R の累積（実線・文字の色）と、計画どおりだったらの R の累積
+// 規律コストの曲線（Issue #88 契約 U-1・P-4。設計書 6.2）。負けた取引だけの（#509）実際の R の累積（実線・文字の色）と、計画どおりだったらの R の累積
 // （破線・計画どおりの段の色）を重ね、差の面を崩れの段の色と斜線の模様で塗る（色だけに頼らない）。hook を持たない。
 // 右端に「計画」「実際」の札と差の括弧、崩れた取引（計画どおりの R に置き換えた取引）の点に判定のバッジと同じ形の印。
-// 横軸は取引の順（両端に最初と最後の決済の日付、下に「取引の順」）。
+// 横軸は取引の順（両端に最初と最後の決済の日付、下に「負けた順」）。
 // 図は読み上げから外し（aria-hidden）、同じ中身を見出しの文と「数で見る」の表で読ませる（P5）。
 // 線と面は viewBox 0〜100 の SVG を幅に伸ばし（線は non-scaling-stroke）、目盛り・札・印・斜線は伸ばさない SVG に百分率の位置で
 // 置く（文字と形が潰れない。style 属性を使わない = CSP）。模様と切り抜きの ID はホームに 1 つだけの図の決まった名前
@@ -179,7 +179,7 @@ export function DisciplineCurve(p: DisciplineCurveProps) {
       </svg>
       <div class="curve__dates">
         <span>{p.firstDate}</span>
-        <span class="curve__order">取引の順</span>
+        <span class="curve__order">負けた順</span>
         <span>{p.lastDate ?? ''}</span>
       </div>
     </div>
@@ -200,13 +200,13 @@ export function CurveLegend({
         <svg class="curve__key" viewBox="0 0 24 8" aria-hidden="true" focusable="false">
           <line class="curve__actual" x1="1" x2="23" y1="4" y2="4" />
         </svg>
-        実際の R の累積
+        実際の負けの累積
       </li>
       <li>
         <svg class="curve__key" viewBox="0 0 24 8" aria-hidden="true" focusable="false">
           <line class="curve__planned" x1="1" x2="23" y1="4" y2="4" />
         </svg>
-        計画どおりだったら
+        LC を守っていれば
       </li>
       {gap ? (
         <li>

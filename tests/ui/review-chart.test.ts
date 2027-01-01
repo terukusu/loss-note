@@ -7,7 +7,8 @@ import { reviewItemOf } from '../../ui/src/lib/review-view';
 import { forAll } from '../core/helpers/prng';
 import { S1 } from './helpers/review-examples';
 
-const curveOf = (ts = S1) => reviewPeriod(ts.map(reviewItemOf), { includeImports: false }).curve;
+const curveOf = (ts = S1) =>
+  reviewPeriod(ts.map(reviewItemOf), { includeImports: false }).curve.filter((p) => p.r < 0);
 /** 点の R を読み戻す（小数 1 桁。座標は小数 3 桁に丸めてあるので 0.05 の幅で十分） */
 const rs = (points: string, g: ReturnType<typeof curveGeometry>) =>
   pointsOf(points).map((p) => Math.round(rOfY(p.y, g) * 10) / 10 + 0);
@@ -16,48 +17,44 @@ describe('curveGeometry: S1（AC-9）', () => {
   const g = curveGeometry(curveOf());
 
   it('2 本の線の点の R が例の表の累積の順に並ぶ（原点 0 から）', () => {
-    expect(rs(g.actualPoints, g)).toEqual([0, -1, 1, -0.6, -0.1, -0.9, 0.3]);
-    expect(rs(g.plannedPoints, g)).toEqual([0, -1, 1, 0, 0.5, -0.3, 0.9]);
+    expect(rs(g.actualPoints, g)).toEqual([0, -1, -2.6, -3.4]);
+    expect(rs(g.plannedPoints, g)).toEqual([0, -1, -2, -2.8]);
   });
 
   it('横は順番の等間隔（0〜100）', () => {
-    expect(pointsOf(g.actualPoints).map((p) => p.x)).toEqual([
-      0, 16.667, 33.333, 50, 66.667, 83.333, 100,
-    ]);
+    expect(pointsOf(g.actualPoints).map((p) => p.x)).toEqual([0, 33.333, 66.667, 100]);
   });
 
-  it('差の面は 3 番（B）の区間から後だけ（点 2 → 6）', () => {
-    expect(g.gapSpans).toEqual([[2, 6]]);
+  it('差の面は 2 番目の負け（B）の区間から後だけ（点 1 → 3）', () => {
+    expect(g.gapSpans).toEqual([[1, 3]]);
     expect(g.gapPolygons).toHaveLength(1);
     const poly = pointsOf(g.gapPolygons[0] ?? '');
-    // 上の縁 = 計画どおり（点 2〜6）、下の縁 = 実際（点 6〜2 の逆順）
-    expect(poly).toHaveLength(10);
-    expect(poly.map((p) => p.x)).toEqual([
-      33.333, 50, 66.667, 83.333, 100, 100, 83.333, 66.667, 50, 33.333,
-    ]);
+    // 上の縁 = 計画どおり（点 1〜3）、下の縁 = 実際（点 3〜1 の逆順）
+    expect(poly).toHaveLength(6);
+    expect(poly.map((p) => p.x)).toEqual([33.333, 66.667, 100, 100, 66.667, 33.333]);
   });
 
-  it('目盛りはきりのよい刻み（1R ごと・0 を含む 3 本。空きが同じなら本数の少ない方）', () => {
-    expect(g.step).toBe(1);
-    expect(g.ticks.map((t) => t.label)).toEqual(['−1R', '0', '+1R']);
+  it('目盛りはきりのよい刻み（2R ごと・0 を含む 3 本。空きが同じなら本数の少ない方）', () => {
+    expect(g.step).toBe(2);
+    expect(g.ticks.map((t) => t.label)).toEqual(['−4R', '−2R', '0']);
     for (const t of g.ticks) {
       expect(t.y).toBeGreaterThan(0);
       expect(t.y).toBeLessThan(100);
     }
   });
 
-  it('右端の札: 計画 +0.9R が上・実際 +0.3R が下、差の括弧は −0.6R', () => {
-    expect(g.ends.planned.text).toBe('計画 +0.9R');
-    expect(g.ends.actual.text).toBe('実際 +0.3R');
+  it('右端の札: 計画 −2.8R が上・実際 −3.4R が下、差の括弧は −0.6R', () => {
+    expect(g.ends.planned.text).toBe('計画 −2.8R');
+    expect(g.ends.actual.text).toBe('実際 −3.4R');
     expect(g.ends.planned.y).toBeLessThan(g.ends.actual.y);
     expect(g.ends.actual.y - g.ends.planned.y).toBeGreaterThanOrEqual(13 - 1e-9);
     expect(g.ends.bracket?.label.text).toBe('−0.6R');
     expect(g.ends.bracket?.top).toBeLessThan(g.ends.bracket?.bottom ?? 0);
   });
 
-  it('崩れの印は置き換えた 3 番（B）の点だけ・判定のバッジと同じ形（△・崩れの段）。点は 6 つ', () => {
-    expect(g.marks.map((m) => [m.x, m.tier, m.symbol])).toEqual([[50, 'break', 'triangle']]);
-    expect(g.dots).toHaveLength(6);
+  it('崩れの印は置き換えた 2 番目の負け（B）の点だけ・判定のバッジと同じ形（△・崩れの段）。点は 3 つ', () => {
+    expect(g.marks.map((m) => [m.x, m.tier, m.symbol])).toEqual([[66.667, 'break', 'triangle']]);
+    expect(g.dots).toHaveLength(3);
   });
 
   it('斜線の切り抜きは差の面と同じ多角形の 0〜1 の割合', () => {

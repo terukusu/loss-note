@@ -155,7 +155,7 @@ describe('振り返りの段の並びと中身（S1）', () => {
       '4 / 7 件',
       '規律コスト',
       '−0.6R',
-      '期間の合計 +0.3R（すべて LC を守っていれば +0.9R）',
+      '負け 3 件で −3.4R（LC を守っていれば −2.8R）',
     ]) {
       expect(s).toContain(w);
     }
@@ -223,13 +223,13 @@ describe('振り返りの段の並びと中身（S1）', () => {
     // 表の箱の中だけを見る（上の指標のカード（#48）にも表がある）
     const table = all(t, hasClass('review__table'));
     const head = all(table, (e) => e.type === 'th').map(text);
-    expect(head).toEqual(['日付', '銘柄', '判定', 'R', '実際の累積', '計画どおりの累積', '差']);
+    expect(head).toEqual(['日付', '銘柄', '判定', 'R', '負けの累積', 'LC を守っていれば', '差']);
     const rows = all(table, (e) => e.type === 'tbody')
       .flatMap((b) => all([b], (e) => e.type === 'tr'))
       .map((tr) => all([tr], (e) => e.type === 'td').map(text));
     expect(rows).toHaveLength(6);
     expect(rows.every((cells) => cells.length === 7)).toBe(true);
-    expect(rows[2]).toEqual(['11/15', 'US30', '悪い損失', '−1.6R', '−0.6R', '±0.0R', '−0.6R']);
+    expect(rows[2]).toEqual(['11/15', 'US30', '悪い損失', '−1.6R', '−2.6R', '−2.0R', '−0.6R']);
     // 横に送る箱はキーボードでも送れる（tabindex・名前つきの region）
     const box = all(t, hasClass('review__scroll'))[0] as El;
     expect([box.type, box.props.tabIndex]).toEqual(['section', 0]);
@@ -557,7 +557,7 @@ describe('レビュー後の修正（#88 Phase 4・4b）', () => {
     expect(all([head], hasClass('num--display')).map(text)).toEqual(['−0.6']);
     expect(all([head], hasClass('num-unit')).map(text)).toEqual(['R']);
     expect(text(all([r], hasClass('review__subline')))).toBe(
-      '期間の合計 +0.3R（すべて LC を守っていれば +0.9R）',
+      '負け 3 件で −3.4R（LC を守っていれば −2.8R）',
     );
     const rate = all([r], hasClass('review__ratecard'))[0] as El;
     // 率は title（いちばん大きい段は規律コストだけ。#228・C60・#236・C62）・単位は数の外の別の塊（ホームと同じ形）
@@ -605,7 +605,7 @@ describe('レビュー後の修正（#88 Phase 4・4b）', () => {
     ).toHaveLength(1);
     expect(card).toContain(noR);
     expect(text(r).split(noR)).toHaveLength(2);
-    expect(text(all([r], hasClass('review__subline')))).toBe('期間の合計 +1.9R');
+    expect(text(all([r], hasClass('review__subline')))).toBe('負け 2 件で −1.8R');
     const clean = reviewOf(
       home(slot(SEVEN, ready(S1.filter((t) => t.id !== 's1-3' && t.id !== 's1-5')))),
     );

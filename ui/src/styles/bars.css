@@ -174,7 +174,7 @@
   white-space: nowrap;
 }
 
-/* 押せることの 1 行（押した後は状態の文）と、押した後の ‹ › （隣の足を LC に）。高さは当たりの 44px で固定（押しても下が動かない） */
+/* 押せることの 1 行（選んだ後は状態の文）。高さは当たりの 44px で固定（押しても下が動かない） */
 .bars__pickrow {
   grid-column: 1 / -1;
   display: flex;
@@ -183,7 +183,7 @@
   min-height: var(--tap);
 }
 
-/* 文は 2 行分の高さを持つ（押す前の案内・押した後の状態の文と ‹ › の有無で行の高さが変わらない = 下の LC の欄が動かない。#415） */
+/* 文は 2 行分の高さを持つ（案内と状態の文の長さで行の高さが変わらない = 下の LC の欄が動かない。#415） */
 .bars__hint {
   flex: 1 1 auto;
   min-height: calc(var(--fs-sm) * var(--lh-body) * 2);
@@ -192,6 +192,21 @@
   align-items: center;
   min-width: 0;
   margin: 0;
+}
+
+/* LC の選び方の 1 行: 指の端末は長押し・マウスの端末はクリック（#492） */
+.bars__hintmouse {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bars__hinttouch {
+    display: none;
+  }
+
+  .bars__hintmouse {
+    display: inline;
+  }
 }
 
 .bars__message {
@@ -232,6 +247,7 @@
   scrollbar-width: thin;
   cursor: pointer;
   /* 見る面なので文字を選ばない・長押しの吹き出しを出さない（2 本の指で広げる。#441） */
+  -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
@@ -620,6 +636,13 @@
   stroke-width: 1;
 }
 
+/* 十字線の横線と価格の札（#492・C152）: LC の線（アクセント）と取り違えない中立の色 */
+.bars__cross--on,
+.bars__crossh {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+
 /* 印: エントリー・決済の時刻の縦の点線と、価格の短い横の目盛りと三角（L のイン ▲・決済 ▼） */
 .bars__vline {
   stroke: var(--accent);
@@ -792,6 +815,15 @@
 
 .bars__tag--lc .bars__tagtext {
   fill: var(--on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.bars__tag--cross .bars__tagbg {
+  fill: var(--ink);
+}
+
+.bars__tag--cross .bars__tagtext {
+  fill: var(--bg);
   font-weight: var(--fw-bold);
 }
 

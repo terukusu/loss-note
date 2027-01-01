@@ -1612,11 +1612,6 @@ export async function flows(kit) {
             0,
             `${tag} 押せる 1 行なし`,
           );
-          expectEq(
-            await p.locator('#detail-bars-prev, #detail-bars-next').count(),
-            0,
-            `${tag} ‹ › なし`,
-          );
           const label = (await p.locator('#detail-bars-surface').getAttribute('aria-label')) ?? '';
           expectEq(label.includes('LC'), false, `${tag} 名前に LC を言わない`);
           // スクショの無い取引: チャートの並びは 1 行「スクショなし」（空の 2 枠を描かない。#387 のデザインレビュー）

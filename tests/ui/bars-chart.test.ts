@@ -18,14 +18,15 @@ import {
   barsAnnounce,
   barsAvailability,
   barsChartModel,
-  barsHint,
   barsLoadTarget,
   barsReadout,
   barsSourceBody,
   barsStep,
   barsViewOf,
   barTimeLabel,
+  type CrossGeo,
   clampTagX,
+  crossAt,
   type DraftFacts,
   dateMark,
   detailBarsTrade,
@@ -679,21 +680,20 @@ describe('R5 キーと読み上げ（stepSelection・barsAnnounce・barsStep）'
     );
   });
 
-  it('‹ › （nudge）は隣の足を選んで LC に入れ、端で止まる', () => {
-    const r1 = barsStep(BARS_UI_START, { type: 'pick', index: 1 }, view);
-    const r2 = barsStep(r1.ui, { type: 'nudge', dir: -1 }, view);
-    expect(r2.ui.selected).toBe(0);
-    expect(r2.action).toEqual({ type: 'set', field: 'lc', value: '99.8' });
-    const r3 = barsStep(r2.ui, { type: 'nudge', dir: -1 }, view);
-    expect(r3.ui.selected).toBe(0);
+  it('十字線の価格（price）: 吸い付かずにそのまま LC へ・足も選ぶ（#492 の例 1）', () => {
+    const r = barsStep(BARS_UI_START, { type: 'price', index: 1, price: 100.32 }, view);
+    expect(r.ui).toEqual({ selected: 1, announce: '100.32 を LC に入れました' });
+    expect(r.action).toEqual({ type: 'set', field: 'lc', value: '100.32' });
+    expect(barsAnnounce.price(38700, '日経225')).toBe('38700（日経225 の値）を LC に入れました');
   });
 
   it('同じ文が続くときは末尾にノーブレークスペースを足し外す（読み上げが 2 回目も読む）', () => {
     expect(freshAnnounce('', 'a')).toBe('a');
     expect(freshAnnounce('a', 'a')).toBe('a\u00a0');
     expect(freshAnnounce('a\u00a0', 'a')).toBe('a');
-    const p1 = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, view);
-    const p2 = barsStep(p1.ui, { type: 'pick', index: 0 }, view);
+    const enter: BarsInput = { type: 'key', key: 'Enter' };
+    const p1 = barsStep({ selected: 0, announce: '' }, enter, view);
+    const p2 = barsStep(p1.ui, enter, view);
     const p3 = barsStep(p2.ui, { type: 'key', key: 'Enter' }, view);
     expect(p2.ui.announce).not.toBe(p1.ui.announce);
     expect(p3.ui.announce).toBe(p1.ui.announce);
@@ -701,21 +701,70 @@ describe('R5 キーと読み上げ（stepSelection・barsAnnounce・barsStep）'
     expect(p2.action).toEqual(p1.action);
   });
 
-  it('押すとその足を選んで LC に（フォーカスより前でも）', () => {
-    const r = barsStep(BARS_UI_START, { type: 'pick', index: 5 }, view);
-    expect(r.ui.selected).toBe(5);
-    expect(r.action).toEqual({ type: 'set', field: 'lc', value: '99.5' });
+  it('軽く押すはその足を選んで読むだけ（LC は変えない。#492 の例 3）', () => {
+    const r = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, view);
+    expect(r.ui).toEqual({ selected: 0, announce: '09:00 · 高値 100.4 · 安値 99.8' });
+    expect(r.action).toBeNull();
+  });
+});
+
+describe('十字線の位置 → 足と価格（crossAt。#492・設計書 C152）', () => {
+  // 100.00〜103.28 を高さ 164px = 1px 0.02（架空の値）
+  const g: CrossGeo = {
+    scale: { min: 100, max: 103.28 },
+    plotH: 164,
+    priceY: PLOT_TOP + 164,
+    bandX: 300,
+    scroll: 80,
+    pitch: 8,
+    n: 50,
+  };
+  const at = (price: number) => PLOT_TOP + (103.28 - price) / 0.02;
+
+  it('例 1・7: 1px = 0.02 の図は小数 2 桁。スクロールを足した所の足', () => {
+    expect(crossAt(g, 20, at(100.32))).toEqual({ index: 12, price: 100.32 });
+  });
+
+  it('例 6: 1px = 9.1 の図は 1 の位まで・1px = 0.5 は小数 1 桁・1px = 40 は 10 の位', () => {
+    const of = (span: number, y: number) =>
+      crossAt({ ...g, scale: { min: 38000, max: 38000 + span } }, 20, PLOT_TOP + y)?.price;
+    expect(of(9.1 * 164, 3)).toBe(Math.round(38000 + 9.1 * 161));
+    expect(of(0.5 * 164, 1)).toBe(38081.5);
+    expect(of(40 * 164, 1)).toBe(44520);
+  });
+
+  it('例 4: 価格の図の外（上・下の段・右の帯・左）と 0 以下の価格は選ばない', () => {
+    expect(crossAt(g, 20, PLOT_TOP - 1)).toBeNull();
+    expect(crossAt(g, 20, g.priceY + 1)).toBeNull();
+    expect(crossAt(g, 301, 60)).toBeNull();
+    expect(crossAt(g, -1, 60)).toBeNull();
+    expect(crossAt({ ...g, n: 0 }, 20, 60)).toBeNull();
+    expect(crossAt({ ...g, scale: { min: -5, max: 1 } }, 20, g.priceY)).toBeNull();
+  });
+
+  it('性質: 入る価格は指の高さの価格から 1px 以内・足は並びの中', () => {
+    forAll(
+      492,
+      300,
+      (r) => ({
+        min: r.int(1, 50000) / 10 ** r.int(0, 4),
+        span: r.int(1, 9999) / 10 ** r.int(0, 4),
+        x: r.int(0, 300),
+        y: r.int(0, 164),
+      }),
+      ({ min, span, x, y }) => {
+        const c = crossAt({ ...g, scale: { min, max: min + span } }, x, PLOT_TOP + y);
+        if (!c) return; // 桁を丸めて 0 になる端
+        const raw = min + span * (1 - y / 164);
+        expect(Math.abs(c.price - raw)).toBeLessThanOrEqual(span / 164 / 2 + 1e-9);
+        expect(c.index).toBeGreaterThanOrEqual(0);
+        expect(c.index).toBeLessThan(50);
+      },
+    );
   });
 });
 
 describe('デザインレビューの直し（純関数）', () => {
-  it('押せることの 1 行は向きで安値 / 高値、足を持つ取引・向きなしは安値か高値', () => {
-    expect(barsHint({ side: 'L', option: false })).toBe('足を押すと、その安値を LC に入れます');
-    expect(barsHint({ side: 'S', option: false })).toContain('その高値を');
-    expect(barsHint({ side: 'L', option: true })).toContain('その安値か高値を');
-    expect(barsHint({ side: null, option: false })).toContain('その安値か高値を');
-  });
-
   it('三角の向き: L のイン ▲・決済 ▼、S は逆、向きなしは L と同じ', () => {
     expect(markGlyphDir('entry', 'L')).toBe('up');
     expect(markGlyphDir('exit', 'L')).toBe('down');
@@ -890,7 +939,7 @@ describe('見るだけ（barsStep の pick: false。#387・C113）', () => {
   ) as Extract<BarsView, { kind: 'chart' }>;
   const VIEW = { pick: false } as const;
 
-  it('V7: 押す（b1）→ b1 を選んで読み上げ・LC は変えない。フォーカス → ← 2 回で b3 → b1。Enter・‹ › は何もしない', () => {
+  it('V7: 押す（b1）→ b1 を選んで読み上げ・LC は変えない。フォーカス → ← 2 回で b3 → b1。Enter・十字線の価格は何もしない', () => {
     const tap = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, view, VIEW);
     expect(tap.action).toBeNull();
     expect(tap.ui).toEqual({ selected: 0, announce: '09:00 · 高値 100.4 · 安値 99.8' });
@@ -902,11 +951,11 @@ describe('見るだけ（barsStep の pick: false。#387・C113）', () => {
     expect(r.action).toBeNull();
     const enter = barsStep(r.ui, { type: 'key', key: 'Enter' }, view, VIEW);
     expect(enter).toEqual({ ui: r.ui, action: null });
-    const nudge = barsStep(r.ui, { type: 'nudge', dir: 1 }, view, VIEW);
-    expect(nudge).toEqual({ ui: r.ui, action: null });
+    const price = barsStep(r.ui, { type: 'price', index: 1, price: 99.72 }, view, VIEW);
+    expect(price).toEqual({ ui: r.ui, action: null });
   });
 
-  it('性質: どの入力の列でも action は null・Enter / ‹ › の前後で ui が同じ・← → の移りは pick: true と同じ足', () => {
+  it('性質: どの入力の列でも action は null・Enter / price の前後で ui が同じ・← → の移りは pick: true と同じ足', () => {
     forAll(
       3871,
       300,
@@ -919,8 +968,7 @@ describe('見るだけ（barsStep の pick: false。#387・C113）', () => {
               { type: 'key', key: 'ArrowLeft' },
               { type: 'key', key: 'ArrowRight' },
               { type: 'key', key: 'Enter' },
-              { type: 'nudge', dir: -1 },
-              { type: 'nudge', dir: 1 },
+              { type: 'price', index: 1, price: 99.72 },
               { type: 'pick', index: r.int(0, B.length - 1) },
             ] as const),
         ),
@@ -929,7 +977,7 @@ describe('見るだけ（barsStep の pick: false。#387・C113）', () => {
         for (const input of inputs) {
           const r = barsStep(ui, input, view, VIEW);
           expect(r.action).toBeNull();
-          if (input.type === 'nudge' || (input.type === 'key' && input.key === 'Enter'))
+          if (input.type === 'price' || (input.type === 'key' && input.key === 'Enter'))
             expect(r.ui).toBe(ui);
           if (input.type === 'key' && input.key !== 'Enter')
             expect(r.ui.selected).toBe(barsStep(ui, input, view).ui.selected);

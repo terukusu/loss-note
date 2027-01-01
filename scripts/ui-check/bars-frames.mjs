@@ -4,14 +4,16 @@
 // - 初めての時間足: 影の動き → 同じ大きさの図に替わる（下の欄の上端が動かない・イン の横の位置が残る）。取れない時間足は理由の 1 行
 // - 前からの取引（5 分足だけ）は、開くと 4 時間足を作って替わる
 // - 時間の範囲: − ＋ 戻すのボタン・キー・Ctrl + ホイール・本物の 2 本指（CDP の Input.dispatchTouchEvent）。指の間の時刻が指の間に
-//   残る・ページは拡大しない・LC は変わらない。1 本の指の横は図だけ・縦はページだけが動く。軽く押すと LC（詳細は読み出し）
+//   残る・ページは拡大しない・LC は変わらない。1 本の指の横は図だけ・縦はページだけが動く。長押し・クリックで LC（詳細は押すと読み出し）
 // - 入れた LC は時間足を替えても変わらない（答え・編集）
 // - 時間の範囲のボタンは図に重ねず、時間足の行と入れ替わる（高さは同じ・右端で閉じる）。広げた端でも日付が 1 つ以上・取引が窓の外に
 //   出たら ［取引 ›］ で戻る・狭い所に「−1R」を出さない・知らせは時刻の帯の 1 行・読み出しは図の中（デザインレビューの直し）
 // - 日足が数本しか無い取引は足を広げて窓を埋める。取れる時間足が 1 つだけの取引は列の代わりに「5分足」
 // --shots は <画面>-frames-4h / -making / -15m / -1h / -1d / -none / -zoom / -wide / -narrow / -away / -lc / -few / -few5 / -one と、
 // ピンチの途中の連番 -pinch-0〜5
+
 import { join } from 'node:path';
+import { pickByCross } from './bars-cross.mjs';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
 
@@ -543,14 +545,13 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
           await cdp.detach();
         }
 
-        // 押す: 4 時間足の安値 / 高値が LC に。時間足を替えても LC は同じ
+        // 十字線の価格が LC に。時間足を替えても LC は同じ
         const g = await geo();
         const k = g.entry - 3;
-        await p.locator(SURF).click({ position: { x: (k + 0.5) * g.pitch - g.scroll, y: 80 } });
+        const spot = { x: (k + 0.5) * g.pitch - g.scroll, y: 80 };
+        if (!pick) await p.locator(SURF).click({ position: spot });
         if (pick) {
-          const bar = d4.bars[k];
-          const want = String(bar.low);
-          await until((v) => document.querySelector('#record-lc').value === v, want, '押して LC');
+          const want = String(await pickByCross(p, { surface: SURF, ...spot, touch }));
           await readoutIn();
           await look('押して LC');
           await shot('lc');

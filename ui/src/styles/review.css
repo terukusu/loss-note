@@ -517,8 +517,11 @@
   color: var(--ink-3);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
-  /* 年をまたぐ日付（2026/12/31）は文字の拡大で 1 行に収まらないので折る */
-  flex-wrap: wrap;
+}
+
+/* 文字の中では折らない（縦に潰れる） */
+.curve__dates > span {
+  white-space: nowrap;
 }
 
 .curve__order {

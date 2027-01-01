@@ -88,6 +88,7 @@ Good / More（Issue #123・設計書 C58・ADR-0024）: 取引の文書の最上
 版は上げない。
 """
 
+import contextlib
 import functools
 from collections.abc import Callable
 
@@ -546,6 +547,9 @@ def make_blueprint(
             res["chartAuto"] = True
         if (doc.get("record") or {}).get("legs"):
             res["optionPrices"] = option_prices.mark_of(prices, doc, find(doc["record"].get("instrumentId") or ""))
+            # 取り出し元が無くても、保存した気配があれば読める（#508）
+            if res["optionPrices"] == "noSource" and saved_prices(trade_id, doc) is not None:
+                res["optionPrices"] = True
         elif chart_symbols.may_be_derivative(doc):
             instrument = find(doc["record"].get("instrumentId") or "")
             proxy = chart_make.proxy_shown(store, g.uid, trade_id, doc, instrument)
@@ -836,6 +840,12 @@ def make_blueprint(
             return error(404, "not_found")
         if not trade_version.is_known(trade):
             return unknown_version()
+        instrument = store.get_instrument(g.uid, trade["record"].get("instrumentId") or "")
+        # オプションの気配も、開かないままの取引の分を先に保存する（#508）
+        if (prices is not None and option_prices.target_of(trade, instrument)
+                and option_prices.can_save(trade, clock()) and saved_prices(trade_id, trade) is None):  # fmt: skip
+            with contextlib.suppress(option_prices.PricesUnavailable):
+                read_prices(trade_id, trade)
         return {"more": chart_make.keep_frames(
             store, chart_sources, chart_limiter, g.uid, trade_id, trade, clock)}  # fmt: skip
 
@@ -859,16 +869,34 @@ def make_blueprint(
             return error(409, "conflict", reason=UNKNOWN_SCHEMA_VERSION)
 
     # ── オプションの足ごとの気配（Issue #445・C138・ADR-0041。保存しない）──
+    def saved_prices(trade_id: str, doc: dict) -> dict | None:
+        """取引と一緒に保存した気配（#508・C162。今の足のものだけ）"""
+        if not (doc.get("record") or {}).get("legs"):
+            return None
+        return option_prices.saved_response(doc, store.get_saved_prices(g.uid, trade_id))
+
+    def read_prices(trade_id: str, doc: dict) -> dict:
+        """表から読み、日がたって替わらないものは取引と一緒に保存する（保存の失敗で応答を失敗にしない）"""
+        got = prices.read(doc)
+        keep = option_prices.saved_doc(doc, got, clock())
+        if keep is not None:
+            try:
+                store.put_saved_prices(g.uid, trade_id, keep, doc["record"])
+            except StoreUnavailable:
+                log_event(event="option_prices_save", reason="store")
+        return got
+
     @bp.get("/trades/<path:trade_id>/option-prices")
     def get_option_prices(trade_id: str):
-        doc = store.get_trade(g.uid, trade_id) if prices is not None and valid_id(trade_id) else None
-        if prices is None or doc is None:
+        doc = store.get_trade(g.uid, trade_id) if valid_id(trade_id) else None
+        saved = saved_prices(trade_id, doc) if doc is not None else None
+        if doc is None or (prices is None and saved is None):
             return error(404, "not_found")
         instrument = store.get_instrument(g.uid, (doc.get("record") or {}).get("instrumentId") or "")
         if not option_prices.target_of(doc, instrument):
             return error(400, "notOption")
         try:
-            return prices.read(doc)
+            return saved if saved is not None else read_prices(trade_id, doc)
         except option_prices.PricesOverBudget:
             return error(429, "budget")
         except option_prices.PricesUnavailable:

@@ -126,6 +126,8 @@ RegroupTrade = Callable[[Doc, Doc, Doc], Doc | None]
 GROUPS = "positionGroups"
 # 気づき（#86）
 NOTES = "notes"
+# 取引と一緒に保存したオプションの気配（#508）。users/{uid}/optionPrices/{取引の ID}
+OPTION_PRICES = "optionPrices"
 # 気づきの直し: 前の文書 -> 新しい文書（UnknownSchemaVersion を投げれば何も書かない）
 BuildNote = Callable[[Doc | None], Doc]
 # 読み取りの上限の判定: (その日の利用者の回数, 利用者の計上額 µUSD, 全体の計上額 µUSD)
@@ -263,6 +265,10 @@ class Store(Protocol):
     # 当時のチャートの指標の設定（#446・ADR-0039）。users/{uid}/settings/chart を丸ごと置き換える。保存済みの設定が base
     # （画面が読んだ値。未保存は None）と違えば書かない（ほかの端末の変更を消さない）。
     # 戻りは（書いたか, 保存済みの文書。無ければ None）
+    # 取引と一緒に保存したオプションの気配（#508・C162。取引の削除で一緒に消す）。書くのは取引の記録が record の
+    # ままのときだけ
+    def get_saved_prices(self, uid: str, trade_id: str) -> Doc | None: ...
+    def put_saved_prices(self, uid: str, trade_id: str, doc: Doc, record: Doc) -> None: ...
     def get_chart_settings(self, uid: str) -> Doc | None: ...
     def put_chart_settings(self, uid: str, doc: Doc, base: object) -> tuple[bool, Doc | None]: ...
 
@@ -417,6 +423,9 @@ class FirestoreStore:
     def _bars_ref(self, uid, trade_id):
         return self._user(uid).collection(bars.COLLECTION).document(trade_id)
 
+    def _prices_ref(self, uid, trade_id):
+        return self._user(uid).collection(OPTION_PRICES).document(trade_id)
+
     def _frame_ref(self, uid, trade_id, timeframe):
         return self._user(uid).collection(bar_frames.COLLECTION).document(bar_frames.doc_id(trade_id, timeframe))
 
@@ -512,6 +521,7 @@ class FirestoreStore:
                 tx.delete(self._chart_ref(uid, trade_id, slot))
             # 足のデータ（#365）も同じトランザクションで消す（無くても消す。チャートと同じ）
             tx.delete(self._bars_ref(uid, trade_id))
+            tx.delete(self._prices_ref(uid, trade_id))
             for tf in bar_frames.saved_timeframes(snap.to_dict()):
                 tx.delete(self._frame_ref(uid, trade_id, tf))
             return True
@@ -743,6 +753,23 @@ class FirestoreStore:
     def get_bar_frame(self, uid, trade_id, timeframe):
         found = self._frame_ref(uid, trade_id, timeframe).get()
         return found.to_dict() if found.exists else None
+
+    @_guard
+    def get_saved_prices(self, uid, trade_id):
+        found = self._prices_ref(uid, trade_id).get()
+        return found.to_dict() if found.exists else None
+
+    @_guard
+    def put_saved_prices(self, uid, trade_id, doc, record):
+        trade = self._user(uid).collection("trades").document(trade_id)
+
+        def body(tx):
+            snap = trade.get(transaction=tx)
+            if not snap.exists or (snap.to_dict() or {}).get("record") != record:
+                return
+            tx.set(self._prices_ref(uid, trade_id), doc)
+
+        self._transaction(body)
 
     @_guard
     def put_bars(self, uid, trade_id, bars_doc, mutate, frames=None):

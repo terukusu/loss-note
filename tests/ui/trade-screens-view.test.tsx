@@ -1552,8 +1552,11 @@ describe('口座（#47 D1・U16〜U19）', () => {
         onRelogin={noop}
       />,
     );
-    // ホームの詰めた行は 2 行目に「判定の名前 · 日付 · 口座」（#128。#176 で省略してよい口座を最後へ）。口座は別の要素
-    expect(all(tree, hasClass('homerow__sub')).map(text)[0]).toMatch(/ · \d+\/\d+ · 口座 B$/);
+    // ホームの詰めた行は 2 行目に「判定の名前 · 日付 · 口座」（#128。#176 で省略してよい口座を最後へ）。口座は別の要素。
+    // 日付は今の年でなければ年が付く（テストは本物の時計で描く）
+    expect(all(tree, hasClass('homerow__sub')).map(text)[0]).toMatch(
+      / · (?:\d{4}\/)?\d+\/\d+ · 口座 B$/,
+    );
     expect(all(tree, hasClass('homerow__account')).map(text)[0]).toBe(' · 口座 B');
   });
 

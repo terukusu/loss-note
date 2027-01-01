@@ -38,6 +38,11 @@ CACHE_ENTRIES = 32
 HOUR_MS = 3_600_000
 LARGE_MULTIPLIER = 1000
 TYPES = {"C": 1, "P": 2}
+# 仲値を値段とみなしてよい、買い気配と売り気配の幅の上限: 仲値に対する割合か、幅そのもの（円）の大きいほう。
+# 2026-08〜12 の気配で、幅が仲値を超えた時間の仲値は、約定と平均で 1.5 倍以上ずれていた（5 割以下なら 1 割前後）。
+# 安いオプションは幅が仲値の何倍あってもふつうで、ずれは幅の半分 = 12.5 円まで
+MAX_SPREAD_RATIO = 0.5
+MAX_SPREAD_YEN = 25
 # 気配のある物（chart_symbols の「同じ物」の ID）
 _TARGET = {"nikkei225": chart_symbols.Symbol("nikkei225", "JPY", "index")}
 
@@ -73,12 +78,21 @@ class Rows:
 type Keep = Callable[[MonthQuery, Rows], None]
 
 
+def mid_of(bid: float | None, ask: float | None) -> float | None:
+    """買い気配と売り気配 → 仲値。どちらかが無い・逆転している・幅が開きすぎている（195 / 2,000 など、片側に
+    形だけの気配が残った時間）なら、値段が分からないので None"""
+    if not bid or not ask or bid > ask:
+        return None
+    mid = (bid + ask) / 2
+    return mid if ask - bid <= max(MAX_SPREAD_YEN, mid * MAX_SPREAD_RATIO) else None
+
+
 class QuoteSource(Protocol):
     """気配の取り出し元の口。
 
     ``fetch`` は限月ごとの問い合わせを受け、読めた限月から 1 つずつ ``keep(q, rows)`` に渡す（途中で失敗しても、
     渡した分は次から読み直さない）。``deadline``（``time.monotonic`` の秒）までに、全部を渡して返るか、
-    ``PricesUnavailable``（1 日の上限なら ``PricesOverBudget``）を投げる。
+    ``PricesUnavailable``（1 日の上限なら ``PricesOverBudget``）を投げる。仲値は ``mid_of`` で作る。
     同時の本数・費用の上限・応答の大きさ・ログは実装が守る。例外の理由は短い名前だけ（応答の本文・接続先・表の名前を入れない）
     """
 
@@ -160,8 +174,8 @@ def queries_of(trade: dict) -> list[MonthQuery]:
 
 
 def response_of(trade: dict, found: Mapping[date, Rows]) -> dict:
-    """応答: 足ごとの仲値（1 時間に 1 つ。time = その時間に最後に気配を見た時刻。mid が null = 買い手がいない）と、
-    行使価格によらず気配を見ていた時刻 times"""
+    """応答: 足ごとの仲値（1 時間に 1 つ。time = その時間に最後に気配を見た時刻。mid が null = 買い手がいない・
+    幅が開きすぎた）と、行使価格によらず気配を見ていた時刻 times"""
     out = []
     times: dict[int, int] = {}
     for rows in found.values():

@@ -493,7 +493,8 @@ gh workflow run deploy.yml -R "$REPO" --ref main   # → Environment prod を承
 | `started_at` | TIMESTAMP | その 1 時間の始まり |
 | `snapshots` | INTEGER | その 1 時間に気配を見た回数（0 = 約定だけの行。使わない） |
 | `last_at` | TIMESTAMP | その 1 時間に最後に気配を見た時刻 |
-| `mid_close` | FLOAT | その 1 時間の最後の仲値（買い気配か売り気配が無ければ NULL） |
+| `bid_close` | INTEGER | その 1 時間の最後の買い気配（買い気配か売り気配が無ければ NULL） |
+| `ask_close` | INTEGER | `bid_close` と同じ時刻の売り気配（同上） |
 
 読むのは月次の限月の、乗数 1,000 のオプションだけです。費用はこのプロジェクト（loss-note）に付きます。オンデマンドの料金は、請求先アカウントごとに月 1 TiB まで無料、その後は 1 TiB あたり 6.25 USD から（場所で違います。[公式の料金表](https://cloud.google.com/bigquery/pricing)。2026-12-29 に確かめた値）です。アプリの上限は、1 本の問い合わせに 64 MiB・全利用者の 1 日の合計に 5 GiB です。
 

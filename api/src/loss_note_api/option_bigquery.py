@@ -6,7 +6,8 @@
   表の名前・限月・行使価格・問い合わせの文はログに出さない
 - 問い合わせは限月ごとに 1 本。区切りの列（最終取引日）を必ず SQ の日の前の 7 日に絞り、値はすべてパラメータで渡す
 - 行は 1 時間ごと。``last_at`` = その時間に最後に気配を見た時刻、``snapshots`` = 見た回数（0 = 約定だけの行）、
-  ``mid_close`` = 最後の仲値（買い気配か売り気配が無ければ NULL）。頼んだ足のほかに、行使価格によらず
+  ``bid_close``・``ask_close`` = 最後の買い気配・売り気配（どちらかが無ければ NULL）。仲値は
+  ``option_prices.mid_of`` で作る（幅の開きすぎた気配は使わない）。頼んだ足のほかに、行使価格によらず
   気配を見ていた時間の一覧も同じ問い合わせで返す（足の気配の抜けを画面が数える）
 - 送り方・費用の上限・計上・ログの守りは ``bigquery``（IV の足と共有。#484）
 """
@@ -26,6 +27,7 @@ from loss_note_api.option_prices import (
     PricesOverBudget,
     PricesUnavailable,
     Rows,
+    mid_of,
 )
 from loss_note_api.store import Store
 
@@ -44,7 +46,8 @@ SELECT
   IF(target_price IN UNNEST(@strikes) AND type IN UNNEST(@kinds), target_price, NULL),
   IF(target_price IN UNNEST(@strikes) AND type IN UNNEST(@kinds), type, NULL),
   UNIX_MILLIS(MAX(last_at)),
-  MAX(mid_close),
+  MAX(bid_close),
+  MAX(ask_close),
   COUNT(*)
 FROM `{table}`
 WHERE last_trading_day >= @first_day
@@ -80,21 +83,22 @@ def parse_rows(data: object, q: MonthQuery) -> tuple[Rows, int | None]:
     times: dict[int, int] = {}
     try:
         for row in raw:
-            t, strike, kind, at, mid, n = (cell["v"] for cell in row["f"])
+            t, strike, kind, at, bid, ask, n = (cell["v"] for cell in row["f"])
             t, at = int(t), int(at)
             if not q.start <= t < q.end or t % HOUR_MS or not t <= at < t + HOUR_MS:
                 raise QueryFailed("shape")
             times[t] = max(at, times.get(t, at))
             if strike is None and kind is None:
                 continue
-            key, value = (int(kind), int(strike)), None if mid is None else float(mid)
+            key = (int(kind), int(strike))
+            sides = [None if v is None else float(v) for v in (bid, ask)]
             if (key[0] not in q.kinds or key[1] not in q.strikes or int(n) != 1
-                    or not (value is None or math.isfinite(value) and value > 0)):  # fmt: skip
+                    or not all(v is None or math.isfinite(v) and v >= 0 for v in sides)):  # fmt: skip
                 raise QueryFailed("shape")
             series = points.setdefault(key, [])
             if series and series[-1][0] >= t:
                 raise QueryFailed("shape")
-            series.append((at, value))
+            series.append((at, mid_of(*sides)))
         return Rows(points, times, len(raw)), billed
     except (KeyError, TypeError, ValueError):
         raise QueryFailed("shape") from None

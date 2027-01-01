@@ -42,7 +42,11 @@ try {
 // アプリとしてインストール（#121）: 描く前に作り、設定のタブを開く前に届いたインストールの案内の権利も受け取る
 const install = createInstallStore(window);
 // 開いて閉じる層（「i」の吹き出し）を戻るで閉じる記録（#57）。画面が移ったら記録を捨てる
-const layers = createBackLayers(windowBackEnv(window));
+// nav はこの下で作る（層が開くのは描いた後）
+const layers = createBackLayers({
+  ...windowBackEnv(window),
+  beforeOpen: () => nav.settleBoot(),
+});
 installBackLayers(layers);
 // キーボードで入力の欄が隠れないように寄せる（#172。ui-guidelines 9.6）
 installKeyboardReveal(window);

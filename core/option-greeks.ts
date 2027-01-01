@@ -15,10 +15,10 @@
 // I/O・時刻・乱数なし
 import { black76Greeks, type OptionKind } from './black76';
 import { jstDayIndex, sqOpenOf } from './contract-month';
-import { expiryPnlPrice, SIDE_PROBE, sameContractMonth } from './expiry';
+import { expiryPnlPrice, SIDE_PROBE, sameContractMonth, sideFromExpiry } from './expiry';
 import { type IvFailure, impliedVol, YEAR_MS } from './iv';
 import { TOL } from './numeric';
-import type { Leg, TradeInput } from './trade';
+import type { InstrumentSpec, Leg, Side, TradeInput } from './trade';
 
 /** 中立とみなす割合（合計の絶対値 ÷ 足ごとの絶対値の和がこれ未満。C86） */
 export const NEUTRAL_SHARE = 0.1;
@@ -97,8 +97,13 @@ function sideSign(l: Leg): 1 | -1 {
   return l.side === 'buy' ? 1 : -1;
 }
 
+/** Δ・ベガの計算に使う欄だけ（向き・LC の決まっていない下書きからも呼べる） */
+export type GreeksInput = Pick<TradeInput, 'entries' | 'option' | 'exit'> & {
+  readonly instrument: Pick<InstrumentSpec, 'multiplier' | 'priceInAccountCurrency'>;
+};
+
 /** ポジションの建てた時刻（entries[0].time、無ければ足の建てた時刻の最も早いもの） */
-function openedAt(t: TradeInput): number | undefined {
+function openedAt(t: GreeksInput): number | undefined {
   const own = t.entries[0].time;
   if (own !== undefined) return own;
   const times = (t.option?.legs ?? []).flatMap((l) =>
@@ -114,7 +119,7 @@ function openingLegs(legs: readonly Leg[], at: number): readonly Leg[] {
 }
 
 /** 建てたときのポジションの Δ・ベガ（足を持たない取引は無し） */
-export function entryGreeks(t: TradeInput): EntryGreeksResult | undefined {
+export function entryGreeks(t: GreeksInput): EntryGreeksResult | undefined {
   const o = t.option;
   if (o === undefined) return undefined;
   const at = openedAt(t);
@@ -160,4 +165,32 @@ export function entryGreeks(t: TradeInput): EntryGreeksResult | undefined {
       ),
     },
   };
+}
+
+/**
+ * LC から決まらないポジションの向き（C154）: エントリー時の Δ の合計の符号（ヘッジしなければ損益は Δ の向きに動く）。Δ が出ない・0
+ * なら満期の損益の比べ方（C47）、それでも決まらなければ足の向きの合計（コールの買い・プットの売りは +枚数、逆は −枚数）の符号、
+ * 0 なら L。本人には聞かない
+ */
+export function sideOfLegs(
+  legs: readonly Leg[],
+  multiplier: number,
+  entryUnderlying: number,
+  time?: number,
+): Side {
+  const [first, ...rest] = legs;
+  if (first === undefined) return 'L';
+  const g = entryGreeks({
+    entries: [{ price: entryUnderlying, quantity: 1, ...(time === undefined ? {} : { time }) }],
+    option: { legs: [first, ...rest] },
+    instrument: { multiplier, priceInAccountCurrency: true },
+  });
+  if (g?.ok === true && Math.abs(g.greeks.delta) > TOL) return g.greeks.delta > 0 ? 'L' : 'S';
+  const fromExpiry = sideFromExpiry(legs, multiplier, entryUnderlying);
+  if (fromExpiry !== undefined) return fromExpiry;
+  const lean = legs.reduce(
+    (sum, l) => sum + ((l.side === 'buy') === (l.optionType === 'C') ? l.quantity : -l.quantity),
+    0,
+  );
+  return lean < 0 ? 'S' : 'L';
 }

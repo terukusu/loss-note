@@ -218,7 +218,6 @@ describe('要約の 3 行と名指し（AC-4・#164）', () => {
     const option = {
       legErrors: [],
       autoSide: 'S' as const,
-      askSide: false,
       maxLossSelectable: false,
       lossPlanUp: false,
       legsEdited: false,
@@ -245,7 +244,6 @@ describe('要約の 3 行と名指し（AC-4・#164）', () => {
     });
     const option = {
       legErrors: [],
-      askSide: false,
       maxLossSelectable: false,
       lossPlanUp: false,
       legsEdited: false,

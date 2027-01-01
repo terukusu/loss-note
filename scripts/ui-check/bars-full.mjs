@@ -7,7 +7,9 @@
 // - 作っている間に閉じると、できた図が元の場所に出る。開閉・向きで足の要求は増えない
 // - 安全域を差し替えて、押すものが内側にある。次の戻るは画面を移る
 // --shots は <画面>-full-initial / -before / -open / -frame / -picked / -turned / -after / -zoom / -making / -safe
+
 import { join } from 'node:path';
+import { pickByCross } from './bars-cross.mjs';
 import { measure, opts, settle, setupContext, TAP, THEMES, waitBack } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
 
@@ -395,7 +397,10 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
 
         // 足を押す
         const lc0 = pick ? await p.locator('#record-lc').inputValue() : null;
-        await press(0.35);
+        if (pick) {
+          const g1 = await geo();
+          await pickByCross(p, { surface: SURF, x: g1.viewW * 0.35, y: 90, touch });
+        } else await press(0.35);
         const said = (await p.locator(`${SEC}-status`).textContent()) ?? '';
         if (pick) {
           const lc = await p.locator('#record-lc').inputValue();
@@ -404,7 +409,7 @@ export async function barsFullStep(kit, { prefix, trade, url, pick }) {
             throw new Error(`${tag} 文: ${said}（LC ${lc}）`);
           const tagText = await p.locator(`${FULL} .bars__lclabel`).textContent();
           if (!tagText?.includes(lc)) throw new Error(`${tag} LC の札: ${tagText}`);
-          // 文と ‹ › が切れない・時間足の行と重ならない
+          // 文が切れない・時間足の行と重ならない
           const fit = await p.evaluate(
             ([q, s]) => {
               const row = document.querySelector(`${q} .bars__pickrow`).getBoundingClientRect();

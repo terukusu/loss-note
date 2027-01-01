@@ -376,12 +376,12 @@ describe('LC に入るのは日経225 の値だと言う（レビュー 1）', (
     expect(barsSourceBody(HL, 'future')).not.toContain('LC に入る');
     expect(barsSourceBody(HL, null, true)).not.toContain('LC に入る');
     const v = chart(formOf(answeredPlain('f4'), 'future'));
-    const r = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, v);
+    const enter = { type: 'key', key: 'Enter' } as const;
+    const first = { selected: 0, announce: '' };
+    const r = barsStep(first, enter, v);
     expect(r.ui.announce).toMatch(/の安値 99\.8（日経225 の値）を LC に入れました$/);
     expect(r.action).toMatchObject({ field: 'lc', value: '99.8' });
     const cfd = chart(answeredPlain('c4'));
-    expect(barsStep(BARS_UI_START, { type: 'pick', index: 0 }, cfd).ui.announce).toMatch(
-      /の足の安値 99\.8 を LC に入れました$/,
-    );
+    expect(barsStep(first, enter, cfd).ui.announce).toMatch(/の足の安値 99\.8 を LC に入れました$/);
   });
 });

@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { pickByCross } from '../bars-cross.mjs';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
 import { barsTuneStep } from '../bars-indicators.mjs';
@@ -39,10 +40,6 @@ import {
 /**
  * 画面の検査の単位「取引の編集」: 編集の画面（口座 2 つ・外貨建て・チャートの差し替え）と、T-E1〜T-E11（当時の足で LC。#387）
  */
-/** 当時の足の 1 本の幅（px） */
-const pitchOf = (p) =>
-  p.evaluate(() => Number(document.getElementById('edit-bars-surface').dataset.pitch));
-
 export const id = 'edit';
 export const title = '取引の編集';
 
@@ -792,17 +789,14 @@ export async function flows(kit) {
             const d = Math.abs((await lcTop()) - top0);
             if (!(d <= 1)) throw new Error(`${tag} ${when}: LC の欄が ${d}px 動く`);
           };
-          // 押す: エントリーの 5 本前の足 → LC の欄にその安値
-          const left = await p.evaluate(
-            () => document.getElementById('edit-bars-surface').scrollLeft,
-          );
+          // 足を選んで Enter: エントリーの 5 本前の足 → LC の欄にその安値（長押し・クリックは下と answer）
           const k = PENDING_BARS_ENTRY_INDEX - 5;
-          await p
-            .locator('#edit-bars-surface')
-            .click({ position: { x: (k + 0.5) * (await pitchOf(p)) - left, y: 100 } });
+          await p.locator('#edit-bars-surface').focus();
+          for (let i = 0; i < 5; i++) await p.keyboard.press('ArrowLeft');
+          await p.keyboard.press('Enter');
           await expectPollAsync(
             async () => (await p.locator('#record-lc').inputValue()) === String(bars[k].low),
-            `${tag} 押した足の安値が LC の欄に`,
+            `${tag} 選んだ足の安値が LC の欄に`,
           );
           // 帯は今の LC の欄の値に付いてくる（判定のカードの物差しと同じ下書き）。この足の安値はインより上（L の LC の向きの誤り）=
           // 判定が出ない = 帯なし
@@ -825,23 +819,33 @@ export async function flows(kit) {
           await settle(p);
           await sameTop('Enter の後');
           expectEq(new URL(p.url()).pathname, '/trades/tx-bars/edit', `${tag} Enter の後も編集`);
-          // 安値がインより下の足（エントリーの 1 本前）を押す → 計画の帯がその安値〜インに付いてくる（#415 R5）
-          const j = PENDING_BARS_ENTRY_INDEX - 1;
-          if (!(bars[j].low < entryPrice)) throw new Error(`${tag} 合成の足が前提と違う（${j}）`);
-          const left2 = await p.evaluate(
-            () => document.getElementById('edit-bars-surface').scrollLeft,
-          );
-          await p
-            .locator('#edit-bars-surface')
-            .click({ position: { x: (j + 0.5) * (await pitchOf(p)) - left2, y: 100 } });
+          // インより下の高さで十字線を離す → 計画の帯がその価格〜インに付いてくる（#415 R5・#492）
+          const entryY = await p.evaluate(() => {
+            const t = document.querySelector('#edit-bars .bars__tag--entry .bars__tagleader');
+            const y = t
+              ? t.getBoundingClientRect().top
+              : (() => {
+                  const r = document
+                    .querySelector('#edit-bars .bars__tag--entry .bars__tagbg')
+                    .getBoundingClientRect();
+                  return r.top + r.height / 2;
+                })();
+            return y - document.getElementById('edit-bars-surface').getBoundingClientRect().top;
+          });
+          const below = await pickByCross(p, {
+            surface: '#edit-bars-surface',
+            x: 90,
+            y: entryY + 9,
+            touch: w < 1024,
+          });
+          if (!(below < entryPrice)) throw new Error(`${tag} インより下でない（${below}）`);
           await expectPollAsync(
             async () =>
-              (await p.locator('#record-lc').inputValue()) === String(bars[j].low) &&
               (await p.locator('#edit-bars .bars__band--plan').getAttribute('data-lo')) ===
-                String(bars[j].low),
-            `${tag} 計画の帯が押した LC に付いてくる（LC ${bars[j].low} / イン ${entryPrice}）`,
+              String(below),
+            `${tag} 計画の帯が LC に付いてくる（LC ${below} / イン ${entryPrice}）`,
           );
-          await sameTop('インより下の足を押した後');
+          await sameTop('十字線を離した後');
           expectEq(fake.puts.length, 0, `${tag} 保存の要求`);
           expectEq(fake.barsGets.includes('tx-bars'), true, `${tag} 足を読んだ`);
           expectEq(fake.barsWrites.length, 0, `${tag} 足の入口へ書かない`);
@@ -898,7 +902,9 @@ export async function flows(kit) {
           await p.goto(`${base}/trades/t-day/edit`);
           await p.locator('#edit-submit').waitFor({ timeout: 15000 });
           const sub = ((await p.locator('.appbar__sub').first().textContent()) ?? '').trim();
-          expectEq(sub, '決済 11/05 · 編集中', `${tag} 上の帯`);
+          // 今年でない日付には年が付く
+          const year = new Date().getFullYear() === 2026 ? '' : '2026/';
+          expectEq(sub, `決済 ${year}11/05 · 編集中`, `${tag} 上の帯`);
           await look(`${tag} 開いた`);
           await shot('edit-dayonly');
           await openEditFields(p);

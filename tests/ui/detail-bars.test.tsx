@@ -274,12 +274,10 @@ describe('AC-3 印と LC の線（V1・V5・V6）', () => {
 });
 
 describe('AC-4 見るだけ（V7）', () => {
-  it('押せることの 1 行・‹ › が無く、名前は LC に入れることを言わない。Enter は扱わず、Space は縦のスクロールだけ止める', async () => {
+  it('押せることの 1 行が無く、名前は LC に入れることを言わない。Enter は扱わず、Space は縦のスクロールだけ止める', async () => {
     const { c, bc } = await open(V1);
     const tree = view(c, bc);
     expect(all(tree, (e) => cls(e).includes('bars__pickrow'))).toEqual([]);
-    expect(byId(tree, IDS.prev)).toBeUndefined();
-    expect(byId(tree, IDS.next)).toBeUndefined();
     const surface = byId(tree, IDS.surface) as El;
     expect(String(surface.props['aria-label'])).not.toContain('LC');
     expect(surface.props['aria-describedby']).toBe(IDS.status);

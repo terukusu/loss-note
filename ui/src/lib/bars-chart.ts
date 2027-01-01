@@ -189,7 +189,7 @@ export function barsSourceBody(
   }
   const lc =
     pick && note !== ''
-      ? `足を押して LC に入る値も${index} の値です。取引した価格に合わせて直せます。`
+      ? `チャートから LC に入る値も${index} の値です。取引した価格に合わせて直せます。`
       : '';
   return `${note}${lc}${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
 }
@@ -203,25 +203,17 @@ export const barsViewSurfaceLabel = (title: string) =>
 /** 全画面で開くボタン（#447） */
 export const barsFullLabel = (title: string) => `${title}を全画面で見る`;
 export const BARS_FULL_LABEL = barsFullLabel(BARS_TITLE);
-/** 隣の足へ動かすボタンの読み上げの名前（押すとその足の値を LC に入れる） */
-export const BARS_PREV_LABEL = '前の足を LC に入れる';
-export const BARS_NEXT_LABEL = '次の足を LC に入れる';
 /** 印の札（時刻の帯と価格の帯） */
 export const MARK_TAG = { entry: 'イン', exit: '決済' } as const;
 
 /**
- * 見える 1 行（押せることの案内。ui-guidelines P1 の「いま決める 1 行」）: 足を持たない L = 安値・S = 高値、足を持つ取引と向きの無い取引は
- * 安値か高値（押した足がイン（原資産）の下か上かで決まる = R4）
+ * 見える 1 行（LC を選ぶ操作の案内。ui-guidelines P1 の「いま決める 1 行」）: 指 = 長押しの十字線・マウス = クリック（#492・C152）。
+ * どちらを出すかは CSS（hover のできる端末か）
  */
-export function barsHint(facts: Pick<DraftFacts, 'side' | 'option'>): string {
-  const which =
-    !facts.option && facts.side === 'L'
-      ? '安値'
-      : !facts.option && facts.side === 'S'
-        ? '高値'
-        : '安値か高値';
-  return `足を押すと、その${which}を LC に入れます`;
-}
+export const BARS_HINT = {
+  touch: '長押しで十字線を動かし、離した所の価格が LC に入ります',
+  mouse: 'クリックした所の価格が LC に入ります',
+} as const;
 
 const isTimeframe = (v: unknown): v is Timeframe =>
   typeof v === 'string' && (TIMEFRAMES as readonly string[]).includes(v);
@@ -902,6 +894,40 @@ export function withTopRoom(s: PriceScale, plotH: number, room: number = TOP_ROO
 export const yOf = (s: PriceScale, price: number, plotH: number = PLOT_H) =>
   PLOT_TOP + ((s.max - price) / (s.max - s.min)) * plotH;
 
+/** 図の中の y（px）→ 価格（yOf の逆） */
+export const priceAtY = (s: PriceScale, at: number, plotH: number = PLOT_H) =>
+  s.max - ((at - PLOT_TOP) / plotH) * (s.max - s.min);
+
+/** 十字線（#492・C152）: 縦 = 足・横 = 価格 */
+export interface BarsCross {
+  readonly index: number;
+  readonly price: number;
+}
+/** 十字線の位置を決める、描いている図の形 */
+export interface CrossGeo {
+  readonly scale: PriceScale;
+  readonly plotH: number;
+  /** 価格の図の下の端と、右の価格の帯の左の端（px） */
+  readonly priceY: number;
+  readonly bandX: number;
+  readonly scroll: number;
+  readonly pitch: number;
+  readonly n: number;
+}
+
+/**
+ * 図の中の位置（見えている図の左上からの px）→ 十字線。足の値には吸い付かない。価格は 1px の値幅より 1 つ細かい桁まで
+ * （1px = 9.1 なら 1 の位・0.02 なら小数 2 桁）。価格の図の外（下の段・時刻の帯・右の価格の帯）と 0 以下の価格は null
+ */
+export function crossAt(g: CrossGeo, x: number, at: number): BarsCross | null {
+  if (g.n <= 0 || x < 0 || x > g.bandX || at < PLOT_TOP || at > g.priceY) return null;
+  const perPx = (g.scale.max - g.scale.min) / g.plotH;
+  const k = Math.floor(Math.log10(perPx));
+  const raw = priceAtY(g.scale, at, g.plotH);
+  const price = k < 0 ? Number(raw.toFixed(Math.min(10, -k))) : Math.round(raw / 10 ** k) * 10 ** k;
+  return price > 0 ? { index: barAtX(x + g.scroll, g.n, g.pitch), price } : null;
+}
+
 /** 値幅に含める印の価格（見えている足の範囲にある、価格のある印だけ） */
 export function markPricesIn(
   model: Pick<BarsChartModel, 'entries' | 'exit'>,
@@ -1295,6 +1321,9 @@ export const barsAnnounce = {
       ? `${label} の足の${name} ${formatPlain(value)} を LC に入れました`
       : `${label} の${name} ${formatPlain(value)}（${index} の値）を LC に入れました`;
   },
+  /** 十字線で選んだ価格を LC に入れた（#492） */
+  price: (value: number, index: string | null = null) =>
+    `${formatPlain(value)}${index === null ? ' ' : `（${index} の値）`}を LC に入れました`,
 };
 
 // ── 描き分け ──
@@ -1495,16 +1524,18 @@ export function freshAnnounce(prev: string, next: string): string {
 export type BarsInput =
   | { readonly type: 'focus' }
   | { readonly type: 'key'; readonly key: 'ArrowLeft' | 'ArrowRight' | 'Enter' }
+  /** 足を軽く押した: 選んで読むだけ（LC は変えない。#492） */
   | { readonly type: 'pick'; readonly index: number }
-  /** 押した後の ‹ › : 隣の足を選んで LC に入れる（指で 8px を狙い直さなくてよい） */
-  | { readonly type: 'nudge'; readonly dir: -1 | 1 };
+  /** 十字線を離した・クリックした: その価格を LC に入れる（#492・C152） */
+  | { readonly type: 'price'; readonly index: number; readonly price: number };
 
 /**
  * 選ぶ足の移り（R4・R5）: フォーカスで最初のエントリーの足を選ぶ（読み上げない）、← / → で 1 本ずつ動かして「時刻 · 高値 · 安値」を
- * 読み上げる（LC は変えない）、Enter（と Space）・押すで LC の欄に入れて「〈時刻〉 の足の安値 99.8 を LC に入れました」。
+ * 読み上げる（LC は変えない）、Enter（と Space）で LC の欄に入れて「〈時刻〉 の足の安値 99.8 を LC に入れました」。押すはその足を選んで
+ * 「時刻 · 高値 · 安値」（LC は変えない）、十字線の価格（price）は吸い付かずにそのまま LC の欄へ「99.72 を LC に入れました」（#492・C152）。
  * action は LC の欄を書き換える操作（無ければ null）。
- * opts.pick = false（見るだけ = 取引の詳細。#387・C113）: action はいつも null。押すはその足を選んで「時刻 · 高値 · 安値」を読み上げる
- * （見出しの行に時刻と OHLC を出す = 指で読む道）、‹ › と Enter（と Space）は何もしない（ui も変えない）。focus と ← → は同じ
+ * opts.pick = false（見るだけ = 取引の詳細。#387・C113）: action はいつも null。price と Enter（と Space）は何もしない
+ * （ui も変えない）。focus・押す・← → は同じ
  */
 export function barsStep(
   ui: BarsUi,
@@ -1521,9 +1552,7 @@ export function barsStep(
   if (input.type === 'focus') {
     return { ui: ui.selected === null ? { ...ui, selected: start } : ui, action: null };
   }
-  if (opts.pick === false && input.type !== 'key') {
-    if (input.type === 'nudge') return { ui, action: null };
-    const at = Math.min(n - 1, Math.max(0, input.index));
+  const read = (at: number) => {
     const bar = data.bars[at];
     if (!bar) return { ui, action: null };
     return {
@@ -1533,44 +1562,29 @@ export function barsStep(
       },
       action: null,
     };
-  }
-  if (opts.pick === false && input.type === 'key' && input.key === 'Enter') {
-    return { ui, action: null };
-  }
-  const pickAt =
-    input.type === 'pick'
-      ? input.index
-      : input.type === 'nudge'
-        ? Math.min(n - 1, Math.max(0, start + input.dir))
-        : input.key === 'Enter'
-          ? start
-          : null;
-  if (pickAt === null) {
-    const next = stepSelection(start, input.type === 'key' ? input.key : '', n);
+  };
+  if (input.type === 'pick') return read(Math.min(n - 1, Math.max(0, input.index)));
+  const index = indexNameOf(data, view.derivative ?? null);
+  if (input.type === 'price') {
+    if (opts.pick === false) return { ui, action: null };
     return {
       ui: {
-        selected: next,
-        announce: freshAnnounce(
-          ui.announce,
-          barsAnnounce.move(data.bars[next] as Bar, label(next), unit),
-        ),
+        selected: Math.min(n - 1, Math.max(0, input.index)),
+        announce: freshAnnounce(ui.announce, barsAnnounce.price(input.price, index)),
       },
-      action: null,
+      action: { type: 'set', field: 'lc', value: formatPlain(input.price) },
     };
   }
-  const hit = lcActionOf(data, pickAt, facts);
+  if (input.key !== 'Enter') return read(stepSelection(start, input.key, n));
+  if (opts.pick === false) return { ui, action: null };
+  const hit = lcActionOf(data, start, facts);
   if (!hit) return { ui, action: null };
   return {
     ui: {
-      selected: pickAt,
+      selected: start,
       announce: freshAnnounce(
         ui.announce,
-        barsAnnounce.pick(
-          label(pickAt),
-          hit.which,
-          hit.value,
-          indexNameOf(data, view.derivative ?? null),
-        ),
+        barsAnnounce.pick(label(start), hit.which, hit.value, index),
       ),
     },
     action: hit.action,

@@ -5,6 +5,8 @@ import type { FileRead, PickedFile } from '../../ui/src/lib/fill-csv';
 import { buildImport, type ImportModel } from '../../ui/src/lib/fill-import';
 import { createImportController } from '../../ui/src/lib/fill-import-controller';
 import {
+  elsewhereText,
+  heldBackOf,
   overlapText,
   positionEditText,
   SAVE_FAILURE_TEXT,
@@ -376,6 +378,26 @@ describe('確認の画面の操作と保存', () => {
     expect(c.getState().saved).toMatchObject({ saved: 1, failed: 0 });
   });
 
+  it('別の口座に記録済みの候補は最初から外れ、記録済みの口座に替えると記録済み、戻すとまた外れる（#456）', async () => {
+    const accounts = [defaultAccount(1_000_000), account('a2', '口座 2', 1_000_000)];
+    const first = await open([...buy], { accounts });
+    first.c.setAccount('a2');
+    await first.c.submit();
+    expect(posts(first.fake)).toHaveLength(1);
+    const { c, fake } = await open([...buy], { accounts, trades: [...first.fake.trades] });
+    c.setAccount('default');
+    const id = c.getState().model?.positions[0]?.id as string;
+    expect([...c.getState().excluded]).toEqual([id]);
+    c.setAccount('a2');
+    expect(recorded(c.getState().model as ImportModel)).toBe(1);
+    expect(c.getState().excluded.size).toBe(0);
+    c.setAccount('default');
+    expect([...c.getState().excluded]).toEqual([id]);
+    c.toggle(id);
+    await c.submit();
+    expect(posts(fake)).toHaveLength(1);
+  });
+
   it('本人が選べば保存される。選んだ印は組み直しても保つ', async () => {
     const accounts = [defaultAccount(1_000_000), account('a2', '口座 2', 1_000_000)];
     const { c, fake } = await open([...sell, ...buy], { trades: await savedSell(), accounts });
@@ -607,5 +629,48 @@ describe('確認の画面の操作と保存', () => {
     await c.submit();
     expect(posts(fake)).toHaveLength(0);
     expect(c.getState().saved).toMatchObject({ saved: 0, recorded: 1 });
+  });
+});
+
+describe('別の口座（#456）', () => {
+  const TWO = [defaultAccount(1_000_000), account('acc-b', '口座 B', 1_000_000)];
+  const at = (
+    rows: readonly (OptSpec | FillSpec)[],
+    accountId: string,
+    past: readonly Saved[] = [],
+  ) =>
+    buildImport({
+      images: [{ rows: rows.map((r) => fill('strike' in r ? optSpec(r) : r)) }],
+      zone: 'jst',
+      instruments: [OPT_XYZ],
+      accounts: TWO,
+      accountId,
+      saved: past,
+    });
+  const buy = leg('buy', 35000, '2026-12-01 10:00', '2026-12-05 10:00');
+
+  it('同じ口座なら記録済み・別の口座なら一覧に残して印を付ける', () => {
+    const past = saved(...bodies(at(buy, 'acc-b')));
+    const same = at(buy, 'acc-b', past);
+    expect([same.positions.length, recorded(same)]).toEqual([0, 1]);
+    const other = at(buy, 'default', past);
+    expect([other.positions.map((p) => p.elsewhere), recorded(other)]).toEqual([[true], 0]);
+    expect(elsewhereText(other.positions)).toBe('別の口座に記録済み 1 件 · 最初は選んでいません');
+    expect(other.positions.map(heldBackOf)).toEqual(['別の口座に記録済み']);
+  });
+
+  it('口座の印の無い保存済みは既定の口座として比べる', () => {
+    const past = saved(...bodies(build(buy)));
+    expect(recorded(at(buy, 'default', past))).toBe(1);
+    expect(at(buy, 'acc-b', past).positions.map((p) => p.elsewhere)).toEqual([true]);
+  });
+
+  it('同じ取引が 2 件あって別の口座に 1 件だけなら、印は 1 件だけ', () => {
+    const past = saved(...bodies(at(buy, 'acc-b')));
+    const later = leg('buy', 35000, '2026-12-10 10:00', '2026-12-12 10:00');
+    expect(at([...buy, ...later], 'default', past).positions.map((p) => p.elsewhere)).toEqual([
+      true,
+      undefined,
+    ]);
   });
 });

@@ -922,6 +922,23 @@ export function pnlUnreadText(candidates: readonly { readonly pnlUnread?: true }
 export const OVERLAP_BADGE = '一部記録済み';
 export const LEG_RECORDED = '記録済み';
 
+/** 別の口座に同じ取引がある候補の札（#456） */
+export const ELSEWHERE_BADGE = '別の口座に記録済み';
+
+/** 最初は選ばない候補の札（無ければ null） */
+export function heldBackOf(c: {
+  readonly overlap?: true;
+  readonly elsewhere?: true;
+}): string | null {
+  return c.overlap ? OVERLAP_BADGE : c.elsewhere ? ELSEWHERE_BADGE : null;
+}
+
+/** 別の口座に記録済みの候補の 1 行（無ければ null） */
+export function elsewhereText(list: readonly { readonly elsewhere?: true }[]): string | null {
+  const n = list.filter((c) => c.elsewhere).length;
+  return n === 0 ? null : `別の口座に記録済み ${n} 件 · 最初は選んでいません`;
+}
+
 /** 足の一部だけが記録済みのポジションの 1 行（無ければ null。「一部の足が記録済み 1 件 · 最初は選んでいません」） */
 export function overlapText(positions: readonly { readonly overlap?: true }[]): string | null {
   const n = positions.filter((c) => c.overlap).length;

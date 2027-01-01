@@ -56,7 +56,13 @@ import {
   pendingInstrumentOf,
 } from './fill-import-additions';
 import type { FillRow } from './fill-read';
-import { findRecorded, type KeyRecord, type Ledger, takeRecorded } from './fill-recorded';
+import {
+  findRecorded,
+  type KeyRecord,
+  type Ledger,
+  takeElsewhere,
+  takeRecorded,
+} from './fill-recorded';
 import { findInstrument, nameKey } from './instrument-name';
 import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
 import { pnlFillOf } from './statement-account';
@@ -134,6 +140,8 @@ export interface PositionCandidate {
   readonly awaiting?: 'multiplier';
   /** 足の一部だけが記録済み（最初は選ばない。C134） */
   readonly overlap?: true;
+  /** 足のどれかが別の口座に記録済み（最初は選ばない。#456） */
+  readonly elsewhere?: true;
 }
 
 /** ポジションの組み立ての結果（理由の件数は fill-import.ts の SkipKind の部分） */
@@ -173,6 +181,8 @@ export interface OptionBuildInput {
   readonly accountId: string;
   /** 記録済みの台帳（使った分を減らす。先物の鍵とは形が違うので混ざらない） */
   readonly recorded: Ledger;
+  /** 別の口座の台帳（取り込む口座の鍵で数えたもの。#456） */
+  readonly elsewhere: Ledger;
   readonly edits: readonly PositionEdit[];
   /** 足す銘柄に入れた乗数・価格の通貨（#390） */
   readonly additionValues?: Readonly<Record<string, AdditionValue>>;
@@ -522,7 +532,11 @@ export function buildOptionImport(input: OptionBuildInput): OptionImport {
       body: built.body,
       sort: [w.root, seq],
       ...(awaiting ? { awaiting: 'multiplier' as const } : {}),
-      ...(hit.state === 'part' ? { overlap: true as const } : {}),
+      ...(hit.state === 'part'
+        ? { overlap: true as const }
+        : takeElsewhere(input.elsewhere, built.body as KeyRecord, known)
+          ? { elsewhere: true as const }
+          : {}),
       view: {
         name: instrument.name,
         // 足の行の値と鍵は同じ並び（bodyOf がまとめた bundles）から取る

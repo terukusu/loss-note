@@ -141,6 +141,22 @@ describe('確かめの画面', () => {
     expect(text(tree)).toContain('2 件は記録済みのため保存しませんでした');
   });
 
+  it('すべて記録済みで 0 件でも、口座が 2 つ以上なら口座を替えられる（#456）', () => {
+    const two = [...ACC, account('b', '口座 B', 1_000_000)];
+    const base = stateOf(E1, { accounts: two });
+    if (!base.model) throw new Error('model が無い');
+    const zero = (kind: 'recorded' | 'open', accounts = two) => {
+      const model = { ...base.model, candidates: [], positions: [], skipped: [{ kind, count: 1 }] };
+      return view({ ...base, accounts, model } as ImportState);
+    };
+    const fields = (t: Node[]) => all(t, (e) => e.props.role === 'radiogroup').length;
+    expect(text(zero('recorded'))).toContain('口座 B');
+    expect(fields(zero('recorded'))).toBe(1);
+    // 口座を替えても変わらない理由・口座が 1 つなら出さない
+    expect(fields(zero('open'))).toBe(0);
+    expect(fields(zero('recorded', ACC))).toBe(0);
+  });
+
   it('E9: 0 件なら空の状態（見出し・理由の要約）と ［別のファイルを選ぶ］・［閉じる］（デザイン 8）', () => {
     const closed: string[] = [];
     const tree = view(stateOf([{ kind: 'openBuy', at: '09:00', price: 100, qty: 1 }]), {

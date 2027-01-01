@@ -542,6 +542,32 @@ describe('まとめ方（#450・C134）', () => {
     expect(sets(grouped([...list].reverse()))).toEqual(sets(want));
   });
 
+  it('保有中の売りは、別の日に建てて決済した買いを巻き込まない（#456）', () => {
+    const month = '2027-06';
+    const s = { leg: 'sell', strike: 36000, qty: 1, month } as const;
+    const b = { leg: 'buy', strike: 35000, qty: 1, month } as const;
+    const list: Spec[] = [
+      { ...s, at: at(1, 10), action: 'open', price: 120 },
+      { ...b, at: at(2, 10), action: 'open', price: 50 },
+      { ...b, at: at(9, 10), action: 'close', price: 40 },
+    ];
+    expect(positions(list).map((p) => p.legs.map((l) => l.kind))).toEqual([['held'], ['closed']]);
+    // 売りも決済していれば、前と同じく 1 件
+    expect(
+      positions([...list, { ...s, at: at(12, 10), action: 'close', price: 60 }]).map((p) =>
+        p.legs.map((l) => l.kind),
+      ),
+    ).toEqual([['closed', 'closed']]);
+    // 決済済みの売りの相手の買いが保有中なら 1 件のまま（裸の売りとして取り込まない）
+    expect(
+      positions([
+        { ...s, at: at(1, 10), action: 'open', price: 120 },
+        { ...s, at: at(9, 10), action: 'close', price: 60 },
+        { ...b, at: at(2, 10), action: 'open', price: 50 },
+      ]).map((p) => p.legs.length),
+    ).toEqual([2]);
+  });
+
   it('E20: 長く持った売りの相手は、足 10 本まで（11 本以上になる件とは 1 件にしない。取り込めない件を作らない）', () => {
     const buysOf = (n: number): Spec[] =>
       Array.from({ length: n }, (_, i) => {
@@ -655,9 +681,12 @@ describe('性質（AC-3）', () => {
           b.side === 'buy' && b.optionType === x.optionType && b.contractMonth >= x.contractMonth;
         for (const x of p.legs.filter((l) => l.side === 'sell')) {
           if (p.legs.some((b) => mate(b, x))) continue;
+          const held = (o: (typeof ps)[number]) => o.legs.some((l) => l.kind === 'held');
           for (const q of ps.filter(
             (o) =>
               o !== p &&
+              // 保有中の売りの件は、決済済みだけの件を巻き込まない（#456）
+              !(held(p) && !held(o)) &&
               o.group === p.group &&
               // 合わせて 11 本以上になる件とは 1 件にしない（E20）
               bundleLegs([...p.legs, ...o.legs]).length <= 10,

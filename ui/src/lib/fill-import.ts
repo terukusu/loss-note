@@ -59,7 +59,14 @@ import {
 } from './fill-import-option';
 import { type StockRowIn, stockCreate, stockFactsOf, stockFillsOf } from './fill-import-stock';
 import type { FillOrderType, FillRow } from './fill-read';
-import { findRecorded, type KeyRecord, recordedCounts, takeRecorded } from './fill-recorded';
+import {
+  elsewhereCounts,
+  findRecorded,
+  type KeyRecord,
+  recordedCounts,
+  takeElsewhere,
+  takeRecorded,
+} from './fill-recorded';
 import { nameKey } from './instrument-name';
 import { type DraftField, MAX_ABS, snapshotOf } from './record-form';
 import { pnlFillOf } from './statement-account';
@@ -130,6 +137,8 @@ export interface ImportCandidate {
   readonly view: CandidateView;
   /** 決済済み取引の PDF の差損益を読めなかった（明細の損益を入れていない。#391） */
   readonly pnlUnread?: true;
+  /** 別の口座に同じ取引が記録済み（最初は選ばない。#456） */
+  readonly elsewhere?: true;
 }
 
 /** 取り込む候補: 先物などの取引（#364）かオプションのポジション（#377） */
@@ -448,6 +457,14 @@ export function buildImport(input: BuildInput): ImportModel {
 
   // 記録済みは鍵ごとの件数で持つ（多重集合。同じ鍵の取引が 2 件あって保存済みが 1 件なら、1 件だけ記録済み）
   const recorded = recordedCounts(input.saved, instruments);
+  // 別の口座の同じ取引（#456）: 外さずに印を付ける
+  const elsewhere = elsewhereCounts(
+    input.saved,
+    instruments,
+    accounts.length >= 2 ? accountId : undefined,
+  );
+  const elsewhereMark = (body: PendingTradeRecord) =>
+    takeElsewhere(elsewhere, body as KeyRecord, known) ? { elsewhere: true as const } : {};
 
   const candidates: ImportCandidate[] = [];
   let min: number | null = null;
@@ -481,6 +498,7 @@ export function buildImport(input: BuildInput): ImportModel {
       instrumentId: close.instrument.id,
       body,
       view: built.view as CandidateView,
+      ...elsewhereMark(body),
     });
   }
   // 株の約定履歴の行（#393・C117）: 列ごとに日付の順で組む（現引 = 移す）→ 日付だけの本文
@@ -545,6 +563,7 @@ export function buildImport(input: BuildInput): ImportModel {
       instrumentId: instrument.id,
       body,
       view: built.view as CandidateView,
+      ...elsewhereMark(body),
     });
   }
   // 決済済み取引の PDF の行（#391）: 1 行 = 1 取引
@@ -604,6 +623,7 @@ export function buildImport(input: BuildInput): ImportModel {
       instrumentId: instrument.id,
       body,
       view: built.view as CandidateView,
+      ...elsewhereMark(body),
       ...(deal.pnlUnread ? { pnlUnread: true as const } : {}),
     });
   }
@@ -615,6 +635,7 @@ export function buildImport(input: BuildInput): ImportModel {
     accounts,
     accountId,
     recorded,
+    elsewhere,
     edits: input.edits ?? [],
     additionValues: values,
     accountCurrency,

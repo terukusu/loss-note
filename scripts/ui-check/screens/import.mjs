@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES, waitReady } from '../base.mjs';
 import {
+  ACCOUNTS_2,
   ACCOUNTS_3_LONG,
   FAKE_OPT_QRV,
   installFakeApi,
@@ -1753,6 +1754,60 @@ export async function flows(kit) {
         }
       }
     return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（一部記録済みの行・足のシート・分けた後）。札は ${[...rows].join(' / ')}。記録の無い足を分けた後もシート・知らせ・［元に戻す］ が残り、閉じると足のボタンへ`;
+  });
+
+  // IM16（#456）: 口座 B に取り込んだ CSV を、口座 1 でもう一度選ぶ → 一覧に残り、札「別の口座に記録済み」・どれも最初は選んでいない
+  await check('IM16', async () => {
+    const seen = [];
+    for (const [w, h] of SIZES)
+      for (const theme of THEMES) {
+        const { c, p, fake, errors } = await context(w, h, theme, {});
+        const tag = `${w} ${theme}`;
+        try {
+          fake.instruments.push(FAKE_OPT_QRV);
+          setAccounts(fake, ACCOUNTS_2);
+          const open = async (name) => {
+            await p.goto(`${base}/record/import`);
+            await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
+            await pickFiles(p, FILES_OPT());
+            await p.locator('#import-submit').waitFor({ timeout: 20000 });
+            // 項目の全面に透明の radio が重なる（文字は押せない）
+            await p.getByRole('radio', { name, exact: true }).click();
+            await settle(p);
+          };
+          await open('口座 B');
+          await p.locator(`${SUBMIT}:not([disabled])`).click();
+          await p.locator('#import-saved-title').waitFor({ timeout: 20000 });
+          const n = fake.trades.filter((t) => t.record.accountId === 'acc-b').length;
+          // 最後に使った口座 B が選ばれていて 0 件 → その画面にも口座の欄があり、口座 1 に替えると一覧が出る
+          await open('口座 B');
+          expectEq(await p.locator('.fimport__day').count(), 0, `${tag} 口座 B は 0 件`);
+          await look(p, `${tag} 0 件と口座の欄`, w, seen);
+          await shot(p, 'import-elsewhere-empty', w, h, theme);
+          await p.getByRole('radio', { name: '口座 1', exact: true }).click();
+          await settle(p);
+          expectEq(
+            await p.evaluate(() => document.activeElement?.tagName !== 'BODY'),
+            true,
+            `${tag} フォーカスが残る`,
+          );
+          await p.locator('.fimport__summary .fimport__note').waitFor({ timeout: 20000 });
+          expectEq(
+            ((await p.locator('.fimport__summary .fimport__note').textContent()) ?? '').trim(),
+            `別の口座に記録済み ${n} 件 · 最初は選んでいません`,
+            `${tag} 要約の 1 行`,
+          );
+          const tags = await p.locator('.fimport__rowhead .fimport__tag').allTextContents();
+          expectEq(tags.filter((x) => x === '別の口座に記録済み').length, n, `${tag} 札の数`);
+          expectEq(await p.locator('.fimport__check:checked').count(), 0, `${tag} 選んだ数`);
+          await look(p, `${tag} 別の口座に記録済み`, w, seen);
+          await shot(p, 'import-elsewhere', w, h, theme);
+          expectEq(errors.length, 0, `${tag} ページのエラー`);
+        } finally {
+          await c.close();
+        }
+      }
+    return `${seen.length} 状態で横 0・当たり 0・はみ出し 0（別の口座に記録済み。取引とポジションの行）`;
   });
 
   // IM15（#450）: 前のまとめ方（足 5 本を 1 件）で保存済みの CSV をもう一度選ぶ → すべて記録済みで取り込む 0 件

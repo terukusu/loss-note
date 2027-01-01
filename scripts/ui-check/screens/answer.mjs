@@ -1226,10 +1226,19 @@ export async function flows(kit) {
           if (k === undefined) throw new Error(`${tag}: 押す足が見つからない`);
           // 長押し（マウスは指す）で十字線 → 離した（クリックした）高さの価格が LC に。足の値には吸い付かない（#492）
           const touch = w < 1024;
+          const crossX = (k + 0.5) * g0.pitch - g0.left;
+          // 押す高さ = その足の安値の 3px 下（イン より下 = L の LC。図の高さは形で変わるので決め打ちにしない）
+          const crossY = await p.evaluate((x) => {
+            const top = document.getElementById('answer-bars-surface').getBoundingClientRect();
+            const near = [...document.querySelectorAll('#answer-bars .bars__wick')]
+              .map((e) => e.getBoundingClientRect())
+              .sort((a, b) => Math.abs(a.x - top.x - x) - Math.abs(b.x - top.x - x))[0];
+            return Math.round(near.bottom - top.top) + 3;
+          }, crossX);
           const picked = await pickByCross(p, {
             surface: '#answer-bars-surface',
-            x: (k + 0.5) * g0.pitch - g0.left,
-            y: 97,
+            x: crossX,
+            y: crossY,
             touch,
             drag: touch ? 40 : 0,
             during: async () => {
@@ -1245,11 +1254,11 @@ export async function flows(kit) {
           );
           expectEq(await p.locator('#answer-bars .bars__lc').count(), 1, `${tag} LC の横線`);
           // 指の高さと LC の破線の高さがそろう
-          const gap = await p.evaluate(() => {
+          const gap = await p.evaluate((y) => {
             const s = document.getElementById('answer-bars-surface').getBoundingClientRect();
             const lc = document.querySelector('#answer-bars .bars__lc').getBoundingClientRect();
-            return Math.abs(lc.top + lc.height / 2 - s.top - 97);
-          });
+            return Math.abs(lc.top + lc.height / 2 - s.top - y);
+          }, crossY);
           if (!(gap <= 1.5)) throw new Error(`${tag}: 指の高さと LC の破線が ${gap}px ずれる`);
           await sameLayout('押した後');
           // 判定が出る前の R（#416 の AC-6・C124）: 2 つのタップの前は判定が出ないので、横・広いの右の列の判定の枠の R は

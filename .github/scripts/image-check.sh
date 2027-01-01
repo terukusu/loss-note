@@ -212,7 +212,14 @@ case "$(header sharex location)" in
   *) fail "別のサイトからの POST /share の移り先が /record でない" ;;
 esac
 grep -qF 'IMAGE-CHECK-SHARE' "$work/sharex.body" && fail "別のサイトからの POST /share が画像を返す"
-docker logs "$cid" 2>&1 | grep -q '"reason":"crossSite"' || fail "別のサイトからの POST /share のログ（crossSite）が無い"
+# ログは応答より少し遅れて出ることがあるので、最大 10 秒待つ
+cross=0
+for _ in $(seq 1 20); do
+  cross=$(docker logs "$cid" 2>&1 | grep -c '"reason":"crossSite"' || true)
+  [ "$cross" -ge 1 ] && break
+  sleep 0.5
+done
+[ "$cross" -ge 1 ] || fail "別のサイトからの POST /share のログ（crossSite）が無い"
 echo "ok: POST /share 別のサイト（303 → /record・ログ crossSite）"
 head -c $((13 * 1024 * 1024)) /dev/zero > "$work/share-big.bin"
 check /share 200 sharebig -F "images=@$work/share-big.bin;type=image/png" -H 'Sec-Fetch-Site: none'

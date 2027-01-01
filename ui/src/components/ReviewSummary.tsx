@@ -12,6 +12,7 @@
 // 表示の形（model）は hook の層が作って渡す（描画のたびに集計しない。読み終えた範囲が今の期間と違えば null = 読み込み中）
 import type { ComponentChildren } from 'preact';
 import type { InsightModel } from '../lib/insight-view';
+import type { KeyInsightModel } from '../lib/key-insight-view';
 import type { PeriodKey, PeriodRange, PeriodSelection, WhyKey } from '../lib/period';
 import type { ReviewState } from '../lib/review-controller';
 import { OFF_LINK, type TrailFilter } from '../lib/review-trades';
@@ -23,6 +24,7 @@ import { Button, RowLink } from './Button';
 import { CurveLegend, DisciplineCurve } from './DisciplineCurve';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
+import { KeyInsightCard } from './KeyInsightCard';
 import { TierNum } from './Num';
 import { PendingLine } from './PendingCard';
 import { PeriodSegment, PeriodSheet, type PeriodSheetSlot } from './PeriodPicker';
@@ -65,6 +67,9 @@ export interface ReviewSlot {
    * （振り返りのタブの hook は必ず渡す）
    */
   readonly trailHref?: (filter: TrailFilter) => string;
+  /** 規律コストが集まっている所（#502。無い・null なら段を出さない）と「AI に聞く」 */
+  readonly keyInsight?: KeyInsightModel | null;
+  readonly onAsk?: (question: string) => void;
   /**
    * 2 列（#353。横・広いの振り返りのタブ。review-view.ts の reviewCols）: 左 = いくらと「数で見る」の表（開いたまま）、右 = 率と
    * 内訳・なぜ・次は。「数で見る ›」の行は出さない。無ければ 1 列（列の箱は display: contents）
@@ -231,6 +236,9 @@ function FlowContent(p: ReviewSlot & { readonly shown: Shown }) {
     <>
       <div class="review__main">
         <ReviewContent {...p} m={m} which="cost" />
+        {p.keyInsight ? (
+          <KeyInsightCard k={p.keyInsight} trailHref={p.trailHref} onAsk={p.onAsk} />
+        ) : null}
         {p.cols && m.rows.length > 0 ? (
           <section
             class="card section review__card review__tablecard"

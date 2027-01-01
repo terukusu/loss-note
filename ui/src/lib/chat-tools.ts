@@ -41,19 +41,14 @@ import {
 } from '../../../core/review-compare';
 import {
   type Cut,
-  type CutItem,
   HOLD_KEYS,
   HOUR_KEYS,
-  type HoldKey,
-  type HourKey,
   reviewCuts,
   SIDE_KEYS,
   WEEKDAY_KEYS,
-  type WeekdayKey,
 } from '../../../core/review-cuts';
 import type { StoredPositionGroup } from '../../../core/review-group';
 import { type ReviewMetrics, reviewMetrics } from '../../../core/review-metrics';
-import type { Side } from '../../../core/trade';
 import { badgeModel, PENDING_LABEL } from './badge';
 import { exitDayOf } from './date-only-view';
 import { commentOf, commentPreview } from './detail-view';
@@ -72,6 +67,7 @@ import { type GroupState, groupSummary } from './position-group';
 import { BREACH_NAME, reasonText } from './reasons';
 import { summarize } from './record-form';
 import { REFLECTION_TOPIC_NAME } from './reflection';
+import { cutItemOf, HOLD_NAME, HOUR_NAME, SIDE_NAME, WEEKDAY_NAME } from './review-cut-view';
 import {
   newestFirst,
   pendingCountOf,
@@ -593,33 +589,6 @@ export function reviewPeriodResult(
   };
 }
 
-/** 切り口の行の名前（日本時間の最初のエントリー・保有時間・向き） */
-const HOUR_NAME: Readonly<Record<HourKey, string>> = {
-  h00: '0〜4 時',
-  h04: '4〜8 時',
-  h08: '8〜12 時',
-  h12: '12〜16 時',
-  h16: '16〜20 時',
-  h20: '20〜24 時',
-};
-const WEEKDAY_NAME: Readonly<Record<WeekdayKey, string>> = {
-  mon: '月曜',
-  tue: '火曜',
-  wed: '水曜',
-  thu: '木曜',
-  fri: '金曜',
-  sat: '土曜',
-  sun: '日曜',
-};
-const HOLD_NAME: Readonly<Record<HoldKey, string>> = {
-  under1h: '1 時間未満',
-  under4h: '1〜4 時間',
-  under1d: '4〜24 時間',
-  under5d: '1〜5 日',
-  over5d: '5 日以上',
-};
-const SIDE_NAME: Readonly<Record<Side, string>> = { L: 'L', S: 'S' };
-
 export interface CutRowOut {
   readonly key: string;
   readonly name: string;
@@ -661,24 +630,6 @@ function cutOut<K extends string>(cut: Cut<K>, name: Readonly<Record<K, string>>
       discipline_cost_r: costR(row.review),
     })),
     unknown_count: cut.unknown,
-  };
-}
-
-/** 集計の単位 → 切り口の 1 件（両建てのまとまりは最初の本玉の入り・向きと、まとまりの決済の時刻） */
-function cutItemOf(u: ReviewUnit, item: ReviewItem): CutItem {
-  const r = unitTrade(u).record;
-  const first = r.entries[0];
-  // オプションのポジションはエントリーの時刻が無ければ、いちばん早い足の時刻
-  const legTimes = (r.legs ?? []).flatMap((l) =>
-    l.entry.time === undefined ? [] : [l.entry.time],
-  );
-  const time = first?.time ?? (legTimes.length > 0 ? Math.min(...legTimes) : undefined);
-  return {
-    ...item,
-    ...(time === undefined ? {} : { entryTime: time }),
-    ...(first?.day === undefined ? {} : { entryDay: first.day }),
-    ...(u.kind === 'trade' && r.exit.dateOnly === true ? { exitDateOnly: true } : {}),
-    ...(r.side === undefined ? {} : { side: r.side }),
   };
 }
 

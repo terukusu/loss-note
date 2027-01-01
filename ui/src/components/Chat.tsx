@@ -797,6 +797,11 @@ export function ChatHost(p: ChatHostProps) {
         const ctx = interviewContext(p.context);
         if (ctx) controller.ask(INTERVIEW_TEXT, ctx);
       },
+      ask: (question: string) => {
+        controller.open();
+        setOpen(true);
+        controller.ask(question, p.context);
+      },
     }),
     [open, controller, p.context, conversation],
   );

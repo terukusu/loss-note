@@ -46,7 +46,7 @@ API を動かす環境変数で選びます。手元では `npm run dev:api` を
 
 ### 自分のオプションの価格を使う
 
-次の列を持つ表を自分の BigQuery に用意すれば、コードを変えずに使えます: `last_trading_day`・`target_price`・`type`・`started_at`・`snapshots`・`last_at`・`mid_close`。型と意味、権限の付け方、費用の上限は [`infra/README.md`](../infra/README.md) の「オプションの気配」にあります。読むのは日経225 オプションの月次の限月（乗数 1,000）だけです。
+次の列を持つ表を自分の BigQuery に用意すれば、コードを変えずに使えます: `last_trading_day`・`target_price`・`type`・`started_at`・`snapshots`・`last_at`・`bid_close`・`ask_close`。型と意味、権限の付け方、費用の上限は [`infra/README.md`](../infra/README.md) の「オプションの気配」にあります。読むのは日経225 オプションの月次の限月（乗数 1,000）だけです。
 
 ### 日経225 の IV を使う
 

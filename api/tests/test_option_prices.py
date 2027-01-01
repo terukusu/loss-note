@@ -39,8 +39,10 @@ SEC = 1000
 
 
 def row(strike, kind, start, mid, at=None, n=1):
-    """表の 1 行（始まり・行使価格・種類・気配を見た時刻・仲値・行の数）。strike が None = ほかの行使価格のまとめ"""
-    return [start, strike, kind, start + HOUR - SEC if at is None else at, mid, n]
+    """表の 1 行（始まり・行使価格・種類・気配を見た時刻・買い気配・売り気配・行の数）。mid は仲値か (買い, 売り)。
+    strike が None = ほかの行使価格のまとめ"""
+    sides = mid if isinstance(mid, tuple) else (mid, mid)
+    return [start, strike, kind, start + HOUR - SEC if at is None else at, *sides, n]
 
 
 class Res(io.BytesIO):
@@ -332,6 +334,26 @@ def http_error(reason: str, code=400):
     return urllib.error.HTTPError("https://example.com", code, TABLE, {}, io.BytesIO(body))
 
 
+@pytest.mark.parametrize(("bid", "ask", "mid"), [
+    (290, 310, 300), (260, 370, 315),
+    (195, 2000, None),  # 買い手の気配のまわりに、形だけの売り気配しか無い
+    (150, 250, 200), (149, 250, None),  # 境目: 幅 = 仲値の 5 割
+    (1, 26, 13.5), (1, 27, None),  # 安いオプションは幅 25 円まで
+    (0, 5, None), (None, 5, None), (5, None, None), (6, 5, None),
+])  # fmt: skip
+def test_mid_of(bid, ask, mid):
+    assert op.mid_of(bid, ask) == mid
+
+
+def test_wide_quotes_are_not_a_price(api, up):
+    """幅の開きすぎた時間は「気配を見ていたが値段は分からない」= mid が null。時間の一覧には残る"""
+    tid = add(api)
+    up.rows = [row(36_000, 2, T0, 125.0), row(37_000, 2, T0, (195, 2000)), row(37_000, 2, T0 + HOUR, (300, 320))]
+    body = prices(api, tid).get_json()
+    assert [p["mid"] for p in body["legs"][0]["points"]] == [None, 310.0]
+    assert body["times"] == [T0 + HOUR - SEC, T0 + 2 * HOUR - SEC]
+
+
 @pytest.mark.parametrize(("reply", "over", "reason"), [
     (http_error("somethingElse", 500), {}, "status"),
     (TimeoutError(TABLE), {}, "unreachable"),
@@ -340,13 +362,13 @@ def http_error(reason: str, code=400):
     (None, {"jobComplete": False}, "incomplete"),
     (None, {"pageToken": "x"}, "partial"),
     (None, {"rows": [{"f": [{"v": "1"}]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in (str(T0 + 1), "37000", "2", str(T0 + 2), "1", "1")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "NaN", "1")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "99999", "2", str(T0 + 1), "1", "1")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "1", "1")]}] * 2}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "1", "2")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + HOUR), "1", "1")]}]}, "shape"),
-    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", None, "1", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0 + 1), "37000", "2", str(T0 + 2), "1", "1", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "NaN", "NaN", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "99999", "2", str(T0 + 1), "1", "1", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "1", "1", "1")]}] * 2}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + 1), "1", "1", "2")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", str(T0 + HOUR), "1", "1", "1")]}]}, "shape"),
+    (None, {"rows": [{"f": [{"v": v} for v in (str(T0), "37000", "2", None, "1", "1", "1")]}]}, "shape"),
     (http.client.IncompleteRead(TABLE.encode()), {}, "unreachable"),
     (http.client.BadStatusLine(TABLE), {}, "unreachable"),
 ])  # fmt: skip

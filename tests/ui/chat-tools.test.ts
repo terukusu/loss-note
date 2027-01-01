@@ -345,6 +345,19 @@ describe('trade_detail', () => {
       '架空の総評の 1 行目',
     );
   });
+  it('チャートの状態と R の出ない理由（#504。画面と同じ文）', () => {
+    expect(v.chart.state).toBe('noTime');
+    expect(v.r_note).toBeNull();
+    const c4 = tradeDetailResult(TRADES[3] as StoredTrade, INSTRUMENTS);
+    expect(c4.chart).toEqual({
+      state: 'cannot',
+      text: 'この取引のチャートは、アプリでは作れません。この時期の相場データが残っていません',
+      next: 'スクショを入れて振り返れます',
+    });
+    expect(tradeDetailResult(TRADES[4] as StoredTrade, INSTRUMENTS).r_note).toBe(
+      'LC が無いため表示されません',
+    );
+  });
   it('札の中身（refsOf）', () => {
     expect(refsOf('trade_detail', v)).toEqual([
       expect.objectContaining({ id: 'c3', date: '2026-11-15', grade: 'B' }),

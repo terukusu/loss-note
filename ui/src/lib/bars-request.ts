@@ -448,3 +448,63 @@ export function shotHref(trade: StoredTrade, editable: boolean): { readonly href
   if (isPendingReview(trade.record)) return { href: answerHref(trade.id) };
   return editable ? { href: `/trades/${encodeURIComponent(trade.id)}/edit?part=charts` } : null;
 }
+
+/** 当時のチャートの状態を言葉にしたもの（AI に聞くの道具 trade_detail。#504・設計書 C160。文は画面の段と同じ） */
+export const CHART_STATES = [
+  'made',
+  'ready',
+  'noTime',
+  'cannot',
+  'again',
+  'mismatch',
+  'failed',
+] as const;
+export interface ChartStatusText {
+  readonly state: (typeof CHART_STATES)[number];
+  readonly text: string;
+  readonly next: string | null;
+}
+export function chartStatusText(trade: StoredTrade): ChartStatusText {
+  const s = barsRequestState(trade);
+  const T = BARS_REQUEST_TEXT;
+  if (s === null) return { state: 'made', text: 'チャートはできています', next: null };
+  switch (s.kind) {
+    case 'noTime':
+    case 'unsavedTime':
+      return {
+        state: 'noTime',
+        text: 'エントリーの時刻が無いので、チャートを作れません',
+        next: '編集の画面でエントリーの時刻を入れると作れます',
+      };
+    case 'ready':
+      return {
+        state: 'ready',
+        text: 'まだ作っていません',
+        next: `取引の詳細の［${T.request}］で作れます`,
+      };
+    case 'cannot':
+      return {
+        state: 'cannot',
+        text: `${T.cannot}。${cannotText(s.reason, s.product)}`,
+        next: 'スクショを入れて振り返れます',
+      };
+    case 'again':
+      return {
+        state: 'again',
+        text: TRY_TEXT[s.reason as keyof typeof TRY_TEXT],
+        next: TRY_PRESS[s.reason] ?? null,
+      };
+    case 'mismatch':
+      return {
+        state: 'mismatch',
+        text: TRY_TEXT[s.reason as keyof typeof TRY_TEXT],
+        next: T.fixHint,
+      };
+    case 'failed':
+      return {
+        state: 'failed',
+        text: s.reason === null ? FAILURE_UNKNOWN : FAILURE_TEXT[s.reason],
+        next: s.reason === null ? null : (FAILURE_NEXT[s.reason] ?? null),
+      };
+  }
+}

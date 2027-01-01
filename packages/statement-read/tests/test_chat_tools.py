@@ -39,6 +39,7 @@ def test_enums_match_the_screen():
     assert tuple(e["weekdayKeys"]) == ct.WEEKDAY_KEYS
     assert tuple(e["holdKeys"]) == ct.HOLD_KEYS
     assert tuple(e["sideKeys"]) == ct.SIDE_KEYS
+    assert tuple(e["chartStates"]) == ct.CHART_STATES
     assert tuple(e["disciplines"]) == ct.DISCIPLINES
     assert tuple(e["errors"]) == ct.ERRORS
     assert tuple(e["findGrades"]) == ct.FIND_GRADES

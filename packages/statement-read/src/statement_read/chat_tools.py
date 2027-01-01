@@ -61,6 +61,7 @@ HOUR_KEYS = ("h00", "h04", "h08", "h12", "h16", "h20")
 WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 HOLD_KEYS = ("under1h", "under4h", "under1d", "under5d", "over5d")
 SIDE_KEYS = ("L", "S")
+CHART_STATES = ("made", "ready", "noTime", "cannot", "again", "mismatch", "failed")
 DISCIPLINES = ("better", "worse", "mixed", "same", "not_enough")
 RULER_KINDS = ("entry", "plannedLc", "movedLc", "exit", "tp", "noLc")
 # 誤りの結果（is_error の tool_result の content = {"error": 符号}）。tool_limit = 往復の上限（画面が実行せずに返す）。
@@ -214,7 +215,7 @@ FIND_TRADES = ChatTool(
 TRADE_DETAIL = ChatTool(
     "trade_detail",
     "本人の取引 1 件の判定・判定の理由・R・リスク（%）・LC の物差しの点の R・決済までの行動の答え・心理・Good / More・"
-    "総評の先頭の 1 行を返す",
+    "総評の先頭の 1 行・当時のチャートの状態と作れない理由（chart）・R の出ない理由（r_note）を返す",
     {"type": "object", "properties": {"trade_id": {"type": "string", "description": "取引の ID"}},
      "required": ["trade_id"], "additionalProperties": False},
     check_trade_detail,
@@ -326,6 +327,8 @@ RESULT_SHAPES: dict[str, dict] = {
         "emotions": ("list", ("str", 20), len(EMOTION_IDS)),
         "good": _REFLECTION_SIDE, "more": _REFLECTION_SIDE,
         "comment_head": _n(("str", 100)),
+        "chart": ("opt", {"state": ("enum", CHART_STATES), "text": ("str", 120), "next": _n(("str", 60))}),
+        "r_note": ("opt", _n(("str", 80))),
         "rows_truncated": "bool",
     },
 }

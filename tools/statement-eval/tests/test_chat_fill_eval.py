@@ -52,8 +52,8 @@ def test_fill_cases_shape():
         for f, v in (c.extra.get("suggest") or {}).items():
             assert chat_fill.value_error(f, v) is None, (c.id, f)
     assert len(chat_eval.SETS["fill"]) == len(FILL_CASES) and {c.id for c in FILL_CASES} <= {c.id for c in ALL_CASES}
-    assert len(CASES) == 32 and len(REVIEW_CASES) == 14
-    # KEEP-4（+ 指標の 2 問。#348・切り口の 1 問。#500・比べの 1 問。#501）
+    assert len(CASES) == 32 and len(REVIEW_CASES) == 17
+    # KEEP-4（+ 指標の 2 問。#348・切り口の 1 問。#500・比べの 1 問。#501・取引の状態の 3 問。#504）
 
 
 def test_synthetic_suggest():

@@ -50,6 +50,7 @@ import {
 import type { StoredPositionGroup } from '../../../core/review-group';
 import { type ReviewMetrics, reviewMetrics } from '../../../core/review-metrics';
 import { badgeModel, PENDING_LABEL } from './badge';
+import { CHART_STATES, type ChartStatusText, chartStatusText } from './bars-request';
 import { exitDayOf } from './date-only-view';
 import { commentOf, commentPreview } from './detail-view';
 import { EMOTION_TEXT, emotionNames } from './emotion-tags';
@@ -65,7 +66,7 @@ import {
 } from './period';
 import { type GroupState, groupSummary } from './position-group';
 import { BREACH_NAME, reasonText } from './reasons';
-import { summarize } from './record-form';
+import { RISK_NOTE, summarize } from './record-form';
 import { REFLECTION_TOPIC_NAME } from './reflection';
 import { cutItemOf, HOLD_NAME, HOUR_NAME, SIDE_NAME, WEEKDAY_NAME } from './review-cut-view';
 import {
@@ -133,6 +134,7 @@ export const TOOL_ENUMS = {
   weekdayKeys: WEEKDAY_KEYS,
   holdKeys: HOLD_KEYS,
   sideKeys: SIDE_KEYS,
+  chartStates: CHART_STATES,
   disciplines: ['better', 'worse', 'mixed', 'same', 'not_enough'] as readonly Discipline[],
   errors: TOOL_ERRORS,
 } as const;
@@ -939,6 +941,10 @@ export interface TradeDetailResult extends TradeRowOut {
   readonly good: { readonly topics: readonly string[]; readonly notes: readonly string[] };
   readonly more: { readonly topics: readonly string[]; readonly notes: readonly string[] };
   readonly comment_head: string | null;
+  /** 当時のチャートの状態と、作れない理由・次にすること（画面と同じ文。#504） */
+  readonly chart: ChartStatusText;
+  /** R・リスク（%）が出ない理由（出ているときは null。#504） */
+  readonly r_note: string | null;
   readonly rows_truncated: boolean;
 }
 
@@ -1018,6 +1024,13 @@ export function tradeDetailResult(
     good: side('good'),
     more: side('more'),
     comment_head: head === null ? null : clip(head, NOTE_CHARS),
+    chart: chartStatusText(t),
+    r_note:
+      pending || (s.r !== undefined && s.riskPct !== undefined)
+        ? null
+        : s.invalid
+          ? RISK_NOTE.invalid
+          : (s.riskNote ?? null),
     rows_truncated: false,
     ...(pending ? { review_pending: true as const } : {}),
   };

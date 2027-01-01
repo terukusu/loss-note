@@ -3341,6 +3341,8 @@ a.chip.chip--selected:active,
 /* 広い形の入力: 中央のダイアログ（幅 480px・最大の高さ 80%） */
 :root[data-form="wide"] .sheet--form {
   inset: 0;
+  /* 中身の高さ（auto だと上下の inset 0 の間いっぱいに伸びて、短い中身の下が空く。#374） */
+  block-size: fit-content;
   inline-size: min(calc(100% - 2 * var(--gutter)), 480px);
   max-block-size: 80dvh;
   margin: auto;

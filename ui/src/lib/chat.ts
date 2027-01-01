@@ -485,7 +485,7 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
   reviewTable: [
     'PF と期待値から見て、いまの取引はどうですか',
     '数量の取り方は許容リスクに収まっていますか',
-    '最大ドローダウンとは何ですか',
+    '入った時刻や曜日、保有時間で成績に差はありますか',
   ],
   settings: [
     '許容リスクとは何ですか',

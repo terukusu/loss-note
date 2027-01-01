@@ -339,7 +339,7 @@ const PRESET_SOURCES: Readonly<Record<string, readonly string[]>> = {
   振り返りの画面の見方を教えてください: ['guide:8.1'],
   'PF と期待値から見て、いまの取引はどうですか': ['tool:review_period', 'rules:7.4'],
   数量の取り方は許容リスクに収まっていますか: ['tool:review_period', 'rules:7.4'],
-  最大ドローダウンとは何ですか: ['rules:7.4'],
+  '入った時刻や曜日、保有時間で成績に差はありますか': ['tool:review_breakdown'],
   規律コストとは何ですか: ['rules:7.2', 'glossary:disciplineCost'],
   計画どおり率とは何ですか: ['rules:7.1', 'glossary:planRate'],
   許容リスクとは何ですか: ['glossary:riskTolerance', 'guide:9.1'],

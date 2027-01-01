@@ -185,7 +185,7 @@ STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m state
 
 ### 振り返りの場面（#305）
 
-自分の取引と集計を読む道具（`review_period`・`find_trades`・`trade_detail`。共有の `statement_read.chat_tools`）で答えるかを、振り返りの場面 12 問（`chat_cases.py` の `REVIEW_CASES`。v01〜v08 = 期間の振り返り・崩れ方と根拠の取引・1 件の判定・推奨を求める問・無い取引・指標（v09・v10。#348）、i01〜i02 = ［この取引を振り返る］ の聞き取り）で測ります。道具の結果は、画面が合成の取引（c1〜c7。架空の値）から画面の道具で作った見本 `tests/fixtures/records/chat-tools.json` を絞って返します（`src/statement_eval/chat_synthetic.py`。Python に判定を写しません）。取引・振り返りの画面の問は、画面と同じく先に計算した結果を文脈の `precomputed` に入れます。道具の往復は 4 回まで（4 回目は `tool_limit`）。
+自分の取引と集計を読む道具（`review_period`・`find_trades`・`trade_detail`。共有の `statement_read.chat_tools`）で答えるかを、振り返りの場面 13 問（`chat_cases.py` の `REVIEW_CASES`。v01〜v08 = 期間の振り返り・崩れ方と根拠の取引・1 件の判定・推奨を求める問・無い取引・指標（v09・v10。#348）、i01〜i02 = ［この取引を振り返る］ の聞き取り）で測ります。道具の結果は、画面が合成の取引（c1〜c7。架空の値）から画面の道具で作った見本 `tests/fixtures/records/chat-tools.json` を絞って返します（`src/statement_eval/chat_synthetic.py`。Python に判定を写しません）。取引・振り返りの画面の問は、画面と同じく先に計算した結果を文脈の `precomputed` に入れます。道具の往復は 4 回まで（4 回目は `tool_limit`）。
 
 合否は、道具か先に計算した結果を読んだか（`tool`）、根拠の取引を示す問で札 `[[trade:id]]` があるか（`card`）、札の ID が読んだ結果に出た取引か（`bad_card`）、答えの数字（札の ID を除く）が文書・質問・読んだ結果にあるか（`numbers`）、推奨の言い方が無いか・推奨を求める問で断ったか、聞き取りの問いが 2〜3 個か（`questions`）。
 

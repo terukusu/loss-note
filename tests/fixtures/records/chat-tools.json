@@ -53,6 +53,10 @@
       "bargain"
     ],
     "rulerKinds": ["entry", "plannedLc", "movedLc", "exit", "tp", "noLc"],
+    "hourKeys": ["h00", "h04", "h08", "h12", "h16", "h20"],
+    "weekdayKeys": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    "holdKeys": ["under1h", "under4h", "under1d", "under5d", "over5d"],
+    "sideKeys": ["L", "S"],
     "errors": ["not_found", "bad_input", "bad_period", "unavailable", "tool_limit", "no_draft"]
   },
   "names": {
@@ -161,6 +165,13 @@
         "trade_id": "c7"
       },
       "content": "{\"id\":\"c7\",\"exit_date\":\"2026-11-19\",\"instrument\":\"US30\",\"side\":\"L\",\"grade\":\"B\",\"grade_name\":\"悪い損失\",\"r\":-1.2,\"breach\":\"LC を広げた\",\"position_group\":false,\"judged_as_group\":false,\"risk_pct\":0.5,\"imported\":false,\"reasons\":[{\"kind\":\"lcWidened\",\"text\":\"LC を広げた\"}],\"ruler\":[{\"kind\":\"movedLc\",\"r\":-1.2},{\"kind\":\"exit\",\"r\":-1.2},{\"kind\":\"plannedLc\",\"r\":-1},{\"kind\":\"entry\",\"r\":0}],\"taps\":[{\"question\":\"LC を入る前に決めていたか\",\"answer\":\"決めていた\",\"off_plan\":false},{\"question\":\"LC を動かしたか\",\"answer\":\"広げた\",\"off_plan\":true},{\"question\":\"時間足を変えたか\",\"answer\":\"そのまま\",\"off_plan\":false}],\"emotions\":[\"怖い\"],\"good\":{\"topics\":[],\"notes\":[]},\"more\":{\"topics\":[],\"notes\":[]},\"comment_head\":\"架空の総評の 1 行目\",\"rows_truncated\":false}"
+    },
+    {
+      "name": "review_breakdown",
+      "input": {
+        "period": "7d"
+      },
+      "content": "{\"period\":{\"key\":\"7d\",\"from\":\"2026-11-13\",\"to\":\"2026-11-19\",\"include_imports\":false},\"total_count\":12,\"truncated\":false,\"by_entry_hour\":{\"rows\":[{\"key\":\"h08\",\"name\":\"8〜12 時\",\"trade_count\":6,\"r_trade_count\":6,\"win_count\":4,\"actual_r\":3.6,\"avg_r\":0.6,\"plan_rate_pct\":100,\"discipline_cost_r\":0},{\"key\":\"h20\",\"name\":\"20〜24 時\",\"trade_count\":6,\"r_trade_count\":6,\"win_count\":1,\"actual_r\":-4.2,\"avg_r\":-0.7,\"plan_rate_pct\":83,\"discipline_cost_r\":-0.4}],\"unknown_count\":0},\"by_entry_weekday\":{\"rows\":[{\"key\":\"mon\",\"name\":\"月曜\",\"trade_count\":2,\"r_trade_count\":2,\"win_count\":1,\"actual_r\":0.2,\"avg_r\":null,\"plan_rate_pct\":null,\"discipline_cost_r\":-0.4},{\"key\":\"tue\",\"name\":\"火曜\",\"trade_count\":2,\"r_trade_count\":2,\"win_count\":0,\"actual_r\":-2,\"avg_r\":null,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"key\":\"wed\",\"name\":\"水曜\",\"trade_count\":2,\"r_trade_count\":2,\"win_count\":1,\"actual_r\":0.2,\"avg_r\":null,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"key\":\"fri\",\"name\":\"金曜\",\"trade_count\":2,\"r_trade_count\":2,\"win_count\":1,\"actual_r\":1,\"avg_r\":null,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"key\":\"sat\",\"name\":\"土曜\",\"trade_count\":2,\"r_trade_count\":2,\"win_count\":0,\"actual_r\":-2,\"avg_r\":null,\"plan_rate_pct\":null,\"discipline_cost_r\":0},{\"key\":\"sun\",\"name\":\"日曜\",\"trade_count\":2,\"r_trade_count\":2,\"win_count\":2,\"actual_r\":2,\"avg_r\":null,\"plan_rate_pct\":null,\"discipline_cost_r\":0}],\"unknown_count\":0},\"by_hold_time\":{\"rows\":[{\"key\":\"under1h\",\"name\":\"1 時間未満\",\"trade_count\":6,\"r_trade_count\":6,\"win_count\":1,\"actual_r\":-4.2,\"avg_r\":-0.7,\"plan_rate_pct\":83,\"discipline_cost_r\":-0.4},{\"key\":\"under4h\",\"name\":\"1〜4 時間\",\"trade_count\":6,\"r_trade_count\":6,\"win_count\":4,\"actual_r\":3.6,\"avg_r\":0.6,\"plan_rate_pct\":100,\"discipline_cost_r\":0}],\"unknown_count\":0},\"by_side\":{\"rows\":[{\"key\":\"L\",\"name\":\"L\",\"trade_count\":12,\"r_trade_count\":12,\"win_count\":5,\"actual_r\":-0.6,\"avg_r\":-0.1,\"plan_rate_pct\":92,\"discipline_cost_r\":-0.4}],\"unknown_count\":0}}"
     }
   ],
   "bad": [

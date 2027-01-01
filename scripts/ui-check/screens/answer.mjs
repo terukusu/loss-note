@@ -1227,6 +1227,11 @@ export async function flows(kit) {
           // 長押し（マウスは指す）で十字線 → 離した（クリックした）高さの価格が LC に。足の値には吸い付かない（#492）
           const touch = w < 1024;
           const crossX = (k + 0.5) * g0.pitch - g0.left;
+          // 横の低い窓では図の下の側が下の帯に隠れるので、図を画面の中ほどへ送ってから押す
+          await p
+            .locator('#answer-bars-surface')
+            .evaluate((e) => e.scrollIntoView({ block: 'center' }));
+          await settle(p);
           // 押す高さ = その足の安値の 3px 下（イン より下 = L の LC。図の高さは形で変わるので決め打ちにしない）
           const crossY = await p.evaluate((x) => {
             const top = document.getElementById('answer-bars-surface').getBoundingClientRect();

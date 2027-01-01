@@ -114,9 +114,10 @@ def test_unregistered_tool_is_rejected():
 
 
 def test_registered_tools_are_read_only_three_and_suggest():
-    """AC-1（#305）: 登録の道具は読むだけの 3 本と、#306 の入力の案 suggest_fields（案を返すだけで下書きを変えない =
+    """AC-1（#305）: 登録の道具は読むだけの 4 本と、#306 の入力の案 suggest_fields（案を返すだけで下書きを変えない =
     EPIC #307 の終了条件 7）だけ（書く道具は 0 本。終了条件 6）。どれも結果の検査を持つ"""
-    assert [t.name for t in cr.CHAT_TOOLS] == ["review_period", "find_trades", "trade_detail", "suggest_fields"]
+    assert [t.name for t in cr.CHAT_TOOLS] == [
+        "review_period", "review_breakdown", "find_trades", "trade_detail", "suggest_fields"]
     assert all(t.result is not None for t in cr.CHAT_TOOLS)
     for t in cr.CHAT_TOOLS:
         assert not any(w in t.name for w in ("set", "save", "write", "update", "delete", "put", "add"))

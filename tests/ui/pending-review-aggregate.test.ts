@@ -57,7 +57,7 @@ describe('E14: 判定の出る 5 件（A 2・計画どおりの勝ち 1・B 1・
       expect(c.A + c.safeWin + c.B + c.riskyWin + c.C + c.none).toBe(5);
       expect([c.A, c.safeWin, c.B, c.riskyWin, c.C, c.none]).toEqual([2, 1, 1, 0, 1, 0]);
       // 曲線の点は判定の出た 5 件の中から（C は LC なしで R が出ないので点にならない。振り返り待ちは入らない）
-      expect(m.curve.map((p) => p.id)).toEqual(['j1', 'j2', 'j3', 'j4']);
+      expect(m.curve.map((p) => p.id)).toEqual(['j1', 'j2', 'j4']); // 勝ちの j3 は曲線に入れない（#509）
       // 振り返り待ちを除いた 5 件だけの値と同じ
       expect(m).toEqual(modelOf(judged, includeImports));
     });

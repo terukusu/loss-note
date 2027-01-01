@@ -17,6 +17,7 @@ import {
   reasonTextOf,
   refsOf,
   resultText,
+  reviewBreakdownResult,
   reviewPeriodResult,
   roundR,
   TOOL_ENUMS,
@@ -27,11 +28,12 @@ import { shownJudgment } from '../../ui/src/lib/detail-view';
 import { EMOTION_TEXT } from '../../ui/src/lib/emotion-tags';
 import { formatR, formatRate } from '../../ui/src/lib/format';
 import { insightModel } from '../../ui/src/lib/insight-view';
+import { formatPf } from '../../ui/src/lib/metrics-view';
 import { groupStateOf } from '../../ui/src/lib/position-group';
 import { BREACH_NAME } from '../../ui/src/lib/reasons';
 import { summarize } from '../../ui/src/lib/record-form';
 import { reviewModel } from '../../ui/src/lib/review-view';
-import { CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
+import { CUT_TRADES, CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
 import { INSTRUMENTS as GROUP_INSTRUMENTS, h2, MON } from './helpers/group-examples';
 import { tagged } from './helpers/insight-examples';
 import { exitAt, REVIEW_NOW } from './helpers/review-examples';
@@ -56,9 +58,16 @@ const ENV = { instruments: INSTRUMENTS, hidden: new Set<string>() };
 const WEEK = { period: '7d' } as const;
 const RANGE = rangeOf(WEEK, REVIEW_NOW);
 
+const CUTS = { trades: [...CUT_TRADES], truncated: false, groups: [], groupMembers: [] };
+
 describe('入力（AC-1）', () => {
-  it('道具は読むだけの 3 本', () => {
-    expect(TOOL_NAMES).toEqual(['review_period', 'find_trades', 'trade_detail']);
+  it('道具は読むだけの 4 本', () => {
+    expect(TOOL_NAMES).toEqual([
+      'review_period',
+      'review_breakdown',
+      'find_trades',
+      'trade_detail',
+    ]);
   });
   it.each([
     ['review_period', { period: '7d' }, true],
@@ -67,6 +76,8 @@ describe('入力（AC-1）', () => {
     ['review_period', { period: '7d', from: '2026-11-01' }, false],
     ['review_period', { period: '2w' }, false],
     ['review_period', { period: '7d', extra: 1 }, false],
+    ['review_breakdown', { period: '3m' }, true],
+    ['review_breakdown', { period: '3m', by: 'hour' }, false],
     ['find_trades', { period: '1m', breach: 'lcWidened', limit: 5 }, true],
     ['find_trades', { period: '1m', grade: 'none' }, true],
     ['find_trades', { period: '1m', limit: 21 }, false],
@@ -139,6 +150,30 @@ describe('review_period（AC-3: 振り返りの画面と同じ数）', () => {
       { id: 'notes', name: '自分で書いた行', trade_count: 1 },
     ]);
   });
+  it('指標が「数で見る」のカードと同じ（#348）', () => {
+    const m = got.metrics;
+    if (!m) throw new Error('metrics');
+    // 0 に丸まる値の符号は渡さない（roundR）
+    const zero = (x: string) => x.replace(/^−(?=0\.0R$)/, '±');
+    const cells = model.metrics.rows.map((r) => [r.key, zero(r.actual), zero(r.planned)]);
+    const pct = (x: number | null) =>
+      x === null ? '' : x === 0 ? '±0.0%' : `−${(-x).toFixed(1)}%`;
+    expect([
+      ['pf', formatPf(m.pf), formatPf(m.planned_pf)],
+      ['expectancy', formatR(m.expectancy_r ?? NaN), formatR(m.planned_expectancy_r ?? NaN)],
+      ['drawdown', formatR(m.max_drawdown_r ?? NaN), formatR(m.planned_max_drawdown_r ?? NaN)],
+      ['drawdownPct', pct(m.max_drawdown_pct), pct(m.planned_max_drawdown_pct)],
+    ]).toEqual(cells);
+    expect(m.trade_count).toBe(model.metrics.metrics.count);
+    expect(m.sizing?.over_count).toBe(model.metrics.metrics.sizing?.over);
+    expect(model.metrics.sizing?.lead).toContain(`最大 ${m.sizing?.max_times.toFixed(1)} 倍`);
+  });
+  it('R の出た取引が 5 件未満なら PF・期待値を渡さない。1 件も無ければ鍵が無い（#348）', () => {
+    const few = reviewPeriodResult(WEEK, RANGE, { ...DATA, trades: TRADES.slice(0, 2) }, ENV);
+    expect(few.metrics).toMatchObject({ enough: false, pf: null, expectancy_r: null });
+    const none = reviewPeriodResult(WEEK, RANGE, { ...DATA, trades: [] }, ENV);
+    expect('metrics' in none).toBe(false);
+  });
   it('消した印の取引は外す', () => {
     const v = reviewPeriodResult(WEEK, RANGE, DATA, { ...ENV, hidden: new Set(['c3']) });
     expect(v.total_count).toBe(got.total_count - 1);
@@ -147,6 +182,38 @@ describe('review_period（AC-3: 振り返りの画面と同じ数）', () => {
     const text = JSON.stringify(got);
     for (const k of ['yen', 'Yen', 'price', 'capital', 'pnl', 'account'])
       expect(text).not.toContain(k);
+  });
+});
+
+describe('review_breakdown（#500）', () => {
+  if (!RANGE) throw new Error('range');
+  const got = reviewBreakdownResult(WEEK, RANGE, CUTS, ENV);
+  const period = reviewPeriodResult(WEEK, RANGE, CUTS, ENV);
+  it('どの切り口も、行の件数 + 不明 = 期間の件数、R の合計 = 期間の R', () => {
+    expect(got.total_count).toBe(period.total_count);
+    for (const cut of [got.by_entry_hour, got.by_entry_weekday, got.by_hold_time, got.by_side]) {
+      const n = cut.rows.reduce((s, r) => s + r.trade_count, 0) + cut.unknown_count;
+      expect(n).toBe(got.total_count);
+    }
+    const r = got.by_side.rows.reduce((s, x) => s + x.actual_r, 0);
+    expect(Math.abs(r - period.actual_r)).toBeLessThan(0.11);
+  });
+  it('朝と夜の差（+3.6 ÷ 6 = +0.6R・−4.2 ÷ 6 = −0.7R）', () => {
+    expect(
+      got.by_entry_hour.rows.map((r) => [r.name, r.trade_count, r.win_count, r.avg_r]),
+    ).toEqual([
+      ['8〜12 時', 6, 4, 0.6],
+      ['20〜24 時', 6, 1, -0.7],
+    ]);
+    expect(got.by_hold_time.rows.map((r) => r.name)).toEqual(['1 時間未満', '1〜4 時間']);
+  });
+  it('5 件未満の行は平均 R を渡さない', () => {
+    for (const r of got.by_entry_weekday.rows) {
+      expect(r.avg_r === null).toBe(r.r_trade_count < 5);
+    }
+  });
+  it('金額・価格・資金のキーが無い', () => {
+    expect(JSON.stringify(got)).not.toMatch(/yen|price|capital/i);
   });
 });
 
@@ -260,6 +327,11 @@ describe('見本 chat-tools.json（AC-2。API の結果の検査・評価の道�
         input: { trade_id: t.id },
         result: tradeDetailResult(t, INSTRUMENTS),
       })),
+      {
+        name: 'review_breakdown',
+        input: WEEK,
+        result: reviewBreakdownResult(WEEK, RANGE, CUTS, ENV),
+      },
     ].map((c) => ({ ...c, content: resultText(c.result) }));
     const built = {
       today: '2026-11-19',

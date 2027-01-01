@@ -6,6 +6,7 @@ I/O・時刻を持たない。
 
 - ``review_period``: 期間の規律の集計（件数・判定の内訳・計画どおり率・規律コスト・運・崩れ方・心理・銘柄のまとまり
   （同じ銘柄として数える。#141）・Good / More・連勝の後）
+- ``review_breakdown``: 期間の成績を、入った時間帯・曜日（日本時間）・保有時間・L/S で分けた行（#500）
 - ``find_trades``: 期間と、判定・崩れ方・心理・銘柄の名前（同じ銘柄として数えるほかの銘柄の名前・原資産も
   当てる。#141）で絞った取引の一覧（新しい順に 20 件まで）
 - ``trade_detail``: 1 件の判定の理由・LC の物差しの点の R・決済までの行動の答え・心理・Good / More・総評の先頭の 1 行
@@ -54,6 +55,11 @@ EMOTION_IDS = ("calm", "fear", "nervous", "distress", "lossAversion", "reassuran
                "bigWin", "wantPosition", "fomo", "overconfident", "recoup", "frustrated", "anger", "missedMove",
                "regret", "hope", "cantCut", "confirmation", "bargain")
 # LC の物差しの点（core/ruler.ts の RulerPointKind と NoLcPointKind）
+# 成績の切り口の行（core/review-cuts.ts。#500）
+HOUR_KEYS = ("h00", "h04", "h08", "h12", "h16", "h20")
+WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+HOLD_KEYS = ("under1h", "under4h", "under1d", "under5d", "over5d")
+SIDE_KEYS = ("L", "S")
 RULER_KINDS = ("entry", "plannedLc", "movedLc", "exit", "tp", "noLc")
 # 誤りの結果（is_error の tool_result の content = {"error": 符号}）。tool_limit = 往復の上限（画面が実行せずに返す）。
 # no_draft = 入力の案の道具（chat_fill。#306）を下書きの無い画面で呼んだ
@@ -144,12 +150,21 @@ def check_trade_detail(v: Any) -> dict:
 REVIEW_PERIOD = ChatTool(
     "review_period",
     "本人の期間の規律の集計（振り返りのタブと同じ数）。件数・判定の内訳・計画どおり率・"
-    "規律コスト（discipline_cost_r）・運（危ない勝ち）・"
+    "規律コスト（discipline_cost_r）・負けだけの R の合計（loss_r）・"
+    "勝ちも足した R の合計（actual_r）・運（危ない勝ち）・PF・期待値・最大ドローダウン・サイズの妥当さ（metrics）・"
     "崩れ方ごと・心理ごと・銘柄ごと（同じ銘柄として数える銘柄をまとめた行）・Good / More の話題ごと・"
     "連勝の後の行・振り返り待ちの件数（数えていない。あるときだけ）を返す。金額は返さない",
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
     check_review_period,
     lambda content, is_error: check_result("review_period", content, is_error=is_error),
+)
+REVIEW_BREAKDOWN = ChatTool(
+    "review_breakdown",
+    "本人の期間の成績を、入った時間帯・入った曜日（日本時間）・保有時間・L/S で分けて返す。行は件数・R のプラスの件数・"
+    "R の合計・1 件あたりの平均 R（5 件未満は null）・計画どおり率・規律コスト",
+    {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
+    check_review_period,
+    lambda content, is_error: check_result("review_breakdown", content, is_error=is_error),
 )
 FIND_TRADES = ChatTool(
     "find_trades",
@@ -180,7 +195,7 @@ TRADE_DETAIL = ChatTool(
     lambda content, is_error: check_result("trade_detail", content, is_error=is_error),
 )
 
-TOOLS: tuple[ChatTool, ...] = (REVIEW_PERIOD, FIND_TRADES, TRADE_DETAIL)
+TOOLS: tuple[ChatTool, ...] = (REVIEW_PERIOD, REVIEW_BREAKDOWN, FIND_TRADES, TRADE_DETAIL)
 TOOL_NAMES = tuple(t.name for t in TOOLS)
 
 
@@ -205,12 +220,29 @@ _TRADE_ROW = {
 _TOPIC_ROW = {"id": ("re", TOPIC_ID), "name": ("str", 40), "trade_count": "int"}
 _REFLECTION_SIDE = {"topics": ("list", ("str", 40), 8), "notes": ("list", ("str", 100), 3)}
 
+
+def _cut(keys: tuple[str, ...]) -> dict:
+    return {
+        "rows": ("list", {"key": ("enum", keys), "name": ("str", 20), "trade_count": "int", "r_trade_count": "int",
+                          "win_count": "int", "actual_r": "num", "avg_r": _n("num"), "plan_rate_pct": _RATE,
+                          "discipline_cost_r": "num"}, len(keys)),
+        "unknown_count": "int",
+    }
+
+
 RESULT_SHAPES: dict[str, dict] = {
+    "review_breakdown": {
+        "period": _PERIOD, "total_count": "int", "truncated": "bool",
+        "by_entry_hour": _cut(HOUR_KEYS), "by_entry_weekday": _cut(WEEKDAY_KEYS),
+        "by_hold_time": _cut(HOLD_KEYS), "by_side": _cut(SIDE_KEYS),
+    },
     "review_period": {
         "period": _PERIOD,
         "total_count": "int", "excluded_imports_count": "int", "judged_count": "int", "planned_count": "int",
         "plan_rate_pct": _RATE,
         "grade_counts": {k: "int" for k in GRADE_KEYS},
+        # 負けだけの件数・R の合計・LC を守っていればの R（振り返りのタブの先頭と同じ数。古い画面は送らない。#509）
+        "loss_count": ("opt", "int"), "loss_r": ("opt", "num"), "loss_planned_r": ("opt", "num"),
         "actual_r": "num", "planned_r": "num", "discipline_cost_r": "num",
         "lucky_win_count": "int", "lucky_win_r": "num", "no_r_count": "int", "truncated": "bool",
         "by_reason": ("list", {"kind": ("enum", BREACH_KINDS), "name": ("str", 40), "trade_count": "int",
@@ -223,6 +255,18 @@ RESULT_SHAPES: dict[str, dict] = {
         "good_topics": ("list", _TOPIC_ROW, 8),
         "after_win_streak": _n({"trade_count": "int", "plan_rate_pct": _RATE, "discipline_cost_r": "num"}),
         "rows_truncated": "bool",
+        # R と資金の % で正規化した指標（「数で見る」の指標のカードと同じ数。#348・C153）。enough が false = R の出た
+        # 取引が 5 件未満で PF・期待値は null。pf が null で enough が true = 負けが無い
+        "metrics": ("opt", {
+            "trade_count": "int", "enough": "bool",
+            "pf": _n("num"), "expectancy_r": _n("num"), "max_drawdown_r": _n("num"),
+            "planned_pf": _n("num"), "planned_expectancy_r": _n("num"), "planned_max_drawdown_r": _n("num"),
+            "max_drawdown_pct": _n("num"), "planned_max_drawdown_pct": _n("num"),
+            "without_lucky_wins": _n({"trade_count": "int", "enough": "bool", "pf": _n("num"),
+                                      "expectancy_r": _n("num")}),
+            "sizing": _n({"trade_count": "int", "mean_times": "num", "max_times": "num", "over_count": "int",
+                          "over_rate_pct": _RATE}),
+        }),
         # 期間の振り返り待ちの件数（数えていない。1 件以上のときだけ。#369・C105）
         "review_pending_count": ("opt", "int"),
     },

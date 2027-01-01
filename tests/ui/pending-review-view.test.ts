@@ -252,7 +252,7 @@ describe('AC-7: 振り返りの 1 行と空の文（例 E14〜E17）', () => {
     expect(m.review).toEqual(base.review);
     expect(m.curve).toEqual(base.curve);
     expect(m.legend).toEqual(base.legend);
-    expect(m.curve.map((p) => p.id)).toEqual(['j1', 'j2', 'j3', 'j4']);
+    expect(m.curve.map((p) => p.id)).toEqual(['j1', 'j2', 'j4']); // 勝ちの j3 は曲線に入れない（#509）
     expect({ ...m, pendingNote: null }).toEqual(base);
   });
   it('E15: 振り返り待ちが無ければ 1 行が無い（今と同じ）', () => {

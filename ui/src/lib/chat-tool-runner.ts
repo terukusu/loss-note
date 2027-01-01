@@ -15,6 +15,7 @@ import {
   rangeOf,
   refsOf,
   resultText,
+  reviewBreakdownResult,
   reviewPeriodResult,
   type ToolCall,
   type TradeRef,
@@ -124,7 +125,9 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const result =
       call.name === 'review_period'
         ? reviewPeriodResult(call.input, range, data, env)
-        : findTradesResult(call.input, range, data, env);
+        : call.name === 'review_breakdown'
+          ? reviewBreakdownResult(call.input, range, data, env)
+          : findTradesResult(call.input, range, data, env);
     return ok(call.name, result);
   };
 

@@ -15,7 +15,7 @@ import type { InsightModel } from '../lib/insight-view';
 import type { PeriodKey, PeriodRange, PeriodSelection, WhyKey } from '../lib/period';
 import type { ReviewState } from '../lib/review-controller';
 import { OFF_LINK, type TrailFilter } from '../lib/review-trades';
-import { COST_NAME, NO_CURVE, type ReviewModel, ROWS_CAPTION } from '../lib/review-view';
+import { COST_NAME, type ReviewModel, ROWS_CAPTION } from '../lib/review-view';
 import '../styles/review.css';
 import { CHANGE_CLASS, PERIOD_CHANGE, PERIOD_ERROR_ID } from '../lib/period-sheet';
 import { DENSE_NARROW, DENSE_WIDE } from '../lib/review-chart';
@@ -338,7 +338,7 @@ function ReviewContent(
           </div>
           <div class="review__curve">
             {m.curve.length === 0 || !m.curveDates ? (
-              <p class="review__note">{NO_CURVE}</p>
+              <p class="review__note">{m.noCurveText}</p>
             ) : (
               <>
                 <DisciplineCurve
@@ -437,10 +437,10 @@ export function ReviewTable({ m }: { readonly m: ReviewModel }) {
                 R
               </th>
               <th scope="col" class="num">
-                実際の累積
+                負けの累積
               </th>
               <th scope="col" class="num">
-                計画どおりの累積
+                LC を守っていれば
               </th>
               <th scope="col" class="num">
                 差

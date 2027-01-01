@@ -550,7 +550,7 @@ export async function reviewGroup(vp, unit) {
           '4 / 7 件',
           '規律コスト',
           '−0.6R',
-          '期間の合計 +0.3R（すべて LC を守っていれば +0.9R）',
+          '負け 3 件で −3.4R（LC を守っていれば −2.8R）',
         ]) {
           expectEq(text7.includes(want), true, `RV1: 7 日の S1 に「${want}」`);
         }

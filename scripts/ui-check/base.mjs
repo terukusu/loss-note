@@ -152,7 +152,11 @@ export async function loginViaPopup(page) {
   // エミュレーターの画面は、ボタンが見えてから処理が付くまでに間がある。早く押すと入力の欄が開かないので、開くまで押し直す（#441）
   const autogen = popup.locator('#autogen-button');
   for (let i = 0; i < 10 && !(await autogen.isVisible()); i++) {
-    await popup.locator('#add-account-button').click({ timeout: 20000 });
+    // 1 回目の押下で欄が遅れて開くとボタンは隠れる。隠れたボタンを待ち続けないよう短く押し、開いたかは次で見る
+    await popup
+      .locator('#add-account-button')
+      .click({ timeout: 3000 })
+      .catch(() => {});
     await autogen.waitFor({ state: 'visible', timeout: 1000 }).catch(() => {});
   }
   await autogen.click();

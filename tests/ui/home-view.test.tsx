@@ -120,7 +120,7 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     expect(homeDate(new Date(2027, 0, 3, 9).getTime())).toBe('1月3日（日）');
   });
 
-  it('S1（今月 7 件）: 計画どおり率 57%（4 / 7 件）・規律コスト −0.6R（合計 +0.3R・守っていれば +0.9R）', () => {
+  it('S1（今月 7 件）: 計画どおり率 57%（4 / 7 件）・規律コスト −0.6R（負け 3 件 −3.4R・守っていれば −2.8R）', () => {
     const c = cardOf(S1);
     expect(c.title).toBe('今月の規律');
     expect(c.meta).toBe('11/1〜11/19 · 7 件');
@@ -132,7 +132,7 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
     expect(c.cost).toEqual({ value: '−0.6', unit: 'R' });
     expect(c.costText).toBeNull();
     // 語の塊ごとに 1 行（語の途中で折らない。デザイン a3）
-    expect(c.costLines).toEqual(['合計 +0.3R', '守っていれば +0.9R']);
+    expect(c.costLines).toEqual(['負け 3 件 −3.4R', '守っていれば −2.8R']);
     expect(c.curve.length).toBeGreaterThan(0);
   });
 
@@ -180,10 +180,10 @@ describe('純関数: ホームの見出しの日付・今月の規律の数・�
   it('0 の月は数字を出さず「なし」と合計だけ。R の出ない取引があれば件数を添える（守れたに見せない。#470・C144）', () => {
     const c = cardOf(S1.filter((t) => t.id !== 's1-3'));
     expect([c.cost, c.costText]).toEqual([null, 'なし']);
-    expect(c.costLines).toEqual(['合計 +1.9R', 'R なし 1 件']);
+    expect(c.costLines).toEqual(['負け 2 件 −1.8R', 'R なし 1 件']);
     const clean = cardOf(S1.filter((t) => t.id !== 's1-3' && t.id !== 's1-5'));
     expect(clean.costText).toBe('なし');
-    expect(clean.costLines).toEqual(['合計 +1.9R']);
+    expect(clean.costLines).toEqual(['負け 2 件 −1.8R']);
   });
 });
 
@@ -248,7 +248,7 @@ describe('HomeView の並び（K18・9.4）', () => {
     expect(all(month, hasClass('num--hero'))).toEqual([]);
     // 規律コストの下は語の塊ごとに 1 行
     const lines = all(tree, hasClass('homemonth__lines'))[0] as El;
-    expect(lines.children.map(text)).toEqual(['合計 +0.3R', '守っていれば +0.9R']);
+    expect(lines.children.map(text)).toEqual(['負け 3 件 −3.4R', '守っていれば −2.8R']);
     // 主役の文は文節の塊の間（wbr）でだけ折る
     const head = all(tree, hasClass('streak__headtext'))[0] as El;
     expect(text(head)).toBe('計画どおりが 2 件続いています');

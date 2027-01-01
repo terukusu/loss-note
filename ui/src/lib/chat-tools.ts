@@ -33,12 +33,27 @@ import {
   reviewPeriod,
   runKindOf,
 } from '../../../core/review';
+import {
+  type Cut,
+  type CutItem,
+  HOLD_KEYS,
+  HOUR_KEYS,
+  type HoldKey,
+  type HourKey,
+  reviewCuts,
+  SIDE_KEYS,
+  WEEKDAY_KEYS,
+  type WeekdayKey,
+} from '../../../core/review-cuts';
 import type { StoredPositionGroup } from '../../../core/review-group';
+import { type ReviewMetrics, reviewMetrics } from '../../../core/review-metrics';
+import type { Side } from '../../../core/trade';
 import { badgeModel, PENDING_LABEL } from './badge';
 import { exitDayOf } from './date-only-view';
 import { commentOf, commentPreview } from './detail-view';
 import { EMOTION_TEXT, emotionNames } from './emotion-tags';
 import { insightUnitItems, NOTES_ROW_NAME } from './insight-view';
+import { metricItemOf } from './metrics-view';
 import { type PeriodKey, type PeriodSelection, periodRange, ymdOf, ymdText } from './period';
 import { type GroupState, groupSummary } from './position-group';
 import { BREACH_NAME, reasonText } from './reasons';
@@ -48,13 +63,19 @@ import {
   newestFirst,
   pendingCountOf,
   positionGroupIdOf,
+  type ReviewUnit,
   reviewUnits,
   unitExitTime,
   unitTrade,
 } from './review-units';
 import { instrumentNameOf, sideTextOf, tapAnswers, UNKNOWN_INSTRUMENT } from './trade-view';
 
-export const TOOL_NAMES = ['review_period', 'find_trades', 'trade_detail'] as const;
+export const TOOL_NAMES = [
+  'review_period',
+  'review_breakdown',
+  'find_trades',
+  'trade_detail',
+] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export const isToolName = (s: unknown): s is ToolName =>
   typeof s === 'string' && (TOOL_NAMES as readonly string[]).includes(s);
@@ -98,6 +119,10 @@ export const TOOL_ENUMS = {
   reasonKinds: REASON_ORDER,
   emotionIds: EMOTION_TAG_IDS,
   rulerKinds: RULER_KINDS,
+  hourKeys: HOUR_KEYS,
+  weekdayKeys: WEEKDAY_KEYS,
+  holdKeys: HOLD_KEYS,
+  sideKeys: SIDE_KEYS,
   errors: TOOL_ERRORS,
 } as const;
 
@@ -117,7 +142,7 @@ export interface FindInput extends PeriodInput {
   readonly limit?: number;
 }
 export type ToolCall =
-  | { readonly name: 'review_period'; readonly input: PeriodInput }
+  | { readonly name: 'review_period' | 'review_breakdown'; readonly input: PeriodInput }
   | { readonly name: 'find_trades'; readonly input: FindInput }
   | { readonly name: 'trade_detail'; readonly input: { readonly trade_id: string } };
 
@@ -150,7 +175,8 @@ const onlyKeys = (v: Record<string, unknown>, keys: readonly string[]) =>
 export function parseToolCall(name: string, input: unknown): ToolCall | null {
   if (!isObj(input)) return null;
   switch (name) {
-    case 'review_period': {
+    case 'review_period':
+    case 'review_breakdown': {
       if (!onlyKeys(input, ['period', 'from', 'to', 'include_imports'])) return null;
       const p = periodOf(input);
       return p ? { name, input: p } : null;
@@ -295,6 +321,79 @@ function unitsOf(data: RangeData, env: ToolEnv, range: ExitRangeOf, pending?: 'k
 
 const costR = (v: PeriodReview) => roundR(v.cost);
 
+/** 指標（planned_ = 計画どおりだったら。enough が false = R の出た取引が 5 件未満で PF・期待値は null） */
+export interface MetricsOut {
+  readonly trade_count: number;
+  readonly enough: boolean;
+  readonly pf: number | null;
+  readonly expectancy_r: number | null;
+  readonly max_drawdown_r: number | null;
+  readonly planned_pf: number | null;
+  readonly planned_expectancy_r: number | null;
+  readonly planned_max_drawdown_r: number | null;
+  readonly max_drawdown_pct: number | null;
+  readonly planned_max_drawdown_pct: number | null;
+  readonly without_lucky_wins: {
+    readonly trade_count: number;
+    readonly enough: boolean;
+    readonly pf: number | null;
+    readonly expectancy_r: number | null;
+  } | null;
+  readonly sizing: {
+    readonly trade_count: number;
+    readonly mean_times: number;
+    readonly max_times: number;
+    readonly over_count: number;
+    readonly over_rate_pct: number | null;
+  } | null;
+}
+
+/** 小数 2 桁（formatPf と同じ丸め） */
+const round2 = (x: number | null): number | null =>
+  x === null || !Number.isFinite(x) ? null : Math.round(x * 100 + 1e-9) / 100;
+/** 小数 1 桁へ切り上げ（formatPct・formatTimes と同じ） */
+const ceil1 = (x: number): number => Math.max(0, Math.ceil((x - 1e-9) * 10) / 10);
+/** 下げは画面と同じ負の数（無ければ 0） */
+const down = (x: number): number => (x === 0 ? 0 : -x);
+
+/** 「数で見る」の指標（core の reviewMetrics）→ 道具の結果。画面の文字と同じ丸め */
+function metricsOut(m: ReviewMetrics): MetricsOut | null {
+  if (m.count === 0 && m.sizing === null) return null;
+  const rate = <T>(ok: boolean, x: T): T | null => (ok ? x : null);
+  const dd = (x: number) => rate(m.count > 0, roundR(-x));
+  return {
+    trade_count: m.count,
+    enough: m.enough,
+    pf: rate(m.enough, round2(m.actual.pf)),
+    expectancy_r: rate(m.enough, roundR(m.actual.expectancy)),
+    max_drawdown_r: dd(m.actual.maxDrawdown),
+    planned_pf: rate(m.enough, round2(m.planned.pf)),
+    planned_expectancy_r: rate(m.enough, roundR(m.planned.expectancy)),
+    planned_max_drawdown_r: dd(m.planned.maxDrawdown),
+    max_drawdown_pct: m.pct === null ? null : down(ceil1(m.pct.actual)),
+    planned_max_drawdown_pct: m.pct === null ? null : down(ceil1(m.pct.planned)),
+    without_lucky_wins:
+      m.withoutLuck === null
+        ? null
+        : {
+            trade_count: m.withoutLuck.count,
+            enough: m.withoutLuck.enough,
+            pf: rate(m.withoutLuck.enough, round2(m.withoutLuck.pf)),
+            expectancy_r: rate(m.withoutLuck.enough, roundR(m.withoutLuck.expectancy)),
+          },
+    sizing:
+      m.sizing === null
+        ? null
+        : {
+            trade_count: m.sizing.count,
+            mean_times: ceil1(m.sizing.mean),
+            max_times: ceil1(m.sizing.max),
+            over_count: m.sizing.over,
+            over_rate_pct: ratePct(m.sizing.overRate),
+          },
+  };
+}
+
 export interface ReviewPeriodResult {
   readonly period: PeriodOut;
   readonly total_count: number;
@@ -303,6 +402,11 @@ export interface ReviewPeriodResult {
   readonly planned_count: number;
   readonly plan_rate_pct: number | null;
   readonly grade_counts: Readonly<Record<GradeFilter, number>>;
+  /** 負けだけの件数・R の合計・LC を守っていればの R（振り返りのタブの先頭と同じ数。#509） */
+  readonly loss_count: number;
+  readonly loss_r: number;
+  readonly loss_planned_r: number;
+  /** 勝ちも足した R の合計 */
   readonly actual_r: number;
   readonly planned_r: number;
   readonly discipline_cost_r: number;
@@ -338,6 +442,8 @@ export interface ReviewPeriodResult {
     discipline_cost_r: number;
   } | null;
   readonly rows_truncated: boolean;
+  /** R と資金の % で正規化した指標（「数で見る」の指標のカードと同じ数。#348・C153）。R もサイズの比も出ない期間は鍵が無い */
+  readonly metrics?: MetricsOut;
   /** 期間の振り返り待ち（数えていない）の件数（1 件以上のときだけ鍵がある。#369・C105） */
   readonly review_pending_count?: number;
 }
@@ -361,7 +467,20 @@ export function reviewPeriodResult(
   env: ToolEnv,
 ): ReviewPeriodResult {
   const includeImports = p.include_imports === true;
-  const items = insightUnitItems(unitsOf(data, env, range));
+  const units = unitsOf(data, env, range);
+  const items = insightUnitItems(units);
+  const metrics = metricsOut(
+    reviewMetrics(
+      units.map((u, i) =>
+        metricItemOf(
+          u,
+          items[i] as ReviewItem,
+          u.kind === 'trade' ? summarize(u.trade).riskPct : undefined,
+        ),
+      ),
+      { includeImports },
+    ),
+  );
   const v = reviewPeriod(items, { includeImports });
   const streak = reviewAfterWinStreak(items, { includeImports });
   const byInstrument = reviewByInstrument(items, env.instruments, { includeImports }).rows;
@@ -375,6 +494,9 @@ export function reviewPeriodResult(
     planned_count: v.planned,
     plan_rate_pct: ratePct(v.rate),
     grade_counts: { ...v.counts },
+    loss_count: v.loss.count,
+    loss_r: roundR(v.loss.r),
+    loss_planned_r: roundR(v.loss.plannedR),
     actual_r: roundR(v.actualR),
     planned_r: roundR(v.plannedR),
     discipline_cost_r: costR(v),
@@ -413,7 +535,121 @@ export function reviewPeriodResult(
           },
     // 銘柄のまとまりの行を上限で切ったときも立てる（#141）
     rows_truncated: byInstrument.length > MAX_INSTRUMENT_ROWS,
+    ...(metrics === null ? {} : { metrics }),
     ...(pending > 0 ? { review_pending_count: pending } : {}),
+  };
+}
+
+/** 切り口の行の名前（日本時間の最初のエントリー・保有時間・向き） */
+const HOUR_NAME: Readonly<Record<HourKey, string>> = {
+  h00: '0〜4 時',
+  h04: '4〜8 時',
+  h08: '8〜12 時',
+  h12: '12〜16 時',
+  h16: '16〜20 時',
+  h20: '20〜24 時',
+};
+const WEEKDAY_NAME: Readonly<Record<WeekdayKey, string>> = {
+  mon: '月曜',
+  tue: '火曜',
+  wed: '水曜',
+  thu: '木曜',
+  fri: '金曜',
+  sat: '土曜',
+  sun: '日曜',
+};
+const HOLD_NAME: Readonly<Record<HoldKey, string>> = {
+  under1h: '1 時間未満',
+  under4h: '1〜4 時間',
+  under1d: '4〜24 時間',
+  under5d: '1〜5 日',
+  over5d: '5 日以上',
+};
+const SIDE_NAME: Readonly<Record<Side, string>> = { L: 'L', S: 'S' };
+
+export interface CutRowOut {
+  readonly key: string;
+  readonly name: string;
+  readonly trade_count: number;
+  readonly r_trade_count: number;
+  readonly win_count: number;
+  readonly actual_r: number;
+  /** R の出た取引が 5 件未満なら null（まだ言い切れない） */
+  readonly avg_r: number | null;
+  readonly plan_rate_pct: number | null;
+  readonly discipline_cost_r: number;
+}
+export interface CutOut {
+  readonly rows: readonly CutRowOut[];
+  /** 時刻が無くてどの行にも入らない件数 */
+  readonly unknown_count: number;
+}
+export interface ReviewBreakdownResult {
+  readonly period: PeriodOut;
+  readonly total_count: number;
+  readonly truncated: boolean;
+  readonly by_entry_hour: CutOut;
+  readonly by_entry_weekday: CutOut;
+  readonly by_hold_time: CutOut;
+  readonly by_side: CutOut;
+}
+
+function cutOut<K extends string>(cut: Cut<K>, name: Readonly<Record<K, string>>): CutOut {
+  return {
+    rows: cut.rows.map((row) => ({
+      key: row.key,
+      name: name[row.key],
+      trade_count: row.review.total,
+      r_trade_count: row.rCount,
+      win_count: row.wins,
+      actual_r: roundR(row.review.actualR),
+      avg_r: row.avgR === null ? null : roundR(row.avgR),
+      plan_rate_pct: ratePct(row.review.rate),
+      discipline_cost_r: costR(row.review),
+    })),
+    unknown_count: cut.unknown,
+  };
+}
+
+/** 集計の単位 → 切り口の 1 件（両建てのまとまりは最初の本玉の入り・向きと、まとまりの決済の時刻） */
+function cutItemOf(u: ReviewUnit, item: ReviewItem): CutItem {
+  const r = unitTrade(u).record;
+  const first = r.entries[0];
+  // オプションのポジションはエントリーの時刻が無ければ、いちばん早い足の時刻
+  const legTimes = (r.legs ?? []).flatMap((l) =>
+    l.entry.time === undefined ? [] : [l.entry.time],
+  );
+  const time = first?.time ?? (legTimes.length > 0 ? Math.min(...legTimes) : undefined);
+  return {
+    ...item,
+    ...(time === undefined ? {} : { entryTime: time }),
+    ...(first?.day === undefined ? {} : { entryDay: first.day }),
+    ...(u.kind === 'trade' && r.exit.dateOnly === true ? { exitDateOnly: true } : {}),
+    ...(r.side === undefined ? {} : { side: r.side }),
+  };
+}
+
+/** review_breakdown: 期間の成績を、入った時間帯・曜日・保有時間・L/S で分ける（#500・C155） */
+export function reviewBreakdownResult(
+  p: PeriodInput,
+  range: ExitRangeOf,
+  data: RangeData,
+  env: ToolEnv,
+): ReviewBreakdownResult {
+  const units = unitsOf(data, env, range);
+  const items = insightUnitItems(units);
+  const cuts = reviewCuts(
+    units.map((u, i) => cutItemOf(u, items[i] as ReviewItem)),
+    { includeImports: p.include_imports === true },
+  );
+  return {
+    period: periodOut(p, range),
+    total_count: cuts.total,
+    truncated: data.truncated,
+    by_entry_hour: cutOut(cuts.hour, HOUR_NAME),
+    by_entry_weekday: cutOut(cuts.weekday, WEEKDAY_NAME),
+    by_hold_time: cutOut(cuts.hold, HOLD_NAME),
+    by_side: cutOut(cuts.side, SIDE_NAME),
   };
 }
 

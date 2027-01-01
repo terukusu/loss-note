@@ -34,3 +34,27 @@ export const CHAT_TRADES: readonly StoredTrade[] = [
     } as StoredTrade['record'],
   },
 ];
+
+const H = 3_600_000;
+/**
+ * 成績の切り口の合成の 12 件（#500。時刻は日本時間で決め打ち = 端末の時間帯によらない）。朝 10 時に入って 2 時間の 6 件
+ * （合計 +3.6R）と、夜 21 時に入って 30 分の 6 件（合計 −4.2R）
+ */
+export const CUT_TRADES: readonly StoredTrade[] = (
+  [
+    [10, 2, [2, -1, 1, 1.6, -1, 1]],
+    [21, 0.5, [-1, -1, 1, -1.4, -1, -0.8]],
+  ] as const
+).flatMap(([hour, hold, rs], g) =>
+  rs.map((r, i) => {
+    // 2026-11-13（金）から 1 日ずつ
+    const entry = Date.UTC(2026, 10, 13 + i, hour - 9, 0);
+    const kind = r > 0 ? 'safeWin' : r < -1 ? 'B' : 'A';
+    const t = tagged(`k${g * 6 + i + 1}`, i, kind, r, [], { exitTime: entry + hold * H });
+    const [first, ...rest] = t.record.entries;
+    return {
+      ...t,
+      record: { ...t.record, entries: [{ ...first, time: entry }, ...rest] },
+    } as StoredTrade;
+  }),
+);

@@ -438,6 +438,7 @@ type PresetGroup =
   | 'trade'
   | 'group'
   | 'review'
+  | 'reviewTable'
   | 'settings'
   | 'glossary';
 
@@ -481,6 +482,11 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
     'いちばん多い崩れ方と、その取引を教えてください',
     '規律コストとは何ですか',
   ],
+  reviewTable: [
+    'PF と期待値から見て、いまの取引はどうですか',
+    '数量の取り方は許容リスクに収まっていますか',
+    '入った時刻や曜日、保有時間で成績に差はありますか',
+  ],
   settings: [
     '許容リスクとは何ですか',
     '口座と資金の設定の仕方を教えてください',
@@ -499,7 +505,7 @@ const PRESET_GROUP: Readonly<Record<ChatScreen, PresetGroup>> = {
   plan: 'plan',
   trades: 'trades',
   review: 'review',
-  reviewTable: 'review',
+  reviewTable: 'reviewTable',
   reviewTrades: 'review',
   reviewNotes: 'review',
   trade: 'trade',

@@ -11,7 +11,7 @@ import { splitNumUnit } from './num-tier';
 import type { PeriodRange, PeriodSelection } from './period';
 import { monthSelection, reviewHref, ymdOf, ymdText } from './period';
 import type { ReviewState } from './review-controller';
-import { NO_COST, NO_CURVE, type ReviewModel } from './review-view';
+import { NO_COST, NO_CURVE, NO_LOSS, type ReviewModel } from './review-view';
 import { quietR } from './risky-win';
 import type { TradeRow } from './trade-view';
 
@@ -80,8 +80,8 @@ export interface MonthCard {
   /** 規律コストの数の代わりの文（0 は「なし」、R が出る取引が無ければ「—」。数があれば null。#470・C144） */
   readonly costText: string | null;
   /**
-   * 規律コストの下の行（語の塊ごとに 1 行。語の途中で折らない。#128 デザイン a3・#470）: 実際の成績を先に「合計 +0.3R」、失った分が
-   * あれば「守っていれば +0.9R」、0 で R の出ない取引があれば「R なし 1 件」（守れたと読めないように）。曲線が無ければ
+   * 規律コストの下の行（語の塊ごとに 1 行。語の途中で折らない。#128 デザイン a3・#470）: 負けの合計を先に「負け 3 件 −3.4R」（勝ちは足さない。#509）、失った分が
+   * あれば「守っていれば −2.8R」、0 で R の出ない取引があれば「R なし 1 件」（守れたと読めないように）。曲線が無ければ
    * 「R が出る取引がありません」
    */
   readonly costLines: readonly string[];
@@ -137,13 +137,13 @@ export function monthCard(model: ReviewModel, range: PeriodRange, sel: PeriodSel
       model.rateText === null
         ? `あと ${Math.max(0, MIN_JUDGED_FOR_RATE - v.judged)} 件で表示`
         : model.rateCountText,
-    cost: v.cost < 0 && curve.length > 0 ? splitUnit(model.costText) : null,
-    costText: curve.length === 0 ? '—' : v.cost < 0 ? null : NO_COST,
+    cost: v.cost < 0 ? splitUnit(model.costText) : null,
+    costText: v.curve.length === 0 ? '—' : v.cost < 0 ? null : NO_COST,
     costLines:
-      curve.length === 0
+      v.curve.length === 0
         ? [NO_CURVE]
         : [
-            `合計 ${model.actualText}`,
+            curve.length === 0 ? NO_LOSS : `負け ${curve.length} 件 ${model.actualText}`,
             ...(v.cost < 0
               ? [`守っていれば ${model.plannedText}`]
               : v.noR > 0

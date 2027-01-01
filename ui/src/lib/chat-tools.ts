@@ -34,11 +34,13 @@ import {
   runKindOf,
 } from '../../../core/review';
 import type { StoredPositionGroup } from '../../../core/review-group';
+import { type ReviewMetrics, reviewMetrics } from '../../../core/review-metrics';
 import { badgeModel, PENDING_LABEL } from './badge';
 import { exitDayOf } from './date-only-view';
 import { commentOf, commentPreview } from './detail-view';
 import { EMOTION_TEXT, emotionNames } from './emotion-tags';
 import { insightUnitItems, NOTES_ROW_NAME } from './insight-view';
+import { metricItemOf } from './metrics-view';
 import { type PeriodKey, type PeriodSelection, periodRange, ymdOf, ymdText } from './period';
 import { type GroupState, groupSummary } from './position-group';
 import { BREACH_NAME, reasonText } from './reasons';
@@ -295,6 +297,79 @@ function unitsOf(data: RangeData, env: ToolEnv, range: ExitRangeOf, pending?: 'k
 
 const costR = (v: PeriodReview) => roundR(v.cost);
 
+/** 指標（planned_ = 計画どおりだったら。enough が false = R の出た取引が 5 件未満で PF・期待値は null） */
+export interface MetricsOut {
+  readonly trade_count: number;
+  readonly enough: boolean;
+  readonly pf: number | null;
+  readonly expectancy_r: number | null;
+  readonly max_drawdown_r: number | null;
+  readonly planned_pf: number | null;
+  readonly planned_expectancy_r: number | null;
+  readonly planned_max_drawdown_r: number | null;
+  readonly max_drawdown_pct: number | null;
+  readonly planned_max_drawdown_pct: number | null;
+  readonly without_lucky_wins: {
+    readonly trade_count: number;
+    readonly enough: boolean;
+    readonly pf: number | null;
+    readonly expectancy_r: number | null;
+  } | null;
+  readonly sizing: {
+    readonly trade_count: number;
+    readonly mean_times: number;
+    readonly max_times: number;
+    readonly over_count: number;
+    readonly over_rate_pct: number | null;
+  } | null;
+}
+
+/** 小数 2 桁（formatPf と同じ丸め） */
+const round2 = (x: number | null): number | null =>
+  x === null || !Number.isFinite(x) ? null : Math.round(x * 100 + 1e-9) / 100;
+/** 小数 1 桁へ切り上げ（formatPct・formatTimes と同じ） */
+const ceil1 = (x: number): number => Math.max(0, Math.ceil((x - 1e-9) * 10) / 10);
+/** 下げは画面と同じ負の数（無ければ 0） */
+const down = (x: number): number => (x === 0 ? 0 : -x);
+
+/** 「数で見る」の指標（core の reviewMetrics）→ 道具の結果。画面の文字と同じ丸め */
+function metricsOut(m: ReviewMetrics): MetricsOut | null {
+  if (m.count === 0 && m.sizing === null) return null;
+  const rate = <T>(ok: boolean, x: T): T | null => (ok ? x : null);
+  const dd = (x: number) => rate(m.count > 0, roundR(-x));
+  return {
+    trade_count: m.count,
+    enough: m.enough,
+    pf: rate(m.enough, round2(m.actual.pf)),
+    expectancy_r: rate(m.enough, roundR(m.actual.expectancy)),
+    max_drawdown_r: dd(m.actual.maxDrawdown),
+    planned_pf: rate(m.enough, round2(m.planned.pf)),
+    planned_expectancy_r: rate(m.enough, roundR(m.planned.expectancy)),
+    planned_max_drawdown_r: dd(m.planned.maxDrawdown),
+    max_drawdown_pct: m.pct === null ? null : down(ceil1(m.pct.actual)),
+    planned_max_drawdown_pct: m.pct === null ? null : down(ceil1(m.pct.planned)),
+    without_lucky_wins:
+      m.withoutLuck === null
+        ? null
+        : {
+            trade_count: m.withoutLuck.count,
+            enough: m.withoutLuck.enough,
+            pf: rate(m.withoutLuck.enough, round2(m.withoutLuck.pf)),
+            expectancy_r: rate(m.withoutLuck.enough, roundR(m.withoutLuck.expectancy)),
+          },
+    sizing:
+      m.sizing === null
+        ? null
+        : {
+            trade_count: m.sizing.count,
+            mean_times: ceil1(m.sizing.mean),
+            max_times: ceil1(m.sizing.max),
+            over_count: m.sizing.over,
+            over_rate_pct: ratePct(m.sizing.overRate),
+          },
+  };
+}
+
 export interface ReviewPeriodResult {
   readonly period: PeriodOut;
   readonly total_count: number;
@@ -338,6 +413,8 @@ export interface ReviewPeriodResult {
     discipline_cost_r: number;
   } | null;
   readonly rows_truncated: boolean;
+  /** R と資金の % で正規化した指標（「数で見る」の指標のカードと同じ数。#348・C153）。R もサイズの比も出ない期間は鍵が無い */
+  readonly metrics?: MetricsOut;
   /** 期間の振り返り待ち（数えていない）の件数（1 件以上のときだけ鍵がある。#369・C105） */
   readonly review_pending_count?: number;
 }
@@ -361,7 +438,20 @@ export function reviewPeriodResult(
   env: ToolEnv,
 ): ReviewPeriodResult {
   const includeImports = p.include_imports === true;
-  const items = insightUnitItems(unitsOf(data, env, range));
+  const units = unitsOf(data, env, range);
+  const items = insightUnitItems(units);
+  const metrics = metricsOut(
+    reviewMetrics(
+      units.map((u, i) =>
+        metricItemOf(
+          u,
+          items[i] as ReviewItem,
+          u.kind === 'trade' ? summarize(u.trade).riskPct : undefined,
+        ),
+      ),
+      { includeImports },
+    ),
+  );
   const v = reviewPeriod(items, { includeImports });
   const streak = reviewAfterWinStreak(items, { includeImports });
   const byInstrument = reviewByInstrument(items, env.instruments, { includeImports }).rows;
@@ -413,6 +503,7 @@ export function reviewPeriodResult(
           },
     // 銘柄のまとまりの行を上限で切ったときも立てる（#141）
     rows_truncated: byInstrument.length > MAX_INSTRUMENT_ROWS,
+    ...(metrics === null ? {} : { metrics }),
     ...(pending > 0 ? { review_pending_count: pending } : {}),
   };
 }

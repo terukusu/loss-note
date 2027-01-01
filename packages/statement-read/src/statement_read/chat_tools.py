@@ -144,7 +144,7 @@ def check_trade_detail(v: Any) -> dict:
 REVIEW_PERIOD = ChatTool(
     "review_period",
     "本人の期間の規律の集計（振り返りのタブと同じ数）。件数・判定の内訳・計画どおり率・"
-    "規律コスト（discipline_cost_r）・運（危ない勝ち）・"
+    "規律コスト（discipline_cost_r）・運（危ない勝ち）・PF・期待値・最大ドローダウン・サイズの妥当さ（metrics）・"
     "崩れ方ごと・心理ごと・銘柄ごと（同じ銘柄として数える銘柄をまとめた行）・Good / More の話題ごと・"
     "連勝の後の行・振り返り待ちの件数（数えていない。あるときだけ）を返す。金額は返さない",
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
@@ -223,6 +223,18 @@ RESULT_SHAPES: dict[str, dict] = {
         "good_topics": ("list", _TOPIC_ROW, 8),
         "after_win_streak": _n({"trade_count": "int", "plan_rate_pct": _RATE, "discipline_cost_r": "num"}),
         "rows_truncated": "bool",
+        # R と資金の % で正規化した指標（「数で見る」の指標のカードと同じ数。#348・C153）。enough が false = R の出た
+        # 取引が 5 件未満で PF・期待値は null。pf が null で enough が true = 負けが無い
+        "metrics": ("opt", {
+            "trade_count": "int", "enough": "bool",
+            "pf": _n("num"), "expectancy_r": _n("num"), "max_drawdown_r": _n("num"),
+            "planned_pf": _n("num"), "planned_expectancy_r": _n("num"), "planned_max_drawdown_r": _n("num"),
+            "max_drawdown_pct": _n("num"), "planned_max_drawdown_pct": _n("num"),
+            "without_lucky_wins": _n({"trade_count": "int", "enough": "bool", "pf": _n("num"),
+                                      "expectancy_r": _n("num")}),
+            "sizing": _n({"trade_count": "int", "mean_times": "num", "max_times": "num", "over_count": "int",
+                          "over_rate_pct": _RATE}),
+        }),
         # 期間の振り返り待ちの件数（数えていない。1 件以上のときだけ。#369・C105）
         "review_pending_count": ("opt", "int"),
     },

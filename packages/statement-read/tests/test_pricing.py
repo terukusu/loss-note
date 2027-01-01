@@ -217,11 +217,11 @@ def test_chat_settings_reserve_within_ceiling():
             app_settings.APP_CHAT_RESERVE_TURNS)
     assert pricing.chat_reserve_micro_usd(*args) == CHAT_FLOOR_MICRO_USD
     assert pricing.chat_reserve_micro_usd(*args, chat_docs.request_tokens_bound()) == CHAT_FLOOR_WITH_DOCS_MICRO_USD
-    # 本文の上限 28 KiB + 指示（目次つき）・道具の定義の余裕 10 KiB でも、文書の読みを含めて天井 0.5 USD の内側
-    worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 28 * 1024 + 10 * 1024,
+    # 本文の上限 28 KiB + 指示（目次つき）・道具の定義の余裕 50 KiB でも、文書の読みを含めて天井 0.75 USD の内側（#362）
+    worst = pricing.chat_reserve_micro_usd(app_settings.APP_CHAT_MODEL, 28 * 1024 + 50 * 1024,
                                            app_settings.APP_CHAT_MAX_OUTPUT_TOKENS, app_settings.APP_CHAT_RESERVE_TURNS,
                                            chat_docs.request_tokens_bound())
-    assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
+    assert worst <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 750_000
 
 
 def test_chat_reserve_docs_term_by_hand():

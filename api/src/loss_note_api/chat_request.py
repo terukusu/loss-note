@@ -41,11 +41,12 @@ from statement_read.chat_prompt import SCREEN_NAMES, SYSTEM_PROMPT, context_bloc
 # statement_read.chat_prompt に置く（評価の道具と同じものを使う。#304）。文書が読める起動の指示（目次つき）は
 # chat_prompt.system_prompt を chat.register が起動の 1 回組み立てる。SYSTEM_PROMPT（文書の無い土台）はここからも引ける
 
-# 本文の上限（UTF-8 のバイト数）。文書の読み（#304）の分を含めた予約額が天井（0.5 USD）の内側に収まる値（#302 の
+# 本文の上限（UTF-8 のバイト数）。文書の読み（#304）の分を含めた予約額が天井（0.75 USD。#362）の内側に収まる値（#302 の
 # 48 KiB から下げた。#305 で読むだけの道具の分 28 → 24 KiB、#306 で入力の案の道具と指示の分 24 → 21 KiB、
-# #369 で振り返り待ちの道具の説明・指示・文書の目次の分 21 → 20 KiB。ADR-0029・ADR-0032 の追記。上限いっぱいの本文の
+# #369 で振り返り待ちの道具の説明・指示・文書の目次の分 21 → 20 KiB に下げ、
+# #362 で天井を上げて 28 KiB に戻した。ADR-0029・ADR-0032 の追記。上限いっぱいの本文の
 # 予約額は test_chat_request.py で固定）。画面の ui/src/lib/chat.ts の MAX_BODY_BYTES と同じ値
-MAX_BODY_BYTES = 20 * 1024
+MAX_BODY_BYTES = 28 * 1024
 MAX_MESSAGES = 40
 MAX_USER_TEXT = 2_000
 MAX_ASSISTANT_TEXT = 16_000

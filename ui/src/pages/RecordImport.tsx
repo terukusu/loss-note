@@ -282,7 +282,11 @@ export function RecordImport() {
       pwShown={pwShown}
       onPwShown={setPwShown}
       onZone={(id) => void controller.setZone(id)}
-      onAccount={(id) => controller.setAccount(id)}
+      onAccount={(id) => {
+        controller.setAccount(id);
+        // 0 件の画面と一覧が入れ替わると口座の欄が作り直される。フォーカスが落ちたら見出しへ（結果を読ませる。#456）
+        focusIfLost(IMPORT_CONFIRM_ID);
+      }}
       onToggle={(id) => controller.toggle(id)}
       onToggleAll={(on) => controller.setAll(on)}
       problemsOpen={problemsOpen && state.phase === 'confirm'}
@@ -636,6 +640,18 @@ function ImportConfirm(p: RecordImportViewProps) {
       : undefined;
   };
   const firstAsk = adds.readings.findIndex((r) => r.reading.awaiting);
+  const accountRow =
+    state.accounts.length >= 2 ? (
+      <div class="fimport__setrow">
+        <AccountField
+          accounts={state.accounts}
+          value={state.accountId}
+          onChange={p.onAccount}
+          even
+          select={importAccountSelect(state.accounts)}
+        />
+      </div>
+    ) : null;
   const settings =
     state.accounts.length >= 2 || model?.needsZone || adds.readings.length > 0 ? (
       <section class="fimport__settings" aria-label="取り込みの設定">
@@ -665,17 +681,7 @@ function ImportConfirm(p: RecordImportViewProps) {
             </button>
           </div>
         ) : null}
-        {state.accounts.length >= 2 ? (
-          <div class="fimport__setrow">
-            <AccountField
-              accounts={state.accounts}
-              value={state.accountId}
-              onChange={p.onAccount}
-              even
-              select={importAccountSelect(state.accounts)}
-            />
-          </div>
-        ) : null}
+        {accountRow}
         {model?.needsZone ? (
           <div class="fimport__setrow fimport__setrow--inline">
             <label class="field__label" for={IMPORT_TZ_ID}>
@@ -746,6 +752,12 @@ function ImportConfirm(p: RecordImportViewProps) {
     return (
       <div class="record record--one fimport">
         <div class="record__fields fimport__body">
+          {/* すべてが選んだ口座の記録済みで 0 件なら、別の口座に替えられるように口座の欄を残す（#456） */}
+          {accountRow && model?.skipped.some((x) => x.kind === 'recorded') ? (
+            <section class="fimport__settings" aria-label="取り込みの設定">
+              {accountRow}
+            </section>
+          ) : null}
           <div class="fimport__done">
             <div class="empty__art">
               <EmptyArt name="noTrades" />

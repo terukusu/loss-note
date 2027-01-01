@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { measure, opts, settle, setupContext, TAP, THEMES, waitReady } from '../base.mjs';
 import {
+  ACCOUNTS_2,
   ACCOUNTS_3_LONG,
   FAKE_OPT_QRV,
   installFakeApi,
@@ -1764,36 +1765,32 @@ export async function flows(kit) {
         const tag = `${w} ${theme}`;
         try {
           fake.instruments.push(FAKE_OPT_QRV);
-          const at = 1_700_000_000_000;
-          const acc = (id, name) => ({
-            id,
-            name,
-            currency: 'JPY',
-            capitalYen: 1_000_000,
-            riskTolerancePct: 1,
-            capitalHistory: [],
-            createdAt: at,
-            updatedAt: at,
-          });
-          fake.accounts.splice(
-            0,
-            fake.accounts.length,
-            acc('default', '口座 1'),
-            acc('b', '口座 B'),
-          );
+          setAccounts(fake, ACCOUNTS_2);
           const open = async (name) => {
             await p.goto(`${base}/record/import`);
             await p.locator('#import-file').waitFor({ state: 'attached', timeout: 15000 });
             await pickFiles(p, FILES_OPT());
-            await p.locator('.fimport__summary').waitFor({ timeout: 20000 });
-            await p.getByText(name, { exact: true }).first().click();
+            await p.locator('#import-submit').waitFor({ timeout: 20000 });
+            // 項目の全面に透明の radio が重なる（文字は押せない）
+            await p.getByRole('radio', { name, exact: true }).click();
             await settle(p);
           };
           await open('口座 B');
           await p.locator(`${SUBMIT}:not([disabled])`).click();
           await p.locator('#import-saved-title').waitFor({ timeout: 20000 });
-          const n = fake.trades.filter((t) => t.record.accountId === 'b').length;
-          await open('口座 1');
+          const n = fake.trades.filter((t) => t.record.accountId === 'acc-b').length;
+          // 最後に使った口座 B が選ばれていて 0 件 → その画面にも口座の欄があり、口座 1 に替えると一覧が出る
+          await open('口座 B');
+          expectEq(await p.locator('.fimport__day').count(), 0, `${tag} 口座 B は 0 件`);
+          await look(p, `${tag} 0 件と口座の欄`, w, seen);
+          await shot(p, 'import-elsewhere-empty', w, h, theme);
+          await p.getByRole('radio', { name: '口座 1', exact: true }).click();
+          await settle(p);
+          expectEq(
+            await p.evaluate(() => document.activeElement?.tagName !== 'BODY'),
+            true,
+            `${tag} フォーカスが残る`,
+          );
           await p.locator('.fimport__summary .fimport__note').waitFor({ timeout: 20000 });
           expectEq(
             ((await p.locator('.fimport__summary .fimport__note').textContent()) ?? '').trim(),

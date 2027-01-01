@@ -60,6 +60,24 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 幅 360 の端末: 名前・日付・計算のボタンが 1 行に入らない。日付は名前の下、ボタンは 2 行の右（日付の行に重ねない。#375） */
+@container col (max-width: 345px) {
+  .homehead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .homehead__end {
+    display: contents;
+  }
+
+  .homehead__plan {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    align-self: center;
+  }
+}
+
 /* 押せるカード（直近の流れ・今月の規律）: 見出しの行の右のリンクの当たりを ::before でカードの全面に広げる */
 .homecard {
   position: relative;

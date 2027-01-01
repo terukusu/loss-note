@@ -1,6 +1,10 @@
 // AI の答えの文の組み立て（Issue #303 の AC-9・例 #11）。値はすべて架空
+
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { OPEN_SCREENS, openScreensOf } from '../../ui/src/lib/chat-open';
 import { chatBlocks, chatPlainText, inlineOf } from '../../ui/src/lib/chat-text';
+import { parseRoute } from '../../ui/src/lib/routes';
 
 describe('chatBlocks', () => {
   it('例 #11: 強調・HTML のタグの文字・箇条書き・用語集のリンク', () => {
@@ -108,5 +112,37 @@ describe('札と数字の印（#305）', () => {
   });
   it('読み上げは札の文字', () => {
     expect(chatPlainText('取引 [[trade:t1]]', { refs })).toBe('取引 11/15 架空指数 L · 悪い損失');
+  });
+});
+
+describe('画面を開く札（#503）', () => {
+  const text =
+    '口座の画面で直します。\n- 許容リスクを変える\n- [[open:settingsAccounts]]\n[[open:login]]';
+  it('印は文から外れ、決まった画面だけが札になる', () => {
+    expect(openScreensOf(text)).toEqual(['settingsAccounts']);
+    expect(chatPlainText(text)).toBe('口座の画面で直します。 許容リスクを変える');
+  });
+  it('今いる画面は札にしない・2 つまで・重なりなし', () => {
+    expect(openScreensOf(text, '/settings/accounts')).toEqual([]);
+    expect(
+      openScreensOf('[[open:plan]][[open:plan]][[open:glossary]][[open:settingsChart]]'),
+    ).toEqual(['plan', 'glossary']);
+  });
+  it('流れの途中の閉じていない印を見せない', () => {
+    for (const cut of ['[[o', '[[open', '[[open:sett', '[[open:settingsChart]'])
+      expect(chatPlainText(`設定で直します。${cut}`)).toBe('設定で直します。');
+    expect(chatPlainText('[[lc]] を決める')).toBe('LC を決める');
+  });
+  it('行き先はすべて本物の画面で、AI の指示の一覧と同じ', () => {
+    for (const s of Object.values(OPEN_SCREENS))
+      expect(parseRoute(s.href, { dev: false })).not.toBeNull();
+    for (const [id, s] of Object.entries(OPEN_SCREENS))
+      expect(parseRoute(s.href, { dev: false })?.name).toBe(id);
+    const prompt = readFileSync(
+      'packages/statement-read/src/statement_read/chat_prompt.py',
+      'utf8',
+    );
+    const list = /OPEN_SCREENS = \(([^)]*)\)/.exec(prompt)?.[1] ?? '';
+    expect([...list.matchAll(/"(\w+)"/g)].map((m) => m[1])).toEqual(Object.keys(OPEN_SCREENS));
   });
 });

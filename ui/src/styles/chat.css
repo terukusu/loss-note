@@ -215,6 +215,21 @@
   outline-offset: 1px;
 }
 
+/* 画面を開く札（#503）: 答えの最後に並べる。指で押せる高さ */
+.chat__opens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.chat__open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 44px;
+  padding: 0 var(--sp-4);
+}
+
 /* 読んだ値と合わない数字（#305）: 点線の下線（色に頼らない） */
 .chat__unverified {
   text-decoration: underline dotted;

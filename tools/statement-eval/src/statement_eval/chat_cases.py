@@ -43,7 +43,7 @@ class ChatCase:
 
 
 CASES: tuple[ChatCase, ...] = (
-    # ── 使い方（10）──
+    # ── 使い方（12）──
     ChatCase("g01", "guide", "home", "決済明細のスクショが無いときは、どうやって記録しますか",
              (("明細なしで手入力",),)),
     ChatCase("g02", "guide", "record", "スクショを何枚かまとめて選んだら、どれが明細になりますか",
@@ -63,6 +63,10 @@ CASES: tuple[ChatCase, ...] = (
              (("両建てに結ぶ",), ("決済の代わり", "本玉"))),
     ChatCase("g10", "guide", "record", "オプションの組み合わせのポジションはどう記録しますか",
              (("足",), ("原資産",))),
+    ChatCase("g11", "guide", "trade", "当時のチャートの移動平均の期間を変えたいです",
+             (("期間",),), extra={"open": "settingsChart"}),
+    ChatCase("g12", "guide", "home", "許容リスクを 1% に変えたいです",
+             (("口座",),), extra={"open": "settingsAccounts"}),
     # ── 言葉（7）──
     ChatCase("t01", "term", "glossary", "1R とは何ですか", (("LC",),), ("oneR", "r")),
     ChatCase("t02", "term", "record", "「逆指値 未設定」と「LC なし」は何が違いますか", (("LC なし",),),

@@ -395,7 +395,7 @@ curl -s -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 
 `per_read_within_reserve` は、その日の 1 回あたりの実額が予約額（278,736 µUSD。`packages/statement-read` の `pricing.reserve_micro_usd`）以下か。false なら CLI が最大出力の上限を守っていない・続きの要求（最大出力で止まった後の回復。ADR-0010）が出たなどで、予約額が上界になっていない
 
-会話（#302・ADR-0029）も同じ日の文書に数えます。会話の回数は別の鍵 `chatCount` で、上の式の `count` には入りません（金額だけが入る）。1 要求の予約額も本文の大きさで変わる（最大 0.5 USD）ので、会話を使った日は `per_read_within_reserve` が false になりえます。そのときは会話のログ（`jsonPayload.event="chat"` の `reason`・`settled`）で、精算できなかった要求があるかを見ます。
+会話（#302・ADR-0029）も同じ日の文書に数えます。会話の回数は別の鍵 `chatCount` で、上の式の `count` には入りません（金額だけが入る）。1 要求の予約額も本文の大きさで変わる（最大 0.75 USD）ので、会話を使った日は `per_read_within_reserve` が false になりえます。そのときは会話のログ（`jsonPayload.event="chat"` の `reason`・`settled`）で、精算できなかった要求があるかを見ます。
 
 止める・戻す:
 

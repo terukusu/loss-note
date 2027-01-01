@@ -165,23 +165,15 @@ def _reserve(b: dict, tools=(PROBE,)) -> int:
                                           chat_docs.request_tokens_bound())
 
 
-# 本文の上限いっぱいの会話の予約額（µUSD。文書の読みの分を含む。#304 の AC-7。#305 で読むだけの道具の定義と指示の分を
-# 足し、本文の上限を 28 → 24 KiB に下げた = AC-9。#306 で入力の案の道具と指示の分を足し 24 → 21 KiB = #306 の AC-8。
-# #369 で振り返り待ちの道具の説明・指示・文書の目次の分を足し 21 → 20 KiB。
-# #446 でチャートの設定の画面の名前と使い方の分だけ増えた。
-# 文書・指示・道具を変えると動くので、天井との差 = 足せる余裕を見えるようにする）
-MAX_BODY_RESERVE_MICRO_USD = 497_400
-
-
 def test_reserve_of_max_body_is_within_ceiling():
-    """AC-8（#302）・AC-7（#304）: 本文の上限いっぱいの会話の予約額 ≤ 0.5 USD（文書の読みの分を含めて）"""
+    """AC-8（#302）・AC-7（#304）: 本文の上限いっぱいの会話の予約額 ≤ 0.75 USD（文書の読みの分を含めて。#362）。
+    値そのものは固定しない（文書・指示・道具を足すたびに動く。余りが尽きたらここで知らせる）"""
     assert DOCS is not None
     b = _max_body()
     assert cr.MAX_BODY_BYTES - 3 < len(json.dumps(b, ensure_ascii=False).encode()) <= cr.MAX_BODY_BYTES
     # 登録の道具（読むだけの 3 本 + 入力の案。#306 から実際の登録で数える）の定義を含めて
     got = _reserve(b, cr.CHAT_TOOLS)
-    assert got <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 500_000
-    assert abs(got - MAX_BODY_RESERVE_MICRO_USD) <= 2_000, got
+    assert got <= app_settings.APP_CHAT_RESERVE_CEILING_MICRO_USD == 750_000, got
 
 
 def test_reserve_bound_from_body_cap():

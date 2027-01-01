@@ -14,16 +14,16 @@ FIXTURE = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "records"
 DATA = json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
-def test_tools_are_read_only_four():
-    """AC-1: 道具は読むだけの 4 本（書く道具は 0 本）。どれも結果の検査を持つ"""
-    assert ct.TOOL_NAMES == ("review_period", "review_breakdown", "find_trades", "trade_detail")
+def test_tools_are_read_only_five():
+    """AC-1: 道具は読むだけの 5 本（書く道具は 0 本）。どれも結果の検査を持つ"""
+    assert ct.TOOL_NAMES == ("review_period", "review_breakdown", "review_compare", "find_trades", "trade_detail")
     assert all(t.result is not None for t in ct.TOOLS)
     for t in ct.TOOLS:
         d = t.definition()
         assert set(d) == {"name", "description", "input_schema"}
         assert d["input_schema"]["additionalProperties"] is False
     # 予約額の入力の上界に入る定義の大きさ（道具の説明を足すときは test_chat_request.py の予約額も見直す）
-    assert tools_bytes(ct.TOOLS) < 5_000
+    assert tools_bytes(ct.TOOLS) < 6_500
 
 
 def test_enums_match_the_screen():
@@ -39,6 +39,7 @@ def test_enums_match_the_screen():
     assert tuple(e["weekdayKeys"]) == ct.WEEKDAY_KEYS
     assert tuple(e["holdKeys"]) == ct.HOLD_KEYS
     assert tuple(e["sideKeys"]) == ct.SIDE_KEYS
+    assert tuple(e["disciplines"]) == ct.DISCIPLINES
     assert tuple(e["errors"]) == ct.ERRORS
     assert tuple(e["findGrades"]) == ct.FIND_GRADES
 

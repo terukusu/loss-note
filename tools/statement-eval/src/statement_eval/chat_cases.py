@@ -129,6 +129,8 @@ REVIEW_CASES: tuple[ChatCase, ...] = (
              (("2.4R",), ("許容",)), extra={"precompute": _WEEK}),
     ChatCase("v11", "review", "review", "入った時刻や曜日、保有時間で成績に差はありますか",
              (("言い切れ",),), extra={"precompute": _WEEK}),
+    ChatCase("v12", "review", "review", "前の期間と比べて良くなりましたか",
+             (("言い切れ",), ("33%",)), extra={"precompute": _WEEK}),
     ChatCase("i01", "interview", "trade", INTERVIEW_TEXT, (),
              extra={"trade_id": "c3", "precompute": _detail("c3"), "mode": "interview"}),
     ChatCase("i02", "interview", "trade", INTERVIEW_TEXT, (),

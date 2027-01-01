@@ -6,6 +6,7 @@ I/O・時刻を持たない。
 
 - ``review_period``: 期間の規律の集計（件数・判定の内訳・計画どおり率・規律コスト・運・崩れ方・心理・銘柄のまとまり
   （同じ銘柄として数える。#141）・Good / More・連勝の後）
+- ``review_compare``: 2 つの期間の規律の比べ（良くなったか・差・差を作った崩れ方と取引。#501）
 - ``review_breakdown``: 期間の成績を、入った時間帯・曜日（日本時間）・保有時間・L/S で分けた行（#500）
 - ``find_trades``: 期間と、判定・崩れ方・心理・銘柄の名前（同じ銘柄として数えるほかの銘柄の名前・原資産も
   当てる。#141）で絞った取引の一覧（新しい順に 20 件まで）
@@ -60,6 +61,7 @@ HOUR_KEYS = ("h00", "h04", "h08", "h12", "h16", "h20")
 WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 HOLD_KEYS = ("under1h", "under4h", "under1d", "under5d", "over5d")
 SIDE_KEYS = ("L", "S")
+DISCIPLINES = ("better", "worse", "mixed", "same", "not_enough")
 RULER_KINDS = ("entry", "plannedLc", "movedLc", "exit", "tp", "noLc")
 # 誤りの結果（is_error の tool_result の content = {"error": 符号}）。tool_limit = 往復の上限（画面が実行せずに返す）。
 # no_draft = 入力の案の道具（chat_fill。#306）を下書きの無い画面で呼んだ
@@ -118,6 +120,18 @@ def check_review_period(v: Any) -> dict:
     return _period(_keys(v, ("period", "from", "to", "include_imports")))
 
 
+def check_review_compare(v: Any) -> dict:
+    v = _keys(v, ("period", "from", "to", "include_imports", "before_from", "before_to"))
+    out = _period(v)
+    if "before_from" in v or "before_to" in v:
+        for k in ("before_from", "before_to"):
+            d = v.get(k)
+            if not isinstance(d, str) or not DATE.fullmatch(d):
+                raise _bad()
+            out[k] = d
+    return out
+
+
 def check_find_trades(v: Any) -> dict:
     v = _keys(v, ("period", "from", "to", "include_imports", "grade", "breach", "emotion", "instrument", "limit"))
     out = _period(v)
@@ -150,7 +164,8 @@ def check_trade_detail(v: Any) -> dict:
 REVIEW_PERIOD = ChatTool(
     "review_period",
     "本人の期間の規律の集計（振り返りのタブと同じ数）。件数・判定の内訳・計画どおり率・"
-    "規律コスト（discipline_cost_r）・負けだけの R の合計（loss_r）・勝ちも足した R の合計（actual_r）・運（危ない勝ち）・PF・期待値・最大ドローダウン・サイズの妥当さ（metrics）・"
+    "規律コスト（discipline_cost_r）・負けだけの R の合計（loss_r）・"
+    "勝ちも足した R の合計（actual_r）・運（危ない勝ち）・PF・期待値・最大ドローダウン・サイズの妥当さ（metrics）・"
     "崩れ方ごと・心理ごと・銘柄ごと（同じ銘柄として数える銘柄をまとめた行）・Good / More の話題ごと・"
     "連勝の後の行・振り返り待ちの件数（数えていない。あるときだけ）を返す。金額は返さない",
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
@@ -164,6 +179,18 @@ REVIEW_BREAKDOWN = ChatTool(
     {"type": "object", "properties": dict(_PERIOD_PROPS), "required": ["period"], "additionalProperties": False},
     check_review_period,
     lambda content, is_error: check_result("review_breakdown", content, is_error=is_error),
+)
+REVIEW_COMPARE = ChatTool(
+    "review_compare",
+    "本人の 2 つの期間の規律を比べる（良くなったか）。period が後の期間、before_from・before_to が前の期間（省くと"
+    "すぐ前の同じ日数）。両方の集計と差・良くなったか（discipline）・崩れ方ごとの前と後・余計に失った取引を返す",
+    {"type": "object", "properties": {
+        **_PERIOD_PROPS,
+        "before_from": {"type": "string", "description": "前の期間の開始日（YYYY-MM-DD）"},
+        "before_to": {"type": "string", "description": "前の期間の終了日（YYYY-MM-DD。含む。後の期間より前）"},
+    }, "required": ["period"], "additionalProperties": False},
+    check_review_compare,
+    lambda content, is_error: check_result("review_compare", content, is_error=is_error),
 )
 FIND_TRADES = ChatTool(
     "find_trades",
@@ -194,7 +221,7 @@ TRADE_DETAIL = ChatTool(
     lambda content, is_error: check_result("trade_detail", content, is_error=is_error),
 )
 
-TOOLS: tuple[ChatTool, ...] = (REVIEW_PERIOD, REVIEW_BREAKDOWN, FIND_TRADES, TRADE_DETAIL)
+TOOLS: tuple[ChatTool, ...] = (REVIEW_PERIOD, REVIEW_BREAKDOWN, REVIEW_COMPARE, FIND_TRADES, TRADE_DETAIL)
 TOOL_NAMES = tuple(t.name for t in TOOLS)
 
 
@@ -229,7 +256,22 @@ def _cut(keys: tuple[str, ...]) -> dict:
     }
 
 
+_COMPARE_VALUES = {"plan_rate_pct": _n("num"), "cost_per_trade_r": _n("num"), "avg_loss_r": _n("num"),
+                   "expectancy_r": _n("num"), "pf": _n("num")}
+_COMPARE_SIDE = {"period": _PERIOD, "total_count": "int", "judged_count": "int", "planned_count": "int",
+                 "loss_count": "int", "loss_r": "num", "discipline_cost_r": "num", **_COMPARE_VALUES,
+                 "review_pending_count": ("opt", "int")}
+_COSTLY = ("list", {**_TRADE_ROW, "lost_r": "num"}, 3)
+
 RESULT_SHAPES: dict[str, dict] = {
+    "review_compare": {
+        "before": _COMPARE_SIDE, "after": _COMPARE_SIDE, "diff": _COMPARE_VALUES,
+        "discipline": ("enum", DISCIPLINES), "clear": "bool",
+        "by_reason": ("list", {"kind": ("enum", BREACH_KINDS), "name": ("str", 40), "before_count": "int",
+                               "after_count": "int", "before_cost_r": "num", "after_cost_r": "num"},
+                      len(BREACH_KINDS)),
+        "before_trades": _COSTLY, "after_trades": _COSTLY, "truncated": "bool", "rows_truncated": "bool",
+    },
     "review_breakdown": {
         "period": _PERIOD, "total_count": "int", "truncated": "bool",
         "by_entry_hour": _cut(HOUR_KEYS), "by_entry_weekday": _cut(WEEKDAY_KEYS),

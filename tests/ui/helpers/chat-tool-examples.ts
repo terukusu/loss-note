@@ -58,3 +58,13 @@ export const CUT_TRADES: readonly StoredTrade[] = (
     } as StoredTrade;
   }),
 );
+
+/** 前の 7 日（11/06〜11/12）の合成の 6 件（#501）: 悪い損失 3・危ない勝ち 1・計画どおり 2 */
+export const BEFORE_TRADES: readonly StoredTrade[] = [
+  tagged('p1', -7, 'B', -2.5, ['fear']),
+  tagged('p2', -6, 'B', -2, []),
+  tagged('p3', -5, 'B', -1.5, []),
+  tagged('p4', -4, 'riskyWin', 0.5, []),
+  tagged('p5', -3, 'A', -1, []),
+  tagged('p6', -2, 'safeWin', 1.5, []),
+];

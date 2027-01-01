@@ -167,6 +167,22 @@ export function periodRange(sel: PeriodSelection, now: number): PeriodRange {
   };
 }
 
+/** 範囲のすぐ前の、同じ日数の期間（#501。「前の期間と比べて」の前の側。指定の期間として返す） */
+export function previousSelection(
+  range: { readonly from: number; readonly to: number },
+  imports: boolean,
+): PeriodSelection {
+  const first = ymdOf(range.from);
+  const last = ymdOf(range.to - 1);
+  const days = dayNumber(last) - dayNumber(first) + 1;
+  return {
+    key: 'custom',
+    from: ymdText(ymdOf(startOf(first.y, first.m, first.d - days))),
+    to: ymdText(ymdOf(startOf(first.y, first.m, first.d - 1))),
+    imports,
+  };
+}
+
 /** URL の検索部分 → 選んだ期間（知らない値は 7 日。任意の日付は形の合うものだけ残す） */
 export function parsePeriod(search: string): PeriodSelection {
   const q = new URLSearchParams(search);

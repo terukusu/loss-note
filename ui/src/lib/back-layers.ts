@@ -38,6 +38,11 @@ export interface BackEnv {
   onPopState(fn: (state: unknown) => void): () => void;
   /** 利用者の操作の中か（navigator.userActivation.isActive。操作の外で開いた層は履歴に積まない） */
   userActive(): boolean;
+  /**
+   * 履歴に積む層を開く前（#397）: router の待っている起動の組み直しを先に書く（後から書くと層の段を置き換えてしまい、層を閉じる
+   * 戻るがホームまで戻る）
+   */
+  beforeOpen?(): void;
   /** ms 後に呼ぶ。取り消す関数を返す */
   defer(fn: () => void, ms: number): () => void;
 }
@@ -269,6 +274,7 @@ export function createBackLayers(env: BackEnv): BackLayers {
         return;
       }
       abandoned = false;
+      if (activation) env.beforeOpen?.();
       closers.set(id, onClose);
       dispatch({ type: 'open', id, activation });
       scheduleSettle();

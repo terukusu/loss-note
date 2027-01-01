@@ -102,6 +102,8 @@ export interface Navigator {
   back(fallback: string): void;
   /** タブを押した（9.7 の 2・3。今のタブなら根へ / 先頭へ、ほかのタブなら記憶の画面へ） */
   tab(tab: Tab): void;
+  /** 待っている起動の組み直しがあれば書く（層の段を積む前に呼ぶ。#397） */
+  settleBoot(): void;
   subscribe(fn: () => void): () => void;
   dispose(): void;
 }
@@ -485,6 +487,7 @@ export function createNavigator(env: NavEnv, opts: RouteOptions, hooks: NavHooks
     get current() {
       return current;
     },
+    settleBoot: runBoot,
     push(href, pushOpts) {
       runBoot();
       refresh();

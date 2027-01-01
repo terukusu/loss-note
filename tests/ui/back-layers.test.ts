@@ -1128,3 +1128,39 @@ describe('会話の上の説明のシートから用語集へ進み、戻った�
     expect(s.layers.park(['info-lc'], 'info-2')).toBe(0);
   });
 });
+
+describe('#397 起動の組み直しの前に開いた層', () => {
+  it('層の段を積む前に組み直しを書き、層を閉じても元の画面に残る（ホームまで戻らない）', () => {
+    const h = fakeHistory('/record/import');
+    let activate: (() => void) | null = null;
+    const put = (url: string, mark: NavMark | undefined, push: boolean) => {
+      if (push) h.nav.pushState(url);
+      else h.nav.replaceState(url);
+      if (mark) h.back_.replaceState(markState(mark));
+    };
+    const nav = createNavigator(
+      {
+        ...h.nav,
+        readState: h.back_.readState,
+        pushState: (url, mark) => put(url, mark, true),
+        replaceState: (url, mark) => put(url, mark, false),
+        onActivation: (fn) => {
+          activate = fn;
+        },
+      },
+      { dev: false },
+    );
+    const layers = createBackLayers({ ...h.back_, beforeOpen: () => nav.settleBoot() });
+    expect(h.entries().map((e) => e.url)).toEqual(['/record/import']);
+    layers.open('sheet', () => {});
+    h.flush();
+    expect(h.entries().map((e) => e.url)).toEqual(['/', '/record/import', '/record/import']);
+    // 後から最初の操作の知らせが届いても、層の段を置き換えない
+    (activate as (() => void) | null)?.();
+    expect(layers.depth()).toBe(1);
+    layers.close('sheet');
+    h.flush();
+    expect(h.nav.location().pathname).toBe('/record/import');
+    expect(h.index).toBe(1);
+  });
+});

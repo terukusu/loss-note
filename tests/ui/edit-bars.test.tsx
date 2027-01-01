@@ -112,7 +112,7 @@ function view(
   );
 }
 
-/** 押した足を、画面の hook の層と同じ道で LC の欄へ（View → barsStep → controller.update） */
+/** 足を押して選び、Enter でその足の値を LC の欄へ（View → barsStep → controller.update。画面の hook の層と同じ道） */
 function pressAndApply(c: EditController, bc: BarsController, index: number) {
   let got: BarsInput | null = null;
   pressSurface(
@@ -127,7 +127,9 @@ function pressAndApply(c: EditController, bc: BarsController, index: number) {
   expect(got).toEqual({ type: 'pick', index });
   const props = barsProps(c, bc);
   if (props?.view.kind !== 'chart') throw new Error('描いていない');
-  const r = barsStep(BARS_UI_START, got as unknown as BarsInput, props.view);
+  const tap = barsStep(BARS_UI_START, got as unknown as BarsInput, props.view);
+  expect(tap.action).toBeNull();
+  const r = barsStep(tap.ui, { type: 'key', key: 'Enter' }, props.view);
   if (r.action) c.update(r.action);
   return r;
 }

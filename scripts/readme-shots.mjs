@@ -1014,7 +1014,7 @@ const SHOTS = {
         path: '/answer',
         tf: '1時間',
         at: '#answer-bars',
-        // インの前の押し目の足を押して、その安値を LC に入れる
+        // インの前の押し目のすぐ下を十字線で選んで、その価格を LC に入れる
         prep: async (p) => {
           const surface = p.locator('#answer-bars-surface');
           await p.evaluate(() => {
@@ -1022,10 +1022,18 @@ const SHOTS = {
             window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 64);
           });
           await settle(p);
-          const box = await surface.boundingBox();
           const pitch = Number(await surface.getAttribute('data-pitch'));
           const line = await p.locator('#answer-bars-surface .bars__vline').first().boundingBox();
-          await p.mouse.click(line.x - 8 * pitch, box.y + 120);
+          const x = line.x - 8 * pitch;
+          // その足の安値の 4px 下
+          const low = await p.evaluate((at) => {
+            const near = [...document.querySelectorAll('#answer-bars .bars__wick')]
+              .map((w) => w.getBoundingClientRect())
+              .sort((m, n) => Math.abs(m.x - at) - Math.abs(n.x - at))[0];
+            return near.bottom;
+          }, x);
+          await p.mouse.move(x, low + 4);
+          await p.mouse.click(x, low + 4);
           await p.locator('#answer-bars .bars__lclabel').first().waitFor({ timeout: 5000 });
         },
       }),

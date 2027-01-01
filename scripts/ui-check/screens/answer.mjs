@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pickByCross } from '../bars-cross.mjs';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
 import { barsIndexStep } from '../bars-index.mjs';
@@ -570,7 +571,8 @@ export async function flows(kit) {
           await p.goto(`${base}/`);
           await waitReady(p, 'ホーム');
           await p.locator('.homepending a.rowlink').waitFor({ timeout: 15000 });
-          await p.locator('.homemonth .num--title').first().waitFor({ timeout: 15000 });
+          // 月の初めは今月の数字がまだ無い
+          await p.locator('.homemonth').first().waitFor({ timeout: 15000 });
           await settle(p);
           let m = await scroll(p);
           if ((!landscape && m.v > 0) || m.x > 0)
@@ -1105,7 +1107,7 @@ export async function flows(kit) {
           const head = await text(p, '#answer-bars .bars__head');
           expectEq(head, '当時のチャート', `${tag} 見出しの行（出どころは「i」だけ。#462）`);
           expectEq(
-            (await text(p, '#answer-bars-status')).startsWith('足を押すと、その安値'),
+            (await text(p, '#answer-bars-status')).startsWith('長押しで十字線'),
             true,
             `${tag} 押せることの 1 行`,
           );
@@ -1222,28 +1224,42 @@ export async function flows(kit) {
             .filter((i) => i > g0.vis[0] + 1 && i < g0.entry - 4)
             .reduce((a, i) => (a === undefined || bars[i].low < bars[a].low ? i : a), undefined);
           if (k === undefined) throw new Error(`${tag}: 押す足が見つからない`);
-          await p.locator('#answer-bars-surface').click({
-            position: { x: (k + 0.5) * g0.pitch - g0.left, y: 100 },
+          // 長押し（マウスは指す）で十字線 → 離した（クリックした）高さの価格が LC に。足の値には吸い付かない（#492）
+          const touch = w < 1024;
+          const crossX = (k + 0.5) * g0.pitch - g0.left;
+          // 押す高さ = その足の安値の 3px 下（イン より下 = L の LC。図の高さは形で変わるので決め打ちにしない）
+          const crossY = await p.evaluate((x) => {
+            const top = document.getElementById('answer-bars-surface').getBoundingClientRect();
+            const near = [...document.querySelectorAll('#answer-bars .bars__wick')]
+              .map((e) => e.getBoundingClientRect())
+              .sort((a, b) => Math.abs(a.x - top.x - x) - Math.abs(b.x - top.x - x))[0];
+            return Math.round(near.bottom - top.top) + 3;
+          }, crossX);
+          const picked = await pickByCross(p, {
+            surface: '#answer-bars-surface',
+            x: crossX,
+            y: crossY,
+            touch,
+            drag: touch ? 40 : 0,
+            during: async () => {
+              await sameLayout('十字線の間');
+              await lookOf(p, seen)(`${tag} 十字線`, w);
+              await shotOf(p)('answer-bars-cross', w, h, theme);
+            },
           });
-          await expectPollAsync(
-            async () => (await p.locator('#record-lc').inputValue()) === String(bars[k].low),
-            `${tag} 押した足の安値が LC の欄に`,
-          );
           expectEq(
             await p.locator(`#answer-bars [data-selected="${k}"]`).count(),
             1,
             `${tag} 押した足の印`,
           );
           expectEq(await p.locator('#answer-bars .bars__lc').count(), 1, `${tag} LC の横線`);
-          // 選んだ足の安値（ひげの下の端）と LC の破線の高さがそろう（帯と LC に入れた足がずれていない）
-          const gap = await p.evaluate((k) => {
-            const wick = document
-              .querySelector(`#answer-bars g[data-bar="${k}"] .bars__wick`)
-              .getBoundingClientRect();
+          // 指の高さと LC の破線の高さがそろう
+          const gap = await p.evaluate((y) => {
+            const s = document.getElementById('answer-bars-surface').getBoundingClientRect();
             const lc = document.querySelector('#answer-bars .bars__lc').getBoundingClientRect();
-            return Math.abs(wick.bottom - (lc.top + lc.height / 2));
-          }, k);
-          if (!(gap <= 1)) throw new Error(`${tag}: 選んだ足の安値と LC の破線が ${gap}px ずれる`);
+            return Math.abs(lc.top + lc.height / 2 - s.top - y);
+          }, crossY);
+          if (!(gap <= 1.5)) throw new Error(`${tag}: 指の高さと LC の破線が ${gap}px ずれる`);
           await sameLayout('押した後');
           // 判定が出る前の R（#416 の AC-6・C124）: 2 つのタップの前は判定が出ないので、横・広いの右の列の判定の枠の R は
           // 本文以下の大きさ・2 番目の文字の色で、数字の段 hero を使わない（縦は判定のシートの中で見えないので測らない）
@@ -1277,10 +1293,9 @@ export async function flows(kit) {
             });
             if (!rq) throw new Error(`${tag}: 右の列に判定の枠が無い`);
             expectEq(rq.hero, 0, `${tag} 判定の前の判定の枠に hero の段が無い`);
-            // 期待の R = (決済 − イン) ÷ (イン − LC)（L。LC は押した足の安値）を formatR と同じ規則（0 から遠い側へ 0.1 単位）で
+            // 期待の R = (決済 − イン) ÷ (イン − LC)（L。LC は十字線の価格）を formatR と同じ規則（0 から遠い側へ 0.1 単位）で
             const rec = PENDING_WITH_BARS.record;
-            const rv =
-              (rec.exit.price - rec.entries[0].price) / (rec.entries[0].price - bars[k].low);
+            const rv = (rec.exit.price - rec.entries[0].price) / (rec.entries[0].price - picked);
             const n = Math.round(Math.abs(rv) * 10 + 1e-9);
             const wantR = `${rv > 0 ? '+' : rv < 0 ? '−' : '±'}${Math.floor(n / 10)}.${n % 10}R`;
             expectEq(rq.text, wantR, `${tag} 判定の前の R は R の段の静かな形`);
@@ -1292,17 +1307,23 @@ export async function flows(kit) {
           }
           await lookOf(p, seen)(`${tag} 押した後`, w);
           await shotOf(p)('answer-bars-picked', w, h, theme);
-          // › で隣の足の安値（当たり 44px）
-          const next = p.locator('#answer-bars-next');
-          const box = await next.boundingBox();
-          if (!box || box.width < 43.5 || box.height < 43.5)
-            throw new Error(`${tag}: › の当たりが 44px 未満`);
-          await next.click();
-          await expectPollAsync(
-            async () => (await p.locator('#record-lc').inputValue()) === String(bars[k + 1].low),
-            `${tag} › で隣の足の安値`,
-          );
-          await sameLayout('› の後');
+          // 軽く押すと読むだけ（LC は変わらない）
+          if (touch) {
+            await p.touchscreen.tap(
+              (await p.locator('#answer-bars-surface').boundingBox()).x + 60,
+              (await p.locator('#answer-bars-surface').boundingBox()).y + 97,
+            );
+            await expectPollAsync(
+              async () => (await text(p, '#answer-bars-status')).includes('安値'),
+              `${tag} 軽く押した足の読み出し`,
+            );
+            expectEq(
+              await p.locator('#record-lc').inputValue(),
+              String(picked),
+              `${tag} 軽く押しても LC は同じ`,
+            );
+            await sameLayout('軽く押した後');
+          }
           // 物差しの帯（#415 R5 の B7）: LC を足から入れても 2 つのタップの前は判定が出ない = 帯なし
           expectEq(
             await p.locator('#answer-bars .bars__band').count(),
@@ -1333,7 +1354,7 @@ export async function flows(kit) {
           await lookOf(p, seen)(`${tag} 右端`, w);
           await shotOf(p)('answer-bars-end', w, h, theme);
           // 2 つのタップを答えると判定が出て、物差しと同じ計画の帯（決めた LC〜イン）。px-bars は勝ち = 越えた帯なし（#415 R5）。
-          // › で入れた足の安値はインより上のことがある（L の LC の向きの誤り = 判定が出ない）ので、LC はインより下の値を打ち直す（架空の値）
+          // 十字線の価格はインより上のことがある（L の LC の向きの誤り = 判定が出ない）ので、LC はインより下の値を打ち直す（架空の値）
           const lcBelow = String(
             Math.round((PENDING_WITH_BARS.record.entries[0].price - 0.12) * 100) / 100,
           );

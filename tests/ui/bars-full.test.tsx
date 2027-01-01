@@ -191,12 +191,11 @@ describe('全画面の層の中（AC-1・AC-5）', () => {
     expect(byId(t, IDS.full)).toBeUndefined();
   });
 
-  it('LC の線と札・押した後の文と ‹ › が層の中に出る。見るだけは文を見せず ‹ › も無い', () => {
+  it('LC の線と札・選んだ後の文が層の中に出る。見るだけは文を見せない', () => {
     const ui = { selected: 21, announce: '11/6 の足の安値 98 を LC に入れました' };
     const t = layer({ ui });
     expect(text(all(t, hasClass('bars__lclabel')))).toBe('LC 98');
     expect(text(byId(t, IDS.status) as El)).toBe(ui.announce);
-    expect(byId(t, IDS.prev) && byId(t, IDS.next)).toBeDefined();
     const v = layer({ ui, mode: 'view' });
     expect(all(v, hasClass('bars__pickrow'))).toHaveLength(0);
     expect(all(v, hasClass('bars__readout'))).toHaveLength(1);

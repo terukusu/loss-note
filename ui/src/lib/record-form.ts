@@ -13,7 +13,7 @@
 // exit.fxRate に入れる（欄が出ていなければ入れない）。明細の損益から逆算した為替は Summary.derivedFx で見せるだけ（保存しない）
 import { dayEndOf, entryAfterExit, jstTimeOf } from '../../../core/date-only';
 import { evaluateTrade } from '../../../core/evaluate';
-import { maxLossPrice, sideOfLegs } from '../../../core/expiry';
+import { maxLossPrice } from '../../../core/expiry';
 import {
   guessInstrument,
   underlyingKindOf,
@@ -32,7 +32,7 @@ import {
   positionDirection,
   positionExitOrderType,
 } from '../../../core/option';
-import { entryGreeks } from '../../../core/option-greeks';
+import { entryGreeks, sideOfLegs } from '../../../core/option-greeks';
 import { statementFxRate } from '../../../core/pnl';
 import type {
   AccountRecord,
@@ -946,13 +946,15 @@ export function readDraft(draft: Draft, ctx: DraftContext): DraftReading {
     // 「最大損失まで」は定まるときだけ効く。足を直して定まらなくなったら LC を選び直す（4.7）
     maxLossOn = maxLossChosen && (legs === undefined || maxLossSelectable);
     if (maxLossChosen && !maxLossOn) missing.push(optLabel.lc);
+    // 読めない時刻は足の時刻で（誤りは下のエントリーの時刻の検査で出す）
+    const openedTime = fromLocalInput(draft.entryTime.trim());
     const autoSide =
       legs === undefined || entry === undefined
         ? undefined
         : lc !== undefined
-          ? (optionSideFromLc(entry, lc) ?? sideOfLegs(legs, mult, entry))
+          ? (optionSideFromLc(entry, lc) ?? sideOfLegs(legs, mult, entry, openedTime))
           : maxLossOn || lcNone
-            ? sideOfLegs(legs, mult, entry)
+            ? sideOfLegs(legs, mult, entry, openedTime)
             : undefined;
     sideChoice = autoSide ?? null;
     const m = legs === undefined ? undefined : maxLossPrice(legs, mult);

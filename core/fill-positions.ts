@@ -13,7 +13,8 @@
 //   4. 売りの足を裸で残さない: 自分の件の中に相手の買い（同じ P / C・限月が同じか先）を持たない時間に、別の件の相手の買いと
 //      NEAR_ENTRY 分を超えて同時に持っていれば、建てた時刻がいちばん近いその買いの件と 1 件にする（枚数は見ない）。足が 11 本
 //      以上（MAX_LEGS 超え。分割はまとめて数える）になる件とは 1 件にしない = 長く持った売りが、間の買いをすべて集めて
-//      取り込めなくなるのを防ぐ（つなげられる中でいちばん近い件を選ぶ）
+//      取り込めなくなるのを防ぐ（つなげられる中でいちばん近い件を選ぶ）。保有中の足がある売りの件には、保有中の足の無い件を
+//      つなげない（保有中の件は取り込まないので、決済済みの買いまで取り込めなくなる。#456）
 // - 同じ約定の分割（bundleLegs。C134）: 建てた分・建値・決済の分・決済値まで同じ足は 1 本に見せる・保存する
 // - 手数料: 足の新規の分は matchFills の割り振り（当てた数量の割合・最後は残り）。満期で消えた・保有中の足は新規の手数料 − 割り振った分
 //   （建玉の指定で当てた新規（#392）だけ 0 未満にしない: 割り振りは決済の行の新規建手数料で、会社の丸めで新規の行の手数料を
@@ -262,6 +263,13 @@ function clusterLegs(legs: readonly FillLeg[]): FillLeg[][] {
     const both = legs.filter((_, n) => find(n) === a || find(n) === b);
     return bundleLegs(both).length <= MAX_LEGS;
   };
+  /** 件に保有中の足があるか */
+  const hasHeld = (i: number): boolean => {
+    const r = find(i);
+    return legs.some((l, n) => l.kind === 'held' && find(n) === r);
+  };
+  /** 保有中の売りの件 i が、決済済みだけの件 k を巻き込むか（#456） */
+  const drags = (i: number, k: number): boolean => hasHeld(i) && !hasHeld(k);
   for (let changed = true; changed; ) {
     const joins: [number, number][] = [];
     const root = legs.map((_, i) => find(i));
@@ -279,13 +287,14 @@ function clusterLegs(legs: readonly FillLeg[]): FillLeg[][] {
           ([from, to]) => Math.min(to, buy.until) - Math.max(from, startOf(buy)) > NEAR_ENTRY,
         );
         const gap = Math.abs(startOf(buy) - startOf(sell));
-        if (meets && (best === null || gap < best.gap) && fits(i, k)) best = { k, gap };
+        if (meets && (best === null || gap < best.gap) && !drags(i, k) && fits(i, k))
+          best = { k, gap };
       });
       if (best !== null) joins.push([i, (best as { readonly k: number }).k]);
     });
     changed = false;
-    // 同じ回の前の結合で本数が増えていることがあるので、もう一度数える
-    for (const [i, k] of joins) if (fits(i, k) && union(i, k)) changed = true;
+    // 同じ回の前の結合で本数・保有中の足が増えていることがあるので、もう一度確かめる
+    for (const [i, k] of joins) if (!drags(i, k) && fits(i, k) && union(i, k)) changed = true;
   }
 
   const out = new Map<number, FillLeg[]>();

@@ -586,13 +586,13 @@
   opacity: 0.5;
 }
 
-/* 一部記録済みで最初から外した行: 外した理由の札と「足 N 本 ›」は薄くしない（#450） */
+/* 一部記録済み・別の口座に記録済み（#456）で最初から外した行: 外した理由の札と「足 N 本 ›」は薄くしない（#450） */
 .fimport__pos--overlap.fimport__pos--off .fimport__legs,
 .fimport__pos--overlap .fimport__row--off .fimport__rowtext {
   opacity: 1;
 }
 
-.fimport__pos--overlap .fimport__row--off :is(.fimport__clock, .fimport__name) {
+.fimport__pos--overlap .fimport__row--off :is(.fimport__clock, .fimport__name, .fimport__rowsub) {
   opacity: 0.5;
 }
 

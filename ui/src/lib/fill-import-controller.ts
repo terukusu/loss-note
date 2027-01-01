@@ -53,7 +53,7 @@ import {
   textOf,
 } from './fill-import-additions';
 import type { PositionEdit } from './fill-import-option';
-import type { SaveFailure, UnreadGroup } from './fill-import-view';
+import { heldBackOf, type SaveFailure, type UnreadGroup } from './fill-import-view';
 import {
   extraRecorded,
   findRecorded,
@@ -350,20 +350,21 @@ export function createImportController(deps: {
   };
 
   /**
-   * 足の一部だけが記録済みのポジションを、最初の 1 回だけ「取り込まない」にする（C134）。本人が選び直した印は保ち、分けて重なりが
+   * 足の一部だけが記録済みのポジションと、別の口座に記録済みの候補（#456）を、最初の 1 回だけ「取り込まない」にする（C134）。本人が選び直した印は保ち、分けて重なりが
    * 無くなったら選んだ状態に戻す
    */
   const withOverlap = (model: ImportModel, base: ReadonlySet<string>): ReadonlySet<string> => {
     const out = new Set(base);
     // 組み直して無くなった候補は決め直す（分けて記録済みになった候補が ［元に戻す］ で戻ったら、また外す）
-    const ids = new Set(model.positions.map((c) => c.id));
+    const list = importList(model);
+    const ids = new Set(list.map((c) => c.id));
     for (const id of [...overlapSeen]) {
       if (ids.has(id)) continue;
       overlapSeen.delete(id);
       if (autoOff.delete(id)) out.delete(id);
     }
-    for (const c of model.positions) {
-      if (c.overlap) {
+    for (const c of list) {
+      if (heldBackOf(c) !== null) {
         if (overlapSeen.has(c.id)) continue;
         overlapSeen.add(c.id);
         if (out.has(c.id)) continue;

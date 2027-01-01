@@ -60,12 +60,14 @@ import {
   candidateLines,
   confirmSummary,
   currencyField,
+  elsewhereText,
   emptyAsksPassword,
   emptyReasonText,
   emptyShowsSkipRow,
   failedText,
   fixableCount,
   fixableText,
+  heldBackOf,
   IMPORT_DRAFT_NOTE,
   IMPORT_EMPTY,
   IMPORT_PASSWORD,
@@ -78,7 +80,6 @@ import {
   legsSheetTitle,
   mergeLabel,
   nextPositionLine,
-  OVERLAP_BADGE,
   overlapText,
   PASSWORD_REASONS,
   PNL_UNKNOWN,
@@ -609,6 +610,7 @@ function ImportConfirm(p: RecordImportViewProps) {
     (model?.candidates ?? []).filter((c) => !state.excluded.has(c.id)),
   );
   const overlap = overlapText(model?.positions ?? []);
+  const elsewhere = elsewhereText(model ? importList(model) : []);
   const skipRow = summary.skip ? (
     <button
       type="button"
@@ -808,6 +810,7 @@ function ImportConfirm(p: RecordImportViewProps) {
             {skipRow}
             {pnlUnread ? <p class="fimport__note">{pnlUnread}</p> : null}
             {overlap ? <p class="fimport__note">{overlap}</p> : null}
+            {elsewhere ? <p class="fimport__note">{elsewhere}</p> : null}
             {/* 聞き直しで保てなかった印・直しの知らせ（#391 の再レビュー R1）。読み上げの領域は常に置く */}
             <p class={restored ? 'fimport__restored' : 'fimport__restored sr-only'} role="status">
               {restored ?? ''}
@@ -858,9 +861,10 @@ function ImportConfirm(p: RecordImportViewProps) {
                     );
                   }
                   const v = candidateLines(c.view);
+                  const held = heldBackOf(c);
                   const on = !state.excluded.has(c.id);
                   return (
-                    <li key={c.id}>
+                    <li key={c.id} {...(held ? { class: 'fimport__pos--overlap' } : {})}>
                       <label class={`fimport__row${on ? '' : ' fimport__row--off'}`}>
                         <input
                           type="checkbox"
@@ -888,13 +892,16 @@ function ImportConfirm(p: RecordImportViewProps) {
                           {on ? <path class="fimport__box-check" d="M5.5 10.5l3 3L14.8 7" /> : null}
                         </svg>
                         <span class="sr-only" id={`${c.id}-detail`}>
-                          {c.pnlUnread ? `${v.detail} · ${PNL_UNREAD_DETAIL}` : v.detail}
+                          {[v.detail, held, c.pnlUnread ? PNL_UNREAD_DETAIL : null]
+                            .filter((x) => x !== null)
+                            .join(' · ')}
                         </span>
                         <span class="fimport__rowtext" aria-hidden="true">
                           <span class="fimport__rowhead">
                             <span class="fimport__clock num">{v.clock}</span>
                             <span class="fimport__name">{v.head}</span>
                             {v.entries ? <span class="fimport__tag">{v.entries}</span> : null}
+                            {held ? <span class="fimport__tag">{held}</span> : null}
                           </span>
                           <span class="fimport__rowsub num">{v.sub}</span>
                         </span>
@@ -1081,6 +1088,7 @@ function PositionRow(
 ) {
   const { c } = p;
   const v = positionLines(c.view);
+  const held = heldBackOf(c);
   // 足すオプションの銘柄の乗数を待っている間は選ぶ印を外した形で押せない（#390 の R4。取り込まないの印はそのまま保つ）
   const awaiting = isAwaiting(c);
   const on = !p.state.excluded.has(c.id) && !awaiting;
@@ -1100,7 +1108,7 @@ function PositionRow(
   );
   return (
     <li
-      class={`fimport__item fimport__pos${on ? '' : ' fimport__pos--off'}${c.overlap ? ' fimport__pos--overlap' : ''}`}
+      class={`fimport__item fimport__pos${on ? '' : ' fimport__pos--off'}${held ? ' fimport__pos--overlap' : ''}`}
     >
       <label class={`fimport__row fimport__row--pos${on ? '' : ' fimport__row--off'}`}>
         <input
@@ -1114,7 +1122,7 @@ function PositionRow(
         />
         <CheckBox on={on} />
         <span class="sr-only" id={`${c.id}-detail`}>
-          {[v.detail, c.overlap ? OVERLAP_BADGE : null, awaiting ? ADDITION_MSG.awaiting : null]
+          {[v.detail, held, awaiting ? ADDITION_MSG.awaiting : null]
             .filter((x) => x !== null)
             .join(' · ')}
         </span>
@@ -1122,7 +1130,7 @@ function PositionRow(
           <span class="fimport__rowhead">
             <span class="fimport__clock num">{v.clock}</span>
             <span class="fimport__name">{v.head}</span>
-            {c.overlap ? <span class="fimport__tag">{OVERLAP_BADGE}</span> : null}
+            {held ? <span class="fimport__tag">{held}</span> : null}
           </span>
         </span>
         <span class="fimport__pnl" aria-hidden="true">

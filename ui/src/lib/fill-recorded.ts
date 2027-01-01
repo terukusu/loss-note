@@ -4,10 +4,12 @@
 //   （書き方の違いで増えた銘柄・当て先が変わった後の取り込み。乗数は比べない = 乗数を直した後も同じ取引）。ほかは銘柄の ID
 // - 足を持たない取引: 限月・向き・エントリーの列・決済の時刻（分）・価格。日付だけの取引は日の粒度（C115）
 // - オプションのポジション: 足 1 本ずつ照らす（まとめ方が変わっても、混ざった 1 件の中の足に当たる）
+// - 口座: 同じ口座の取引だけを記録済みにする（#456）。別の口座に同じ取引があるもの（口座を選び間違えた・後で口座を直した）は
+//   elsewhereCounts の台帳で見分け、一覧に残して札「別の口座に記録済み」を付け、最初は選ばない
 // - 保存済みにエントリーの時刻・限月が無ければ、その欄を除いたすべてが同じものに当てる（手で記録した取引。決済の時刻は要る）
 import { hasDateOnly, jstDayOf } from '../../../core/date-only';
 import { listedFutureOf, listedOptionInstrumentOf } from '../../../core/instrument-guess';
-import type { InstrumentRecord, StoredTrade } from '../../../core/record';
+import { accountIdOf, type InstrumentRecord, type StoredTrade } from '../../../core/record';
 import type { Leg, Side } from '../../../core/trade';
 
 const minuteOf = (ms: number) => Math.floor(ms / 60_000);
@@ -16,6 +18,8 @@ const EPS = 1e-9;
 
 /** 照らす記録の形 */
 export type KeyRecord = {
+  /** 口座（無い = 既定の口座） */
+  readonly accountId?: string;
   readonly instrumentId: string;
   readonly contractMonth?: string;
   readonly side?: Side;
@@ -33,6 +37,12 @@ type Instruments = readonly Pick<InstrumentRecord, 'id' | 'name' | 'underlying' 
 /** 鍵 → 残り（件数・枚数） */
 export type Ledger = Map<string, number>;
 
+/** 鍵の頭: 口座と銘柄 */
+const headPart = (r: KeyRecord, instruments: Instruments): readonly [string, string] => [
+  accountIdOf(r),
+  instrumentPart(r.instrumentId, instruments),
+];
+
 /** 鍵の銘柄の部分 */
 function instrumentPart(id: string, instruments: Instruments): string {
   const i = instruments.find((x) => x.id === id);
@@ -47,7 +57,12 @@ function instrumentPart(id: string, instruments: Instruments): string {
 }
 
 /** 分の粒度の鍵。time = false はエントリーの時刻を除く */
-function minuteKey(r: KeyRecord, part: string, month: string | null, time: boolean): string {
+function minuteKey(
+  r: KeyRecord,
+  part: readonly [string, string],
+  month: string | null,
+  time: boolean,
+): string {
   const entries = r.entries
     .map(
       (e) => [time ? minuteOf(e.time as number) : null, e.price ?? Number.NaN, e.quantity] as const,
@@ -60,7 +75,7 @@ function minuteKey(r: KeyRecord, part: string, month: string | null, time: boole
  * 日の粒度の鍵（#393・R8）: 銘柄・限月・向き・エントリーの (日付, 価格, 数量) の並び・決済の (日付, 価格)。日付は日付だけの欄なら
  * 保存した日付、時刻の欄なら日本時間の日付。エントリーに時刻も日付も無ければ null。分の鍵と混ざらない頭「day:」
  */
-function dayKey(r: KeyRecord, part: string): string | null {
+function dayKey(r: KeyRecord, part: readonly [string, string]): string | null {
   if (r.entries.some((e) => e.day === undefined && e.time === undefined)) return null;
   const entries = r.entries
     .map((e) => [e.day ?? jstDayOf(e.time as number), e.price ?? Number.NaN, e.quantity] as const)
@@ -76,7 +91,7 @@ function dayKey(r: KeyRecord, part: string): string | null {
 }
 
 /** 足の鍵。time = null はエントリーの時刻を除く。満期で消えた足の決済値は約定の値でなく、本人が SQ の値に直すので入れない */
-const legKey = (l: Leg, part: string, time: number | null): string =>
+const legKey = (l: Leg, part: readonly [string, string], time: number | null): string =>
   `leg:${JSON.stringify([
     part,
     l.contractMonth,
@@ -94,7 +109,7 @@ const hasTimes = (r: KeyRecord) => r.entries.every((e) => e.time !== undefined);
 
 /** 足を持たない取引（取り込む側）の鍵。日付だけの取引は日の粒度。エントリーの時刻が無ければ null */
 export function recordedKeyOf(r: KeyRecord, instruments: Instruments = []): string | null {
-  const part = instrumentPart(r.instrumentId, instruments);
+  const part = headPart(r, instruments);
   if (hasDateOnly(r)) return dayKey(r, part);
   return hasTimes(r) ? minuteKey(r, part, r.contractMonth ?? null, true) : null;
 }
@@ -104,7 +119,7 @@ export function recordedKeyOf(r: KeyRecord, instruments: Instruments = []): stri
  * 入れた後の保存済みにも、日付だけの候補が当たる。#393・R8）
  */
 export function recordedKeysOf(r: KeyRecord, instruments: Instruments = []): string[] {
-  const part = instrumentPart(r.instrumentId, instruments);
+  const part = headPart(r, instruments);
   const month = r.contractMonth ?? null;
   const out: string[] = [];
   if (hasTimes(r)) out.push(minuteKey(r, part, month, true));
@@ -118,7 +133,7 @@ export function recordedKeysOf(r: KeyRecord, instruments: Instruments = []): str
 function lookupsOf(r: KeyRecord, instruments: Instruments): string[] {
   const exact = recordedKeyOf(r, instruments);
   if (exact === null || hasDateOnly(r)) return exact === null ? [] : [exact];
-  const part = instrumentPart(r.instrumentId, instruments);
+  const part = headPart(r, instruments);
   const month = r.contractMonth ?? null;
   return [
     ...new Set([
@@ -143,11 +158,34 @@ export function recordedCounts(
       for (const k of recordedKeysOf(r, instruments)) add(k, 1);
       continue;
     }
-    const part = instrumentPart(r.instrumentId, instruments);
+    const part = headPart(r, instruments);
     for (const l of r.legs)
       if (l.exit.time !== undefined) add(legKey(l, part, l.entry.time ?? null), l.quantity);
   }
   return out;
+}
+
+/** 取り込む口座のほかの口座にある保存済みの取引を、取り込む口座の鍵で数えた台帳（#456。口座の印の無い本文 = accountId も無し） */
+export function elsewhereCounts(
+  saved: readonly Pick<StoredTrade, 'record'>[],
+  instruments: Instruments,
+  accountId: string | undefined,
+): Ledger {
+  const here = accountIdOf(accountId === undefined ? {} : { accountId });
+  return recordedCounts(
+    saved
+      .filter((t) => accountIdOf(t.record) !== here)
+      .map((t) => ({ record: { ...t.record, accountId: here } })),
+    instruments,
+  );
+}
+
+/** 別の口座の台帳に照らし、重なれば使って true（足は一部だけの重なりも） */
+export function takeElsewhere(ledger: Ledger, r: KeyRecord, instruments: Instruments): boolean {
+  const hit = findRecorded(ledger, r, instruments);
+  if (hit.state === 'none') return false;
+  takeRecorded(ledger, hit);
+  return true;
 }
 
 /** 照らした結果。legs = 足ごとに保存済みと重なるか（足を持たない取引は空） */
@@ -171,7 +209,7 @@ export function findRecorded(
     if (hit !== undefined) uses.set(hit, 1);
     return { state: hit === undefined ? 'none' : 'all', legs: [], uses };
   }
-  const part = instrumentPart(r.instrumentId, instruments);
+  const part = headPart(r, instruments);
   let whole = r.legs.length > 0;
   const legs = r.legs.map((l) => {
     let need = l.quantity;

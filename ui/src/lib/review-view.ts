@@ -242,9 +242,11 @@ function curveDatesOf(
   const a = byId.get(curve[0]?.id ?? '');
   const b = byId.get(curve[curve.length - 1]?.id ?? '');
   if (!a || !b) return null;
-  const first = formatDay(unitExitTime(a), now);
-  const last = formatDay(unitExitTime(b), now);
-  return { first, last: last === first ? null : last };
+  // 月日だけ（年は上の範囲の行に出ている。狭い幅で「負けた順」と並べるため。#509）
+  const md = (ms: number) => formatDay(ms, ms);
+  const from = unitExitTime(a);
+  const to = unitExitTime(b);
+  return { first: md(from), last: formatDay(from, now) === formatDay(to, now) ? null : md(to) };
 }
 
 /** 差の 1 点（0 以下。丸めて 0 なら ±0.0R） */

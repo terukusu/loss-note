@@ -519,6 +519,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 文字の中では折らない（縦に潰れる） */
+.curve__dates > span {
+  white-space: nowrap;
+}
+
 .curve__order {
   color: var(--ink-3);
 }

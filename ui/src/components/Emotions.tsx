@@ -8,6 +8,7 @@
 //   無ければ押せる行「＋ 心理を付ける」）。タグは行き先
 //   （hrefOf）があれば押せるチップ（同じ心理の「期間の取引」へ。#188）、無ければ押せない輪郭の札
 // 色はどのタグにも付けない（C34）。名前・一言は固定の文字（ID から引く）をテキストのノードで入れる
+import type { ComponentChildren } from 'preact';
 import { CALM, type EmotionTagId } from '../../../core/emotion-tags';
 import type { EmotionState } from '../lib/emotion-controller';
 import {
@@ -63,6 +64,8 @@ export interface EmotionSheetBodyProps {
   readonly closeLabel?: string;
   /** 下のボタンをいつも主の重さにする（振り返り待ちの流れの ［次へ］ / ［完了］ = 流れの主の行動。#370 の見直し 3） */
   readonly closePrimary?: boolean;
+  /** 閉じるボタンの下に足すボタン（最後の件の ［振り返りで見る］。#418） */
+  readonly after?: ComponentChildren;
 }
 
 /** 保存の後のシートの短い形（#230 R1・R5） */
@@ -262,6 +265,7 @@ export function EmotionSheetBody(p: EmotionSheetBodyProps) {
         >
           {p.closeLabel ?? closeLabelOf(p.context, p.state.selected.length)}
         </Button>
+        {p.after}
       </div>
     </div>
   );

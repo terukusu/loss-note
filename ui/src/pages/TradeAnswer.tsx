@@ -108,6 +108,7 @@ import { savedCandidates } from '../lib/emotion-tags';
 import { enterChain, enterPropsOf } from '../lib/enter-chain';
 import { FormContext } from '../lib/form-context';
 import { type LegUndo, legRemovedText, nextLeg, undoLegRemove } from '../lib/legs-form';
+import { periodAround, reviewHref } from '../lib/period';
 import { reasonText } from '../lib/reasons';
 import { type DraftAction, type DraftField, FIELD_LABEL, summarize } from '../lib/record-form';
 import {
@@ -154,6 +155,9 @@ export const ANSWER_TIMES_TEXT = {
 } as const;
 /** 保存の後・答えられない件の主のボタン（［次へ（残り N 件）］ / ［完了］） */
 export const ANSWER_NEXT_ID = 'answer-next';
+/** 全部答えた後の、振り返りのタブへのボタン（#418） */
+export const ANSWER_REVIEW_ID = 'answer-review';
+export const ANSWER_REVIEW_TEXT = '振り返りで見る';
 export const ANSWER_VERDICT_LINE_ID = 'answer-verdict-line';
 export const ANSWER_SAVED_TITLE_ID = 'answer-saved-title';
 /** 保存の後の判定のカードの添えと心理のシートの題（取引は記録済みで答えを足しただけ = 「保存しました」。#370 のデザインレビュー 6） */
@@ -1233,6 +1237,18 @@ export function AnswerSaved(p: TradeAnswerViewProps) {
   const reason = first
     ? reasonText(first, r.side, summary.option?.maxLossPlan ? { maxLossPlan: true } : {})
     : undefined;
+  // 全部答えた後の次の一歩（#418）: いま答えた取引を含む期間の振り返りへ（画面とシートの下のボタンの両方）
+  const toReview = (id: string) =>
+    p.flow.cleared ? (
+      <Button
+        id={id}
+        variant="secondary"
+        block
+        href={reviewHref(periodAround(r.exit.time, Date.now(), r.source === 'import'))}
+      >
+        {ANSWER_REVIEW_TEXT}
+      </Button>
+    ) : null;
   return (
     <div class="record answer__saved">
       <Verdict
@@ -1250,6 +1266,7 @@ export function AnswerSaved(p: TradeAnswerViewProps) {
       <Button id={ANSWER_NEXT_ID} block onClick={p.flow.onNext}>
         {p.flow.label}
       </Button>
+      {toReview(ANSWER_REVIEW_ID)}
       {p.emotion ? (
         <Sheet
           id={ANSWER_SHEET_ID.emotion}
@@ -1273,6 +1290,7 @@ export function AnswerSaved(p: TradeAnswerViewProps) {
             {...(p.emotionShort ? { short: p.emotionShort } : {})}
             closeLabel={p.flow.label}
             closePrimary
+            after={toReview(`${ANSWER_REVIEW_ID}-sheet`)}
             onToggle={(id) => p.onEmotionToggle?.(id)}
             onClose={p.flow.onNext}
           />

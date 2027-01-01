@@ -26,6 +26,7 @@ import type { EmotionState } from '../../ui/src/lib/emotion-controller';
 import { Link } from '../../ui/src/lib/router';
 import {
   ANSWER_NEXT_ID,
+  ANSWER_REVIEW_ID,
   ANSWER_SAVED_TEXT,
   ANSWER_SUBMIT_ID,
   type AnswerFlow,
@@ -263,6 +264,14 @@ describe('保存の後（AC-6・AC-7）', () => {
       flow: { progress: f.progress, label: f.label, cleared: f.cleared, onNext: noop },
     });
     expect(text(byId(tree, ANSWER_NEXT_ID) as El)).toBe('完了');
+    // 次の一歩（#418）: 答えた取引を含む期間の振り返りへ。続きがある間は出さない
+    const toReview = byId(tree, ANSWER_REVIEW_ID) as El;
+    expect(text(toReview)).toBe('振り返りで見る');
+    expect(String(toReview.props.href)).toMatch(/^\/review\?period=/);
+    const more = view(c.getState(), {
+      flow: { progress: '1 / 3 件', label: '次へ（残り 2 件）', cleared: null, onNext: noop },
+    });
+    expect(byId(more, ANSWER_REVIEW_ID)).toBeUndefined();
     // 件数の塊「（3 件）」は折らない（見直し 3）
     const keep = all(tree, (e) => e.props.class === 'verdict__nowrap').map(text);
     expect(keep).toEqual(['（3 件）']);

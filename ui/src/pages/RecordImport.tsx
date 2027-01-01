@@ -811,7 +811,7 @@ function ImportConfirm(p: RecordImportViewProps) {
   }
   const allOn = selectable > 0 && selected === selectable;
   return (
-    <div class="record record--one fimport">
+    <div class="record record--one fimport fimport--confirm">
       <div class="record__fields fimport__body">
         <div class="fimport__top">
           <section class="fimport__summary" aria-labelledby={IMPORT_CONFIRM_ID}>

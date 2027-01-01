@@ -146,6 +146,8 @@
 /* ［あとで］ / ［完了］ の帯: シートの中身の下に貼り付ける（21 個のチップでシートの中がスクロールしても残る。
    設定の口座・銘柄のシートの帯と同じ考え方 = settings.css の .setform__actions） */
 .emotions__actions {
+  display: grid;
+  gap: var(--sp-2);
   position: sticky;
   bottom: calc(-1 * (var(--sp-6) + var(--safe-bottom)));
   z-index: 1;

@@ -27,6 +27,7 @@ import { shownJudgment } from '../../ui/src/lib/detail-view';
 import { EMOTION_TEXT } from '../../ui/src/lib/emotion-tags';
 import { formatR, formatRate } from '../../ui/src/lib/format';
 import { insightModel } from '../../ui/src/lib/insight-view';
+import { formatPf } from '../../ui/src/lib/metrics-view';
 import { groupStateOf } from '../../ui/src/lib/position-group';
 import { BREACH_NAME } from '../../ui/src/lib/reasons';
 import { summarize } from '../../ui/src/lib/record-form';
@@ -138,6 +139,30 @@ describe('review_period（AC-3: 振り返りの画面と同じ数）', () => {
       { id: 'noExitPlan', name: expect.any(String), trade_count: 1 },
       { id: 'notes', name: '自分で書いた行', trade_count: 1 },
     ]);
+  });
+  it('指標が「数で見る」のカードと同じ（#348）', () => {
+    const m = got.metrics;
+    if (!m) throw new Error('metrics');
+    // 0 に丸まる値の符号は渡さない（roundR）
+    const zero = (x: string) => x.replace(/^−(?=0\.0R$)/, '±');
+    const cells = model.metrics.rows.map((r) => [r.key, zero(r.actual), zero(r.planned)]);
+    const pct = (x: number | null) =>
+      x === null ? '' : x === 0 ? '±0.0%' : `−${(-x).toFixed(1)}%`;
+    expect([
+      ['pf', formatPf(m.pf), formatPf(m.planned_pf)],
+      ['expectancy', formatR(m.expectancy_r ?? NaN), formatR(m.planned_expectancy_r ?? NaN)],
+      ['drawdown', formatR(m.max_drawdown_r ?? NaN), formatR(m.planned_max_drawdown_r ?? NaN)],
+      ['drawdownPct', pct(m.max_drawdown_pct), pct(m.planned_max_drawdown_pct)],
+    ]).toEqual(cells);
+    expect(m.trade_count).toBe(model.metrics.metrics.count);
+    expect(m.sizing?.over_count).toBe(model.metrics.metrics.sizing?.over);
+    expect(model.metrics.sizing?.lead).toContain(`最大 ${m.sizing?.max_times.toFixed(1)} 倍`);
+  });
+  it('R の出た取引が 5 件未満なら PF・期待値を渡さない。1 件も無ければ鍵が無い（#348）', () => {
+    const few = reviewPeriodResult(WEEK, RANGE, { ...DATA, trades: TRADES.slice(0, 2) }, ENV);
+    expect(few.metrics).toMatchObject({ enough: false, pf: null, expectancy_r: null });
+    const none = reviewPeriodResult(WEEK, RANGE, { ...DATA, trades: [] }, ENV);
+    expect('metrics' in none).toBe(false);
   });
   it('消した印の取引は外す', () => {
     const v = reviewPeriodResult(WEEK, RANGE, DATA, { ...ENV, hidden: new Set(['c3']) });

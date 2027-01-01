@@ -33,8 +33,21 @@ import {
   reviewPeriod,
   runKindOf,
 } from '../../../core/review';
+import {
+  type Cut,
+  type CutItem,
+  HOLD_KEYS,
+  HOUR_KEYS,
+  type HoldKey,
+  type HourKey,
+  reviewCuts,
+  SIDE_KEYS,
+  WEEKDAY_KEYS,
+  type WeekdayKey,
+} from '../../../core/review-cuts';
 import type { StoredPositionGroup } from '../../../core/review-group';
 import { type ReviewMetrics, reviewMetrics } from '../../../core/review-metrics';
+import type { Side } from '../../../core/trade';
 import { badgeModel, PENDING_LABEL } from './badge';
 import { exitDayOf } from './date-only-view';
 import { commentOf, commentPreview } from './detail-view';
@@ -50,13 +63,19 @@ import {
   newestFirst,
   pendingCountOf,
   positionGroupIdOf,
+  type ReviewUnit,
   reviewUnits,
   unitExitTime,
   unitTrade,
 } from './review-units';
 import { instrumentNameOf, sideTextOf, tapAnswers, UNKNOWN_INSTRUMENT } from './trade-view';
 
-export const TOOL_NAMES = ['review_period', 'find_trades', 'trade_detail'] as const;
+export const TOOL_NAMES = [
+  'review_period',
+  'review_breakdown',
+  'find_trades',
+  'trade_detail',
+] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export const isToolName = (s: unknown): s is ToolName =>
   typeof s === 'string' && (TOOL_NAMES as readonly string[]).includes(s);
@@ -100,6 +119,10 @@ export const TOOL_ENUMS = {
   reasonKinds: REASON_ORDER,
   emotionIds: EMOTION_TAG_IDS,
   rulerKinds: RULER_KINDS,
+  hourKeys: HOUR_KEYS,
+  weekdayKeys: WEEKDAY_KEYS,
+  holdKeys: HOLD_KEYS,
+  sideKeys: SIDE_KEYS,
   errors: TOOL_ERRORS,
 } as const;
 
@@ -119,7 +142,7 @@ export interface FindInput extends PeriodInput {
   readonly limit?: number;
 }
 export type ToolCall =
-  | { readonly name: 'review_period'; readonly input: PeriodInput }
+  | { readonly name: 'review_period' | 'review_breakdown'; readonly input: PeriodInput }
   | { readonly name: 'find_trades'; readonly input: FindInput }
   | { readonly name: 'trade_detail'; readonly input: { readonly trade_id: string } };
 
@@ -152,7 +175,8 @@ const onlyKeys = (v: Record<string, unknown>, keys: readonly string[]) =>
 export function parseToolCall(name: string, input: unknown): ToolCall | null {
   if (!isObj(input)) return null;
   switch (name) {
-    case 'review_period': {
+    case 'review_period':
+    case 'review_breakdown': {
       if (!onlyKeys(input, ['period', 'from', 'to', 'include_imports'])) return null;
       const p = periodOf(input);
       return p ? { name, input: p } : null;
@@ -505,6 +529,119 @@ export function reviewPeriodResult(
     rows_truncated: byInstrument.length > MAX_INSTRUMENT_ROWS,
     ...(metrics === null ? {} : { metrics }),
     ...(pending > 0 ? { review_pending_count: pending } : {}),
+  };
+}
+
+/** 切り口の行の名前（日本時間の最初のエントリー・保有時間・向き） */
+const HOUR_NAME: Readonly<Record<HourKey, string>> = {
+  h00: '0〜4 時',
+  h04: '4〜8 時',
+  h08: '8〜12 時',
+  h12: '12〜16 時',
+  h16: '16〜20 時',
+  h20: '20〜24 時',
+};
+const WEEKDAY_NAME: Readonly<Record<WeekdayKey, string>> = {
+  mon: '月曜',
+  tue: '火曜',
+  wed: '水曜',
+  thu: '木曜',
+  fri: '金曜',
+  sat: '土曜',
+  sun: '日曜',
+};
+const HOLD_NAME: Readonly<Record<HoldKey, string>> = {
+  under1h: '1 時間未満',
+  under4h: '1〜4 時間',
+  under1d: '4〜24 時間',
+  under5d: '1〜5 日',
+  over5d: '5 日以上',
+};
+const SIDE_NAME: Readonly<Record<Side, string>> = { L: 'L', S: 'S' };
+
+export interface CutRowOut {
+  readonly key: string;
+  readonly name: string;
+  readonly trade_count: number;
+  readonly r_trade_count: number;
+  readonly win_count: number;
+  readonly actual_r: number;
+  /** R の出た取引が 5 件未満なら null（まだ言い切れない） */
+  readonly avg_r: number | null;
+  readonly plan_rate_pct: number | null;
+  readonly discipline_cost_r: number;
+}
+export interface CutOut {
+  readonly rows: readonly CutRowOut[];
+  /** 時刻が無くてどの行にも入らない件数 */
+  readonly unknown_count: number;
+}
+export interface ReviewBreakdownResult {
+  readonly period: PeriodOut;
+  readonly total_count: number;
+  readonly truncated: boolean;
+  readonly by_entry_hour: CutOut;
+  readonly by_entry_weekday: CutOut;
+  readonly by_hold_time: CutOut;
+  readonly by_side: CutOut;
+}
+
+function cutOut<K extends string>(cut: Cut<K>, name: Readonly<Record<K, string>>): CutOut {
+  return {
+    rows: cut.rows.map((row) => ({
+      key: row.key,
+      name: name[row.key],
+      trade_count: row.review.total,
+      r_trade_count: row.rCount,
+      win_count: row.wins,
+      actual_r: roundR(row.review.actualR),
+      avg_r: row.avgR === null ? null : roundR(row.avgR),
+      plan_rate_pct: ratePct(row.review.rate),
+      discipline_cost_r: costR(row.review),
+    })),
+    unknown_count: cut.unknown,
+  };
+}
+
+/** 集計の単位 → 切り口の 1 件（両建てのまとまりは最初の本玉の入り・向きと、まとまりの決済の時刻） */
+function cutItemOf(u: ReviewUnit, item: ReviewItem): CutItem {
+  const r = unitTrade(u).record;
+  const first = r.entries[0];
+  // オプションのポジションはエントリーの時刻が無ければ、いちばん早い足の時刻
+  const legTimes = (r.legs ?? []).flatMap((l) =>
+    l.entry.time === undefined ? [] : [l.entry.time],
+  );
+  const time = first?.time ?? (legTimes.length > 0 ? Math.min(...legTimes) : undefined);
+  return {
+    ...item,
+    ...(time === undefined ? {} : { entryTime: time }),
+    ...(first?.day === undefined ? {} : { entryDay: first.day }),
+    ...(u.kind === 'trade' && r.exit.dateOnly === true ? { exitDateOnly: true } : {}),
+    ...(r.side === undefined ? {} : { side: r.side }),
+  };
+}
+
+/** review_breakdown: 期間の成績を、入った時間帯・曜日・保有時間・L/S で分ける（#500・C155） */
+export function reviewBreakdownResult(
+  p: PeriodInput,
+  range: ExitRangeOf,
+  data: RangeData,
+  env: ToolEnv,
+): ReviewBreakdownResult {
+  const units = unitsOf(data, env, range);
+  const items = insightUnitItems(units);
+  const cuts = reviewCuts(
+    units.map((u, i) => cutItemOf(u, items[i] as ReviewItem)),
+    { includeImports: p.include_imports === true },
+  );
+  return {
+    period: periodOut(p, range),
+    total_count: cuts.total,
+    truncated: data.truncated,
+    by_entry_hour: cutOut(cuts.hour, HOUR_NAME),
+    by_entry_weekday: cutOut(cuts.weekday, WEEKDAY_NAME),
+    by_hold_time: cutOut(cuts.hold, HOLD_NAME),
+    by_side: cutOut(cuts.side, SIDE_NAME),
   };
 }
 

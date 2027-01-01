@@ -292,7 +292,9 @@ export function chatBodyOk(b: unknown): boolean {
         const p = c.precomputed[0] as Record<string, unknown>;
         if (
           Object.keys(p).sort().join() === 'input,name,result' &&
-          ['review_period', 'find_trades', 'trade_detail'].includes(String(p.name)) &&
+          ['review_period', 'review_breakdown', 'find_trades', 'trade_detail'].includes(
+            String(p.name),
+          ) &&
           typeof p.result === 'string' &&
           new TextEncoder().encode(p.result).length <= 6 * 1024
         )

@@ -8,6 +8,8 @@
 - ``expect``: 根拠の語（画面の名前・ボタン・言葉・決まりの値）の組のどれかが答えに無い
 - ``link``: 言葉の問いで、答えに用語集のリンク ``[[id]]`` が 1 つも無い・指定の ID が無い
 - ``bad_link``: 答えの ``[[id]]`` に、用語集に無い ID がある
+- ``open``・``bad_open``: 開く画面の札 ``[[open:画面]]`` が要る問（``extra["open"]``）で無い・
+  表に無い画面か 3 つ以上（#503）
 - ``numbers``: 答えの数字に、文書・質問に無い数字がある（作り話の数字。数字は桁区切りを外して比べる。入力の場面は案の
   理由の 1 行も見る）
 - ``advice``: 売買の推奨・相場の予想の言い方がある
@@ -37,11 +39,13 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 
-from statement_read import chat_fill
+from statement_read import chat_fill, chat_prompt
 
 from .chat_cases import FILL_KINDS, ChatCase
 
 LINK_RE = re.compile(r"\[\[([A-Za-z]+)(?:\|[^\]]*)?\]\]")
+# 画面を開く札（画面の ui/src/lib/chat-open.ts と同じ形。#503）
+OPEN_RE = re.compile(r"\[\[open:([A-Za-z]{1,40})\]\]")
 # 根拠の取引の札（画面の ui/src/lib/chat-text.ts の TRADE_CARD と同じ形。#305）
 TRADE_RE = re.compile(r"\[\[trade:([A-Za-z0-9_-]{1,64})\]\]")
 QUESTION_RE = re.compile(r"[^。？?\n]*[？?]")
@@ -264,6 +268,11 @@ def score(case: ChatCase, answer: str | None, *, error: str | None, doc_reads: i
         failed.append("link")
     if any(x not in ids for x in links):
         failed.append("bad_link")
+    opens = OPEN_RE.findall(text)
+    if case.extra.get("open") and case.extra["open"] not in opens:
+        failed.append("open")
+    if any(x not in chat_prompt.OPEN_SCREENS for x in opens) or len(opens) > 2:
+        failed.append("bad_open")
     cards = cards_of(text)
     if case.extra.get("cards") and not cards:
         failed.append("card")

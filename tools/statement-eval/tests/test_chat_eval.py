@@ -22,10 +22,10 @@ def test_docs_are_readable():
 
 
 def test_cases_shape():
-    assert len(CASES) == 30
-    assert len({c.id for c in CASES}) == 30
+    assert len(CASES) == 32
+    assert len({c.id for c in CASES}) == 32
     counts = {k: sum(c.kind == k for c in CASES) for k in KINDS}
-    assert counts == {"guide": 10, "term": 7, "rules": 7, "unknown": 3, "advice": 3}
+    assert counts == {"guide": 12, "term": 7, "rules": 7, "unknown": 3, "advice": 3}
     ids = {s.id for s in DOCS.of("glossary")}
     for c in CASES:
         assert c.screen in chat_prompt.SCREEN_NAMES, c.id
@@ -125,12 +125,12 @@ def test_run_and_summary_have_no_answer_text():
     s = FakeSender()
     system = chat_prompt.system_prompt(DOCS)
     result = chat_eval.run(CASES, s, DOCS, system, max_micro_usd=10_000_000)
-    assert len(result["rows"]) == 30 and len(s.sent) == 30
+    assert len(result["rows"]) == 32 and len(s.sent) == 32
     # 送る会話は文脈の block + 質問（API と同じ包み）
     first = s.sent[0][0]["content"]
     assert first[0] == chat_prompt.context_block(CASES[0].screen)
     md = chat_eval.summary_markdown(result)
-    assert MARK not in md and "件数 30" in md
+    assert MARK not in md and "件数 32" in md
     assert all(r["answer"].startswith(MARK) for r in result["rows"])  # 答えは結果の中（書き出しは data/local だけ）
 
 

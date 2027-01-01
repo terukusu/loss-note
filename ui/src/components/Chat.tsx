@@ -65,6 +65,7 @@ import {
   UNVERIFIED_SR,
   unmatchedTokens,
 } from '../lib/chat-numbers';
+import { OPEN_SCREENS, type OpenScreen, openScreensOf } from '../lib/chat-open';
 import {
   addParked,
   type ChatParked,
@@ -253,12 +254,41 @@ export interface ChatAnswerProps {
   readonly onTermLink?: TermLinkHook | undefined;
 }
 
+/** 画面を開く札（#503）。取引の札と同じ進み方 = 会話の段を残して進み、戻ると会話を開き直す */
+function OpenCard({
+  screen,
+  onTerm,
+  trade,
+}: {
+  readonly screen: OpenScreen;
+  readonly onTerm?: (() => void) | undefined;
+  readonly trade?: TradeCardHooks | undefined;
+}) {
+  const s = OPEN_SCREENS[screen];
+  let card: HTMLElement | null = null;
+  return (
+    <Link
+      class="chat__trade chat__open"
+      href={s.href}
+      onClick={(e) => {
+        card = (e?.currentTarget as HTMLElement | null | undefined) ?? null;
+        if (!trade) onTerm?.();
+      }}
+      keep={trade ? () => (card ? trade.keep(card) : undefined) : undefined}
+    >
+      {s.label}
+      <Icon name="chevron" />
+    </Link>
+  );
+}
+
 /** AI の答えの文（段落・箇条書き・強調・用語のリンク。hook なし） */
 export function ChatAnswer(p: ChatAnswerProps) {
   const marks = p.marks ?? {};
   const unverified = marks.numbers
     ? unmatchedTokens(withoutCards(p.text), marks.numbers).length > 0
     : false;
+  const opens = openScreensOf(p.text, p.onTrade?.here ?? p.from);
   return (
     <div class="chat__answer">
       {chatBlocks(p.text, marks).map((b, i) =>
@@ -307,6 +337,13 @@ export function ChatAnswer(p: ChatAnswerProps) {
           </ol>
         ),
       )}
+      {opens.length > 0 ? (
+        <div class="chat__opens">
+          {opens.map((s) => (
+            <OpenCard key={s} screen={s} onTerm={p.onTerm} trade={p.onTrade} />
+          ))}
+        </div>
+      ) : null}
       {unverified ? <p class="chat__note">{UNVERIFIED_NOTE}</p> : null}
     </div>
   );
@@ -796,6 +833,11 @@ export function ChatHost(p: ChatHostProps) {
         setOpen(true);
         const ctx = interviewContext(p.context);
         if (ctx) controller.ask(INTERVIEW_TEXT, ctx);
+      },
+      ask: (question: string) => {
+        controller.open();
+        setOpen(true);
+        controller.ask(question, p.context);
       },
     }),
     [open, controller, p.context, conversation],

@@ -570,3 +570,74 @@ def both(store_kind, monkeypatch):
     return box
 
 
+
+
+# ── 取引と一緒に保存する（#508・C162）──
+
+
+@pytest.fixture
+def later(monkeypatch, clock, up):
+    """settled = 保有の終わりから日がたった（店は共有できる。時計は認証と同じなので、しきい値のほうを替える）"""
+    monkeypatch.setenv(AUTH_EMULATOR, "127.0.0.1:9099")
+    monkeypatch.setenv(FIRESTORE_EMULATOR, "127.0.0.1:8080")
+
+    def make(settled=True, store=None, **env) -> ApiClient:
+        up.rows.insert(3, row(40_000, 1, T0, 60.0)) if len(up.rows) == 5 else None  # どの足にも値がある
+        monkeypatch.setattr(op, "SETTLED_MS", -(10**13) if settled else 2 * 86_400_000)
+        base = {AUTH_EMULATOR: "127.0.0.1:9099", FIRESTORE_EMULATOR: "127.0.0.1:8080", "GOOGLE_CLOUD_PROJECT": PROJECT}
+        store = store or MemoryStore()
+        return ApiClient(create_app({**base, **env}, store=store, clock=clock, option_open=up.open), store, "memory")
+
+    return make
+
+
+SETTING = {bq.TABLE_VAR: TABLE, bq.LOCATION_VAR: LOCATION}
+
+
+def saved_of(api):
+    return api.store.users.get(A, {}).get("optionPrices", {})
+
+
+def test_saved_prices_outlive_the_source(later, up):
+    api = later(**SETTING)
+    tid = add(api)
+    first = prices(api, tid).get_json()
+    assert list(saved_of(api)) == [tid] and len(up.queries) == 1
+    # 別のインスタンス・取り出し元の設定が無い環境でも、同じ応答を問い合わせなしで返す
+    for env in (SETTING, {}):
+        again = later(store=api.store, **env)
+        assert prices(again, tid).get_json() == first
+        assert again.get(f"/api/trades/{tid}", A).get_json()["optionPrices"] is True
+        assert prices(again, tid, B).status_code == 404
+    assert len(up.queries) == 1
+    assert api.delete(f"/api/trades/{tid}", A).status_code in (200, 204)
+    assert saved_of(api) == {}
+
+
+def test_recent_or_empty_prices_are_not_saved(later, up):
+    api = later(settled=False, **SETTING)
+    assert prices(api, add(api)).status_code == 200
+    assert saved_of(api) == {}
+    up.rows = up.rows[:2]  # 1 本の足にしか値が無い
+    api = later(**SETTING)
+    assert prices(api, add(api)).status_code == 200
+    assert saved_of(api) == {}
+
+
+def test_changed_legs_are_read_again(later, up):
+    api = later(**SETTING)
+    tid = add(api)
+    prices(api, tid)
+    doc = api.store.users[A]["trades"][tid]
+    doc["record"]["legs"][2]["exit"]["time"] += 2 * HOUR
+    prices(api, tid)
+    assert len(up.queries) == 2
+    key = saved_of(api)[tid]["key"]
+    prices(api, tid)
+    assert len(up.queries) == 2 and saved_of(api)[tid]["key"] == key
+
+
+def test_saved_only_while_the_record_is_the_same_in_both_stores(store_kind, request):
+    store = request.getfixturevalue("both").store
+    store.put_saved_prices(A, "t1", {"x": 1}, {"other": True})  # 取引が無い
+    assert store.get_saved_prices(A, "t1") is None

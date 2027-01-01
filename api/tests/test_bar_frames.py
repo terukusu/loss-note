@@ -575,3 +575,51 @@ def test_short_bars_are_compared_for_every_recorded_timeframe(env, tf):  # noqa:
     w.s3.cache["/USA30IDXUSD/2027/00/14/BID_candles_min_1.bi5"] = day_file(utc(2027, 1, 14), 40_000_000, over=wide)
     res = w.press("NYダウ", entry, HOUR, 39_500.0, timeframe=tf)
     assert res["barsRequest"]["tried"]["reason"] == "priceMismatch"
+
+
+# ── 消えていく時間足を先に保存する（#507・C161）──
+
+
+def keep(api, tid, user=A):
+    return api.put(f"/api/trades/{tid}/bars-keep", user)
+
+
+def test_keep_saves_only_the_frames_that_will_fade(chart_api, clock, up):  # noqa: F811
+    """10 日前の取引: 5分・15分・1時間は 1 年以内に取れなくなるので保存する。4時間・日足は選んだときに取れる"""
+    tid, _ = make(chart_api, clock(), ago=10 * DAY)
+    press(chart_api, tid)
+    short = ("5m", "15m", "1h")
+    first = states(frame(chart_api, tid, "4h"))
+    assert first == {**dict.fromkeys(short, "ready"), "4h": "saved", "1d": "ready"}
+    before = chart_api.get(f"/api/trades/{tid}", A).get_json()
+    res = keep(chart_api, tid)
+    assert res.status_code == 200 and res.get_json() == {"more": False}
+    assert states(frame(chart_api, tid, "4h")) == {**first, **dict.fromkeys(short, "saved")}
+    assert chart_api.get(f"/api/trades/{tid}", A).get_json() == before  # 取引の応答は変わらない（KEEP）
+
+
+def test_keep_waits_for_the_bars_after_the_exit(chart_api, clock, up):  # noqa: F811
+    """決済から 1 日の取引の 1時間足は、決済の後の足がそろうまで保存しない"""
+    tid, _ = make(chart_api, clock(), ago=1 * DAY)
+    press(chart_api, tid)
+    assert keep(chart_api, tid).get_json() == {"more": False}
+    got = states(frame(chart_api, tid, "4h"))
+    assert (got["5m"], got["15m"], got["1h"]) == ("saved", "saved", "ready")
+
+
+def test_keep_leaves_room_for_manual_presses(chart_api, clock, up, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(chart_make, "KEEP_WITHIN", 2)  # チャートを作った 1 回 + 1 本
+    tid, _ = make(chart_api, clock(), ago=10 * DAY)
+    press(chart_api, tid)
+    assert keep(chart_api, tid).get_json() == {"more": True}
+    got = states(frame(chart_api, tid, "4h"))
+    assert (got["5m"], got["15m"]) == ("saved", "ready")
+    assert frame(chart_api, tid, "15m", "put")["frames"]["15m"]["state"] == "saved"  # 手で選んだ分は通る
+
+
+def test_keep_without_chart_or_owner(chart_api, clock, up):  # noqa: F811
+    tid, _ = make(chart_api, clock(), ago=10 * DAY)
+    assert keep(chart_api, tid).status_code == 404  # まだチャートが無い
+    press(chart_api, tid)
+    assert keep(chart_api, tid, "keepUserB").status_code == 404
+    assert states(frame(chart_api, tid, "4h"))["5m"] == "ready"

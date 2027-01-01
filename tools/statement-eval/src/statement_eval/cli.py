@@ -14,7 +14,7 @@
   --check は generate と同じ
 - eval-fills: 約定の履歴を AI で読み（共有の送り口に fill_history.FILL_TASK を差し込む。API と同じ指示）、画像と欄ごとの
   件数・秒数だけを出す（#364・設計書 C107）。--preset app はアプリの設定。--set real は data/local/ の下だけ
-- eval-chat: 会話（AI チャット）の合成の質問（使い方の 30 問と振り返りの場面（#305）と入力の場面（#306））を、アプリの
+- eval-chat: 会話（AI チャット）の合成の質問（使い方の 32 問と振り返りの場面（#305）と入力の場面（#306））を、アプリの
   会話の設定（指示・文書・道具・送り口・モデル）で AI に送り、
   合否の件数だけを出す（#304。答えの全文は --answers-out の data/local/ の下だけ）
 """
@@ -638,7 +638,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="資格情報の方式（無ければ STATEMENT_READ_CREDENTIAL）")
     ch.add_argument("--only", help="送る問の ID（カンマ区切り。例 g01,t03,v02）")
     ch.add_argument("--set", choices=("docs", "review", "fill", "all"), default="all",
-                    help="送る場面（docs = 使い方・用語・判定の決まりの 30 問・review = 振り返りの場面（#305）・"
+                    help="送る場面（docs = 使い方・用語・判定の決まりの 32 問・review = 振り返りの場面（#305）・"
                          "fill = 入力の場面（#306）・all = すべて）")
     ch.add_argument("--max-usd", type=float, default=3.0, help="費用（目安）の上限。超えたら残りを送らない")
     ch.add_argument("--answers-out", help="答えの全文の書き出し先（data/local/ の下だけ）")

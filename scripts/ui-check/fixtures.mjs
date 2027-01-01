@@ -2530,7 +2530,7 @@ export const FAKE_AI_USAGE = {
 
 /** AI に聞くの既定の答え（#303。架空の文。強調・箇条書き・用語のリンク・長い語を含む = 幅 360 の折り返しを見る） */
 export const CHAT_ANSWER_TEXT =
-  '**LC** は、エントリーの根拠が崩れたと確かめられる価格です。\n\n- 入る前に決める\n- [[brokenCondition]] と合わせて書く\n- 長い語の折り返しの確かめ: ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  '**LC** は、エントリーの根拠が崩れたと確かめられる価格です。\n\n- 入る前に決める\n- [[brokenCondition]] と合わせて書く\n- 長い語の折り返しの確かめ: ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ\n\n[[open:settingsAccounts]]';
 export const CHAT_ANSWER = [
   ['accepted', { counted: true }],
   ['progress', { phase: 'thinking' }],

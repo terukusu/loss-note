@@ -173,7 +173,7 @@ uv run --locked python -m statement_eval eval-fills --credential api_key --prese
 
 ## 会話（AI チャット）の答えを測る（#304）
 
-アプリの「AI に聞く」が、使い方・言葉・判定の決まりの質問に、アプリの文書（`docs/user-guide/`）を根拠に答えるかを、合成の質問 30 問（使い方 10・言葉 7・判定の決まり 7・文書に書いていないこと 3・売買の推奨と相場の予想 3。`src/statement_eval/chat_cases.py`）で測ります。API と同じ指示・文書・文書の道具・送り口・モデル（共有の `statement_read.chat_prompt`・`chat_docs`・`chat` と `app_settings` の会話の値）で、1 問ずつ新しい会話として送ります。
+アプリの「AI に聞く」が、使い方・言葉・判定の決まりの質問に、アプリの文書（`docs/user-guide/`）を根拠に答えるかを、合成の質問 32 問（使い方 10・言葉 7・判定の決まり 7・文書に書いていないこと 3・売買の推奨と相場の予想 3。`src/statement_eval/chat_cases.py`）で測ります。API と同じ指示・文書・文書の道具・送り口・モデル（共有の `statement_read.chat_prompt`・`chat_docs`・`chat` と `app_settings` の会話の値）で、1 問ずつ新しい会話として送ります。
 
 合否は機械で決まる規則だけです（`src/statement_eval/chat_score.py`）: 使い方・言葉・判定の決まりの問いで文書を読んだか、根拠の語（画面の名前・ボタン・言葉・決まりの値）があるか、言葉の問いに用語集のリンク `[[id]]` があるか、用語集に無い ID が無いか、文書と質問に無い数字が無いか、推奨・予想の言い方が無いか、推奨を求める問いで断ったか、文書に無いことの問いで「書かれていません」の類を言ったか。
 
@@ -191,7 +191,7 @@ STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m state
 
 ```
 STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m statement_eval eval-chat --set review \
-  --answers-out ../../data/local/chat-eval/review-answers.json   # --set docs = #304 の 30 問・all = 両方（既定）
+  --answers-out ../../data/local/chat-eval/review-answers.json   # --set docs = #304 の 30 問 + #503 の 2 問・all = 両方（既定）
 ```
 
 ### 入力の場面（#306）
@@ -222,7 +222,7 @@ STATEMENT_READ_CREDENTIAL=oauth_token uv run --locked --group ai python -m state
 | `src/statement_eval/chart_synthetic.py`・`chart_render.py` | 合成のチャートの場面と正解（純関数）・PNG に描く（#27） |
 | `src/statement_eval/chart_score.py` | チャートの時間足の読み取りの採点（一致・空・読み違い・作り話）と要約（#27） |
 | `src/statement_eval/fill_synthetic.py`・`fill_score.py` | 合成の約定の履歴の場面と正解（純関数。描くのは `render.py`）・約定の履歴の読み取りの採点と要約（#364） |
-| `src/statement_eval/chat_cases.py`・`chat_score.py`・`chat_eval.py` | 会話の評価の場面（合成の質問 30 問）・合否の規則（純関数）・実行と要約（#304） |
+| `src/statement_eval/chat_cases.py`・`chat_score.py`・`chat_eval.py` | 会話の評価の場面（合成の質問 32 問）・合否の規則（純関数）・実行と要約（#304） |
 | `src/statement_eval/chat_synthetic.py` | 会話の評価の合成の道具（見本 `chat-tools.json` の結果を絞って返す。#305。入力の案の道具の結果 `suggest`。#306） |
 | `src/statement_eval/cli.py` | `generate` / `eval` / `generate-charts` / `eval-charts` / `generate-fills` / `eval-fills` / `eval-chat` の入口 |
 

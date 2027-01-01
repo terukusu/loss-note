@@ -8,6 +8,7 @@
 // 空行で段落を分け、段落の中の改行は改行のまま
 // 移した元: option-simulator（MIT・同じオーナー）の ui/view/aiText.ts の inlineOf（表・見出しの段は移さない）
 import { matches, type NumSources, numTokens } from './chat-numbers';
+import { withoutOpens } from './chat-open';
 import type { TradeRef } from './chat-tools';
 import type { GlossaryId } from './glossary';
 import { linkSegments } from './glossary-text';
@@ -134,7 +135,7 @@ export function chatBlocks(text: string, marks: AnswerMarks = {}): TextBlock[] {
     if (list) out.push(list);
     list = null;
   };
-  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const raw of withoutOpens(text.replace(/\r\n?/g, '\n')).split('\n')) {
     const line = raw.trimEnd();
     if (line.trim() === '') {
       flushPara();

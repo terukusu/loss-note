@@ -117,3 +117,10 @@
   flex-direction: column;
   margin-top: var(--sp-3);
 }
+
+/* 規律コストが集まっている所（#502） */
+.keyin__text {
+  margin: 0;
+  line-height: 1.6;
+  text-wrap: pretty;
+}

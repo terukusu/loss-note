@@ -215,6 +215,7 @@ class MemoryStore:
             for slot in SLOTS:
                 self._col(uid, "charts").pop(chart_doc_id(trade_id, slot), None)
             self.users.get(uid, {}).get("bars", {}).pop(trade_id, None)
+            self.users.get(uid, {}).get("optionPrices", {}).pop(trade_id, None)
             return True
 
     def get_trades(self, uid, trade_ids):
@@ -372,6 +373,16 @@ class MemoryStore:
         with self._lock:
             frames = self.users.get(uid, {}).get("barFrames", {})
             return copy.deepcopy(frames.get(bar_frames.doc_id(trade_id, timeframe)))
+
+    def get_saved_prices(self, uid, trade_id):
+        with self._lock:
+            return copy.deepcopy(self.users.get(uid, {}).get("optionPrices", {}).get(trade_id))
+
+    def put_saved_prices(self, uid, trade_id, doc, record):
+        with self._lock:
+            trade = self.users.get(uid, {}).get("trades", {}).get(trade_id)
+            if trade is not None and trade.get("record") == record:
+                self._col(uid, "optionPrices")[trade_id] = copy.deepcopy(doc)
 
     def put_bars(self, uid, trade_id, bars_doc, mutate, frames=None):
         with self._lock:

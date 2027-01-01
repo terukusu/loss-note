@@ -9,6 +9,16 @@ const withReflection = (t: StoredTrade, more: MoreTopicId[], notes: string[]): S
   reflection: { good: { topics: [], notes: [] }, more: { topics: more, notes } },
 });
 
+const withoutBars = (t: StoredTrade): StoredTrade => {
+  const [first, ...rest] = t.record.entries;
+  const entry = { ...first, time: t.record.exit.time - 4 * 3_600_000 };
+  return {
+    ...t,
+    record: { ...t.record, entries: [entry, ...rest] },
+    barsRequest: { requestedAt: t.createdAt, tried: { reason: 'noBars', at: t.createdAt } },
+  } as StoredTrade;
+};
+
 /** 合成の 7 件（決済の古い順）: A −1.0R・計画どおりの勝ち +2.0R・B −2.4R（広げた）・危ない勝ち +1.5R・C（LC なし）・
  * 計画どおりの勝ち +1.0R・B −1.2R（広げた。総評あり） */
 export const CHAT_TRADES: readonly StoredTrade[] = [
@@ -19,7 +29,8 @@ export const CHAT_TRADES: readonly StoredTrade[] = [
     ['noExitPlan'],
     ['架空のメモ: 広げる前に決める'],
   ),
-  tagged('c4', 3, 'riskyWin', 1.5, ['overconfident']),
+  // チャートを作れなかった取引（この時期のデータが無い。#504）
+  withoutBars(tagged('c4', 3, 'riskyWin', 1.5, ['overconfident'])),
   tagged('c5', 4, 'C', -1.8, ['recoup']),
   tagged('c6', 5, 'safeWin', 1, []),
   {
@@ -58,3 +69,13 @@ export const CUT_TRADES: readonly StoredTrade[] = (
     } as StoredTrade;
   }),
 );
+
+/** 前の 7 日（11/06〜11/12）の合成の 6 件（#501）: 悪い損失 3・危ない勝ち 1・計画どおり 2 */
+export const BEFORE_TRADES: readonly StoredTrade[] = [
+  tagged('p1', -7, 'B', -2.5, ['fear']),
+  tagged('p2', -6, 'B', -2, []),
+  tagged('p3', -5, 'B', -1.5, []),
+  tagged('p4', -4, 'riskyWin', 0.5, []),
+  tagged('p5', -3, 'A', -1, []),
+  tagged('p6', -2, 'safeWin', 1.5, []),
+];

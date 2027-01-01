@@ -75,7 +75,8 @@ def _ids_of(text: str) -> set[str]:
         return set()
     if not isinstance(v, dict):
         return set()
-    rows = v.get("trades") if isinstance(v.get("trades"), list) else [v]
+    lists = [v[k] for k in ("trades", "after_trades", "before_trades") if isinstance(v.get(k), list)]
+    rows = [r for rows in lists for r in rows] if lists else [v]
     return {r["id"] for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)}
 
 

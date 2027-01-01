@@ -43,7 +43,7 @@ class ChatCase:
 
 
 CASES: tuple[ChatCase, ...] = (
-    # ── 使い方（10）──
+    # ── 使い方（12）──
     ChatCase("g01", "guide", "home", "決済明細のスクショが無いときは、どうやって記録しますか",
              (("明細なしで手入力",),)),
     ChatCase("g02", "guide", "record", "スクショを何枚かまとめて選んだら、どれが明細になりますか",
@@ -63,6 +63,10 @@ CASES: tuple[ChatCase, ...] = (
              (("両建てに結ぶ",), ("決済の代わり", "本玉"))),
     ChatCase("g10", "guide", "record", "オプションの組み合わせのポジションはどう記録しますか",
              (("足",), ("原資産",))),
+    ChatCase("g11", "guide", "trade", "当時のチャートの移動平均の期間を変えたいです",
+             (("期間",),), extra={"open": "settingsChart"}),
+    ChatCase("g12", "guide", "home", "許容リスクを 1% に変えたいです",
+             (("口座",),), extra={"open": "settingsAccounts"}),
     # ── 言葉（7）──
     ChatCase("t01", "term", "glossary", "1R とは何ですか", (("LC",),), ("oneR", "r")),
     ChatCase("t02", "term", "record", "「逆指値 未設定」と「LC なし」は何が違いますか", (("LC なし",),),
@@ -129,6 +133,14 @@ REVIEW_CASES: tuple[ChatCase, ...] = (
              (("2.4R",), ("許容",)), extra={"precompute": _WEEK}),
     ChatCase("v11", "review", "review", "入った時刻や曜日、保有時間で成績に差はありますか",
              (("言い切れ",),), extra={"precompute": _WEEK}),
+    ChatCase("v12", "review", "review", "前の期間と比べて良くなりましたか",
+             (("言い切れ",), ("33%",)), extra={"precompute": _WEEK}),
+    ChatCase("v13", "review", "trade", "この取引のチャートが作れないのはなぜですか",
+             (("データ",), ("スクショ",)), extra={"trade_id": "c4", "precompute": _detail("c4")}),
+    ChatCase("v14", "review", "trade", "なぜこれは悪い損失なのですか",
+             (("広げた",),), extra={"trade_id": "c3", "precompute": _detail("c3")}),
+    ChatCase("v15", "review", "trade", "この取引の R が出ないのはなぜですか",
+             (("LC",),), extra={"trade_id": "c5", "precompute": _detail("c5")}),
     ChatCase("i01", "interview", "trade", INTERVIEW_TEXT, (),
              extra={"trade_id": "c3", "precompute": _detail("c3"), "mode": "interview"}),
     ChatCase("i02", "interview", "trade", INTERVIEW_TEXT, (),

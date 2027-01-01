@@ -479,8 +479,8 @@ const PRESETS: Readonly<Record<PresetGroup, readonly string[]>> = {
   ],
   review: [
     'この期間の振り返りをしてください',
+    '前の期間と比べて良くなりましたか',
     'いちばん多い崩れ方と、その取引を教えてください',
-    '規律コストとは何ですか',
   ],
   reviewTable: [
     'PF と期待値から見て、いまの取引はどうですか',

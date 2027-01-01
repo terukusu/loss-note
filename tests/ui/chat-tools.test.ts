@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StoredTrade } from '../../core/record';
 import {
+  compareRangesOf,
   errorText,
   findTradesResult,
   MAX_RESULT_BYTES,
@@ -18,6 +19,7 @@ import {
   refsOf,
   resultText,
   reviewBreakdownResult,
+  reviewCompareResult,
   reviewPeriodResult,
   roundR,
   TOOL_ENUMS,
@@ -33,7 +35,7 @@ import { groupStateOf } from '../../ui/src/lib/position-group';
 import { BREACH_NAME } from '../../ui/src/lib/reasons';
 import { summarize } from '../../ui/src/lib/record-form';
 import { reviewModel } from '../../ui/src/lib/review-view';
-import { CUT_TRADES, CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
+import { BEFORE_TRADES, CUT_TRADES, CHAT_TRADES as TRADES } from './helpers/chat-tool-examples';
 import { INSTRUMENTS as GROUP_INSTRUMENTS, h2, MON } from './helpers/group-examples';
 import { tagged } from './helpers/insight-examples';
 import { exitAt, REVIEW_NOW } from './helpers/review-examples';
@@ -61,10 +63,11 @@ const RANGE = rangeOf(WEEK, REVIEW_NOW);
 const CUTS = { trades: [...CUT_TRADES], truncated: false, groups: [], groupMembers: [] };
 
 describe('入力（AC-1）', () => {
-  it('道具は読むだけの 4 本', () => {
+  it('道具は読むだけの 5 本', () => {
     expect(TOOL_NAMES).toEqual([
       'review_period',
       'review_breakdown',
+      'review_compare',
       'find_trades',
       'trade_detail',
     ]);
@@ -78,6 +81,10 @@ describe('入力（AC-1）', () => {
     ['review_period', { period: '7d', extra: 1 }, false],
     ['review_breakdown', { period: '3m' }, true],
     ['review_breakdown', { period: '3m', by: 'hour' }, false],
+    ['review_compare', { period: '7d' }, true],
+    ['review_compare', { period: '7d', before_from: '2026-11-01', before_to: '2026-11-05' }, true],
+    ['review_compare', { period: '7d', before_from: '2026-11-01' }, false],
+    ['review_compare', { period: '7d', before: '1m' }, false],
     ['find_trades', { period: '1m', breach: 'lcWidened', limit: 5 }, true],
     ['find_trades', { period: '1m', grade: 'none' }, true],
     ['find_trades', { period: '1m', limit: 21 }, false],
@@ -185,6 +192,64 @@ describe('review_period（AC-3: 振り返りの画面と同じ数）', () => {
   });
 });
 
+describe('review_compare（#501）', () => {
+  // 後 = CHAT_TRADES の 7 日（11/13〜11/19）、前 = その前の 7 日（11/06〜11/12）の合成の 6 件
+  const ranges = compareRangesOf(WEEK, REVIEW_NOW);
+  if (!ranges) throw new Error('ranges');
+  const BEFORE = { trades: [...BEFORE_TRADES], truncated: false, groups: [], groupMembers: [] };
+  const got = reviewCompareResult(WEEK, ranges, { after: DATA, before: BEFORE }, ENV);
+  it('前の期間を省くと、すぐ前の同じ日数', () => {
+    expect([got.before.period.from, got.before.period.to]).toEqual(['2026-11-06', '2026-11-12']);
+    expect([got.after.period.from, got.after.period.to]).toEqual(['2026-11-13', '2026-11-19']);
+  });
+  it('重なる・後ろの・順が逆の前の期間は出さない（bad_period）', () => {
+    for (const [a, b] of [
+      ['2026-11-10', '2026-11-13'],
+      ['2026-11-20', '2026-11-22'],
+      ['2026-11-05', '2026-11-01'],
+    ] as const)
+      expect(
+        compareRangesOf({ period: '7d', before_from: a, before_to: b }, REVIEW_NOW),
+      ).toBeNull();
+  });
+  it('後の側は期間の集計（振り返りのタブ）と同じ数', () => {
+    const p = reviewPeriodResult(WEEK, ranges.after, DATA, ENV);
+    expect(got.after).toMatchObject({
+      total_count: p.total_count,
+      plan_rate_pct: p.plan_rate_pct,
+      loss_r: p.loss_r,
+      discipline_cost_r: p.discipline_cost_r,
+    });
+  });
+  it('前の側の手計算: 6 件・計画どおり 2 件 = 33%・規律コスト −1.5 − 1.0 − 0.5 = −3.0R（1 件あたり −0.5R）', () => {
+    expect(got.before).toMatchObject({
+      total_count: 6,
+      plan_rate_pct: 33,
+      discipline_cost_r: -3,
+      cost_per_trade_r: -0.5,
+    });
+    expect(got.before_trades.map((t) => [t.id, t.lost_r])).toEqual([
+      ['p1', -1.5],
+      ['p2', -1],
+      ['p3', -0.5],
+    ]);
+  });
+  it('差は丸めた値どうしの引き算・良くなったが、件数が少なく言い切れない', () => {
+    expect(got.diff.plan_rate_pct).toBe((got.after.plan_rate_pct ?? 0) - 33);
+    expect(got.discipline).toBe('better');
+    expect(got.clear).toBe(false);
+  });
+  it('札にできる取引 = 前と後の行', () => {
+    expect(refsOf('review_compare', got).map((r) => r.id)).toEqual([
+      ...got.after_trades.map((t) => t.id),
+      ...got.before_trades.map((t) => t.id),
+    ]);
+  });
+  it('金額・価格・資金のキーが無い', () => {
+    expect(JSON.stringify(got)).not.toMatch(/yen|price|capital|account/i);
+  });
+});
+
 describe('review_breakdown（#500）', () => {
   if (!RANGE) throw new Error('range');
   const got = reviewBreakdownResult(WEEK, RANGE, CUTS, ENV);
@@ -280,6 +345,19 @@ describe('trade_detail', () => {
       '架空の総評の 1 行目',
     );
   });
+  it('チャートの状態と R の出ない理由（#504。画面と同じ文）', () => {
+    expect(v.chart.state).toBe('noTime');
+    expect(v.r_note).toBeNull();
+    const c4 = tradeDetailResult(TRADES[3] as StoredTrade, INSTRUMENTS);
+    expect(c4.chart).toEqual({
+      state: 'cannot',
+      text: 'この取引のチャートは、アプリでは作れません。この時期の相場データが残っていません',
+      next: 'スクショを入れて振り返れます',
+    });
+    expect(tradeDetailResult(TRADES[4] as StoredTrade, INSTRUMENTS).r_note).toBe(
+      'LC が無いため表示されません',
+    );
+  });
   it('札の中身（refsOf）', () => {
     expect(refsOf('trade_detail', v)).toEqual([
       expect.objectContaining({ id: 'c3', date: '2026-11-15', grade: 'B' }),
@@ -331,6 +409,16 @@ describe('見本 chat-tools.json（AC-2。API の結果の検査・評価の道�
         name: 'review_breakdown',
         input: WEEK,
         result: reviewBreakdownResult(WEEK, RANGE, CUTS, ENV),
+      },
+      {
+        name: 'review_compare',
+        input: WEEK,
+        result: (() => {
+          const ranges = compareRangesOf(WEEK, REVIEW_NOW);
+          if (!ranges) throw new Error('ranges');
+          const before = { ...DATA, trades: [...BEFORE_TRADES] };
+          return reviewCompareResult(WEEK, ranges, { after: DATA, before }, ENV);
+        })(),
       },
     ].map((c) => ({ ...c, content: resultText(c.result) }));
     const built = {

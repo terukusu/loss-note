@@ -9,10 +9,14 @@
   既定。知らない名前も使わず、起動のログ ``option_prices_unknown`` に残す
 - 取り出し元が無くても、使えないのはオプションの含み損益だけ。画面には ``mark_of`` の印で理由を渡す
 - 対象は日経225 のオプション（乗数 1,000・月次の限月・円）の足を持つ取引
-- 読めた限月は記憶の中だけに置く（保存しない。最近の行は入れ直されることがあるので、保有の終わりが
+- 読めた限月は記憶の中に置く（最近の行は入れ直されることがあるので、保有の終わりが
   近ければ短く）。同じ問い合わせが走っている間に来た要求は、その結果を待つ
+- 読めた気配は取引と一緒に保存する（#508・C162。``saved_doc``・``saved_response``）: 保有の終わりから
+  ``SETTLED_MS`` たち、どの足にも値のあるものだけ。次からは表を読まずにこれを返す = 表が無くなっても・
+  取り出し元の設定が無くても見られる。足（限月・行使価格・時刻）を直した取引では使わずに読み直す
 """
 
+import json
 import math
 import re
 import threading
@@ -35,6 +39,8 @@ FRESH_SECONDS = 600  # 保有の終わりから SETTLED_MS たっていない問
 CACHE_SECONDS = 6 * 3600
 SETTLED_MS = 2 * 86_400_000
 CACHE_ENTRIES = 32
+SAVED_VERSION = 1
+MAX_SAVED_BYTES = 900_000  # Firestore の文書の上限 1 MiB の内側
 HOUR_MS = 3_600_000
 LARGE_MULTIPLIER = 1000
 TYPES = {"C": 1, "P": 2}
@@ -205,6 +211,38 @@ def check_rows(rows: Rows, q: MonthQuery) -> None:
                 or any(a >= b for a, b in zip(hours, hours[1:], strict=False))
                 or not all(mid is None or math.isfinite(mid) and mid > 0 for _, mid in series)):  # fmt: skip
             raise PricesUnavailable("shape")
+
+
+def _key_of(trade: dict) -> str | None:
+    """保存した気配が今の足のものかを見分ける鍵（読むものが無い取引は None）"""
+    queries = queries_of(trade)
+    if not queries:
+        return None
+    legs = [[leg["id"], *(str(x) for x in leg_key(leg) or ())] for leg in trade["record"]["legs"]]
+    return json.dumps([legs, [[str(q.last_day), q.start, q.end] for q in queries]], separators=(",", ":"))
+
+
+def can_save(trade: dict, now: int) -> bool:
+    """保有の終わりから日がたち、気配の行がもう入れ直されない取引か"""
+    queries = queries_of(trade)
+    return bool(queries) and all(now - q.end > SETTLED_MS for q in queries)
+
+
+def saved_doc(trade: dict, response: dict, now: int) -> dict | None:
+    """保存の文書（保存しないなら None）: 日がたっていない・値の 1 つも無い足がある・大きすぎるものは保存しない"""
+    if not can_save(trade, now) or not all(any(p["mid"] is not None for p in x["points"]) for x in response["legs"]):
+        return None
+    text = json.dumps(response, separators=(",", ":"))
+    if len(text) > MAX_SAVED_BYTES:
+        return None
+    return {"schemaVersion": SAVED_VERSION, "key": _key_of(trade), "prices": text, "savedAt": now}
+
+
+def saved_response(trade: dict, doc: dict | None) -> dict | None:
+    """保存した気配 → 応答（無い・今の足のものでない・知らない版は None）"""
+    if doc is None or doc.get("schemaVersion") != SAVED_VERSION or doc.get("key") != _key_of(trade):
+        return None
+    return json.loads(doc["prices"])
 
 
 class OptionPrices:

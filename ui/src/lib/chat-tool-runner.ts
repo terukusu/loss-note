@@ -7,6 +7,7 @@
 import type { InstrumentRecord, StoredTrade } from '../../../core/record';
 import type { StoredPositionGroup } from '../../../core/review-group';
 import {
+  compareRangesOf,
   type ExitRangeOf,
   errorText,
   findTradesResult,
@@ -16,6 +17,7 @@ import {
   refsOf,
   resultText,
   reviewBreakdownResult,
+  reviewCompareResult,
   reviewPeriodResult,
   type ToolCall,
   type TradeRef,
@@ -117,6 +119,19 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
         positionGroupIdOf(trade) === undefined ? null : await loadGroupOf(request, trade);
       const result = tradeDetailResult(trade, await readInstruments(), group?.state ?? null);
       return ok(call.name, result);
+    }
+    if (call.name === 'review_compare') {
+      const ranges = compareRangesOf(call.input, deps.now());
+      if (ranges === null) return fail('bad_period');
+      const [after, before, instruments] = await Promise.all([
+        readRange(ranges.after),
+        readRange(ranges.before),
+        readInstruments(),
+      ]);
+      return ok(
+        call.name,
+        reviewCompareResult(call.input, ranges, { after, before }, { instruments, hidden }),
+      );
     }
     const range = rangeOf(call.input, deps.now());
     if (range === null) return fail('bad_period');

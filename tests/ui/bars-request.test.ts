@@ -10,6 +10,7 @@ import {
   barsRequestState,
   barsRequestView,
   cannotText,
+  chartStatusText,
   enterTimeHref,
   FAILURE_FIX,
   FAILURE_NEXT,
@@ -21,6 +22,7 @@ import {
   parseBarsRequest,
   shotHref,
   TIMES_SAVED_TEXT,
+  TRY_REASONS,
   TRY_TEXT,
 } from '../../ui/src/lib/bars-request';
 import { answeredPlain, at, plainPending } from './helpers/bars-examples';
@@ -120,6 +122,25 @@ describe('barsRequestState（契約の表）', () => {
     const before = JSON.stringify(t);
     barsRequestState(t);
     expect(JSON.stringify(t)).toBe(before);
+  });
+});
+
+describe('chartStatusText（AI に聞くへ渡す文。#504）', () => {
+  it('どの理由でも文があり、道具の上限（120 字・60 字）に収まる', () => {
+    const at = 1;
+    const reasons = [
+      ...TRY_REASONS.map((reason) => ({ requestedAt: at, tried: { reason, at } })),
+      ...Object.keys(FAILURE_TEXT).map((reason) => ({ requestedAt: at, failure: { reason, at } })),
+      { requestedAt: at },
+      undefined,
+    ];
+    for (const barsRequest of reasons) {
+      const t = plain(barsRequest ? { barsRequest } : {});
+      const c = chartStatusText(t);
+      expect(c.text.length).toBeGreaterThan(5);
+      expect(c.text.length).toBeLessThanOrEqual(120);
+      expect((c.next ?? '').length).toBeLessThanOrEqual(60);
+    }
   });
 });
 

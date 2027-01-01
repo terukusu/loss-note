@@ -19,8 +19,10 @@ import { PageHeader } from '../components/PageHeader';
 import { PendingLine } from '../components/PendingCard';
 import type { PeriodSheetSlot } from '../components/PeriodPicker';
 import { ReviewSection, type ReviewSlot, ReviewTable } from '../components/ReviewSummary';
+import { ChatContext } from '../lib/chat-context';
 import { FormContext } from '../lib/form-context';
 import { type InsightModel, insightModelFor } from '../lib/insight-view';
+import { keyInsightFor } from '../lib/key-insight-view';
 import { NOTES_HREF, NOTES_TEXT } from '../lib/notes';
 import {
   type PeriodRange,
@@ -152,6 +154,17 @@ export function useReview(
         : null,
     [wantsInsight, state, range, hidden, selection.imports, now, instruments],
   );
+  // 規律コストが集まっている所（#502。読み込み中は出さない）と「AI に聞く」
+  const keyInsight = useMemo(
+    () =>
+      wantsInsight
+        ? keyInsightFor(state, range, { hidden, includeImports: selection.imports, instruments })
+        : null,
+    [wantsInsight, state, range, hidden, selection.imports, instruments],
+  );
+  const lastKey = useRef(keyInsight);
+  if (model) lastKey.current = keyInsight;
+  const chat = useContext(ChatContext);
   const lastInsight = useRef<InsightModel | null>(null);
   if (insight) lastInsight.current = insight;
   const period = usePeriodSheet(selection, actions.onApply, state, range);
@@ -164,6 +177,8 @@ export function useReview(
     why,
     // なぜ・次はを作らない組み立て（数で見る・期間の取引）は undefined（段を出さない）
     ...(wantsInsight ? { insight, previousInsight: insight ? null : lastInsight.current } : {}),
+    keyInsight: model ? keyInsight : lastKey.current,
+    ...(chat ? { onAsk: (q: string) => chat.ask(q) } : {}),
     onWhy: actions.onWhy,
     tableHref: actions.tableHref,
     trailHref: actions.trailHref,

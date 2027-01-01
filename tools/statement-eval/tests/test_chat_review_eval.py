@@ -29,7 +29,7 @@ def test_review_cases_shape():
             assert chat_tools.tool_map()[name].check(inp) == inp
         if c.kind == "interview":
             assert c.extra.get("mode") == "interview" and c.screen == "trade"
-    assert len(CASES) == 30  # #304 の 30 問はそのまま（KEEP-4）
+    assert len(CASES) == 32  # #304 の 30 問（KEEP-4）と画面を開く札の 2 問（#503）
 
 
 def test_synthetic_results_pass_the_allowlist():
@@ -140,7 +140,7 @@ def test_interview_context_has_mode():
     assert '"mode":"interview"' in head and '"tradeId":"c3"' in head
 
 
-@pytest.mark.parametrize("set_name,count", [("docs", 30), ("review", len(REVIEW_CASES))])
+@pytest.mark.parametrize("set_name,count", [("docs", 32), ("review", len(REVIEW_CASES))])
 def test_sets(set_name, count):
     assert len(chat_eval.SETS[set_name]) == count
 

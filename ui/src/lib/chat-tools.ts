@@ -34,31 +34,41 @@ import {
   runKindOf,
 } from '../../../core/review';
 import {
+  type CompareValues,
+  comparePeriods,
+  costliest,
+  type Discipline,
+} from '../../../core/review-compare';
+import {
   type Cut,
-  type CutItem,
   HOLD_KEYS,
   HOUR_KEYS,
-  type HoldKey,
-  type HourKey,
   reviewCuts,
   SIDE_KEYS,
   WEEKDAY_KEYS,
-  type WeekdayKey,
 } from '../../../core/review-cuts';
 import type { StoredPositionGroup } from '../../../core/review-group';
 import { type ReviewMetrics, reviewMetrics } from '../../../core/review-metrics';
-import type { Side } from '../../../core/trade';
 import { badgeModel, PENDING_LABEL } from './badge';
+import { CHART_STATES, type ChartStatusText, chartStatusText } from './bars-request';
 import { exitDayOf } from './date-only-view';
 import { commentOf, commentPreview } from './detail-view';
 import { EMOTION_TEXT, emotionNames } from './emotion-tags';
 import { insightUnitItems, NOTES_ROW_NAME } from './insight-view';
 import { metricItemOf } from './metrics-view';
-import { type PeriodKey, type PeriodSelection, periodRange, ymdOf, ymdText } from './period';
+import {
+  type PeriodKey,
+  type PeriodSelection,
+  periodRange,
+  previousSelection,
+  ymdOf,
+  ymdText,
+} from './period';
 import { type GroupState, groupSummary } from './position-group';
 import { BREACH_NAME, reasonText } from './reasons';
-import { summarize } from './record-form';
+import { RISK_NOTE, summarize } from './record-form';
 import { REFLECTION_TOPIC_NAME } from './reflection';
+import { cutItemOf, HOLD_NAME, HOUR_NAME, SIDE_NAME, WEEKDAY_NAME } from './review-cut-view';
 import {
   newestFirst,
   pendingCountOf,
@@ -73,6 +83,7 @@ import { instrumentNameOf, sideTextOf, tapAnswers, UNKNOWN_INSTRUMENT } from './
 export const TOOL_NAMES = [
   'review_period',
   'review_breakdown',
+  'review_compare',
   'find_trades',
   'trade_detail',
 ] as const;
@@ -123,6 +134,8 @@ export const TOOL_ENUMS = {
   weekdayKeys: WEEKDAY_KEYS,
   holdKeys: HOLD_KEYS,
   sideKeys: SIDE_KEYS,
+  chartStates: CHART_STATES,
+  disciplines: ['better', 'worse', 'mixed', 'same', 'not_enough'] as readonly Discipline[],
   errors: TOOL_ERRORS,
 } as const;
 
@@ -141,7 +154,13 @@ export interface FindInput extends PeriodInput {
   readonly instrument?: string;
   readonly limit?: number;
 }
+/** 比べる 2 つの期間（#501）。before を省くと、期間のすぐ前の同じ日数 */
+export interface CompareInput extends PeriodInput {
+  readonly before_from?: string;
+  readonly before_to?: string;
+}
 export type ToolCall =
+  | { readonly name: 'review_compare'; readonly input: CompareInput }
   | { readonly name: 'review_period' | 'review_breakdown'; readonly input: PeriodInput }
   | { readonly name: 'find_trades'; readonly input: FindInput }
   | { readonly name: 'trade_detail'; readonly input: { readonly trade_id: string } };
@@ -180,6 +199,17 @@ export function parseToolCall(name: string, input: unknown): ToolCall | null {
       if (!onlyKeys(input, ['period', 'from', 'to', 'include_imports'])) return null;
       const p = periodOf(input);
       return p ? { name, input: p } : null;
+    }
+    case 'review_compare': {
+      const keys = ['period', 'from', 'to', 'include_imports', 'before_from', 'before_to'];
+      if (!onlyKeys(input, keys)) return null;
+      const p = periodOf(input);
+      if (!p) return null;
+      if (!('before_from' in input) && !('before_to' in input)) return { name, input: p };
+      const { before_from: a, before_to: b } = input;
+      if (typeof a !== 'string' || !DATE.test(a) || typeof b !== 'string' || !DATE.test(b))
+        return null;
+      return { name, input: { ...p, before_from: a, before_to: b } };
     }
     case 'find_trades': {
       const keys = ['period', 'from', 'to', 'include_imports', 'grade', 'breach', 'emotion'];
@@ -251,6 +281,27 @@ export interface ExitRangeOf {
 export function rangeOf(p: PeriodInput, now: number): ExitRangeOf | null {
   const r = periodRange(selectionOf(p), now);
   return r.ok ? { from: r.from, to: r.to } : null;
+}
+
+/** 比べる 2 つの範囲（#501）。前の側が誤り・重なる・後ろにあるなら null = bad_period */
+export function compareRangesOf(
+  p: CompareInput,
+  now: number,
+): {
+  readonly after: ExitRangeOf;
+  readonly before: ExitRangeOf;
+  readonly beforeInput: PeriodInput;
+} | null {
+  const after = rangeOf(p, now);
+  if (after === null) return null;
+  const imports = p.include_imports === true;
+  const beforeInput = periodInputOf(
+    p.before_from === undefined || p.before_to === undefined
+      ? previousSelection(after, imports)
+      : { key: 'custom', from: p.before_from, to: p.before_to, imports },
+  );
+  const before = rangeOf(beforeInput, now);
+  return before === null || before.to > after.from ? null : { after, before, beforeInput };
 }
 
 // ── 数の丸め（画面の書き方と同じ値） ──
@@ -540,33 +591,6 @@ export function reviewPeriodResult(
   };
 }
 
-/** 切り口の行の名前（日本時間の最初のエントリー・保有時間・向き） */
-const HOUR_NAME: Readonly<Record<HourKey, string>> = {
-  h00: '0〜4 時',
-  h04: '4〜8 時',
-  h08: '8〜12 時',
-  h12: '12〜16 時',
-  h16: '16〜20 時',
-  h20: '20〜24 時',
-};
-const WEEKDAY_NAME: Readonly<Record<WeekdayKey, string>> = {
-  mon: '月曜',
-  tue: '火曜',
-  wed: '水曜',
-  thu: '木曜',
-  fri: '金曜',
-  sat: '土曜',
-  sun: '日曜',
-};
-const HOLD_NAME: Readonly<Record<HoldKey, string>> = {
-  under1h: '1 時間未満',
-  under4h: '1〜4 時間',
-  under1d: '4〜24 時間',
-  under5d: '1〜5 日',
-  over5d: '5 日以上',
-};
-const SIDE_NAME: Readonly<Record<Side, string>> = { L: 'L', S: 'S' };
-
 export interface CutRowOut {
   readonly key: string;
   readonly name: string;
@@ -611,24 +635,6 @@ function cutOut<K extends string>(cut: Cut<K>, name: Readonly<Record<K, string>>
   };
 }
 
-/** 集計の単位 → 切り口の 1 件（両建てのまとまりは最初の本玉の入り・向きと、まとまりの決済の時刻） */
-function cutItemOf(u: ReviewUnit, item: ReviewItem): CutItem {
-  const r = unitTrade(u).record;
-  const first = r.entries[0];
-  // オプションのポジションはエントリーの時刻が無ければ、いちばん早い足の時刻
-  const legTimes = (r.legs ?? []).flatMap((l) =>
-    l.entry.time === undefined ? [] : [l.entry.time],
-  );
-  const time = first?.time ?? (legTimes.length > 0 ? Math.min(...legTimes) : undefined);
-  return {
-    ...item,
-    ...(time === undefined ? {} : { entryTime: time }),
-    ...(first?.day === undefined ? {} : { entryDay: first.day }),
-    ...(u.kind === 'trade' && r.exit.dateOnly === true ? { exitDateOnly: true } : {}),
-    ...(r.side === undefined ? {} : { side: r.side }),
-  };
-}
-
 /** review_breakdown: 期間の成績を、入った時間帯・曜日・保有時間・L/S で分ける（#500・C155） */
 export function reviewBreakdownResult(
   p: PeriodInput,
@@ -650,6 +656,158 @@ export function reviewBreakdownResult(
     by_entry_weekday: cutOut(cuts.weekday, WEEKDAY_NAME),
     by_hold_time: cutOut(cuts.hold, HOLD_NAME),
     by_side: cutOut(cuts.side, SIDE_NAME),
+  };
+}
+
+export interface CompareValuesOut {
+  readonly plan_rate_pct: number | null;
+  readonly cost_per_trade_r: number | null;
+  readonly avg_loss_r: number | null;
+  readonly expectancy_r: number | null;
+  readonly pf: number | null;
+}
+export interface CompareSideOut extends CompareValuesOut {
+  readonly period: PeriodOut;
+  readonly total_count: number;
+  readonly judged_count: number;
+  readonly planned_count: number;
+  readonly loss_count: number;
+  readonly loss_r: number;
+  readonly discipline_cost_r: number;
+  readonly review_pending_count?: number;
+}
+export interface CostlyTradeOut extends TradeRowOut {
+  /** LC を守っていればより余計に失った R（0 以下） */
+  readonly lost_r: number;
+}
+export interface ReviewCompareResult {
+  readonly before: CompareSideOut;
+  readonly after: CompareSideOut;
+  /** 後 − 前（丸めた値どうしの引き算。どれもプラスが良い向き。どちらかが出せなければ null） */
+  readonly diff: CompareValuesOut;
+  readonly discipline: Discipline;
+  /** 計画どおり率の差が、たまたまの範囲を超えるか */
+  readonly clear: boolean;
+  readonly by_reason: readonly {
+    readonly kind: BreachKind;
+    readonly name: string;
+    readonly before_count: number;
+    readonly after_count: number;
+    readonly before_cost_r: number;
+    readonly after_cost_r: number;
+  }[];
+  readonly before_trades: readonly CostlyTradeOut[];
+  readonly after_trades: readonly CostlyTradeOut[];
+  readonly truncated: boolean;
+  readonly rows_truncated: boolean;
+}
+
+const MAX_COSTLY = 3;
+
+function compareValues(v: CompareValues): CompareValuesOut {
+  const r = (x: number | null) => (x === null ? null : roundR(x));
+  return {
+    plan_rate_pct: ratePct(v.planRate),
+    cost_per_trade_r: r(v.costPerTrade),
+    avg_loss_r: r(v.avgLoss),
+    expectancy_r: r(v.expectancy),
+    pf: round2(v.pf),
+  };
+}
+
+/** review_compare: 2 つの期間の規律を比べる（#501・C157）。良くなったか・差・差を作った崩れ方と取引 */
+export function reviewCompareResult(
+  p: CompareInput,
+  ranges: {
+    readonly after: ExitRangeOf;
+    readonly before: ExitRangeOf;
+    readonly beforeInput: PeriodInput;
+  },
+  data: { readonly after: RangeData; readonly before: RangeData },
+  env: ToolEnv,
+): ReviewCompareResult {
+  const includeImports = p.include_imports === true;
+  const load = (d: RangeData, range: ExitRangeOf) => {
+    const units = unitsOf(d, env, range);
+    const items = insightUnitItems(units).map((item, i) => ({
+      ...item,
+      unit: units[i] as ReviewUnit,
+    }));
+    const reasons = new Map(
+      reviewByReason(items, { includeImports }).rows.map((r) => [r.kind, r.review]),
+    );
+    const costly = costliest(items, { includeImports, limit: MAX_COSTLY }).map(
+      ({ item, lost }) => ({
+        ...rowOut(
+          unitTrade(item.unit),
+          item,
+          item.unit.kind === 'group',
+          unitExitTime(item.unit),
+          env.instruments,
+        ),
+        lost_r: roundR(lost),
+      }),
+    );
+    const pending = pendingCountOf(d.trades, { hidden: env.hidden, range });
+    return { items, reasons, costly, pending };
+  };
+  const a = load(data.before, ranges.before);
+  const b = load(data.after, ranges.after);
+  const c = comparePeriods(a.items, b.items, { includeImports });
+  const side = (
+    x: typeof c.before,
+    input: PeriodInput,
+    range: ExitRangeOf,
+    pending: number,
+  ): CompareSideOut => ({
+    period: periodOut(input, range),
+    total_count: x.review.total,
+    judged_count: x.review.judged,
+    planned_count: x.review.planned,
+    loss_count: x.review.loss.count,
+    loss_r: roundR(x.review.loss.r),
+    discipline_cost_r: costR(x.review),
+    ...compareValues(x.values),
+    ...(pending > 0 ? { review_pending_count: pending } : {}),
+  });
+  const before = side(c.before, ranges.beforeInput, ranges.before, a.pending);
+  const after = side(c.after, p, ranges.after, b.pending);
+  const sub = (k: keyof CompareValuesOut): number | null => {
+    const x = before[k];
+    const y = after[k];
+    return x === null || y === null ? null : Math.round((y - x) * 100) / 100 + 0;
+  };
+  return {
+    before,
+    after,
+    diff: {
+      plan_rate_pct: sub('plan_rate_pct'),
+      cost_per_trade_r: sub('cost_per_trade_r'),
+      avg_loss_r: sub('avg_loss_r'),
+      expectancy_r: sub('expectancy_r'),
+      pf: sub('pf'),
+    },
+    discipline: c.discipline,
+    clear: c.clear,
+    by_reason: BREACH_KINDS.flatMap((kind) => {
+      const x = a.reasons.get(kind);
+      const y = b.reasons.get(kind);
+      if (!x && !y) return [];
+      return [
+        {
+          kind,
+          name: BREACH_NAME[kind],
+          before_count: x?.total ?? 0,
+          after_count: y?.total ?? 0,
+          before_cost_r: x ? costR(x) : 0,
+          after_cost_r: y ? costR(y) : 0,
+        },
+      ];
+    }),
+    before_trades: a.costly,
+    after_trades: b.costly,
+    truncated: data.before.truncated || data.after.truncated,
+    rows_truncated: false,
   };
 }
 
@@ -783,6 +941,10 @@ export interface TradeDetailResult extends TradeRowOut {
   readonly good: { readonly topics: readonly string[]; readonly notes: readonly string[] };
   readonly more: { readonly topics: readonly string[]; readonly notes: readonly string[] };
   readonly comment_head: string | null;
+  /** 当時のチャートの状態と、作れない理由・次にすること（画面と同じ文。#504） */
+  readonly chart: ChartStatusText;
+  /** R・リスク（%）が出ない理由（出ているときは null。#504） */
+  readonly r_note: string | null;
   readonly rows_truncated: boolean;
 }
 
@@ -862,6 +1024,13 @@ export function tradeDetailResult(
     good: side('good'),
     more: side('more'),
     comment_head: head === null ? null : clip(head, NOTE_CHARS),
+    chart: chartStatusText(t),
+    r_note:
+      pending || (s.r !== undefined && s.riskPct !== undefined)
+        ? null
+        : s.invalid
+          ? RISK_NOTE.invalid
+          : (s.riskNote ?? null),
     rows_truncated: false,
     ...(pending ? { review_pending: true as const } : {}),
   };
@@ -945,6 +1114,10 @@ export function refsOf(name: string, result: unknown): TradeRef[] {
     const r = one(result);
     return r ? [r] : [];
   }
+  if (name === 'review_compare')
+    return [result.after_trades, result.before_trades]
+      .flatMap((rows) => (Array.isArray(rows) ? rows.map(one) : []))
+      .filter((r): r is TradeRef => r !== null);
   if (name === 'find_trades' && Array.isArray(result.trades))
     return result.trades.map(one).filter((r): r is TradeRef => r !== null);
   return [];

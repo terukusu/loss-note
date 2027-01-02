@@ -62,7 +62,7 @@ export function reviewItemOf(t: StoredTrade): ReviewItem {
 }
 
 /**
- * 保存した取引 → 集計の 1 件 + 判定の崩れの理由の種類（振り返りの「何で崩れたか」の崩れ方。#239・C68）。規律の 1 件
+ * 保存した取引 → 集計の 1 件 + 判定の崩れの理由の種類（振り返りの「規律が崩れた要因」の崩れ方。#239・C68）。規律の 1 件
  * reviewItemOf の値は変えない（理由で規律が変わらない）。崩れの理由が無ければ足さない
  */
 export function breachItemOf(t: StoredTrade): ReviewItem {

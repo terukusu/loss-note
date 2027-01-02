@@ -246,16 +246,16 @@ export function detailOpenPnl(state: DetailState): OpenPnlView | null {
 export const fieldsHref = (id: string) => `/trades/${id}/fields`;
 export const commentHref = (id: string) => `/trades/${id}/comment`;
 
-/** 「なぜ」のカードの題（判定の段ごと。#248・C69）。振り返りの「何で崩れたか」と同じ問いの形 */
+/** 「なぜ」のカードの題（判定の段ごと。#248・C69）。振り返りの「規律が崩れた要因」と同じ問いの形 */
 export const WHY_TITLE: Readonly<Record<Tier, string>> = {
-  plan: 'なぜ守れたか',
-  break: 'なぜ崩れたか',
-  worst: 'なぜ崩れたか',
+  plan: '規律を守れた要因',
+  break: '規律が崩れた要因',
+  worst: '規律が崩れた要因',
   neutral: '心理と振り返り',
 };
 
 /** 崩れ・極悪の取引で心理も Good / More も無いときだけ、題の横の「i」の中に置く文（残すと何に効くか。C70・#254） */
-export const WHY_HINT = '心理と More を残すと、振り返りの「何で崩れたか」に数えられます。';
+export const WHY_HINT = '心理と More を残すと、振り返りの「規律が崩れた要因」に数えられます。';
 /** その「i」の説明のシートの ID */
 export const WHY_INFO_ID = 'detail-why-info';
 

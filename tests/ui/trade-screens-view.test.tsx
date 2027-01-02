@@ -421,7 +421,12 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
     );
     // D1 は崩れで心理も Good / More も無いので、「なぜ」のカードの題の横にも「i」（#254）
     expect([...names].sort()).toEqual(
-      ['「判定」の説明', '「R」の説明', '「LC の物差し」の説明', '「なぜ崩れたか」の説明'].sort(),
+      [
+        '「判定」の説明',
+        '「R」の説明',
+        '「LC の物差し」の説明',
+        '「規律が崩れた要因」の説明',
+      ].sort(),
     );
   });
 
@@ -604,14 +609,14 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       );
       expect(seq).toEqual(['verdict', 'charts', 'why', 'links']);
       // 見出しの階層: カードの題は h2、段の名前は h4
-      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('なぜ崩れたか');
+      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('規律が崩れた要因');
       expect(all([why], (e) => e.type === 'h4').map((h) => text(h).split(' — ')[0])).toEqual([
         'More',
         'Good',
       ]);
     });
 
-    it('AC-2・AC-3（W2）: A は題「なぜ守れたか」・Good → More・心理が無ければ「＋ 心理を付ける」', () => {
+    it('AC-2・AC-3（W2）: A は題「規律を守れた要因」・Good → More・心理が無ければ「＋ 心理を付ける」', () => {
       const W2: AnsweredTrade = {
         ...L1,
         reflection: {
@@ -620,7 +625,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
         },
       };
       const why = whyOf(detailTree(W2));
-      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('なぜ守れたか');
+      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('規律を守れた要因');
       expect(all([why], (e) => e.type === 'h4').map((h) => text(h).split(' — ')[0])).toEqual([
         'Good',
         'More',
@@ -639,13 +644,13 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       const tree = detailTree(W4);
       const why = whyOf(tree);
       expect(all(tree, hasClass('badge--worst')).length).toBeGreaterThan(0);
-      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('なぜ崩れたか');
+      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('規律が崩れた要因');
       // 案内は題の横の「i」の中（#254・C70）。題の下に文を置かない
-      expect(whyTips(why)).toEqual(['「なぜ崩れたか」の説明']);
+      expect(whyTips(why)).toEqual(['「規律が崩れた要因」の説明']);
       tipSources.length = 0;
       detailTree(W4);
       expect(tipSources.find((t) => t.id === 'detail-why-info')?.body).toBe(
-        '心理と More を残すと、振り返りの「何で崩れたか」に数えられます。',
+        '心理と More を残すと、振り返りの「規律が崩れた要因」に数えられます。',
       );
       expect(all([why], (e) => e.type === 'p' && text(e).includes('数えられます'))).toEqual([]);
       expect(all([why], hasClass('rowlink')).map(text)).toEqual([
@@ -655,7 +660,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       expect(whyTips(whyOf(detailTree(W1)))).toEqual([]);
       // W7: 計画どおりの勝ち（L2）・何も無い → 出ない
       const w7 = whyOf(detailTree(L2));
-      expect(text(all([w7], (e) => e.type === 'h2')[0] as El)).toBe('なぜ守れたか');
+      expect(text(all([w7], (e) => e.type === 'h2')[0] as El)).toBe('規律を守れた要因');
       expect(whyTips(w7)).toEqual([]);
     });
 
@@ -669,9 +674,9 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       });
       const tree = detailTree(W5);
       const why = whyOf(tree);
-      // AC-2: 取り込みで LC なしの負けは C（極悪）で、題は「なぜ崩れたか」
+      // AC-2: 取り込みで LC なしの負けは C（極悪）で、題は「規律が崩れた要因」
       expect(all(tree, hasClass('badge--worst')).length).toBeGreaterThan(0);
-      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('なぜ崩れたか');
+      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('規律が崩れた要因');
       expect(whyTips(why)).toEqual([]);
       const row = all([why], (e) => e.type === 'a' && hasClass('rowlink')(e));
       expect(row.map((a) => a.props.href)).toEqual(['/trades/w5/comment']);
@@ -682,7 +687,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       expect(hasClass('dwhy__comment')(last)).toBe(true);
     });
 
-    it('AC-2・AC-3（W3）: 危ない勝ちは題「なぜ崩れたか」で、More が無ければ Good だけ', () => {
+    it('AC-2・AC-3（W3）: 危ない勝ちは題「規律が崩れた要因」で、More が無ければ Good だけ', () => {
       const W3: AnsweredTrade = {
         ...L3,
         emotionTags: ['overconfident'],
@@ -694,7 +699,7 @@ describe('AC-2・AC-3: 詳細（例 D1・D2）', () => {
       const tree = detailTree(W3);
       expect(all(tree, hasClass('badge--break')).length).toBeGreaterThan(0);
       const why = whyOf(tree);
-      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('なぜ崩れたか');
+      expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('規律が崩れた要因');
       expect(all([why], (e) => e.type === 'h4').map((h) => text(h).split(' — ')[0])).toEqual([
         'Good',
       ]);

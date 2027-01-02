@@ -713,7 +713,7 @@ function DetailBody(p: TradeDetailViewProps) {
 }
 
 /**
- * 「なぜ」のカード（#248・C69。設計書 9.2・9.4）: 題は判定の段（なぜ守れたか / なぜ崩れたか / 心理と振り返り）、崩れ・極悪で何も
+ * 「なぜ」のカード（#248・C69。設計書 9.2・9.4）: 題は判定の段（規律を守れた要因 / 規律が崩れた要因 / 心理と振り返り）、崩れ・極悪で何も
  * 残していなければ題の下に 1 行の案内。中は 心理（#156。付いているチップは押すと同じ心理の期間の取引。#188）→ Good / More
  * （#123。崩れ・極悪は More → Good）→ 総評（総評がある取引だけ。先頭の 1 行を添えた押せる行 → 次の画面）。hook を持たない
  */
@@ -721,7 +721,7 @@ function DetailWhy(p: TradeDetailViewProps) {
   const { state } = p;
   if (state.phase !== 'ready') return null;
   const t = state.trade;
-  // 振り返り待ち（#369・C105）は判定の前なので「なぜ守れたか / 崩れたか」を問わない（題と並びは判定の段で決まる。C69）
+  // 振り返り待ち（#369・C105）は判定の前なので「規律を守れた要因 / 規律が崩れた要因」を問わない（題と並びは判定の段で決まる。C69）
   if (isPendingReview(t.record)) return null;
   const tags = normalizeEmotions(t.emotionTags);
   const reflection = normalizeReflection(t.reflection);

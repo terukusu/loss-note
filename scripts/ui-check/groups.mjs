@@ -452,7 +452,7 @@ export async function reviewGroup(vp, unit) {
           problems.push(`${label}: 当たり<44 ${x}`);
         }
         checkNest(label, m);
-        // 振り返りの 1 本の流れ（#228）: なぜ〜次はの高さ（「何で崩れたか」の上端から流れの下端まで）。幅 360 では 2 画面以内
+        // 振り返りの 1 本の流れ（#228）: なぜ〜次はの高さ（「規律が崩れた要因」の上端から流れの下端まで）。幅 360 では 2 画面以内
         // （EPIC #233 の終了条件 3）。前の URL `&view=insight` は view を外した URL に置き換わる
         if (!path.startsWith('/review/')) {
           const flow = await tp.evaluate(() => {
@@ -939,9 +939,9 @@ export async function fxGroup(vp, unit) {
         await card.waitFor();
         const tags = await card.locator('.emotioncard__tag').count();
         if (tags !== 5) throw new Error(`Good / More の札 ${tags}（期待 5）`);
-        // #248（C69）: 計画どおり（A）の取引は「なぜ守れたか」で Good → More
+        // #248（C69）: 計画どおり（A）の取引は「規律を守れた要因」で Good → More
         const title = (await pg.locator('.dwhy__title').textContent()) ?? '';
-        if (title.trim() !== 'なぜ守れたか') throw new Error(`なぜのカードの題 ${title}`);
+        if (title.trim() !== '規律を守れた要因') throw new Error(`なぜのカードの題 ${title}`);
         const sides = await card
           .locator('.reflectioncard__sname')
           .evaluateAll((els) => els.map((e) => (e.firstChild?.textContent ?? '').trim()));
@@ -964,12 +964,12 @@ export async function fxGroup(vp, unit) {
         if ((await pg.locator('section.dwhy').count()) !== 1)
           throw new Error('なぜのカードが 1 枚でない');
         const title = ((await why.locator('.dwhy__title').textContent()) ?? '').trim();
-        if (title !== 'なぜ崩れたか') throw new Error(`題 ${title}`);
+        if (title !== '規律が崩れた要因') throw new Error(`題 ${title}`);
         // 案内は題の横の「i」の中（#254・C70）。題の下に文を置かない
         await why
-          .locator('.dwhy__title button.info[aria-label="「なぜ崩れたか」の説明"]')
+          .locator('.dwhy__title button.info[aria-label="「規律が崩れた要因」の説明"]')
           .waitFor();
-        if ((await why.getByText('「何で崩れたか」に数えられます').count()) !== 0)
+        if ((await why.getByText('「規律が崩れた要因」に数えられます').count()) !== 0)
           throw new Error('案内の文が画面に出ている');
         const parts = await why
           .locator('h3')
@@ -1002,7 +1002,7 @@ export async function fxGroup(vp, unit) {
         const why = pg.locator('section.dwhy');
         await why.locator('.emotioncard a.chip', { hasText: '取り戻したい' }).waitFor();
         const title = ((await why.locator('.dwhy__title').textContent()) ?? '').trim();
-        if (title !== 'なぜ崩れたか') throw new Error(`題 ${title}`);
+        if (title !== '規律が崩れた要因') throw new Error(`題 ${title}`);
         if ((await why.locator('.dwhy__title button.info').count()) !== 0)
           throw new Error('案内の「i」が出ている');
         const sides = await why
@@ -1013,7 +1013,7 @@ export async function fxGroup(vp, unit) {
         await why.scrollIntoViewIfNeeded();
       },
     },
-    // #248 AC-7 の W5: 取り込んだ C と総評 → 題「なぜ崩れたか」・案内なし・総評の添え
+    // #248 AC-7 の W5: 取り込んだ C と総評 → 題「規律が崩れた要因」・案内なし・総評の添え
     {
       path: '/trades/x-why-w5',
       h1: 'US30 · L',
@@ -1024,7 +1024,7 @@ export async function fxGroup(vp, unit) {
         const why = pg.locator('section.dwhy');
         await why.waitFor();
         const title = ((await why.locator('.dwhy__title').textContent()) ?? '').trim();
-        if (title !== 'なぜ崩れたか') throw new Error(`題 ${title}`);
+        if (title !== '規律が崩れた要因') throw new Error(`題 ${title}`);
         if ((await why.locator('.dwhy__title button.info').count()) !== 0)
           throw new Error('案内の「i」が出ている');
         const pv = ((await why.locator('.dwhy__preview').textContent()) ?? '').trim();

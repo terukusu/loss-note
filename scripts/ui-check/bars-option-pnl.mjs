@@ -99,10 +99,12 @@ export async function barsOptionPnlStep(kit, { trade }) {
     [844, 390, 'dark'],
     [1440, 900, 'light'],
   ]) {
+    const touch = w < 1024;
     const tag = `オプションの含み損益 ${w}×${h} ${theme}`;
     const c = await browser.newContext({
       viewport: { width: w, height: h },
       storageState: signedIn,
+      hasTouch: touch,
     });
     await setupContext(c, theme);
     let release = () => {};

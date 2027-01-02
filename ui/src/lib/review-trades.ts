@@ -148,7 +148,7 @@ export function parseTrail(search: string): TrailFilter | null {
 }
 
 /**
- * 絞り方 → 戻る先の振り返りの「何で崩れたか」の切り替え（#228）: More / Good の行から来たらその側、崩れ方の行から来たら崩れ方
+ * 絞り方 → 戻る先の振り返りの「規律が崩れた要因」の切り替え（#228）: More / Good の行から来たらその側、崩れ方の行から来たら崩れ方
  * （#239）、銘柄の行から来たら銘柄（#141）、ほか（心理・連勝の後・崩れの取引・知らない絞り方）は心理
  */
 export function whyOfTrail(filter: TrailFilter | null): WhyKey {

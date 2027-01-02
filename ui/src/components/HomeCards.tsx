@@ -97,7 +97,7 @@ export function DraftRow() {
   );
 }
 
-/** 小さな規律コストの曲線（実際の累積・計画どおりの累積・差の面。目盛り・札・印は置かない） */
+/** 小さな規律コストの曲線（余計に失った R の累積。右上がり。目盛り・札・印は置かない。#516） */
 export function MiniCurve({
   curve,
   large,
@@ -123,19 +123,8 @@ export function MiniCurve({
         y2={g.zeroY}
         vector-effect="non-scaling-stroke"
       />
-      {g.gapPolygons.map((pts) => (
-        <polygon key={pts} class="minicurve__gap" points={pts} />
-      ))}
-      <polyline
-        class="minicurve__planned"
-        points={g.plannedPoints}
-        vector-effect="non-scaling-stroke"
-      />
-      <polyline
-        class="minicurve__actual"
-        points={g.actualPoints}
-        vector-effect="non-scaling-stroke"
-      />
+      {g.area ? <polygon class="minicurve__gap" points={g.area} /> : null}
+      <polyline class="minicurve__line" points={g.points} vector-effect="non-scaling-stroke" />
     </svg>
   );
 }

@@ -2,12 +2,12 @@
 // 9.2 の振り返りの行・C44・ui-guidelines 9.3・9.11）。hook を持たない。
 // 1 本の流れ（#228・C60。前の 規律 / 気づき のセグメントはやめた）: 期間（上に貼り付く）→ 範囲と件数（・取り込みの切り替え）→
 // いくら = 1 枚目（見出し = 規律コスト（0 なら数字でなく「なし」。#470・C144）・期間の合計・R が出ない件数 →
-// 規律コストの曲線と凡例。いちばん大きい数字の段はここだけ）→
+// 規律コストの曲線。いちばん大きい数字の段はここだけ）→
 // 2 枚目（計画どおり率（2 番目の大きさの数字）・判定の内訳の帯と凡例・運）→ なぜ =「何で崩れたか」（WhyCard）・
 // 連勝の後（StreakCard）→ どの取引 =「崩れの取引を見る ›」（期間の取引 `&tier=off`）・「数で見る ›」（次の画面 `/review/table`。表）→
 // 次は =「次はこうする」（NextCard）。期間の指定（日付）と取り込みの切り替えは期間のシート（#142。帯の 5 つ目・［変更］ で開く）の中で、
 // 画面には取り込みの状態の 1 行と ［変更］・URL で開いた誤りの指定の期間の 1 行だけ。
-// 成績は R だけ（円を出さない）。R・% は無色の .num（P3）。色は判定の段（内訳の帯・凡例の記号・差の面・崩れの印）と文字・線だけ（P2）。
+// 成績は R だけ（円を出さない）。R・% は無色の .num（P3）。色は判定の段（内訳の帯・凡例の記号・曲線の面・崩れの印）と文字・線だけ（P2）。
 // 図（内訳の帯・曲線）は読み上げから外し、同じ中身を文字（見出しの文・凡例・「数で見る」の表）で読ませる（P5）。
 // 表示の形（model）は hook の層が作って渡す（描画のたびに集計しない。読み終えた範囲が今の期間と違えば null = 読み込み中）
 import type { ComponentChildren } from 'preact';
@@ -19,9 +19,8 @@ import { OFF_LINK, type TrailFilter } from '../lib/review-trades';
 import { COST_NAME, type ReviewModel, ROWS_CAPTION } from '../lib/review-view';
 import '../styles/review.css';
 import { CHANGE_CLASS, PERIOD_CHANGE, PERIOD_ERROR_ID } from '../lib/period-sheet';
-import { DENSE_NARROW, DENSE_WIDE } from '../lib/review-chart';
 import { Button, RowLink } from './Button';
-import { CurveLegend, DisciplineCurve } from './DisciplineCurve';
+import { CURVE_LABEL, DisciplineCurve } from './DisciplineCurve';
 import { Icon } from './Icon';
 import { InfoTip } from './InfoTip';
 import { KeyInsightCard } from './KeyInsightCard';
@@ -75,11 +74,6 @@ export interface ReviewSlot {
    * 内訳・なぜ・次は。「数で見る ›」の行は出さない。無ければ 1 列（列の箱は display: contents）
    */
   readonly cols?: boolean;
-}
-
-/** 件数が多いか（曲線の描く位置と同じ境。凡例の見本の線種をそろえる） */
-function curveDense(n: number) {
-  return { narrow: n > DENSE_NARROW, wide: n > DENSE_WIDE };
 }
 
 export const TABLE_ID = 'review-table';
@@ -309,9 +303,7 @@ function ReviewContent(
       </section>
     );
   }
-  const gap = m.review.cost < 0;
   const h = m.headline;
-  const dense = curveDense(m.curve.length);
   const cost = p.which !== 'rate';
   const rate = p.which !== 'cost';
   return (
@@ -349,14 +341,14 @@ function ReviewContent(
               <p class="review__note">{m.noCurveText}</p>
             ) : (
               <>
+                <p class="curve__label" aria-hidden="true">
+                  {CURVE_LABEL}
+                </p>
                 <DisciplineCurve
                   curve={m.curve}
                   firstDate={m.curveDates.first}
                   lastDate={m.curveDates.last}
                 />
-                <div aria-hidden="true">
-                  <CurveLegend gap={gap} dense={dense} />
-                </div>
               </>
             )}
             {m.noGapText ? <p class="review__note">{m.noGapText}</p> : null}

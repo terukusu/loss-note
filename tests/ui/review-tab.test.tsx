@@ -589,9 +589,9 @@ describe('レビュー後の修正（#88 Phase 4・4b）', () => {
     expect(text(r)).toContain('あと 2 件で表示されます（判定の出た取引 3 件）');
   });
 
-  it('差が無い期間は凡例に「差」を出さない。0 は大きい数字・記号を出さず「なし」で、R の出ない取引の件数は同じカードに 1 回だけ（#470・C144）', () => {
+  it('差が無い期間の曲線は 0 のまま（面なし）。0 は大きい数字・記号を出さず「なし」で、R の出ない取引の件数は同じカードに 1 回だけ（#470・C144）', () => {
     const r = reviewOf(home(slot(SEVEN, ready(S1.filter((t) => t.id !== 's1-3')))));
-    expect(text(all([r], hasClass('curve__legend')))).not.toContain('差');
+    expect(all([r], hasClass('curve__gap'))).toEqual([]);
     expect(all([r], hasClass('num--display'))).toEqual([]);
     expect(all([r], hasClass('review__headmark'))).toEqual([]);
     const card = text(all([r], hasClass('review__costcard')));
@@ -611,7 +611,7 @@ describe('レビュー後の修正（#88 Phase 4・4b）', () => {
     );
     expect(text(all([clean], hasClass('review__zero')))).toBe('なし');
     expect(all([clean], hasClass('num--display'))).toEqual([]);
-    // 見出しが失った分は無いと言うので、曲線の下は線が 1 本に見える理由だけ（#254・C70）
-    expect(text(clean)).toContain('2 本の線は重なっています');
+    // 見出しが失った分は無いと言うので、曲線の下は線が 0 のままの理由だけ（#254・C70）
+    expect(text(clean)).toContain('余計に失った負けはありません');
   });
 });

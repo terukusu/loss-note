@@ -1,5 +1,5 @@
 /* ホームの 1 画面（Issue #128。components/HomeCards.tsx が読み込む。ui-guidelines 9.4・9.9・9.12）。
-   色は判定の段のトークン（記号の札・曲線の差の面と計画の線）と文字・面・線のトークンだけ（P2）。R・% の数字（.num）は無色（P3）。
+   色は判定の段のトークン（記号の札・曲線の面）と文字・面・線のトークンだけ（P2）。R・% の数字（.num）は無色（P3）。
    等倍の文字の縦の形 390×844 で縦のスクロール 0px。窓に入らない高さでは直近の 3 件目の行から隠す（下の @media の 1 段）。
    文字の拡大では縦に伸びる（高さを固定しない・overflow で切らない。P8・WCAG 1.4.4）。横は折り返す（横スクロール 0。P7） */
 
@@ -259,15 +259,7 @@
   stroke: none;
 }
 
-.minicurve__planned {
-  fill: none;
-  stroke: var(--tier-plan-ink);
-  stroke-width: 1.5;
-  stroke-dasharray: 4 3;
-  stroke-linejoin: round;
-}
-
-.minicurve__actual {
+.minicurve__line {
   fill: none;
   stroke: var(--ink);
   stroke-width: 2;

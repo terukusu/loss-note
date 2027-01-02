@@ -46,7 +46,7 @@ export const NO_CURVE = 'R が出る取引がありません';
 /** R の出た取引はあるが負けが 1 件も無い（#509） */
 export const NO_LOSS = '負けた取引はありません';
 /** 見出しが「なし」と言うので、ここは線が 1 本に見える理由だけ（C70・#254） */
-export const NO_GAP = '2 本の線は重なっています';
+export const NO_GAP = '余計に失った負けはありません';
 /** 規律コスト（設計書 6.2）の画面の名前。どの画面もこれ 1 つ。意味は「i」（用語集）で説明する（#470・C144） */
 export const COST_NAME = '規律コスト';
 /** 規律コストが 0 の値（±0.0R と書かない。0 の成績と取り違えるため） */
@@ -169,7 +169,7 @@ export interface ReviewModel {
   readonly totals: readonly string[];
   /** 計画どおり率の数の場所に出す文（率が出ないとき「件数が少ない」） */
   readonly rateMissingText: string | null;
-  /** 差が 0 の期間（曲線の 2 本が重なる）の 1 行 */
+  /** 差が 0 の期間（曲線は 0 のまま）の 1 行 */
   readonly noGapText: string | null;
   /** 負けた取引だけの点（#509） */
   readonly curve: readonly CurvePoint[];

@@ -16,53 +16,39 @@ const rs = (points: string, g: ReturnType<typeof curveGeometry>) =>
 describe('curveGeometry: S1（AC-9）', () => {
   const g = curveGeometry(curveOf());
 
-  it('2 本の線の点の R が例の表の累積の順に並ぶ（原点 0 から）', () => {
-    expect(rs(g.actualPoints, g)).toEqual([0, -1, -2.6, -3.4]);
-    expect(rs(g.plannedPoints, g)).toEqual([0, -1, -2, -2.8]);
+  it('線は 0 から始まり、LC どおりの負けでは横ばい、崩れの負け（−1.6R）の所だけ 0.6R 上がる（#516）', () => {
+    expect(rs(g.points, g)).toEqual([0, 0, 0.6, 0.6]);
   });
 
   it('横は順番の等間隔（0〜100）', () => {
-    expect(pointsOf(g.actualPoints).map((p) => p.x)).toEqual([0, 33.333, 66.667, 100]);
+    expect(pointsOf(g.points).map((p) => p.x)).toEqual([0, 33.333, 66.667, 100]);
   });
 
-  it('差の面は 2 番目の負け（B）の区間から後だけ（点 1 → 3）', () => {
-    expect(g.gapSpans).toEqual([[1, 3]]);
-    expect(g.gapPolygons).toHaveLength(1);
-    const poly = pointsOf(g.gapPolygons[0] ?? '');
-    // 上の縁 = 計画どおり（点 1〜3）、下の縁 = 実際（点 3〜1 の逆順）
-    expect(poly).toHaveLength(6);
-    expect(poly.map((p) => p.x)).toEqual([33.333, 66.667, 100, 100, 66.667, 33.333]);
+  it('面は線と 0 の間（線の点 + 0 の線の両端）', () => {
+    const area = pointsOf(g.area ?? '');
+    expect(area.slice(0, 4)).toEqual(pointsOf(g.points));
+    expect(area.slice(4)).toEqual([
+      { x: 100, y: g.zeroY },
+      { x: 0, y: g.zeroY },
+    ]);
   });
 
-  it('目盛りはきりのよい刻み（2R ごと・0 を含む 3 本。空きが同じなら本数の少ない方）', () => {
-    expect(g.step).toBe(2);
-    expect(g.ticks.map((t) => t.label)).toEqual(['−4R', '−2R', '0']);
+  it('目盛りは 0 から上だけ・符号なし（1R まで 0.5R ごと）', () => {
+    expect(g.step).toBe(0.5);
+    expect(g.ticks.map((t) => t.label)).toEqual(['0', '0.5R', '1.0R']);
     for (const t of g.ticks) {
       expect(t.y).toBeGreaterThan(0);
       expect(t.y).toBeLessThan(100);
     }
   });
 
-  it('右端の札: 計画 −2.8R が上・実際 −3.4R が下、差の括弧は −0.6R', () => {
-    expect(g.ends.planned.text).toBe('計画 −2.8R');
-    expect(g.ends.actual.text).toBe('実際 −3.4R');
-    expect(g.ends.planned.y).toBeLessThan(g.ends.actual.y);
-    expect(g.ends.actual.y - g.ends.planned.y).toBeGreaterThanOrEqual(13 - 1e-9);
-    expect(g.ends.bracket?.label.text).toBe('−0.6R');
-    expect(g.ends.bracket?.top).toBeLessThan(g.ends.bracket?.bottom ?? 0);
+  it('右端の札は今の値 0.6R（最後の点の高さ）', () => {
+    expect(g.end).toEqual({ text: '0.6R', y: pointsOf(g.points).at(-1)?.y });
   });
 
   it('崩れの印は置き換えた 2 番目の負け（B）の点だけ・判定のバッジと同じ形（△・崩れの段）。点は 3 つ', () => {
     expect(g.marks.map((m) => [m.x, m.tier, m.symbol])).toEqual([[66.667, 'break', 'triangle']]);
     expect(g.dots).toHaveLength(3);
-  });
-
-  it('斜線の切り抜きは差の面と同じ多角形の 0〜1 の割合', () => {
-    const a = pointsOf(g.gapPolygons[0] ?? '');
-    const b = pointsOf(g.gapFractions[0] ?? '');
-    expect(b.map((p) => [p.x * 100, p.y * 100].map((v) => Math.round(v)))).toEqual(
-      a.map((p) => [Math.round(p.x), Math.round(p.y)]),
-    );
   });
 });
 
@@ -83,16 +69,14 @@ describe('niceStep: 0.5・1・2・2.5・5 × 10^k・3〜7 本・上下の空き�
 });
 
 describe('curveGeometry: 端', () => {
-  it('1 日（1 件だけ・差 0）: 差の括弧も面も無く、2 つの札は重ならない', () => {
+  it('差 0 の 1 件だけ: 線は 0 のまま・面は無く、札は 0', () => {
     const one: CurvePoint[] = [
-      { id: 'a', grade: 'safeWin', r: 1.2, plannedR: 1.2, actualCum: 1.2, plannedCum: 1.2 },
+      { id: 'a', grade: 'A', r: -1, plannedR: -1, actualCum: -1, plannedCum: -1 },
     ];
     const g = curveGeometry(one);
-    expect(g.ends.bracket).toBeNull();
-    expect(g.gapPolygons).toEqual([]);
-    expect(g.ends.actual.y - g.ends.planned.y).toBeGreaterThanOrEqual(13 - 1e-9);
-    expect(g.ends.planned.y).toBeGreaterThanOrEqual(4);
-    expect(g.ends.actual.y).toBeLessThanOrEqual(96);
+    expect(rs(g.points, g)).toEqual([0, 0]);
+    expect(g.area).toBeNull();
+    expect(g.end.text).toBe('0');
   });
 
   it('rug: 近い崩れの印は 1 つにまとめ、件数と重い方の形を残す', () => {
@@ -111,15 +95,15 @@ describe('curveGeometry: 端', () => {
     expect(g.rug.map((m) => [m.count, m.symbol])).toEqual([[2, 'cross']]);
   });
 
-  it('大きな負け（−8R の C）でも目盛りはきりのよい刻み（−8R を含む範囲）', () => {
+  it('大きな負け（−8R の C）でも目盛りはきりのよい刻み（余計に失った 7R を含む範囲）', () => {
     const big: CurvePoint[] = [
       { id: 'a', grade: 'C', r: -8, plannedR: -1, actualCum: -8, plannedCum: -1 },
     ];
     const g = curveGeometry(big);
-    expect(g.step).toBe(2);
-    expect(g.ticks.map((t) => t.label)).toEqual(['−8R', '−6R', '−4R', '−2R', '0']);
+    expect(g.step).toBe(2.5);
+    expect(g.ticks.map((t) => t.label)).toEqual(['0', '2.5R', '5.0R', '7.5R']);
     expect(g.marks.map((m) => m.symbol)).toEqual(['cross']);
-    expect(g.ends.bracket?.label.text).toBe('−7.0R');
+    expect(g.end.text).toBe('7.0R');
   });
 
   it('件数が多い（120 件）と点は打たず、崩れの印だけ', () => {
@@ -153,19 +137,19 @@ describe('curveGeometry: 端', () => {
       { id: 'a', grade: 'A', r: -0.1, plannedR: -0.1, actualCum: -0.1, plannedCum: -0.1 },
     ];
     const g = curveGeometry(one);
-    expect(pointsOf(g.actualPoints)).toHaveLength(2);
+    expect(pointsOf(g.points)).toHaveLength(2);
     expect(g.hi - g.lo).toBeGreaterThanOrEqual(1);
-    expect(g.gapPolygons).toEqual([]);
+    expect(g.area).toBeNull();
   });
 
   it('差が 1e-9 以下の区間は面にしない', () => {
     const tiny: CurvePoint[] = [
       { id: 'a', grade: 'B', r: -1, plannedR: -1 + 1e-12, actualCum: -1, plannedCum: -1 + 1e-12 },
     ];
-    expect(curveGeometry(tiny).gapPolygons).toEqual([]);
+    expect(curveGeometry(tiny).area).toBeNull();
   });
 
-  it('性質: 座標はすべて 0〜100・有限、点の数 = 取引 + 1、面の区間は差のある所だけ', () => {
+  it('性質: 座標はすべて 0〜100・有限、点の数 = 取引 + 1、線は下がらない', () => {
     forAll(
       8803,
       300,
@@ -183,7 +167,7 @@ describe('curveGeometry: 端', () => {
       },
       (curve) => {
         const g = curveGeometry(curve);
-        const all = [g.actualPoints, g.plannedPoints, ...g.gapPolygons].flatMap(pointsOf);
+        const all = [g.points, g.area ?? ''].flatMap(pointsOf);
         for (const pt of all) {
           expect(Number.isFinite(pt.x) && Number.isFinite(pt.y)).toBe(true);
           expect(pt.x).toBeGreaterThanOrEqual(0);
@@ -191,14 +175,17 @@ describe('curveGeometry: 端', () => {
           expect(pt.y).toBeGreaterThanOrEqual(0);
           expect(pt.y).toBeLessThanOrEqual(100);
         }
-        expect(pointsOf(g.actualPoints)).toHaveLength(curve.length + 1);
+        expect(pointsOf(g.points)).toHaveLength(curve.length + 1);
         const anyGap = curve.some((c) => c.plannedCum - c.actualCum > 1e-9);
-        expect(g.gapPolygons.length > 0).toBe(anyGap);
-        // 計画の線はどの点でも実際の線より上（y が小さいか同じ）。差の面の向きは逆にならない
-        const ap = pointsOf(g.actualPoints);
-        pointsOf(g.plannedPoints).forEach((pt, i) => {
-          expect(pt.y).toBeLessThanOrEqual((ap[i]?.y ?? 0) + 1e-9);
+        expect(g.area !== null).toBe(anyGap);
+        // 右上がり: 前の点より下がらず（y が増えない）、最後の高さは 2 つの累積の差
+        const ps = pointsOf(g.points);
+        ps.forEach((pt, i) => {
+          expect(pt.y).toBeLessThanOrEqual((ps[i - 1]?.y ?? 100) + 1e-9);
         });
+        const end = curve.at(-1);
+        const cost = (end?.plannedCum ?? 0) - (end?.actualCum ?? 0);
+        expect(Math.abs(rOfY(ps.at(-1)?.y ?? 0, g) - cost)).toBeLessThan(0.01);
         // 目盛りは 3〜7 本で 0 を含む
         expect(g.ticks.length).toBeGreaterThanOrEqual(3);
         expect(g.ticks.length).toBeLessThanOrEqual(7);

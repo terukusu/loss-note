@@ -342,7 +342,7 @@
   font-weight: var(--fw-bold);
 }
 
-/* 規律コストの曲線（主役）。左 = 目盛り、中 = 面（線・差・印を重ねる）、右 = 計画・実際の札と差の括弧 */
+/* 規律コストの曲線（主役）。左 = 目盛り、中 = 面（線・0 までの面・印を重ねる）、右 = 今の値 */
 .review__curve {
   display: flex;
   flex-direction: column;
@@ -351,7 +351,7 @@
 
 .curve {
   display: grid;
-  grid-template-columns: 2.5rem minmax(0, 1fr) 7rem;
+  grid-template-columns: 2.5rem minmax(0, 1fr) 3.5rem;
   grid-template-rows: 180px auto;
 }
 
@@ -395,7 +395,7 @@
   stroke-width: 1.5;
 }
 
-/* 差の面: 崩れの段の色を薄く + 斜線の模様（色だけに頼らない） */
+/* 線から 0 までの面: 崩れの段の色を薄く */
 .curve__gap {
   fill: var(--tier-break-solid);
   fill-opacity: 0.24;
@@ -406,21 +406,7 @@
   fill-opacity: 0.28;
 }
 
-.curve__hatch-line {
-  stroke: var(--tier-break-ink);
-  stroke-opacity: 0.6;
-  stroke-width: 1.2;
-}
-
-.curve__planned {
-  fill: none;
-  stroke: var(--tier-plan-ink);
-  stroke-width: 2;
-  stroke-dasharray: 5 4;
-  stroke-linejoin: round;
-}
-
-.curve__actual {
+.curve__line {
   fill: none;
   stroke: var(--ink);
   stroke-width: 2;
@@ -428,18 +414,12 @@
   stroke-linecap: round;
 }
 
-/* 件数が多いとき（1 件あたり 8px 未満）: 計画の線は細い実線、崩れの印は横軸の上の帯（rug）へ */
+/* 件数が多いとき（1 件あたり 8px 未満）: 崩れの印は横軸の上の帯（rug）へ */
 .curve__marks-rug {
   display: none;
 }
 
 @media (max-width: 719.98px) {
-  .curve--dense .curve__planned {
-    stroke-width: 1;
-    stroke-dasharray: none;
-    stroke-opacity: 0.8;
-  }
-
   .curve--dense .curve__marks-line {
     display: none;
   }
@@ -447,12 +427,6 @@
   .curve--dense .curve__marks-rug {
     display: inline;
   }
-}
-
-.curve--dense-wide .curve__planned {
-  stroke-width: 1;
-  stroke-dasharray: none;
-  stroke-opacity: 0.8;
 }
 
 .curve--dense-wide .curve__marks-line {
@@ -491,21 +465,11 @@
   stroke: var(--tier-neutral-ink);
 }
 
-.curve__bracket {
-  stroke: var(--ink-2);
-  stroke-width: 1.5;
-}
-
 .curve__end {
   fill: var(--ink);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-bold);
   font-variant-numeric: tabular-nums;
-}
-
-.curve__end--gap {
-  fill: var(--ink-2);
-  font-weight: var(--fw-medium);
 }
 
 .curve__dates {
@@ -530,25 +494,9 @@
   color: var(--ink-3);
 }
 
-.curve__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-4);
+.curve__label {
   color: var(--ink-2);
   font-size: var(--fs-xs);
-}
-
-.curve__legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  white-space: nowrap;
-}
-
-.curve__key {
-  width: 24px;
-  height: 8px;
-  overflow: visible;
 }
 
 .review__notes {
@@ -684,7 +632,7 @@
 
 @media (min-width: 720px) {
   .curve {
-    grid-template-columns: 3rem minmax(0, 1fr) 8rem;
+    grid-template-columns: 3rem minmax(0, 1fr) 4rem;
     grid-template-rows: 250px auto;
   }
 }

@@ -239,9 +239,8 @@ describe('選ぶ（AC-3）', () => {
     const got: unknown[] = [];
     const press = (picked: number | null) =>
       (
-        surface(draw(v, picked, { onPick: (i: unknown) => got.push(i) })).props.onClick as (
-          e: unknown,
-        ) => void
+        surface(draw(v, picked, { hover: 0, onPick: (i: unknown) => got.push(i) })).props
+          .onClick as (e: unknown) => void
       )({
         clientX: 110,
         currentTarget: { getBoundingClientRect: () => ({ left: 10, width: 200 }) },
@@ -251,6 +250,13 @@ describe('選ぶ（AC-3）', () => {
     expect(i).toBe(nearestHour(v.chart as never, 0.5));
     press(i);
     expect(got[1]).toBeNull();
+    // 指で軽く押しても（指している所が無い）選ばない（C164）
+    (
+      surface(draw(v, null, { onPick: (i: unknown) => got.push(i) })).props.onClick as (
+        e: unknown,
+      ) => void
+    )({});
+    expect(got).toHaveLength(2);
   });
 
   it('← → で動き、端で止まる。ほかのキーは使わない', () => {

@@ -293,7 +293,7 @@ function rowOf(name: string, costR: number | null, base = false): InsightRowText
   };
 }
 
-describe('Issue #228 AC-3: 何で崩れたかの順位図（rankRows）', () => {
+describe('Issue #228 AC-3: 規律が崩れた要因の順位図（rankRows）', () => {
   it('E1: 基準 → 多く失った順。棒 = |規律コスト| ÷ 最大（1・0.222…・0）', () => {
     const got = rankRows([
       rowOf('平常心', 0, true),

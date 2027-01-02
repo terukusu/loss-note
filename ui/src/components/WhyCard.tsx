@@ -1,5 +1,5 @@
 // 振り返りの 1 本の流れ（#228。設計書 9.2・9.4・C60）の「なぜ」と「次は」の段。hook を持たない。
-// - WhyCard: 見出し「何で崩れたか」（Good の切り口は「何が効いたか」）と右に「N 件のうち M 件に記入」（崩れ方は「N 件のうち崩れ M 件」、
+// - WhyCard: 見出し「規律が崩れた要因」（Good の切り口は「規律を守れた要因」）と右に「N 件のうち M 件に記入」（崩れ方は「N 件のうち崩れ M 件」、
 //   銘柄は「N 件 · M 銘柄」）→ 切り替え 心理 / 崩れ方 / 銘柄 / More / Good（Segment。URL の `&why=`）→ 順位図の表（InsightRows。心理は前の気づきの心理ごとの集計（#162）、
 //   崩れ方は判定の崩れの理由ごとの集計（#239・C68。率を出さず凡例も規律コストだけ）、銘柄は銘柄のまとまりごとの集計（#141・C91。
 //   1 件は 1 行だけに入るので重なりの 1 行は無い）、More / Good は話題ごとの集計（#221）と同じ行・同じ文）
@@ -34,9 +34,9 @@ import { Segment } from './Segment';
 
 type TrailHref = ((filter: TrailFilter) => string) | undefined;
 
-/** なぜの段の見出し（#228）: 心理・More は「何で崩れたか」、Good は良かった行動なので「何が効いたか」 */
-export const WHY_TITLE = '何で崩れたか';
-export const WHY_TITLE_GOOD = '何が効いたか';
+/** なぜの段の見出し（#228）: 心理・More は「規律が崩れた要因」、Good は良かった行動なので「規律を守れた要因」 */
+export const WHY_TITLE = '規律が崩れた要因';
+export const WHY_TITLE_GOOD = '規律を守れた要因';
 
 export function whyTitleOf(why: WhyKey): string {
   return why === 'good' ? WHY_TITLE_GOOD : WHY_TITLE;

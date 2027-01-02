@@ -110,16 +110,16 @@ describe('#248: 詳細の「なぜ」のカードの形（C69。例は Issue の
   const none = { emotions: 0, reflection: false };
   const some = { emotions: 1, reflection: true };
 
-  it('AC-2: 題は判定の段（計画どおり = なぜ守れたか / 崩れ・極悪 = なぜ崩れたか / 判定なし = 心理と振り返り）', () => {
+  it('AC-2: 題は判定の段（計画どおり = 規律を守れた要因 / 崩れ・極悪 = 規律が崩れた要因 / 判定なし = 心理と振り返り）', () => {
     const title = (g: Parameters<typeof whyCardModel>[1]) => whyCardModel(L1, g, some).title;
     // W1 = B・W3 = 危ない勝ち・W4 = C
     expect([title('B'), title('riskyWin'), title('C')]).toEqual([
-      'なぜ崩れたか',
-      'なぜ崩れたか',
-      'なぜ崩れたか',
+      '規律が崩れた要因',
+      '規律が崩れた要因',
+      '規律が崩れた要因',
     ]);
     // W2 = A・W7 = 計画どおりの勝ち
-    expect([title('A'), title('safeWin')]).toEqual(['なぜ守れたか', 'なぜ守れたか']);
+    expect([title('A'), title('safeWin')]).toEqual(['規律を守れた要因', '規律を守れた要因']);
     // W6 = 判定なし
     expect(title(null)).toBe('心理と振り返り');
   });

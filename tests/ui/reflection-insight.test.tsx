@@ -1,4 +1,4 @@
-// 振り返りの「何で崩れたか」の Good / More の切り口（前は気づきの Good / More の話題ごとの集計のカード）と、行から「期間の取引」へたどる
+// 振り返りの「規律が崩れた要因」の Good / More の切り口（前は気づきの Good / More の話題ごとの集計のカード）と、行から「期間の取引」へたどる
 // （Issue #221 の AC-1〜AC-7。#228 で切り口の形に読み替えた）。
 // 部品は関数として展開する（DOM を使わない）。値はすべて架空
 import type { VNode } from 'preact';
@@ -148,7 +148,7 @@ function renderInsight(
   );
 }
 
-/** 「何で崩れたか」の段を Good / More の切り口で開いたもの（#228。前は側ごとのカード） */
+/** 「規律が崩れた要因」の段を Good / More の切り口で開いたもの（#228。前は側ごとのカード） */
 const cardOf = (tree: Node[], side: 'good' | 'more') =>
   all(tree, (e) => hasClass('why')(e) && e.props['data-why'] === side)[0] as El;
 
@@ -189,7 +189,7 @@ describe('AC-1: E1 の More のカード', () => {
       ),
     ).toEqual(['emotion', 'reason', 'instrument', 'more', 'good']);
     const card = cardOf(tree, 'more');
-    expect(text(all([card], (e) => e.type === 'h2'))).toBe('何で崩れたか');
+    expect(text(all([card], (e) => e.type === 'h2'))).toBe('規律が崩れた要因');
     expect(text(card)).toContain('11 件のうち 5 件に記入');
     const rows = all([card], (e) => e.type === 'li' && e.props['data-topic'] !== undefined);
     expect(rows.map((li) => [li.props['data-topic'], links([li])[0]?.props.href])).toEqual([

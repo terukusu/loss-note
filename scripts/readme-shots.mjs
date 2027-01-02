@@ -991,7 +991,7 @@ async function chat(theme) {
   await p.locator('#chat-open').click();
   const sheet = p.locator('dialog#chat-sheet[open]');
   await sheet.waitFor();
-  await sheet.locator('textarea').fill('この 1 週間、何で崩れることが多いですか');
+  await sheet.locator('textarea').fill('この 1 週間、規律が崩れた要因で多いのは何ですか');
   await sheet.locator('.chat__send').click();
   await sheet.locator('.chat__msg--ai .chat__answer').first().waitFor({ timeout: 10000 });
   await p.waitForFunction(() => !document.querySelector('dialog#chat-sheet .chat__progress'));

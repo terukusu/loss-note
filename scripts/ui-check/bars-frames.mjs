@@ -13,7 +13,7 @@
 // ピンチの途中の連番 -pinch-0〜5
 
 import { join } from 'node:path';
-import { pickByCross } from './bars-cross.mjs';
+import { crossByTouch, pickByCross } from './bars-cross.mjs';
 import { measure, opts, settle, setupContext, TAP, THEMES } from './base.mjs';
 import { frameDocOf, frameSummaryOf, installFakeApi, REVIEW_S1 } from './fixtures.mjs';
 
@@ -549,6 +549,16 @@ export async function barsFramesStep(kit, { prefix, trade, url, below, pick }) {
         const g = await geo();
         const k = g.entry - 3;
         const spot = { x: (k + 0.5) * g.pitch - g.scroll, y: 80 };
+        // 見るだけの画面も、指は長押しの十字線（C164）
+        if (!pick && touch)
+          await crossByTouch(p, {
+            surface: SURF,
+            line: `${SEC} .bars__cross--on`,
+            ...spot,
+            value: () => p.locator(`${SEC} .bars__readout`).textContent(),
+            during: () => shot('cross'),
+            tag,
+          });
         if (!pick) await p.locator(SURF).click({ position: spot });
         if (pick) {
           const want = String(await pickByCross(p, { surface: SURF, ...spot, touch }));

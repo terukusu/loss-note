@@ -2,7 +2,9 @@
 // - 買い = 実線・売り = 破線。色を付けない（ui-guidelines P2）。どの足かは線の右の札と図の下の行の文字
 // - 図は幅を測らずに描く: 線は横に伸ばす SVG（線の太さは伸ばさない）、印・札は百分率の位置（style 属性を使わない = CSP）
 // - 読む前も同じ高さを取る
-import { useEffect, useState } from 'preact/hooks';
+import type { RefObject } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { attachHold } from '../lib/bars-gesture';
 import { formatPrice } from '../lib/format';
 import { whenText } from '../lib/open-pnl-view';
 import {
@@ -34,7 +36,7 @@ export interface PremiumChartProps {
   readonly exit: number;
 }
 
-/** 選んだ時刻を持つ部品（押した所 = 残る・マウスで指した所 = 離れると戻る） */
+/** 選んだ時刻を持つ部品（長押しを離した・クリックした所 = 残る・指している所 = 離れると戻る。指の操作は当時のチャートと同じ長押し。C164） */
 export function PremiumChart(p: PremiumChartProps) {
   const [picked, setPicked] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -44,8 +46,42 @@ export function PremiumChart(p: PremiumChartProps) {
     setPicked(null);
     setHover(null);
   }, [chart]);
+  const pinned = useRef(picked);
+  pinned.current = picked;
+  const surface = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = surface.current;
+    if (!chart || !el) return;
+    return attachHold<number>(el, {
+      at: (x, y) => {
+        const box = el.getBoundingClientRect();
+        if (box.width <= 0 || x < 0 || x > box.width || y < 0 || y > box.height) return null;
+        return nearestHour(chart, x / box.width);
+      },
+      now: () => {
+        const i = pinned.current;
+        const hour = i === null ? undefined : chart.hours[i];
+        return i === null || !hour
+          ? null
+          : { cross: i, x: hour.x * el.getBoundingClientRect().width, y: null };
+      },
+      show: setHover,
+      pick: setPicked,
+      clear: () => {
+        setPicked(null);
+        setHover(null);
+      },
+    });
+  }, [chart]);
   return (
-    <PremiumChartView {...p} picked={picked} hover={hover} onPick={setPicked} onHover={setHover} />
+    <PremiumChartView
+      {...p}
+      picked={picked}
+      hover={hover}
+      onPick={setPicked}
+      onHover={setHover}
+      surface={surface}
+    />
   );
 }
 
@@ -55,6 +91,7 @@ export function PremiumChartView(
     readonly hover: number | null;
     readonly onPick?: (index: number | null) => void;
     readonly onHover?: (index: number | null) => void;
+    readonly surface?: RefObject<HTMLDivElement>;
   },
 ) {
   const { view, id } = p;
@@ -105,14 +142,19 @@ export function PremiumChartView(
             role="group"
             aria-label={PREMIUM_SURFACE_LABEL}
             aria-describedby={`${id}-status`}
+            {...(p.surface ? { ref: p.surface } : {})}
             onClick={(ev) => {
+              // 指している所があるのはマウスだけ = 指で軽く押しても何も起きない（C164）
+              if (p.hover === null) return;
               const i = at(ev);
               p.onPick?.(i === p.picked ? null : i);
             }}
             onPointerMove={(ev) => {
               if (ev.pointerType === 'mouse') p.onHover?.(at(ev));
             }}
-            onPointerLeave={() => p.onHover?.(null)}
+            onPointerLeave={(ev) => {
+              if (ev.pointerType === 'mouse') p.onHover?.(null);
+            }}
             onKeyDown={(ev) => {
               if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
               const next = stepHour(chart, p.picked, ev.key);

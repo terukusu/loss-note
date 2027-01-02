@@ -35,6 +35,7 @@ import {
   BARS_ARRIVED,
   BARS_ARRIVED_MS,
   BARS_ARRIVED_SHORT,
+  BARS_CROSS_INFO,
   BARS_HINT,
   BARS_LOADING,
   BARS_SOURCE_LABEL,
@@ -70,6 +71,7 @@ import {
   type CrossGeo,
   clampTagX,
   crossAt,
+  crossSpot,
   type Derivative,
   DRAW_MARGIN,
   type DraftFacts,
@@ -252,6 +254,8 @@ export interface BarsChartViewProps {
   readonly hover?: number | null;
   /** 十字線（長押しの指・マウス。LC を選ぶ画面だけ。#492・C152）と、描いた図の形の写し（指の位置を価格に直すのに使う） */
   readonly cross?: BarsCross | null;
+  /** 指の長押しで残した十字線か（選んだ足の面を重ねない。C164） */
+  readonly pinned?: boolean;
   readonly geo?: { current: CrossGeo | null };
   /** 物差しの帯（#415 R5。判定のカードが物差しを出していなければ null / 省く） */
   readonly bands?: BarsBands | null;
@@ -340,7 +344,7 @@ export function BarsChartView(p: BarsChartViewProps) {
           {sourceBody && !arrived ? (
             <InfoTip
               label={BARS_SOURCE_LABEL}
-              body={sourceBody}
+              body={`${sourceBody}\n${BARS_CROSS_INFO}`}
               id={`info-${ids.section}-source`}
             />
           ) : null}
@@ -605,6 +609,12 @@ function FrameRow(p: BarsChartViewProps & { readonly ids: ReturnType<typeof bars
   );
 }
 
+/** 十字線を離した・クリックした所 → 操作（見るだけの画面と下の段は、足を選んで読むだけ） */
+const crossInput = (c: BarsCross, viewOnly: boolean): BarsInput =>
+  viewOnly || c.price === null
+    ? { type: 'pick', index: c.index }
+    : { type: 'price', index: c.index, price: c.price };
+
 function BarsSurface(
   p: BarsChartViewProps & {
     readonly view: Extract<BarsView, { kind: 'chart' }>;
@@ -688,9 +698,11 @@ function BarsSurface(
     width,
     [entryText, exitText, lcText].filter((t): t is string => t !== null),
   );
-  const geo: CrossGeo = { scale, plotH, priceY, bandX, scroll: p.scroll, pitch, n };
+  const geo: CrossGeo = { scale, plotH, priceY, baseY, bandX, scroll: p.scroll, pitch, n };
   if (p.geo) p.geo.current = geo;
-  const cross = p.mode === 'view' ? null : (p.cross ?? null);
+  const cross = p.cross ?? null;
+  // 残した十字線は、図を動かして値幅の外に出たら横線だけ消える
+  const crossPrice = cross && crossSpot(geo, cross).y !== null ? cross.price : null;
   const gridTicks = priceTicks(scale.min, scale.max, priceTickMax(plotH));
   const ticks = shownPriceTicks(gridTicks, y, tagYs);
   const cx = (i: number) => (i + 0.5) * pitch;
@@ -975,7 +987,10 @@ function BarsSurface(
         data-count={n}
         data-pitch={pitch}
         data-timeframe={data.timeframe}
-        onFocus={() => p.onInput({ type: 'focus' })}
+        // 指・マウスで触れただけでは足を選ばない（キーで来たときだけ。C164）
+        onFocus={(ev) => {
+          if (ev.currentTarget.matches(':focus-visible')) p.onInput({ type: 'focus' });
+        }}
         onScroll={(ev) => p.onScroll?.(ev.currentTarget.scrollLeft)}
         onPointerMove={(ev) => {
           if (ev.pointerType !== 'mouse' || !p.onHover) return;
@@ -987,24 +1002,27 @@ function BarsSurface(
               ? null
               : barAtX(at + el.scrollLeft, n, pitch),
           );
-          p.onCross?.(viewOnly || p.disabled ? null : crossAt(geo, at, ev.clientY - box.top));
+          p.onCross?.(p.disabled ? null : crossAt(geo, at, ev.clientY - box.top));
         }}
-        onPointerLeave={() => {
+        onPointerLeave={(ev) => {
+          // 指を離しても十字線は残す（C164）
+          if (ev.pointerType !== 'mouse') return;
           p.onHover?.(null);
           p.onCross?.(null);
         }}
         onClick={(ev) => {
-          if (p.disabled) return;
+          // 指で軽く押しても何も選ばない（指は長押しに統一。残した十字線を消すのは attachHold。C164）
+          if (p.disabled || !cross || p.pinned) return;
           const el = ev.currentTarget;
           const box = el.getBoundingClientRect();
           const at = ev.clientX - box.left;
           // 右の価格の目盛りの帯の下の足は見えないので押さない。下の時刻の目盛りの帯も押さない（目盛りを読む指で LC を変えない）
           if (at < 0 || at > bandX) return;
           if (ev.clientY - box.top > baseY) return;
-          // マウスで十字線を出している間のクリックは、その価格を LC に。指で軽く押したときは足を選んで読むだけ（#492・C152）
+          // クリックは十字線の価格を LC に（#492・C152）。見るだけの画面・下の段は、足を選んで読むだけ
           // 値は見えている十字線のもの（クリックの座標は整数に丸まり、計算し直すと表示と最後の桁がずれる）
           const index = barAtX(at + el.scrollLeft, n, pitch);
-          p.onInput(cross ? { type: 'price', index, price: cross.price } : { type: 'pick', index });
+          p.onInput(crossInput({ index, price: cross.price }, viewOnly));
         }}
         onKeyDown={(ev) => {
           const zoom = ZOOM_KEYS[ev.key];
@@ -1047,7 +1065,7 @@ function BarsSurface(
           ) : null}
           {holdFace}
           {bandFaces}
-          {sel !== null && sel >= 0 && sel < n ? (
+          {sel !== null && sel >= 0 && sel < n && !p.pinned ? (
             <rect
               class="bars__sel"
               data-selected={sel}
@@ -1163,17 +1181,17 @@ function BarsSurface(
             )
           : null}
         {/* 十字線の横線と価格の札（いちばん上。札はずらさない） */}
-        {cross ? (
+        {crossPrice !== null ? (
           <>
             <line
               class="bars__crossh"
-              data-cross={cross.price}
+              data-cross={crossPrice}
               x1={0}
               x2={bandX}
-              y1={y(cross.price)}
-              y2={y(cross.price)}
+              y1={y(crossPrice)}
+              y2={y(crossPrice)}
             />
-            {axisTag('bars__tag--cross', y(cross.price), 'cross', formatPlain(cross.price))}
+            {axisTag('bars__tag--cross', y(crossPrice), 'cross', formatPlain(crossPrice))}
           </>
         ) : null}
       </svg>
@@ -1267,6 +1285,7 @@ export function BarsChart(p: BarsChartProps) {
   const [height, setHeight] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [cross, setCross] = useState<BarsCross | null>(null);
+  const [pinned, setPinned] = useState(false);
   const geo = useRef<CrossGeo | null>(null);
   const [pinching, setPinching] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
@@ -1404,27 +1423,43 @@ export function BarsChart(p: BarsChartProps) {
       },
     });
   }, [data, full]);
-  // 長押しの十字線（#492・C152）: LC を選ぶ画面だけ。描き直しのたびに替わる値は ref から読む
-  const hold = useRef<{ readonly on: boolean; readonly pick: (c: BarsCross) => void }>({
-    on: false,
-    pick: () => {},
-  });
+  const viewOnly = p.mode === 'view';
+  const pin = (c: BarsCross | null) => {
+    setCross(c);
+    setHover(c ? c.index : null);
+    setPinned(c !== null);
+  };
+  // 長押しの十字線（#492・C152・C164）: どの画面も同じ。離しても残り、
+  // LC を選ぶ画面は離すたびに価格を LC に・見るだけは足を読むだけ。描き直しのたびに替わる値は ref から読む
+  const hold = useRef<{
+    readonly on: boolean;
+    readonly cross: BarsCross | null;
+    readonly input: (i: BarsInput) => void;
+  }>({ on: false, cross: null, input: () => {} });
   hold.current = {
-    on: p.mode !== 'view' && p.disabled !== true,
-    pick: (c) => p.onInput({ type: 'price', ...c }),
+    on: p.disabled !== true,
+    cross: pinned ? cross : null,
+    input: p.onInput,
   };
   useEffect(() => {
     const el = scrollRef.current;
     if (!data || !el) return;
     return attachHold(el, {
       at: (x, y) => (hold.current.on && geo.current ? crossAt(geo.current, x, y) : null),
-      show: (c) => {
-        setCross(c);
-        setHover(c ? c.index : null);
+      now: () => {
+        const c = hold.current.cross;
+        return c && geo.current ? { cross: c, ...crossSpot(geo.current, c) } : null;
       },
-      pick: (c) => hold.current.pick(c),
+      show: pin,
+      pick: (c) => hold.current.input(crossInput(c, viewOnly)),
+      clear: () => {
+        pin(null);
+        hold.current.input({ type: 'clear' });
+      },
     });
-  }, [data, full]);
+  }, [data, full, viewOnly]);
+  // 別の足の並び（時間足の切り替え・別の取引）では、残した十字線の番号が別の足になるので消す
+  useEffect(() => pin(null), [data]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   const zoom = (op: ZoomOp) => {
@@ -1458,8 +1493,9 @@ export function BarsChart(p: BarsChartProps) {
   const first = startAt(viewWidthOf(w));
   const toggle = (on: boolean) => {
     settled.current = data;
-    setHover(null);
-    setCross(null);
+    // 残した十字線と一緒に、その足の印も外す（C164）
+    if (pinned) p.onInput({ type: 'clear' });
+    pin(null);
     setFull(on);
   };
   const view: BarsChartViewProps = {
@@ -1479,10 +1515,15 @@ export function BarsChart(p: BarsChartProps) {
     hover,
     onHover: setHover,
     cross,
-    onCross: setCross,
+    pinned,
+    onCross: (c) => {
+      setCross(c);
+      setPinned(false);
+    },
     geo,
     scrollRef,
     onInput: (input) => {
+      if (input.type === 'key') pin(null);
       p.onInput(input);
       // キー（← →）で選ぶ足が替わるときは、その足が見える所までだけ動かす（押した足はもう見えている）
       const el = scrollRef.current;

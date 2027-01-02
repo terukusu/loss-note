@@ -27,6 +27,7 @@ import {
   type CrossGeo,
   clampTagX,
   crossAt,
+  crossSpot,
   type DraftFacts,
   dateMark,
   detailBarsTrade,
@@ -701,7 +702,12 @@ describe('R5 キーと読み上げ（stepSelection・barsAnnounce・barsStep）'
     expect(p2.action).toEqual(p1.action);
   });
 
-  it('軽く押すはその足を選んで読むだけ（LC は変えない。#492 の例 3）', () => {
+  it('十字線を消すと選んだ足も外れる（LC は変えない。C164）', () => {
+    const r = barsStep({ selected: 2, announce: 'x' }, { type: 'clear' }, view);
+    expect(r).toEqual({ ui: BARS_UI_START, action: null });
+  });
+
+  it('足だけの十字線はその足を選んで読むだけ（LC は変えない。#492 の例 3）', () => {
     const r = barsStep(BARS_UI_START, { type: 'pick', index: 0 }, view);
     expect(r.ui).toEqual({ selected: 0, announce: '09:00 · 高値 100.4 · 安値 99.8' });
     expect(r.action).toBeNull();
@@ -714,6 +720,7 @@ describe('十字線の位置 → 足と価格（crossAt。#492・設計書 C152�
     scale: { min: 100, max: 103.28 },
     plotH: 164,
     priceY: PLOT_TOP + 164,
+    baseY: PLOT_TOP + 260,
     bandX: 300,
     scroll: 80,
     pitch: 8,
@@ -733,13 +740,25 @@ describe('十字線の位置 → 足と価格（crossAt。#492・設計書 C152�
     expect(of(40 * 164, 1)).toBe(44520);
   });
 
-  it('例 4: 価格の図の外（上・下の段・右の帯・左）と 0 以下の価格は選ばない', () => {
-    expect(crossAt(g, 20, PLOT_TOP - 1)).toBeNull();
-    expect(crossAt(g, 20, g.priceY + 1)).toBeNull();
+  it('例 4: 図の外（上・時刻の帯・右の帯・左）は null。上の余白・下の段・0 以下の価格は足だけ（C164）', () => {
+    const only = { index: 12, price: null };
+    expect(crossAt(g, 20, PLOT_TOP - 1)).toEqual(only);
+    expect(crossAt(g, 20, g.priceY + 1)).toEqual(only);
+    expect(crossAt(g, 20, -1)).toBeNull();
+    expect(crossAt(g, 20, g.baseY + 1)).toBeNull();
     expect(crossAt(g, 301, 60)).toBeNull();
     expect(crossAt(g, -1, 60)).toBeNull();
     expect(crossAt({ ...g, n: 0 }, 20, 60)).toBeNull();
-    expect(crossAt({ ...g, scale: { min: -5, max: 1 } }, 20, g.priceY)).toBeNull();
+    expect(crossAt({ ...g, scale: { min: -5, max: 1 } }, 20, g.priceY)).toEqual(only);
+  });
+
+  it('残した十字線の位置（C164）: 図を動かすと縦線も動き、値幅の外では横線が無い', () => {
+    const c = { index: 12, price: 100.32 };
+    expect(crossSpot(g, c).x).toBe(20);
+    expect(crossSpot(g, c).y).toBeCloseTo(at(100.32), 6);
+    expect(crossSpot({ ...g, scroll: 40 }, c).x).toBe(60);
+    expect(crossSpot(g, { index: 12, price: 99 }).y).toBeNull();
+    expect(crossSpot(g, { index: 12, price: null }).y).toBeNull();
   });
 
   it('性質: 入る価格は指の高さの価格から 1px 以内・足は並びの中', () => {
@@ -754,7 +773,7 @@ describe('十字線の位置 → 足と価格（crossAt。#492・設計書 C152�
       }),
       ({ min, span, x, y }) => {
         const c = crossAt({ ...g, scale: { min, max: min + span } }, x, PLOT_TOP + y);
-        if (!c) return; // 桁を丸めて 0 になる端
+        if (c?.price == null) return; // 桁を丸めて 0 になる端
         const raw = min + span * (1 - y / 164);
         expect(Math.abs(c.price - raw)).toBeLessThanOrEqual(span / 164 / 2 + 1e-9);
         expect(c.index).toBeGreaterThanOrEqual(0);

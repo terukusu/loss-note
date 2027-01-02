@@ -1,4 +1,4 @@
-// 振り返りの「何で崩れたか」の銘柄（銘柄のまとまり）の切り口と、行から「期間の取引」へたどる・AI に聞くの道具（Issue #141 の
+// 振り返りの「規律が崩れた要因」の銘柄（銘柄のまとまり）の切り口と、行から「期間の取引」へたどる・AI に聞くの道具（Issue #141 の
 // AC-1〜AC-6・KEEP-3・KEEP-4。設計書 6.1・C89・C91）。部品は関数として展開する（DOM を使わない）。名前・値はすべて架空。
 // 共通: 円建ての資金 1,000,000 円、L、イン 100.00、LC 99.50（幅 0.5）、数量 10,000。R = (決済 − イン) ÷ 0.5
 import type { VNode } from 'preact';
@@ -337,7 +337,7 @@ describe('AC-4: 切り替えの「銘柄」と順位図', () => {
     ]);
     expect(text(all([card], (e) => e.type === 'label'))).toContain('銘柄');
     expect(radios.find((e) => e.props.checked)?.props.value).toBe('instrument');
-    expect(text(all([card], (e) => e.type === 'h2'))).toBe('何で崩れたか');
+    expect(text(all([card], (e) => e.type === 'h2'))).toBe('規律が崩れた要因');
     expect(text(card)).toContain('8 件 · 2 銘柄');
   });
 

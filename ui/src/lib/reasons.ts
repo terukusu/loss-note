@@ -73,7 +73,7 @@ export function reasonText(
 }
 
 /**
- * 崩れ方の名前（振り返りの「何で崩れたか」の崩れ方の行・期間の取引の題。#239・C68）。値（LC の前後・R・%）を付けない短い形で、
+ * 崩れ方の名前（振り返りの「規律が崩れた要因」の崩れ方の行・期間の取引の題。#239・C68）。値（LC の前後・R・%）を付けない短い形で、
  * 1 件ずつの理由の文言（reasonText）の頭と同じ言葉
  */
 export const BREACH_NAME: Readonly<Record<BreachKind, string>> = {

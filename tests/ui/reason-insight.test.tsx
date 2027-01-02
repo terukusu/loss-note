@@ -1,4 +1,4 @@
-// 振り返りの「何で崩れたか」の崩れ方（判定の崩れの理由）の切り口と、行から「期間の取引」へたどる（Issue #239 の AC-1〜AC-7。
+// 振り返りの「規律が崩れた要因」の崩れ方（判定の崩れの理由）の切り口と、行から「期間の取引」へたどる（Issue #239 の AC-1〜AC-7。
 // 設計書 6.1・C68）。部品は関数として展開する（DOM を使わない）。値はすべて架空。
 // 共通: 銘柄 US30、円建て、資金 1,000,000 円、L、イン 100.00、LC 99.50（幅 0.5）、数量 10,000。R = (決済 − イン) ÷ 0.5
 import type { VNode } from 'preact';
@@ -269,7 +269,7 @@ describe('AC-3・AC-7: 行の無い期間', () => {
     const m = model([]);
     expect(m.empty).toBe(true);
     expect(m.reason).toBeNull();
-    // `&why=reason` で描いても「何で崩れたか」の箱は出さず、心理と同じ空の文
+    // `&why=reason` で描いても「規律が崩れた要因」の箱は出さず、心理と同じ空の文
     const tree = renderTree([], 'reason', noop, [E1[0] as StoredTrade]);
     expect(all(tree, hasClass('why'))).toEqual([]);
     expect(text(tree)).toContain(REVIEW_EMPTY);
@@ -277,7 +277,7 @@ describe('AC-3・AC-7: 行の無い期間', () => {
 });
 
 describe('AC-5: 切り替え 心理 / 崩れ方 / More / Good と順位図', () => {
-  it('切り替えは 5 つ（銘柄は #141）で崩れ方が選ばれ、見出し「何で崩れたか」と「10 件のうち崩れ 8 件」', () => {
+  it('切り替えは 5 つ（銘柄は #141）で崩れ方が選ばれ、見出し「規律が崩れた要因」と「10 件のうち崩れ 8 件」', () => {
     const card = render(E1, 'reason');
     expect(card.props['data-why']).toBe('reason');
     const radios = all([card], (e) => e.type === 'input' && e.props.name === 'review-why');
@@ -289,7 +289,7 @@ describe('AC-5: 切り替え 心理 / 崩れ方 / More / Good と順位図', () 
       'good',
     ]);
     expect(radios.find((e) => e.props.checked)?.props.value).toBe('reason');
-    expect(text(all([card], (e) => e.type === 'h2'))).toBe('何で崩れたか');
+    expect(text(all([card], (e) => e.type === 'h2'))).toBe('規律が崩れた要因');
     expect(text(card)).toContain('10 件のうち崩れ 8 件');
   });
 

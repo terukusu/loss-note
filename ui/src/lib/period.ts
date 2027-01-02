@@ -4,7 +4,7 @@
 // - 日の境目は端末の時間帯の暦日（new Date(年, 月, 日) のローカルの 0 時）。決済の時刻で数える
 // - 1 日 = 今日。7 日 = 今日を含む 7 暦日。今月 = 今月 1 日から（#142）。1 か月 / 3 か月 = 1 / 3 か月前の同じ日の翌日から（その日が無ければ末日の翌日から）。
 //   任意 = 開始日の 0 時から終了日の翌日の 0 時まで（開始日 ≦ 終了日、長さ 366 日まで）。終了は含まない
-// - 選んだ期間は URL の検索部分（?period=1d|7d|month|1m|3m、任意は &from=YYYY-MM-DD&to=YYYY-MM-DD、取り込みを含めるは &imports=1、振り返りの「何で崩れたか」の切り替えは &why=reason|instrument|more|good。#228・#239・#141）。
+// - 選んだ期間は URL の検索部分（?period=1d|7d|month|1m|3m、任意は &from=YYYY-MM-DD&to=YYYY-MM-DD、取り込みを含めるは &imports=1、振り返りの「規律が崩れた要因」の切り替えは &why=reason|instrument|more|good。#228・#239・#141）。
 //   無い・読めないときは 7 日。端末には保存しない（P6）
 
 import { formatDayRange } from './format';
@@ -256,7 +256,7 @@ export function periodActions(
 }
 
 /**
- * 振り返りの「何で崩れたか」の切り替え（#228・#239・#141。設計書 9.2・C60・C68・C91）: 心理（既定。鍵なし）/ 崩れ方 / 銘柄 / More / Good。
+ * 振り返りの「規律が崩れた要因」の切り替え（#228・#239・#141。設計書 9.2・C60・C68・C91）: 心理（既定。鍵なし）/ 崩れ方 / 銘柄 / More / Good。
  * URL の検索部分 `&why=reason|instrument|more|good`。
  * 前の「規律 / 気づき」のセグメント（#162 の `&view=insight`）はやめ、1 本の流れにした
  */

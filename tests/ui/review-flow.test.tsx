@@ -178,7 +178,7 @@ describe('AC-1・AC-2: 1 本の流れ（セグメントなし）', () => {
       'next',
     ]);
     expect(text(all([r], (e) => e.type === 'h2' && e.props.class === 'why__title'))).toBe(
-      '何で崩れたか次はこうする',
+      '規律が崩れた要因次はこうする',
     );
   });
 
@@ -220,8 +220,8 @@ describe('AC-1（#162 の値を保つ）: E1 の心理の順位図', () => {
   const r = render(slot(SEVEN, ready(E1), 'emotion', E1_HIDDEN));
   const card = all([r], hasClass('why'))[0] as El;
 
-  it('見出し「何で崩れたか」と「11 件のうち 10 件に記入」・切り替え 5 つ（崩れ方は #239・銘柄は #141。心理が選ばれている）', () => {
-    expect(text(all([card], (e) => e.type === 'h2'))).toBe('何で崩れたか');
+  it('見出し「規律が崩れた要因」と「11 件のうち 10 件に記入」・切り替え 5 つ（崩れ方は #239・銘柄は #141。心理が選ばれている）', () => {
+    expect(text(all([card], (e) => e.type === 'h2'))).toBe('規律が崩れた要因');
     expect(text(card)).toContain('11 件のうち 10 件に記入');
     const why = radios(card, 'review-why');
     expect(why.map((e) => e.props.value)).toEqual([
@@ -368,9 +368,9 @@ describe('AC-4: 切り替え More / Good', () => {
     );
     const g = render(slot(SEVEN, ready(R1), 'good', R1_HIDDEN), R1);
     const gcard = all([g], hasClass('why'))[0] as El;
-    // 見出しは Good だけ「何が効いたか」（#228 のレビュー 5）
-    expect(text(all([card], (e) => e.type === 'h2'))).toBe('何で崩れたか');
-    expect(text(all([gcard], (e) => e.type === 'h2'))).toBe('何が効いたか');
+    // 見出しは Good だけ「規律を守れた要因」（#228 のレビュー 5）
+    expect(text(all([card], (e) => e.type === 'h2'))).toBe('規律が崩れた要因');
+    expect(text(all([gcard], (e) => e.type === 'h2'))).toBe('規律を守れた要因');
     expect(all([gcard], hasClass('insight__row')).map((e) => e.props['data-topic'])).toEqual([
       'followedRules',
     ]);
@@ -380,7 +380,7 @@ describe('AC-4: 切り替え More / Good', () => {
     const r = render(slot(SEVEN, ready(E1), 'more', E1_HIDDEN));
     const card = all([r], hasClass('why'))[0] as El;
     expect(text(card)).toBe(
-      '何で崩れたか心理崩れ方銘柄MoreGoodこの期間の取引に Good / More は付いていません',
+      '規律が崩れた要因心理崩れ方銘柄MoreGoodこの期間の取引に Good / More は付いていません',
     );
     expect(all([card], hasClass('insight__row'))).toEqual([]);
   });

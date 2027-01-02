@@ -1,6 +1,6 @@
 // 振り返りのタブ（タブ 3。`/review`。#128 = U2。設計書 9.2 の振り返りの行・ui-guidelines 9.3・9.11）と、次の画面
 // 「数で見る」（`/review/table`）。1 本の流れ（#228・C60。前の 規律 / 気づき のセグメントはやめた）: 期間（上に貼り付く）→ 範囲と件数 →
-// いくら（規律コストの見出しと曲線・計画どおり率と内訳）→ なぜ（「何で崩れたか」の順位図。切り替え 心理 / More / Good は `&why=`・
+// いくら（規律コストの見出しと曲線・計画どおり率と内訳）→ なぜ（「規律が崩れた要因」の順位図。切り替え 心理 / More / Good は `&why=`・
 // 連勝の後）→ どの取引（「崩れの取引を見る ›」・「数で見る ›」）→ 次は（More の自分で書いた行の最新 1 行）。なぜの行・連勝の後・
 // 崩れの取引・次はの行は次の画面「期間の取引」へ（#185。`pages/ReviewTrades.tsx`）。前の URL `&view=insight` は view を外した URL に
 // 置き換えて受ける。期間は URL の検索部分（置き換え。履歴を積まない。
@@ -85,7 +85,7 @@ export function useReview(
   const nav = useContext(NavigatorContext);
   const search = useSearch(nav);
   const selection = useMemo(() => parsePeriod(search), [search]);
-  // 「何で崩れたか」の切り替え（#228）。期間の操作は今の切り替えを保った URL へ置き換える
+  // 「規律が崩れた要因」の切り替え（#228）。期間の操作は今の切り替えを保った URL へ置き換える
   const why = useMemo(() => parseWhy(search), [search]);
   // URL のつなぎ方（切り替え・期間の操作・前の URL の置き換え）は lib/review-nav.ts（テストが本物の navigator で通す）
   const actions = reviewNavActions(search, nav, {

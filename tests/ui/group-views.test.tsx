@@ -332,7 +332,7 @@ describe('一覧の行の部品（AC-9）', () => {
 });
 
 describe('独立レビューの直し（#267 の B1・非 block）', () => {
-  it('B1: 決済の代わりのメンバー（単独なら C）の「なぜ」のカードは、まとまりが計画どおりの勝ちなら「なぜ守れたか」・案内なし', () => {
+  it('B1: 決済の代わりのメンバー（単独なら C）の「なぜ」のカードは、まとまりが計画どおりの勝ちなら「規律を守れた要因」・案内なし', () => {
     const { f, c, g } = h1();
     const group: GroupDetail = {
       phase: 'ready',
@@ -343,7 +343,7 @@ describe('独立レビューの直し（#267 の B1・非 block）', () => {
     expect(summarize(c).judgment?.grade).toBe('C');
     const tree = detailTree(c, { state: detailState(c, group) });
     const why = all(tree, hasClass('dwhy'))[0] as El;
-    expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('なぜ守れたか');
+    expect(text(all([why], (e) => e.type === 'h2')[0] as El)).toBe('規律を守れた要因');
     expect(all([why], (e) => e.type === 'button' && hasClass('info')(e))).toEqual([]);
   });
 

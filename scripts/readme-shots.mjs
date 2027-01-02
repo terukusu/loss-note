@@ -9,7 +9,10 @@
 //   npm run readme:shots                  全部を撮り直す
 //   npm run readme:shots -- --only hero   名前に hero を含むものだけ（カンマ区切りで複数）
 //
+// 月の 15 日までは、前の月の 28 日の画面として撮る（readme-shots-date.mjs）。
 // 画像は PNG で撮ってからブラウザの canvas で WebP に変える（依存を足さない）。スマホの画面は端末の倍率 2 で撮る。
+// biome-ignore assist/source/organizeImports: 日付をずらすモジュールは、例の値を作るモジュールより先に読み込む
+import { SHIFT_MS, shiftDate } from './readme-shots-date.mjs';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_CHART_SETTINGS } from '../core/chart-settings.ts';
@@ -616,6 +619,7 @@ async function session({ size = PHONE, theme = 'dark', dpr = 2, charted = [], sh
     storageState: signedIn,
   });
   await setupContext(c, theme);
+  await c.addInitScript(shiftDate, SHIFT_MS);
   // 手元のエミュレーターに繋いでいる印（開発のときだけの帯の札）は README の画像に入れない
   await c.addInitScript(() => {
     const add = () => {

@@ -1113,7 +1113,7 @@ export async function flows(kit) {
           const head = await text(p, '#answer-bars .bars__head');
           expectEq(head, '当時のチャート', `${tag} 見出しの行（出どころは「i」だけ。#462）`);
           expectEq(
-            (await text(p, '#answer-bars-status')).startsWith('長押しで十字線'),
+            (await text(p, '#answer-bars-status')).startsWith('長押しの十字線'),
             true,
             `${tag} 押せることの 1 行`,
           );

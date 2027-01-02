@@ -2,8 +2,36 @@
 // 離す直前の十字線の価格と、LC の欄に入った値が同じことを確かめて、その価格を返す
 import { settle } from './base.mjs';
 
+/** 押す所が上の帯・下の帯の下に隠れない位置まで動かして、図の位置を返す（低い窓ではスクロールの残りで変わる） */
+async function inView(p, surface, y) {
+  const hidden = () =>
+    p.evaluate(
+      ([q, dy]) => {
+        const el = document.querySelector(q);
+        const r = el.getBoundingClientRect();
+        const at = r.top + dy;
+        return at < 64 || at > innerHeight - 90;
+      },
+      [surface, y],
+    );
+  if (await hidden()) {
+    await p.evaluate(
+      ([q, dy]) => {
+        const el = document.querySelector(q);
+        let box = el.parentElement;
+        while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+        const by = el.getBoundingClientRect().top + dy - innerHeight / 2;
+        (box ?? window).scrollBy(0, by);
+      },
+      [surface, y],
+    );
+    await settle(p);
+  }
+  return p.locator(surface).boundingBox();
+}
+
 export async function pickByCross(p, { surface, x, y, touch, drag = 0, during }) {
-  const box = await p.locator(surface).boundingBox();
+  const box = await inView(p, surface, y);
   const at = { x: box.x + x, y: box.y + y };
   const price = async () => {
     const line = p.locator(`${surface} ~ .bars__over [data-cross]`);
@@ -48,7 +76,7 @@ export async function pickByCross(p, { surface, x, y, touch, drag = 0, during })
  * （図もページも動かない）→ 軽く押すと消える。line = 縦線の要素、value = 十字線の値を読む関数（動かすと変わる）
  */
 export async function crossByTouch(p, { surface, line, x, y, value, during, tag }) {
-  const box = await p.locator(surface).boundingBox();
+  const box = await inView(p, surface, y);
   const cdp = await p.context().newCDPSession(p);
   const at = (dx, dy) => [{ x: box.x + x + dx, y: box.y + y + dy, id: 0 }];
   const send = (type, pts = []) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });

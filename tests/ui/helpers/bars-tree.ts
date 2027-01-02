@@ -30,7 +30,13 @@ export function expand(v: unknown): Node[] {
   if (tip) return expand(tip);
   if (vn.type === (BarsChart as unknown)) {
     return expand(
-      BarsChartView({ ...(vn.props as unknown as BarsChartProps), scroll: 0, width: 360 }),
+      BarsChartView({
+        ...(vn.props as unknown as BarsChartProps),
+        scroll: 0,
+        width: 360,
+        // マウスで指している（クリックは十字線のあるときだけ。C164）。価格なし = 足を選んで読むだけ
+        cross: { index: 0, price: null },
+      }),
     );
   }
   if (vn.type === (PremiumChart as unknown)) {
@@ -65,7 +71,7 @@ export const hasClass = (c: string) => (e: El) => cls(e).includes(c);
 export const orderOf = (tree: Node[], pred: (e: El) => boolean): number =>
   all(tree, () => true).findIndex(pred);
 
-/** 足の押す面を指で押す（View の onClick に合成のイベント。入れ物の左 0・スクロール 0） */
+/** 足の押す面をマウスで押す（View の onClick に合成のイベント。入れ物の左 0・スクロール 0） */
 export function pressSurface(tree: Node[], surfaceId: string, index: number) {
   const surface = byId(tree, surfaceId) as El;
   (surface.props.onClick as (ev: unknown) => void)({

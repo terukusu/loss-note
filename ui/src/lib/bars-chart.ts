@@ -194,6 +194,10 @@ export function barsSourceBody(
   return `${note}${lc}${body}${SYMBOL_NOTE.get(data.symbol) ?? ''}証券会社の値とは少し違うことがあります。記録した損益と判定には使いません。データの記号は ${data.symbol} です。`;
 }
 
+/** 「i」の中の、十字線の使い方（どの画面の図も同じ。C164） */
+export const BARS_CROSS_INFO =
+  '長押しすると十字線が表示され、その足の値を読めます。指を離しても残り、線をつかむと動かせます。もう一度タップすると消えます。マウスでは、指した所に表示されます。';
+
 /** 押す面の読み上げの名前 */
 export const BARS_SURFACE_LABEL =
   '当時のチャート。← → で足を選び、Enter で安値か高値を LC に入れます。＋ と − で時間の範囲を変えます';
@@ -211,7 +215,7 @@ export const MARK_TAG = { entry: 'イン', exit: '決済' } as const;
  * どちらを出すかは CSS（hover のできる端末か）
  */
 export const BARS_HINT = {
-  touch: '長押しで十字線を動かし、離した所の価格が LC に入ります',
+  touch: '長押しの十字線の価格が LC に入ります。線は動かせ、タップで消えます',
   mouse: 'クリックした所の価格が LC に入ります',
 } as const;
 
@@ -898,17 +902,18 @@ export const yOf = (s: PriceScale, price: number, plotH: number = PLOT_H) =>
 export const priceAtY = (s: PriceScale, at: number, plotH: number = PLOT_H) =>
   s.max - ((at - PLOT_TOP) / plotH) * (s.max - s.min);
 
-/** 十字線（#492・C152）: 縦 = 足・横 = 価格 */
+/** 十字線（#492・C152）: 縦 = 足・横 = 価格（下の段では null = 縦線だけ。C164） */
 export interface BarsCross {
   readonly index: number;
-  readonly price: number;
+  readonly price: number | null;
 }
 /** 十字線の位置を決める、描いている図の形 */
 export interface CrossGeo {
   readonly scale: PriceScale;
   readonly plotH: number;
-  /** 価格の図の下の端と、右の価格の帯の左の端（px） */
+  /** 価格の図の下の端・下の段まで含めた図の下の端・右の価格の帯の左の端（px） */
   readonly priceY: number;
+  readonly baseY: number;
   readonly bandX: number;
   readonly scroll: number;
   readonly pitch: number;
@@ -917,15 +922,29 @@ export interface CrossGeo {
 
 /**
  * 図の中の位置（見えている図の左上からの px）→ 十字線。足の値には吸い付かない。価格は 1px の値幅より 1 つ細かい桁まで
- * （1px = 9.1 なら 1 の位・0.02 なら小数 2 桁）。価格の図の外（下の段・時刻の帯・右の価格の帯）と 0 以下の価格は null
+ * （1px = 9.1 なら 1 の位・0.02 なら小数 2 桁）。下の段（指標・含み損益）と 0 以下の価格は足だけ（price = null。C164）。
+ * 時刻の帯・右の価格の帯は null
  */
 export function crossAt(g: CrossGeo, x: number, at: number): BarsCross | null {
-  if (g.n <= 0 || x < 0 || x > g.bandX || at < PLOT_TOP || at > g.priceY) return null;
+  if (g.n <= 0 || x < 0 || x > g.bandX || at < 0 || at > g.baseY) return null;
+  const index = barAtX(x + g.scroll, g.n, g.pitch);
+  if (at < PLOT_TOP || at > g.priceY) return { index, price: null };
   const perPx = (g.scale.max - g.scale.min) / g.plotH;
   const k = Math.floor(Math.log10(perPx));
   const raw = priceAtY(g.scale, at, g.plotH);
   const price = k < 0 ? Number(raw.toFixed(Math.min(10, -k))) : Math.round(raw / 10 ** k) * 10 ** k;
-  return price > 0 ? { index: barAtX(x + g.scroll, g.n, g.pitch), price } : null;
+  return { index, price: price > 0 ? price : null };
+}
+
+/** 残っている十字線の、見えている図の中の位置（掴むため。横線が値幅の外なら y は null。C164） */
+export function crossSpot(
+  g: CrossGeo,
+  c: BarsCross,
+): { readonly x: number; readonly y: number | null } {
+  const x = (c.index + 0.5) * g.pitch - g.scroll;
+  if (c.price === null) return { x, y: null };
+  const y = PLOT_TOP + ((g.scale.max - c.price) / (g.scale.max - g.scale.min)) * g.plotH;
+  return { x, y: y < PLOT_TOP || y > g.priceY ? null : y };
 }
 
 /** 値幅に含める印の価格（見えている足の範囲にある、価格のある印だけ） */
@@ -1524,8 +1543,10 @@ export function freshAnnounce(prev: string, next: string): string {
 export type BarsInput =
   | { readonly type: 'focus' }
   | { readonly type: 'key'; readonly key: 'ArrowLeft' | 'ArrowRight' | 'Enter' }
-  /** 足を軽く押した: 選んで読むだけ（LC は変えない。#492） */
+  /** 長押しを離した・クリックした足を選んで読むだけ（見るだけの画面・下の段。LC は変えない。C164） */
   | { readonly type: 'pick'; readonly index: number }
+  /** 十字線を消した: 選んだ足も外す（入れた LC は残す。C164） */
+  | { readonly type: 'clear' }
   /** 十字線を離した・クリックした: その価格を LC に入れる（#492・C152） */
   | { readonly type: 'price'; readonly index: number; readonly price: number };
 
@@ -1563,6 +1584,7 @@ export function barsStep(
       action: null,
     };
   };
+  if (input.type === 'clear') return { ui: BARS_UI_START, action: null };
   if (input.type === 'pick') return read(Math.min(n - 1, Math.max(0, input.index)));
   const index = indexNameOf(data, view.derivative ?? null);
   if (input.type === 'price') {

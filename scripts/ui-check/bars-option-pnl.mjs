@@ -6,6 +6,7 @@
 //   出せないときの理由は 1 回だけ
 // --shots は detail-optpnl-open / -full / -budget / -nosource / -premium / -premium-picked / -premium4 / -premium-split
 import { join } from 'node:path';
+import { crossByTouch } from './bars-cross.mjs';
 import { measure, opts, settle, setupContext, TAP } from './base.mjs';
 import {
   FAKE_OPT_QRV,
@@ -252,7 +253,18 @@ export async function barsOptionPnlStep(kit, { trade }) {
           .evaluateAll((all) => all.map((e) => e.textContent).join());
       expectEq(await rows(), '260 → 210,130 → 100', `${tag} プレミアムの行`);
       const boxNow = await p.locator(`${PREM}-surface`).boundingBox();
-      await p.locator(`${PREM}-surface`).click({ position: { x: boxNow.width * 0.6, y: 40 } });
+      const spot = { x: boxNow.width * 0.6, y: 40 };
+      if (touch) {
+        await p.locator(`${PREM}-surface`).scrollIntoViewIfNeeded();
+        await crossByTouch(p, {
+          surface: `${PREM}-surface`,
+          line: `${PREM} .prem__cross`,
+          ...spot,
+          value: () => p.locator(`${PREM} .prem__when`).textContent(),
+          tag,
+        });
+      }
+      await p.locator(`${PREM}-surface`).click({ position: spot });
       await premium('プレミアムを押した', 2);
       if (!/^[\d.,]+,[\d.,]+$/.test(await rows()))
         throw new Error(`${tag}: 押した値（${await rows()}）`);

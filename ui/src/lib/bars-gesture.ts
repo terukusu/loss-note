@@ -3,7 +3,6 @@
 //   触れたときだけ止めて自分で描く。ページの拡大は、この図の上では起きない（外では今までどおり）
 // - 触れた要素が描き直しで消えると以後の touchmove が届かなくなるので、図の中身は CSS で pointer-events: none（届く先は入れ物だけ）
 // - ピンチの指を離した直後の click は捨てる（LC を変えない）
-import type { BarsCross } from './bars-chart';
 import { type BarsZoom, pinchOf, pinchZoom, wheelFactor, zoomAt } from './bars-zoom';
 
 export interface ZoomTarget {
@@ -141,90 +140,128 @@ export function attachZoom(el: HTMLElement, target: ZoomTarget): () => void {
 /** 長押しと見なすまでの時間（ミリ秒）と、その間に動いてよい距離（px）。これより動いたら図の移動・ページの送り（#492・C152） */
 export const HOLD_MS = 350;
 export const HOLD_SLOP = 8;
+/** 出ている線を掴める距離（px。線の両側で 44px の的） */
+export const GRAB_PX = 22;
 
-export interface HoldTarget {
-  /** 図の左上からの位置 → 十字線（価格の図の外・LC を選べないときは null） */
-  at(x: number, y: number): BarsCross | null;
-  /** 十字線を描く・消す */
-  show(cross: BarsCross | null): void;
-  /** 離した所の価格を選んだ */
-  pick(cross: BarsCross): void;
+export interface HoldTarget<T> {
+  /** 図の左上からの位置 → 十字線（図の外・保存中は null） */
+  at(x: number, y: number): T | null;
+  /** 今残っている十字線と、その縦線・横線の位置（横線が無ければ y は null。出ていなければ null） */
+  now(): { readonly cross: T; readonly x: number; readonly y: number | null } | null;
+  /** 十字線を描く */
+  show(cross: T | null): void;
+  /** 離した（十字線は残す） */
+  pick(cross: T): void;
+  /** 軽く押した: 残っている十字線を消す */
+  clear(): void;
 }
 
 /**
- * 1 本の指の長押しで十字線を出し、動かして離した所の価格を選ぶ糊（#492・設計書 C152）。十字線が出るまでは何も止めない（払うと図が動く）。
- * 出た後は図もページも動かさない。2 本目の指・取り消し・図の外で離したときは選ばない
+ * 1 本の指の長押しの十字線の糊（#492・設計書 C152・C164。当時のチャートとプレミアムの推移が使う）。
+ * - 長押しで出る。離しても残る。線の近くを掴むと、指との間隔を保ったまま動く。軽く押すと消える
+ * - 十字線を動かしている間だけ図もページも止める（長押しの前と、線から離れた所は、払うと図が動く）
+ * - 2 本目の指・取り消しは、触る前の十字線に戻す。図の外へ出たら端で止まる（最後に見えていた所）
  */
-export function attachHold(el: HTMLElement, target: HoldTarget): () => void {
+export function attachHold<T>(el: HTMLElement, target: HoldTarget<T>): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let start: { readonly x: number; readonly y: number } | null = null;
   let last = { x: 0, y: 0 };
-  let held = false;
+  let before: ReturnType<HoldTarget<T>['now']> = null;
+  /** 掴んだ線と指の間隔 */
+  let grab: { readonly dx: number; readonly dy: number } | null = null;
+  let active = false;
+  let cur: T | null = null;
   let frame = 0;
   const pos = (t: Touch) => {
     const box = el.getBoundingClientRect();
     return { x: t.clientX - box.left, y: t.clientY - box.top };
   };
-  const stop = () => {
+  const read = () => {
+    cur = target.at(last.x + (grab?.dx ?? 0), last.y + (grab?.dy ?? 0)) ?? cur;
+    return cur;
+  };
+  const reset = () => {
     clearTimeout(timer);
     cancelAnimationFrame(frame);
     frame = 0;
     start = null;
-    if (held) target.show(null);
-    held = false;
+    grab = null;
+    active = false;
+  };
+  const cancel = () => {
+    const back = active;
+    reset();
+    if (back) target.show(before?.cross ?? null);
   };
   const onStart = (ev: TouchEvent) => {
-    stop();
+    cancel();
     const t = ev.touches.length === 1 ? ev.targetTouches[0] : undefined;
     if (!t) return;
-    start = last = pos(t);
-    if (!target.at(last.x, last.y)) {
-      start = null;
-      return;
+    last = pos(t);
+    before = target.now();
+    const hit = target.at(last.x, last.y) !== null;
+    if (!hit && !before) return;
+    start = last;
+    if (!hit) return;
+    cur = before?.cross ?? null;
+    if (before) {
+      const dx = before.x - last.x;
+      const dy = before.y === null ? null : before.y - last.y;
+      if (Math.abs(dx) <= GRAB_PX || (dy !== null && Math.abs(dy) <= GRAB_PX)) {
+        grab = { dx, dy: dy ?? 0 };
+      }
     }
     timer = setTimeout(() => {
-      held = true;
-      target.show(target.at(last.x, last.y));
+      active = true;
+      target.show(read());
     }, HOLD_MS);
   };
   const onMove = (ev: TouchEvent) => {
     const t = ev.targetTouches[0];
     if (!start || !t) return;
     last = pos(t);
-    if (!held) {
-      if (Math.hypot(last.x - start.x, last.y - start.y) > HOLD_SLOP) stop();
+    const moved = Math.hypot(last.x - start.x, last.y - start.y) > HOLD_SLOP;
+    if (!active && !grab) {
+      if (moved) reset();
       return;
     }
     if (ev.cancelable) ev.preventDefault();
+    if (!active && !moved) return;
+    active = true;
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      target.show(target.at(last.x, last.y));
+      target.show(read());
     });
   };
   const onEnd = (ev: TouchEvent) => {
-    const hit = held ? target.at(last.x, last.y) : null;
-    // 長押しの後の click（軽く押したのと同じ知らせ）を起こさない
-    if (held && ev.cancelable) ev.preventDefault();
-    stop();
-    if (hit) target.pick(hit);
+    if (!start) return;
+    const hit = active ? read() : null;
+    const tap = !active && before !== null;
+    // 十字線の操作の後の click を起こさない
+    if ((active || tap) && ev.cancelable) ev.preventDefault();
+    reset();
+    if (hit !== null) {
+      target.show(hit);
+      target.pick(hit);
+    } else if (tap) target.clear();
   };
   /** 長押しのメニュー（Android）を出さない。マウスの右クリックはそのまま */
   const onMenu = (ev: Event) => {
     if (start) ev.preventDefault();
   };
-  const active = { passive: false } as const;
+  const blocking = { passive: false } as const;
   el.addEventListener('touchstart', onStart, { passive: true });
-  el.addEventListener('touchmove', onMove, active);
-  el.addEventListener('touchend', onEnd, active);
-  el.addEventListener('touchcancel', stop);
+  el.addEventListener('touchmove', onMove, blocking);
+  el.addEventListener('touchend', onEnd, blocking);
+  el.addEventListener('touchcancel', cancel);
   el.addEventListener('contextmenu', onMenu);
   return () => {
-    stop();
+    cancel();
     el.removeEventListener('touchstart', onStart);
     el.removeEventListener('touchmove', onMove);
     el.removeEventListener('touchend', onEnd);
-    el.removeEventListener('touchcancel', stop);
+    el.removeEventListener('touchcancel', cancel);
     el.removeEventListener('contextmenu', onMenu);
   };
 }

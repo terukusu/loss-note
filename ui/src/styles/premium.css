@@ -39,6 +39,11 @@
   min-width: 0;
   cursor: crosshair;
   touch-action: manipulation;
+  /* 長押しで値を読む面（C164） */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .prem__wait {

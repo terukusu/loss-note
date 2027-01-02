@@ -642,7 +642,11 @@ describe('図の木', () => {
   });
   it('E9・AC-4: 段の所を押しても、価格の図と同じ足を選ぶ。時刻の帯は選ばない', () => {
     const got: BarsInput[] = [];
-    const t = expand(BarsChartView(props(D, { scroll: 0, onInput: (i) => got.push(i) })));
+    const t = expand(
+      BarsChartView(
+        props(D, { scroll: 0, cross: { index: 0, price: null }, onInput: (i) => got.push(i) }),
+      ),
+    );
     const id = barsIds('answer').surface;
     pressSurface(t, id, 7);
     const surface = byId(t, id) as El;

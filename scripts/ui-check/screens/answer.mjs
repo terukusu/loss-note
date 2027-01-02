@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pickByCross } from '../bars-cross.mjs';
+import { crossByTouch, pickByCross } from '../bars-cross.mjs';
 import { barsFramesStep } from '../bars-frames.mjs';
 import { barsFullStep } from '../bars-full.mjs';
 import { barsIndexStep } from '../bars-index.mjs';
@@ -1259,7 +1259,7 @@ export async function flows(kit) {
             },
           });
           expectEq(
-            await p.locator(`#answer-bars [data-selected="${k}"]`).count(),
+            await p.locator(`#answer-bars [data-${touch ? 'hover' : 'selected'}="${k}"]`).count(),
             1,
             `${tag} 押した足の印`,
           );
@@ -1318,22 +1318,25 @@ export async function flows(kit) {
           }
           await lookOf(p, seen)(`${tag} 押した後`, w);
           await shotOf(p)('answer-bars-picked', w, h, theme);
-          // 軽く押すと読むだけ（LC は変わらない）
+          // 残した十字線: 軽く押すと消え、LC は残る。もう一度の一巡では、動かして離した所の価格が LC に（C164）
           if (touch) {
-            await p.touchscreen.tap(
-              (await p.locator('#answer-bars-surface').boundingBox()).x + 60,
-              (await p.locator('#answer-bars-surface').boundingBox()).y + 97,
-            );
-            await expectPollAsync(
-              async () => (await text(p, '#answer-bars-status')).includes('安値'),
-              `${tag} 軽く押した足の読み出し`,
-            );
+            const lcNow = () => p.locator('#record-lc').inputValue();
+            await p.locator('#answer-bars-surface').tap({ position: { x: crossX, y: crossY } });
+            expectEq(await lcNow(), String(picked), `${tag} 十字線を消した後の LC`);
+            await crossByTouch(p, {
+              surface: '#answer-bars-surface',
+              line: '#answer-bars .bars__cross--on',
+              x: crossX,
+              y: crossY,
+              value: lcNow,
+              tag,
+            });
             expectEq(
-              await p.locator('#record-lc').inputValue(),
-              String(picked),
-              `${tag} 軽く押しても LC は同じ`,
+              await p.locator('#answer-bars [data-selected], #answer-bars .bars__readout').count(),
+              0,
+              `${tag} 十字線を消した後の足の印と読み出し`,
             );
-            await sameLayout('軽く押した後');
+            await sameLayout('十字線を消した後');
           }
           // 物差しの帯（#415 R5 の B7）: LC を足から入れても 2 つのタップの前は判定が出ない = 帯なし
           expectEq(

@@ -74,7 +74,12 @@ function expand(v: unknown): Node[] {
   if (tip) return expand(tip);
   if (vn.type === (BarsChart as unknown)) {
     return expand(
-      BarsChartView({ ...(vn.props as unknown as BarsChartProps), scroll: 0, width: 360 }),
+      BarsChartView({
+        ...(vn.props as unknown as BarsChartProps),
+        scroll: 0,
+        width: 360,
+        cross: { index: 0, price: null },
+      }),
     );
   }
   if (vn.type === (Link as unknown)) {
@@ -171,7 +176,7 @@ function view(
   );
 }
 
-/** 足の押す面を指で押す（View の onClick に合成のイベント。入れ物の左 0・スクロール 0） */
+/** 足の押す面をマウスで押す（View の onClick に合成のイベント。入れ物の左 0・スクロール 0） */
 function press(tree: Node[], index: number) {
   const surface = byId(tree, BARS_SURFACE_ID) as El;
   (surface.props.onClick as (ev: unknown) => void)({
@@ -624,7 +629,14 @@ describe('AC-6 キーと読み上げ（K1・K2）', () => {
       });
       return prevented;
     };
-    (surface().props.onFocus as () => void)();
+    const focus = (visible: boolean) =>
+      (surface().props.onFocus as (ev: unknown) => void)({
+        currentTarget: { matches: () => visible },
+      });
+    // 触れただけでは選ばない（C164）
+    focus(false);
+    expect(ui.selected).toBeNull();
+    focus(true);
     expect(ui.selected).toBe(2);
     expect(key('ArrowLeft')).toBe(true);
     expect(key('ArrowLeft')).toBe(true);
@@ -720,7 +732,7 @@ describe('デザインレビューの直し（押せることの 1 行・‹ ›
     expect(cls(status)).not.toContain('sr-only');
     expect(status.props.role).toBe('status');
     expect(all([status], (e) => e.type === 'span').map((e) => [cls(e)[0], text(e)])).toEqual([
-      ['bars__hinttouch', '長押しで十字線を動かし、離した所の価格が LC に入ります'],
+      ['bars__hinttouch', '長押しの十字線の価格が LC に入ります。線は動かせ、タップで消えます'],
       ['bars__hintmouse', 'クリックした所の価格が LC に入ります'],
     ]);
   });
@@ -769,16 +781,33 @@ describe('デザインレビューの直し（押せることの 1 行・‹ ›
     const r = barsStep(BARS_UI_START, got as unknown as BarsInput, props.view);
     if (r.action) c.update(r.action);
     expect(c.getState().draft.lc).toBe(String(at.price));
-    // 指・時刻の帯・保存中は十字線を出さない。見るだけは十字線を描かない
+    // 時刻の帯は十字線なし・指の移動と離れは残した十字線を変えない（C164）
     fire(tree, 'onPointerMove', ev(12, 190));
     expect(cross).toBeNull();
     cross = at;
     fire(tree, 'onPointerMove', ev(12, 120, { pointerType: 'touch' }));
+    fire(tree, 'onPointerLeave', ev(12, 120, { pointerType: 'touch' }));
     expect(cross).toBe(at);
-    const seen = expand(
-      BarsChartView({ ...props, mode: 'view', scroll: 0, width: 360, cross: at }),
-    );
-    expect(all(seen, (e) => cls(e).includes('bars__crossh'))).toHaveLength(0);
+    // 見るだけ（詳細・編集の日経平均VI の先物など）も同じ十字線。クリックは足を読むだけ
+    const seen = (more: object) =>
+      expand(
+        BarsChartView({
+          ...props,
+          mode: 'view',
+          scroll: 0,
+          width: 360,
+          onInput: (i) => (got = i),
+          ...more,
+        }),
+      );
+    expect(all(seen({ cross: at }), (e) => cls(e).includes('bars__crossh'))).toHaveLength(1);
+    fire(seen({ cross: at }), 'onClick', ev(12, 120));
+    expect(got).toEqual({ type: 'pick', index: 1 });
+    // 指で軽く押しても（十字線なし・残した十字線あり）何も選ばない
+    got = null;
+    fire(draw(null), 'onClick', ev(12, 120));
+    fire(seen({ cross: at, pinned: true }), 'onClick', ev(12, 120));
+    expect(got).toBeNull();
   });
 
   it('印: エントリー・決済の時刻に縦の点線と札（近いので 1 枚「イン・決済」）、価格に三角（L のイン ▲・決済 ▼。S は逆）。価格の帯に「イン 100.6」', async () => {
@@ -838,7 +867,14 @@ describe('デザインレビューの直し（押せることの 1 行・‹ ›
     if (!props) throw new Error('出ない');
     let got: BarsInput | null = null;
     const tree = expand(
-      BarsChartView({ ...props, scroll: 0, width: 360, height: 280, onInput: (i) => (got = i) }),
+      BarsChartView({
+        ...props,
+        scroll: 0,
+        width: 360,
+        height: 280,
+        cross: { index: 0, price: null },
+        onInput: (i) => (got = i),
+      }),
     );
     const plot = all(tree, (e) => cls(e).includes('bars__plot'))[0] as El;
     expect(plot.props.height).toBe(280);
@@ -1067,7 +1103,7 @@ describe('#415 PR-2 物差しの帯（R5・設計書 C123 の AC-10・AC-12・AC
     const b = await run(false);
     expect(a).toEqual(b);
     expect(a.got).toEqual({ type: 'pick', index: 1 });
-    expect(a.lc).toBe('100.4'); // 軽く押すだけでは変わらない
+    expect(a.lc).toBe('100.4'); // 価格の図の外のクリックでは変わらない
   });
 });
 

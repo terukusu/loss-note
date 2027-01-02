@@ -72,7 +72,7 @@ export async function pickByCross(p, { surface, x, y, touch, drag = 0, during })
 }
 
 /**
- * 指の長押しの十字線の一巡（C164。当時のチャートとプレミアムの推移）: 軽く押しても出ない → 長押しで出る → 離しても残る → 線をつかむと動く
+ * 指の長押しの十字線の一巡（C164。上へ動かす = 下の段に入ると価格が無い。当時のチャートとプレミアムの推移）: 軽く押しても出ない → 長押しで出る → 離しても残る → 線をつかむと動く
  * （図もページも動かない）→ 軽く押すと消える。line = 縦線の要素、value = 十字線の値を読む関数（動かすと変わる）
  */
 export async function crossByTouch(p, { surface, line, x, y, value, during, tag }) {
@@ -109,7 +109,7 @@ export async function crossByTouch(p, { surface, line, x, y, value, during, tag 
   await during?.();
   const from = await scroll();
   await send('touchStart', at(6, 6));
-  for (let i = 1; i <= 6; i++) await send('touchMove', at(6 + 10 * i, 6 + 3 * i));
+  for (let i = 1; i <= 6; i++) await send('touchMove', at(6 + 10 * i, 6 - 3 * i));
   await p.waitForTimeout(60);
   await send('touchEnd');
   await settle(p);
